@@ -85,7 +85,10 @@ try {
   const candidate = mapping.rows[0];
   if (!candidate || candidate.mapping_status !== "PENDING" || candidate.enabled !== false ||
       candidate.catalog_enabled !== false ||
-      JSON.stringify(candidate.outcomes) !== JSON.stringify({ home: "HOME", draw: "DRAW", away: "AWAY" })) {
+      candidate.outcomes?.home !== "HOME" ||
+      candidate.outcomes?.draw !== "DRAW" ||
+      candidate.outcomes?.away !== "AWAY" ||
+      Object.keys(candidate.outcomes || {}).length !== 3) {
     throw new Error("Official Soccer FT 1X2 mapping candidate must exist as PENDING and disabled until live payload review");
   }
 
