@@ -6,6 +6,7 @@ const sportsbookSettlementSchema=await readFile(new URL('../migrations/044_sport
 const sportsbookResultReceiptSchema=await readFile(new URL('../migrations/045_sportsbook_v2_result_receipt_times.sql',import.meta.url),'utf8');
 const sportsbookBetAcceptanceSchema=await readFile(new URL('../migrations/046_sportsbook_v2_bet_acceptance.sql',import.meta.url),'utf8');
 const sportsbookCorrectionReviewSchema=await readFile(new URL('../migrations/047_sportsbook_v2_result_correction_review.sql',import.meta.url),'utf8');
+const sportsbookOfficialMappingCandidate=await readFile(new URL('../migrations/048_sportsbook_v2_official_1x2_mapping_candidate.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -79,6 +80,12 @@ test('settled result corrections are quarantined for audited owner review',()=>{
   for(const token of ['schedule_verified_at','review_required','review_reason','review_detected_at','reviewed_at','reviewed_by','review_note']) assert.ok(sportsbookCorrectionReviewSchema.includes(token),token);
   assert.doesNotMatch(sportsbookCorrectionReviewSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
   for(const token of ['PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT','resultPayloads','financiallyReconciled','SPORTSBOOK_RESULT_CORRECTION_REVIEWED']) assert.ok(sportsbookSettlementService.includes(token),token);
+});
+
+test('official Soccer FT 1X2 mapping is seeded only as pending and disabled pending live payload review',()=>{
+  for(const token of ['sr:market:1','1x2','SOCCER_1X2_3WAY','PENDING','FALSE','requires_live_payload_review']) assert.ok(sportsbookOfficialMappingCandidate.includes(token),token);
+  assert.ok(sportsbookOfficialMappingCandidate.includes('ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)'));
+  assert.doesNotMatch(sportsbookOfficialMappingCandidate,/mapping_status\s*,\s*enabled[\s\S]{0,200}'VERIFIED'\s*,\s*TRUE/i);
 });
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
