@@ -215,12 +215,10 @@ async function runCycle(config, client) {
               books: (market.books || []).map(book => ({
                 bookId: book.id,
                 bookName: book.name,
-                outcomeTypes: (book.outcomes || []).map(outcome => ({
-                  type: outcome.type,
-                  name: outcome.name,
-                  oddsDecimal: outcome.oddsDecimal,
-                  removed: outcome.removed === true
-                }))
+                outcomeTypes: [...new Set((book.outcomes || []).map(outcome => String(outcome.type || "unknown")))].sort(),
+                activeOutcomeCount: (book.outcomes || []).filter(outcome =>
+                  outcome.removed !== true && Number.isFinite(outcome.oddsDecimal) && outcome.oddsDecimal > 1
+                ).length
               }))
             }))).slice(0, 5);
           if (mappingEvidence.length) {
