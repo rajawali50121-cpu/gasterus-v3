@@ -6,7 +6,6 @@ import { memberAccount, postTransfer, SYSTEM_ACCOUNTS } from './ledger.js';
 import { MONEY_CURRENCY } from './money.js';
 import { logger } from './logger.js';
 
-const BETNEX_HOST = 'livecasinoapi.betnex.co';
 const PROVIDER_CODE = 'BETNEX';
 const BETNEX_DIRECT_PATHS = new Set(['/casino/getgameurl', '/casino/filterproviders', '/casino/filtergames']);
 const betnexCatalogCache = new Map();
@@ -79,7 +78,7 @@ async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl =
   if (!BETNEX_DIRECT_PATHS.has(path)) throw new AppError(400, 'Endpoint Betnex tidak diizinkan.', 'BETNEX_PATH_INVALID');
   if (!config.betnexApiKey) throw new AppError(503, 'BETNEX_API_KEY belum dikonfigurasi.', 'BETNEX_API_KEY_MISSING');
   const method = body === null ? 'GET' : 'POST';
-  const url = new URL(`https://${BETNEX_HOST}${path}`);
+  const url = new URL(`${config.betnexBaseUrl}${path.slice('/casino'.length)}`);
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   const cacheKey = method === 'GET' ? url.toString() : null;
   const cached = cacheKey ? betnexCatalogCache.get(cacheKey) : null;
