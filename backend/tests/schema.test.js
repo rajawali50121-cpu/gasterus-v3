@@ -81,6 +81,16 @@ test('settled result corrections are quarantined for audited owner review',()=>{
   for(const token of ['PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT','resultPayloads','financiallyReconciled','SPORTSBOOK_RESULT_CORRECTION_REVIEWED']) assert.ok(sportsbookSettlementService.includes(token),token);
 });
 
+test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
+  assert.ok(sportsbookResultReceiptSchema.includes('MAX(revision.received_at)'));
+  assert.ok(sportsbookResultReceiptSchema.includes('source_updated_at is provider time'));
+  assert.doesNotMatch(sportsbookResultReceiptSchema,/SET\s+received_at\s*=\s*source_updated_at/i);
+  assert.ok(sportsbookBetAcceptanceSchema.includes('SET received_at = m.snapshot_at'));
+  assert.ok(sportsbookBetAcceptanceSchema.includes('SET price_received_at = created_at'));
+  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/COALESCE\(p\.source_updated_at/i);
+  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/COALESCE\(source_updated_at,\s*created_at/i);
+});
+
 test('sportsbook result persistence allows optional provider time and records receipt time separately',()=>{
   assert.ok(sportsbookSettlementSchema.includes('sportsbook_v2_result_revisions_source_version_uq'));
   assert.ok(sportsbookResultReceiptSchema.includes('ADD COLUMN IF NOT EXISTS received_at'));
