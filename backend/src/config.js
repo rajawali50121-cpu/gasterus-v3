@@ -23,6 +23,20 @@ const theSportsDbKey = optionalSecret('THESPORTSDB_API_KEY');
 const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAPIDAPI_KEY');
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
+const betnexBaseUrlInput = String(process.env.BETNEX_BASE_URL || 'http://livecasinoapi.betnex.co:8055/casino').trim().replace(/\\/+$/, '');
+let betnexBaseUrl;
+try {
+  const parsedBetnexBaseUrl = new URL(betnexBaseUrlInput);
+  const validBetnexHost = parsedBetnexBaseUrl.hostname === 'livecasinoapi.betnex.co';
+  const validBetnexTransport = (parsedBetnexBaseUrl.protocol === 'http:' && parsedBetnexBaseUrl.port === '8055') ||
+    (parsedBetnexBaseUrl.protocol === 'https:' && (parsedBetnexBaseUrl.port === '' || parsedBetnexBaseUrl.port === '443'));
+  if (!validBetnexHost || !validBetnexTransport || parsedBetnexBaseUrl.pathname !== '/casino') {
+    throw new Error('BETNEX_BASE_URL must use the official Betnex test or production endpoint.');
+  }
+  betnexBaseUrl = parsedBetnexBaseUrl.origin + '/casino';
+} catch (error) {
+  throw new Error('BETNEX_BASE_URL is invalid. Use http://livecasinoapi.betnex.co:8055/casino for testing or https://livecasinoapi.betnex.co/casino for production.');
+}
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
 
 
@@ -142,6 +156,7 @@ export const config = Object.freeze({
 
   betnexApiKey,
   betnexCallbackKey,
+  betnexBaseUrl,
   betnexProtocolVerified,
   betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
 });
