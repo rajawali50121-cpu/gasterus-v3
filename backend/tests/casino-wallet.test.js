@@ -25,7 +25,7 @@ Object.assign(process.env, {
 
 const wallet = await import('../src/casino-wallet.js');
 const memberId = '550e8400-e29b-41d4-a716-446655440000';
-const memberAccountCode = memberId.replace(/-/g, '');
+const memberAccountCode = wallet.buildBetnexMemberAlias(memberId);
 
 function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStatus = 'ACTIVE' } = {}) {
   const state = {
@@ -49,7 +49,7 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
       state: workingState,
       async query(sql, values = []) {
         if (sql.includes('pg_advisory_xact_lock') || sql.startsWith('SET LOCAL')) return { rows: [] };
-        if (sql.includes('FROM users WHERE replace(lower(id::text)')) return { rows: [{ id: memberId, status: workingState.userStatus }] };
+        if (sql.includes('FROM users WHERE id=$1::uuid')) return { rows: [{ id: memberId, status: workingState.userStatus }] };
         if (sql.includes('FROM ledger_accounts WHERE owner_user_id')) return { rows: [workingState.account] };
         if (sql.includes('INSERT INTO casino_game_rounds')) {
           const key = `${values[1]}:${values[2]}:${values[3]}:${values[4]}`;
@@ -136,6 +136,8 @@ function callback(overrides = {}) {
 test('Betnex launch binds a stable Gasterus member alias and includes its database balance', () => {
   const request = wallet.buildBetnexLaunchRequest({ id: memberId, balance: 999999 }, { gameId: 'pg-game-1189', platform: 2, money: 1 }, 125000);
   assert.equal(request.username, memberAccountCode);
+  assert.match(request.username, /^gx[0-9a-hjkmnp-tv-z]{26}$/);
+  assert.equal(wallet.buildBetnexMemberAlias(memberId), memberAccountCode);
   assert.equal(request.money, 125000);
   assert.equal(request.currency, 'IDR');
   assert.equal(request.platform, 2);
