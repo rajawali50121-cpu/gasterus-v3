@@ -6,8 +6,10 @@ ALTER TABLE sportsbook_v2_prices
   ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS change_log_verified_at TIMESTAMPTZ;
 
+-- Market snapshot_at is the local ingestion time. source_updated_at is a
+-- provider timestamp and is not a valid substitute for local receipt time.
 UPDATE sportsbook_v2_prices p
-SET received_at = COALESCE(p.source_updated_at, m.snapshot_at, now())
+SET received_at = m.snapshot_at
 FROM sportsbook_v2_markets m
 WHERE m.provider_event_id = p.provider_event_id
   AND m.provider_market_key = p.provider_market_key
@@ -39,8 +41,10 @@ ALTER TABLE sportsbook_v2_ticket_legs
   ADD COLUMN IF NOT EXISTS settlement_rule TEXT,
   ADD COLUMN IF NOT EXISTS mapping_version INTEGER;
 
+-- created_at is the local ticket-leg insertion time; source_updated_at is
+-- provider time and must not be treated as local receipt time.
 UPDATE sportsbook_v2_ticket_legs
-SET price_received_at = COALESCE(source_updated_at, created_at, now())
+SET price_received_at = created_at
 WHERE price_received_at IS NULL;
 
 ALTER TABLE sportsbook_v2_ticket_legs
