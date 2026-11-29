@@ -7,6 +7,7 @@ const sportsbookResultReceiptSchema=await readFile(new URL('../migrations/045_sp
 const sportsbookBetAcceptanceSchema=await readFile(new URL('../migrations/046_sportsbook_v2_bet_acceptance.sql',import.meta.url),'utf8');
 const sportsbookCorrectionReviewSchema=await readFile(new URL('../migrations/047_sportsbook_v2_result_correction_review.sql',import.meta.url),'utf8');
 const sportsbookOfficialMappingCandidate=await readFile(new URL('../migrations/048_sportsbook_v2_official_1x2_mapping_candidate.sql',import.meta.url),'utf8');
+const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -85,7 +86,14 @@ test('settled result corrections are quarantined for audited owner review',()=>{
 test('official Soccer FT 1X2 mapping is seeded only as pending and disabled pending live payload review',()=>{
   for(const token of ['sr:market:1','1x2','SOCCER_1X2_3WAY','PENDING','FALSE','requires_live_payload_review']) assert.ok(sportsbookOfficialMappingCandidate.includes(token),token);
   assert.ok(sportsbookOfficialMappingCandidate.includes('ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)'));
-  assert.doesNotMatch(sportsbookOfficialMappingCandidate,/mapping_status\s*,\s*enabled[\s\S]{0,200}'VERIFIED'\s*,\s*TRUE/i);
+  assert.doesNotMatch(sportsbookOfficialMappingCandidate,/mapping_status\\s*,\\s*enabled[\\s\\S]{0,200}'VERIFIED'\\s*,\\s*TRUE/i);
+});
+
+test('official Soccer FT 1X2 mapping promotion uses observed production payload and canonical uppercase outcomes',()=>{
+  for(const token of ['production_trial_payload','sr:sport:1','sr:market:1','1x2','observed_live','observed_outcome_types','VERIFIED','TRUE']) assert.ok(sportsbookOfficialMappingVerified.includes(token),token);
+  assert.ok(sportsbookOfficialMappingVerified.includes('{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'));
+  assert.ok(sportsbookOfficialMappingVerified.includes("mapping_status='PENDING'"));
+  assert.ok(sportsbookOfficialMappingVerified.includes("RAISE EXCEPTION 'Official Soccer FT 1X2 mapping promotion failed validation'"));
 });
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
