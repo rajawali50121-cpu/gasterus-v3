@@ -12,6 +12,34 @@ const BETNEX_DIRECT_PATHS = new Set(['/casino/getgameurl', '/casino/filterprovid
 const betnexCatalogCache = new Map();
 const FRACTIONAL_CALLBACK_POLICY = String(process.env.BETNEX_CALLBACK_FRACTIONAL_POLICY || 'reject').trim().toLowerCase();
 const clean = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const BETNEX_ALIAS_PREFIX = 'gx';
+const BETNEX_ALIAS_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz';
+const BETNEX_ALIAS_LENGTH = 26;
+
+export function buildBetnexMemberAlias(memberId) {
+  const hex = String(memberId ?? '').replace(/-/g, '').toLowerCase();
+  if (!/^[a-f0-9]{32}$/.test(hex)) throw new AppError(400, 'Sesi member tidak valid.', 'CASINO_MEMBER_INVALID');
+  let value = BigInt('0x' + hex);
+  let encoded = '';
+  for (let i = 0; i < BETNEX_ALIAS_LENGTH; i += 1) {
+    encoded = BETNEX_ALIAS_ALPHABET[Number(value & 31n)] + encoded;
+    value >>= 5n;
+  }
+  if (value !== 0n) throw new AppError(400, 'ID member tidak dapat dipetakan.', 'CASINO_MEMBER_INVALID');
+  return BETNEX_ALIAS_PREFIX + encoded;
+}
+
+function memberIdFromBetnexAlias(alias) {
+  const value = String(alias ?? '').trim().toLowerCase();
+  if (!/^gx[0-9a-hjkmnp-tv-z]{26}$/.test(value)) return null;
+  let decoded = 0n;
+  for (const char of value.slice(BETNEX_ALIAS_PREFIX.length)) {
+    decoded = (decoded << 5n) | BigInt(BETNEX_ALIAS_ALPHABET.indexOf(char));
+  }
+  if (decoded > ((1n << 128n) - 1n)) return null;
+  const hex = decoded.toString(16).padStart(32, '0');
+  return hex.slice(0,8) + '-' + hex.slice(8,12) + '-' + hex.slice(12,16) + '-' + hex.slice(16,20) + '-' + hex.slice(20);
+}
 
 export function betnexWalletStatus() {
   const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey);
@@ -32,13 +60,12 @@ export function betnexWalletStatus() {
 export function buildBetnexLaunchRequest(member, input = {}, balance) {
   const gameId = clean(input.gameId, 80);
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(gameId)) throw new AppError(400, 'Game tidak valid.', 'CASINO_GAME_INVALID');
-  const memberId = String(member?.id || '').replace(/-/g, '').toLowerCase();
-  if (!/^[a-f0-9]{32}$/.test(memberId)) throw new AppError(400, 'Sesi member tidak valid.', 'CASINO_MEMBER_INVALID');
+  const memberAlias = buildBetnexMemberAlias(member?.id);
   if (!Number.isSafeInteger(balance) || balance < 0) throw new AppError(409, 'Saldo member tidak valid untuk sesi game.', 'CASINO_BALANCE_INVALID');
   const platform = Number(input.platform || 1);
   if (![1, 2].includes(platform)) throw new AppError(400, 'Platform tidak valid.', 'CASINO_PLATFORM_INVALID');
   return {
-    username: memberId,
+    username: memberAlias,
     gameId,
     money: balance,
     lang: 'en',
@@ -191,12 +218,13 @@ function duplicateCallbackResponse(currentBalance) {
   return response(200, true, true, currentBalance, 'Callback duplikat sudah diproses.');
 }
 async function knownMemberBalance(memberAccountCode, transaction) {
-  if (!/^[a-f0-9]{32}$/.test(memberAccountCode)) return 0;
+  const memberId = memberIdFromBetnexAlias(memberAccountCode);
+  if (!memberId) return 0;
   try {
     return await transaction(async client => {
       const { rows } = await client.query(
-        `SELECT id,status FROM users WHERE replace(lower(id::text),'-','')=$1 LIMIT 1`,
-        [memberAccountCode]
+        `SELECT id,status FROM users WHERE id=$1::uuid LIMIT 1`,
+        [memberId]
       );
       if (!rows[0]) return 0;
       const account = await memberAccount(client, rows[0].id);
@@ -217,6 +245,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
     return response(200, false, false, 0, 'Provider casino tidak dikenal.');
   }
   const memberAccountCode = clean(payload?.member_account, 32).toLowerCase();
+  const resolvedMemberUuid = memberIdFromBetnexAlias(memberAccountCode);
   if (!constantTimeSecretMatch(payload?.api_key, config.betnexCallbackKey)) {
     logger.warn('Betnex callback rejected', { reason: 'invalid-key' });
     return response(200, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Callback key tidak valid.');
@@ -236,7 +265,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
     // TODO (menunggu keputusan Betnex): confirm callback amount precision and ledger unit before enabling any fractional conversion.
     return response(200, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Nominal callback tidak valid.');
   }
-  if (!/^[a-f0-9]{32}$/.test(memberAccountCode) || !serialNumber || !gameUid || !gameRound) {
+  if (!resolvedMemberUuid || !serialNumber || !gameUid || !gameRound) {
     return response(200, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Payload callback tidak valid.');
   }
   if (currency !== MONEY_CURRENCY) {
@@ -252,8 +281,8 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       const callbackKey = `${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [callbackKey]);
       const userResult = await client.query(
-        `SELECT id,status FROM users WHERE replace(lower(id::text),'-','')=$1 LIMIT 1`,
-        [memberAccountCode]
+        `SELECT id,status FROM users WHERE id=$1::uuid LIMIT 1`,
+        [resolvedMemberUuid]
       );
       const user = userResult.rows[0];
       if (!user) return response(200, false, false, 0, 'Akun member tidak ditemukan atau tidak aktif.');
