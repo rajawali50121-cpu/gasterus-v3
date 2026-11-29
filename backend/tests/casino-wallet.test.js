@@ -170,7 +170,7 @@ test('real Betnex launch reads ledger balance and sends JSON only to the direct 
   } finally {
     globalThis.setTimeout = originalSetTimeout;
   }
-  assert.equal(call.url, 'https://livecasinoapi.betnex.co/casino/getgameurl');
+  assert.equal(call.url, 'http://livecasinoapi.betnex.co:8055/casino/getgameurl');
   assert.equal(call.options.headers['x-betnex-key'], 'test-betnex-direct-key');
   assert.equal(call.options.headers['content-type'], 'application/json');
   assert.equal(JSON.parse(call.options.body).username, memberAccountCode);
@@ -506,6 +506,25 @@ test('production config refuses startup when database, redis, or required secret
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, new RegExp(message));
   }
+});
+
+test('Betnex base URL defaults to the official test endpoint and rejects non-Betnex hosts', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '',
+    NODE_ENV: 'test',
+    BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino'
+  };
+  const valid = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexBaseUrl)"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(valid.status, 0);
+  assert.equal(valid.stdout.trim(), 'http://livecasinoapi.betnex.co:8055/casino');
+  const invalid = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./src/config.js')"], {
+    cwd: backendDir,
+    env: { ...env, BETNEX_BASE_URL: 'https://attacker.example/casino' },
+    encoding: 'utf8'
+  });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /BETNEX_BASE_URL is invalid/);
 });
 
 test('production config keeps Betnex real-money disabled unless its production flags are explicitly set', () => {
