@@ -8,7 +8,8 @@ const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10_00
 const requiredMigrations = [
   "045_sportsbook_v2_result_receipt_times.sql",
   "046_sportsbook_v2_bet_acceptance.sql",
-  "047_sportsbook_v2_result_correction_review.sql"
+  "047_sportsbook_v2_result_correction_review.sql",
+  "048_sportsbook_v2_official_1x2_mapping_candidate.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -69,11 +70,31 @@ try {
   const missingIndexes = requiredIndexes.filter(name => !existingIndexes.has(name));
   if (missingIndexes.length) throw new Error(`Missing sportsbook migration indexes: ${missingIndexes.join(", ")}`);
 
+  const mapping = await pool.query(`
+    SELECT pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
+           pm.outcomes,pm.market_code
+    FROM sportsbook_v2_provider_market_mappings pm
+    JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
+    WHERE pm.provider_product='oddscomparison-prematch-v2'
+      AND pm.sport_id='sr:sport:1'
+      AND pm.provider_market_id='sr:market:1'
+      AND pm.provider_market_name='1x2'
+      AND pm.period_code='FT'
+      AND pm.market_code='SOCCER_1X2_3WAY'
+  `);
+  const candidate = mapping.rows[0];
+  if (!candidate || candidate.mapping_status !== "PENDING" || candidate.enabled !== false ||
+      candidate.catalog_enabled !== false ||
+      JSON.stringify(candidate.outcomes) !== JSON.stringify({ home: "HOME", draw: "DRAW", away: "AWAY" })) {
+    throw new Error("Official Soccer FT 1X2 mapping candidate must exist as PENDING and disabled until live payload review");
+  }
+
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
     columns: 20,
-    indexes: requiredIndexes.length
+    indexes: requiredIndexes.length,
+    officialMappingCandidate: "PENDING_DISABLED"
   }));
 } finally {
   await pool.end();
