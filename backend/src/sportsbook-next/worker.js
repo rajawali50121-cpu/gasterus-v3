@@ -203,6 +203,31 @@ async function runCycle(config, client) {
             throw error;
           }
           const rows = normalizeDailySportEventMarkets(result.body, sportId, new Date().toISOString());
+          const mappingEvidence = rows.flatMap(event => (event.markets || [])
+            .filter(market => market.id === "sr:market:1" || String(market.name || "").toLowerCase() === "1x2")
+            .map(market => ({
+              eventId: event.id,
+              scheduled: event.scheduled,
+              marketId: market.id,
+              marketName: market.name,
+              specifiers: market.specifiers ?? null,
+              live: market.live,
+              books: (market.books || []).map(book => ({
+                bookId: book.id,
+                bookName: book.name,
+                outcomeTypes: (book.outcomes || []).map(outcome => ({
+                  type: outcome.type,
+                  name: outcome.name,
+                  oddsDecimal: outcome.oddsDecimal,
+                  removed: outcome.removed === true
+                }))
+              }))
+            }))).slice(0, 5);
+          if (mappingEvidence.length) {
+            logger.info("Sportradar Soccer FT 1X2 mapping evidence", {
+              date, sampleCount: mappingEvidence.length, samples: mappingEvidence
+            });
+          }
           marketScopes.push({ sportId, date, ids: rows.map(event => event.id) });
           for (const event of rows) events.set(event.id, event);
         } catch (error) {
