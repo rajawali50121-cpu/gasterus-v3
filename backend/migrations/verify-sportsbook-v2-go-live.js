@@ -9,7 +9,8 @@ const requiredMigrations = [
   "045_sportsbook_v2_result_receipt_times.sql",
   "046_sportsbook_v2_bet_acceptance.sql",
   "047_sportsbook_v2_result_correction_review.sql",
-  "048_sportsbook_v2_official_1x2_mapping_candidate.sql"
+  "048_sportsbook_v2_official_1x2_mapping_candidate.sql",
+  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -83,13 +84,13 @@ try {
       AND pm.market_code='SOCCER_1X2_3WAY'
   `);
   const candidate = mapping.rows[0];
-  if (!candidate || candidate.mapping_status !== "PENDING" || candidate.enabled !== false ||
-      candidate.catalog_enabled !== false ||
-      candidate.outcomes?.home !== "HOME" ||
-      candidate.outcomes?.draw !== "DRAW" ||
-      candidate.outcomes?.away !== "AWAY" ||
+  if (!candidate || candidate.mapping_status !== "VERIFIED" || candidate.enabled !== true ||
+      candidate.catalog_enabled !== true ||
+      candidate.outcomes?.HOME !== "HOME" ||
+      candidate.outcomes?.DRAW !== "DRAW" ||
+      candidate.outcomes?.AWAY !== "AWAY" ||
       Object.keys(candidate.outcomes || {}).length !== 3) {
-    throw new Error("Official Soccer FT 1X2 mapping candidate must exist as PENDING and disabled until live payload review");
+    throw new Error("Official Soccer FT 1X2 mapping must be VERIFIED/enabled with uppercase canonical outcome keys");
   }
 
   console.log(JSON.stringify({
@@ -97,7 +98,7 @@ try {
     migrations: requiredMigrations.length,
     columns: 20,
     indexes: requiredIndexes.length,
-    officialMappingCandidate: "PENDING_DISABLED"
+    officialMapping: "VERIFIED_ENABLED"
   }));
 } finally {
   await pool.end();
