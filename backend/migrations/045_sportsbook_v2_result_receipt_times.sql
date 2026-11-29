@@ -5,9 +5,21 @@ BEGIN;
 ALTER TABLE sportsbook_v2_event_results
   ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
 
-UPDATE sportsbook_v2_event_results
-SET received_at = source_updated_at
-WHERE received_at IS NULL;
+-- For legacy rows, recover the real local receipt time from the revision ledger.
+-- source_updated_at is provider time and must never be copied into received_at.
+-- If no revision exists, the historical receipt time is unknowable; use the
+-- migration timestamp as an explicit conservative baseline, not provider time.
+UPDATE sportsbook_v2_event_results current_result
+SET received_at = COALESCE(
+  (
+    SELECT MAX(revision.received_at)
+    FROM sportsbook_v2_event_result_revisions revision
+    WHERE revision.provider_event_id = current_result.provider_event_id
+      AND revision.result_source = current_result.result_source
+  ),
+  now()
+)
+WHERE current_result.received_at IS NULL;
 
 ALTER TABLE sportsbook_v2_event_results
   ALTER COLUMN received_at SET DEFAULT now(),
