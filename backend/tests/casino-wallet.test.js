@@ -138,6 +138,8 @@ test('Betnex launch binds a stable Gasterus member alias and includes its databa
   assert.equal(request.username, memberAccountCode);
   assert.match(request.username, /^gx[0-9a-hjkmnp-tv-z]{26}$/);
   assert.equal(wallet.buildBetnexMemberAlias(memberId), memberAccountCode);
+  assert.match(request.username, /^gx[0-9a-hjkmnp-tv-z]{26}$/);
+  assert.equal(wallet.buildBetnexMemberAlias(memberId), memberAccountCode);
   assert.equal(request.money, 125000);
   assert.equal(request.currency, 'IDR');
   assert.equal(request.platform, 2);
