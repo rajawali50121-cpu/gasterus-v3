@@ -31,8 +31,15 @@ export function buildBetnexMemberAlias(memberId) {
 
 function memberIdFromBetnexAlias(alias) {
   const value = String(alias ?? '').trim().toLowerCase();
-  if (!new RegExp('^' + BETNEX_ALIAS_PREFIX + '[' + BETNEX_ALIAS_ALPHABET + ']{' + BETNEX_ALIAS_LENGTH + '}
-
+  if (!/^gx[0-9a-hjkmnp-tv-z]{26}$/.test(value)) return null;
+  let decoded = 0n;
+  for (const char of value.slice(BETNEX_ALIAS_PREFIX.length)) {
+    decoded = (decoded << 5n) | BigInt(BETNEX_ALIAS_ALPHABET.indexOf(char));
+  }
+  if (decoded > ((1n << 128n) - 1n)) return null;
+  const hex = decoded.toString(16).padStart(32, '0');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
 export function betnexWalletStatus() {
   const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey);
   const launchMode = config.betnexRealMoneyEnabled
