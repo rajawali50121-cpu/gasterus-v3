@@ -122,6 +122,7 @@ test('sportsbook result persistence allows optional provider time and records re
 
 test('sportsbook result review stores an immutable comparison baseline and settlement gates require it',()=>{
   assert.ok(sportsbookReviewedResultSnapshotSchema.includes('reviewed_result_snapshot JSONB NOT NULL DEFAULT'));
+  assert.ok(sportsbookReviewedResultSnapshotSchema.includes('LEGACY_REVIEW_BASELINE_MISSING'));
   assert.doesNotMatch(sportsbookReviewedResultSnapshotSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
   assert.ok(sportsbookSettlementService.includes('reviewed_result_snapshot'));
   assert.ok(sportsbookSettlementService.includes('hasResultChangedSinceBaseline'));
