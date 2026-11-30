@@ -506,10 +506,10 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
              r.result_source,r.event_status,r.home_score,r.away_score,
              r.received_at,r.verified,r.provider_payload
       FROM sportsbook_v2_ticket_legs l
-      JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+      LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
       WHERE l.ticket_id=$1
       ORDER BY l.leg_no
-      FOR UPDATE OF l,r
+      FOR UPDATE OF l
     `, [ticketId]);
     assert(legsResult.rowCount > 0 &&
       legsResult.rows.every(row => row.result_status === "PENDING" && row.result_source),
