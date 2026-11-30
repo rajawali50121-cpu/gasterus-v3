@@ -1,3 +1,5 @@
+import { FUTURE_MARKET_REFRESH_INTERVAL_MS, MARKET_DATE_CACHE_TTL_SECONDS } from "./market-date-cache.js";
+
 const MINUTE = 60_000;
 
 function requiredPositiveInteger(name, value) {
@@ -95,8 +97,8 @@ export function loadSportsbookConfig(env = process.env) {
     minimumChangeLogCalls30Days, minimumScheduleCalls30Days,
     targetEvents, marketPageSize, marketPagesPerCycle, maxCallsPerCycle, betRevalidationCallsPer30Days,
     minimumMarketCalls30Days, minimumDiscoveryCalls30Days, minimumCalls30Days,
-    futureMarketRefreshIntervalMs: 24 * 60 * MINUTE,
-    marketDateCacheTtlSeconds: 8 * 24 * 60 * 60,
+    futureMarketRefreshIntervalMs: FUTURE_MARKET_REFRESH_INTERVAL_MS,
+    marketDateCacheTtlSeconds: MARKET_DATE_CACHE_TTL_SECONDS,
     maxSnapshotAgeMs: pollMinutes * MINUTE * 2,
     prematchBaseUrl: `https://api.sportradar.com/oddscomparison-prematch/${accessLevel}/v2/${language}`,
     soccerBaseUrl: `https://api.sportradar.com/soccer/${accessLevel}/v4/${language}`,
