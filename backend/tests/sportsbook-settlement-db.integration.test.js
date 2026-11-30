@@ -247,6 +247,30 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(queuedPostponed.rows[0].review_required, true);
     assert.equal(queuedPostponed.rows[0].review_reason, "PROVIDER_EVENT_POSTPONED_REPLACED");
 
+    const ambiguousClosed = await addEvent("closed-missing-match-status");
+    const ambiguousTicket = await addTicket("closed-missing-match-status", [ambiguousClosed], { review: false });
+    await persistSoccerResultRevisions([{
+      eventId: ambiguousClosed.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 2,
+      awayScore: 1,
+      providerGeneratedAt: new Date().toISOString(),
+      verified: false,
+      reviewRequired: true,
+      replacedBy: null,
+      payload: {
+        sport_event: { id: ambiguousClosed.eventId },
+        sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+      }
+    }]);
+    const queuedAmbiguous = await pool.query(
+      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
+      [ambiguousTicket]
+    );
+    assert.equal(queuedAmbiguous.rows[0].review_required, true);
+    assert.equal(queuedAmbiguous.rows[0].review_reason, "PROVIDER_RESULT_MATCH_STATUS_MISSING");
+
     const manualBefore = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
       [memberId]
