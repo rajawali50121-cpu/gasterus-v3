@@ -67,6 +67,28 @@ test("unverified, missing, suspended or ended results remain unsettled", () => {
   }
 });
 
+test("closed result without match_status or normal-time scores requires manual review", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: { sport_event_status: { status: "closed" } },
+    verified: false
+  })]);
+  assert.equal(evaluation.ready, false);
+  assert.equal(evaluation.manualReview, true);
+  assert.equal(evaluation.reason, "MATCH_STATUS_MISSING");
+});
+
+test("closed result without match_status can use complete normal-time scores", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: {
+      sport_event_status: {
+        status: "closed", home_normaltime_score: 2, away_normaltime_score: 1
+      }
+    }
+  })]);
+  assert.equal(evaluation.ready, true);
+  assert.equal(evaluation.resultPayloads[0].scoreBasis, "NORMAL_TIME");
+});
+
 test("unmapped settlement contract is quarantined instead of graded as a loss", () => {
   const evaluation = evaluateSportsbookTicketResults(
     [leg({ market_code: "UNKNOWN", settlement_rule: "UNKNOWN" })], [result()]
