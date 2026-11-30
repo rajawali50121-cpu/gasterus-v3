@@ -419,7 +419,7 @@ test('Betnex callback rejects non-IDR transactions before ledger writes', async 
 test('inactive member callback fails with HTTP 400 and no wallet mutation', async () => {
   const store = fakeStore(2000, { userStatus: 'SUSPENDED' });
   const result = await wallet.processBetnexCallback(callback(), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 2000);
   assert.equal(store.state.account.current_balance, 2000);
