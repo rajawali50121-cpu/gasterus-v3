@@ -373,6 +373,7 @@ test('unknown game_uid is processed and the round is explicitly marked UNMAPPED'
 test('Betnex callback rejects insufficient balance without committing callback data', async () => {
   const store = fakeStore(50);
   const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.success, false);
   assert.equal(result.body.money, 50);
