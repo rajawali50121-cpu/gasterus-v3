@@ -193,9 +193,10 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
 
     // Owner manual void/refund: abandoned event, full audit + ledger reconciliation + idempotency.
     const abandoned = await addEvent("manual-abandoned", { status: "abandoned", home: null, away: null, matchStatus: null });
-    const manualTicket = await addTicket("manual-abandoned", [{
-      ...abandoned
-    }], { review: false });
+    const manualOtherLeg = await addEvent("manual-parlay-other", { status: "scheduled", home: null, away: null, matchStatus: null });
+    const manualTicket = await addTicket("manual-abandoned-parlay", [
+      { ...abandoned }, { ...manualOtherLeg, odds: "1.500000" }
+    ], { review: false });
     await persistSoccerResultRevisions([{
       eventId: abandoned.eventId,
       source: "sportradar-soccer-v4",
