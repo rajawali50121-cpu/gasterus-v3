@@ -475,6 +475,20 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
   };
 }
 
+export function assertProviderChecksFresh(providerChecks, nowMs = Date.now(), maxAgeSeconds) {
+  const stale = () => {
+    throw new AppError(503, "Verifikasi harga Sportradar sudah kedaluwarsa sebelum ledger diposting. Kirim ulang tiket.", "SPORTSBOOK_PROVIDER_DATA_STALE");
+  };
+  if (!Array.isArray(providerChecks) || providerChecks.length < 1 ||
+      !Number.isFinite(nowMs) || !Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds < 1) stale();
+  for (const check of providerChecks) {
+    const generatedAt = Date.parse(String(check?.providerGeneratedAt || ""));
+    if (!Number.isFinite(generatedAt) || generatedAt > nowMs + 60_000 ||
+        nowMs - generatedAt > maxAgeSeconds * 1000) stale();
+  }
+  return true;
+}
+
 function createTicketProviderClient(redis, env) {
   let config;
   try {
@@ -640,6 +654,12 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
         outcomeCode, row.settlement_rule, row.mapping_version
       ]);
     }
+
+    // Re-check provider generated_at at the exact financial posting boundary.
+    // DB snapshot equality alone cannot prove the provider quote is still fresh.
+    assertProviderChecksFresh(
+      providerChecks, Date.now(), safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS")
+    );
 
     const ledger = await postTransfer(client, {
       memberId: session.userId,
