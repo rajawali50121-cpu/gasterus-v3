@@ -7,6 +7,7 @@ import {
   settleReadySportsbookTickets
 } from "../src/sportsbook-next/settlement-service.js";
 import { pool, closeDatabase } from "../src/db.js";
+import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
   Boolean(process.env.DATABASE_URL || process.env.DATABASE_URL_OVERRIDE);
@@ -184,9 +185,29 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     // Owner manual void/refund: abandoned event, full audit + ledger reconciliation + idempotency.
     const abandoned = await addEvent("manual-abandoned", { status: "abandoned", home: null, away: null, matchStatus: null });
     const manualTicket = await addTicket("manual-abandoned", [{
-      ...abandoned,
-      result: { status: "abandoned", home: null, away: null, reviewRequired: true }
-    }], { review: true, reviewReason: "PROVIDER_EVENT_ABANDONED" });
+      ...abandoned
+    }], { review: false });
+    await persistSoccerResultRevisions([{
+      eventId: abandoned.eventId,
+      source: "sportradar-soccer-v4",
+      status: "abandoned",
+      homeScore: null,
+      awayScore: null,
+      providerGeneratedAt: new Date().toISOString(),
+      verified: false,
+      reviewRequired: true,
+      replacedBy: null,
+      payload: {
+        sport_event: { id: abandoned.eventId },
+        sport_event_status: { status: "abandoned" }
+      }
+    }]);
+    const queuedManual = await pool.query(
+      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
+      [manualTicket]
+    );
+    assert.equal(queuedManual.rows[0].review_required, true);
+    assert.equal(queuedManual.rows[0].review_reason, "PROVIDER_EVENT_ABANDONED");
     const manualBefore = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
       [memberId]
