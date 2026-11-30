@@ -512,11 +512,12 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
       FOR UPDATE OF l
     `, [ticketId]);
     assert(legsResult.rowCount > 0 &&
-      legsResult.rows.every(row => row.result_status === "PENDING" && row.result_source),
-    409, "Semua leg harus masih pending dan memiliki snapshot hasil untuk direview.",
+      legsResult.rows.every(row => row.result_status === "PENDING"),
+    409, "Semua leg harus masih pending sebelum owner membatalkan seluruh tiket.",
     "SPORTSBOOK_MANUAL_VOID_RESULT_SNAPSHOT_INCOMPLETE");
 
     const eligibleEvents = legsResult.rows.filter(row => {
+      if (!row.result_source || !row.received_at) return false;
       const payload = parseProviderPayload(row.provider_payload);
       const replacedBy = payload?.soccer_v4?.replaced_by;
       return row.event_status === "abandoned" ||
@@ -648,7 +649,9 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
       })
     ]);
 
-    const reviewedSnapshot = legsResult.rows.map(buildSoccerResultReviewSnapshot);
+    const reviewedSnapshot = legsResult.rows
+      .filter(row => row.result_source)
+      .map(buildSoccerResultReviewSnapshot);
     const updated = await client.query(`
       UPDATE sportsbook_v2_tickets
       SET status='VOID',settled_at=now(),settlement_ledger_transaction_id=$2,
