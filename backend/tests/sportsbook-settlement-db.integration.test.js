@@ -31,14 +31,21 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       "INSERT INTO ledger_accounts(id,owner_user_id,account_code,account_type,current_balance) VALUES($1,$2,$3,'MEMBER',0)",
       [randomUUID(), memberId, `MEMBER:${suffix}`]
     );
-    const clearingAccountId = randomUUID();
-    const holdAccountId = randomUUID();
     await pool.query(
-      "INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,'SYSTEM:CLEARING','SYSTEM',-10000),($2,'SYSTEM:SPORTSBOOK_HOLD','SYSTEM',10000) ON CONFLICT(account_code) DO NOTHING",
-      [clearingAccountId, holdAccountId]
+      "INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,'SYSTEM:SPORTSBOOK_HOLD','SYSTEM',0) ON CONFLICT(account_code) DO NOTHING",
+      [randomUUID()]
     );
-    const clearing = await pool.query("SELECT id FROM ledger_accounts WHERE account_code='SYSTEM:CLEARING'");
-    const hold = await pool.query("SELECT id FROM ledger_accounts WHERE account_code='SYSTEM:SPORTSBOOK_HOLD'");
+    const hold = await pool.query("SELECT id,current_balance FROM ledger_accounts WHERE account_code='SYSTEM:SPORTSBOOK_HOLD'");
+    const sourceCode = `SYSTEM:SPORTSBOOK_TEST_SOURCE:${suffix}`;
+    await pool.query(
+      "INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,$2,'SYSTEM',0)",
+      [randomUUID(), sourceCode]
+    );
+    const source = await pool.query("SELECT id,current_balance FROM ledger_accounts WHERE account_code=$1", [sourceCode]);
+    const holdBefore = Number(hold.rows[0].current_balance);
+    const sourceBefore = Number(source.rows[0].current_balance);
+    await pool.query("UPDATE ledger_accounts SET current_balance=current_balance+10000 WHERE id=$1", [hold.rows[0].id]);
+    await pool.query("UPDATE ledger_accounts SET current_balance=current_balance-10000 WHERE id=$1", [source.rows[0].id]);
     const seedTransactionId = randomUUID();
     await pool.query(
       "INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'TEST_SPORTSBOOK_HOLD_SEED','SPORTSBOOK_TEST_SEED',$2,$3,'{}'::jsonb)",
@@ -46,8 +53,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
     await pool.query(
       `INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after)
-       VALUES($1,$2,$3,-10000,0,-10000),($4,$2,$5,10000,0,10000)`,
-      [randomUUID(), seedTransactionId, clearing.rows[0].id, randomUUID(), hold.rows[0].id]
+       VALUES($1,$2,$3,-10000,$4,$5),($6,$2,$7,10000,$8,$9)`,
+      [randomUUID(), seedTransactionId, source.rows[0].id, sourceBefore, sourceBefore - 10000,
+        randomUUID(), hold.rows[0].id, holdBefore, holdBefore + 10000]
     );
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended" } = {}) {
