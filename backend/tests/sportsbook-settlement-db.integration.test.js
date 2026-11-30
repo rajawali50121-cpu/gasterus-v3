@@ -272,6 +272,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
     assert.equal(queuedAmbiguous.rows[0].review_required, true);
     assert.equal(queuedAmbiguous.rows[0].review_reason, "PROVIDER_RESULT_MATCH_STATUS_MISSING");
+    // Even if a provider projection later flips verified, owner-review tickets stay out of auto settlement.
+    await pool.query("UPDATE sportsbook_v2_event_results SET verified=TRUE WHERE provider_event_id=$1", [ambiguousClosed.eventId]);
 
     const manualBefore = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
