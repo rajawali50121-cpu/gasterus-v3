@@ -101,6 +101,17 @@ test("closed Soccer result without match_status or normal-time scores is quarant
   assert.equal(ambiguous.reviewRequired, true);
 });
 
+test("postponed Soccer result always requires owner review even without replaced_by", () => {
+  const postponed = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:13" },
+    sport_event_status: { status: "postponed" }
+  });
+  assert.equal(postponed.isFinal, false);
+  assert.equal(postponed.verified, false);
+  assert.equal(postponed.replacedBy, null);
+  assert.equal(postponed.reviewRequired, true);
+});
+
 test("closed Soccer result without match_status remains verifiable with complete normal-time scores", () => {
   const complete = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:12" },
