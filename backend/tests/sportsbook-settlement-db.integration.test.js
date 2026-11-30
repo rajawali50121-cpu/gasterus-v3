@@ -208,6 +208,33 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
     assert.equal(queuedManual.rows[0].review_required, true);
     assert.equal(queuedManual.rows[0].review_reason, "PROVIDER_EVENT_ABANDONED");
+    const postponed = await addEvent("manual-postponed", { status: "postponed", home: null, away: null, matchStatus: null });
+    const postponedTicket = await addTicket("manual-postponed", [postponed], { review: false });
+    await persistSoccerResultRevisions([{
+      eventId: postponed.eventId,
+      source: "sportradar-soccer-v4",
+      status: "postponed",
+      homeScore: null,
+      awayScore: null,
+      providerGeneratedAt: new Date().toISOString(),
+      verified: false,
+      reviewRequired: true,
+      replacedBy: `sr:sport_event:${suffix}:replacement`,
+      payload: {
+        sport_event: {
+          id: postponed.eventId,
+          replaced_by: { id: `sr:sport_event:${suffix}:replacement` }
+        },
+        sport_event_status: { status: "postponed" }
+      }
+    }]);
+    const queuedPostponed = await pool.query(
+      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
+      [postponedTicket]
+    );
+    assert.equal(queuedPostponed.rows[0].review_required, true);
+    assert.equal(queuedPostponed.rows[0].review_reason, "PROVIDER_EVENT_POSTPONED_REPLACED");
+
     const manualBefore = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
       [memberId]
