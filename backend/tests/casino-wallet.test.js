@@ -528,6 +528,32 @@ test('Betnex base URL defaults to the official test endpoint and rejects non-Bet
   assert.match(invalid.stderr, /BETNEX_BASE_URL is invalid/);
 });
 
+test('production Betnex endpoint defaults to HTTPS and rejects the HTTP test endpoint', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '',
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48),
+    API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64')
+  };
+  const secure = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexBaseUrl)"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(secure.status, 0, secure.stderr);
+  assert.equal(secure.stdout.trim(), 'https://livecasinoapi.betnex.co/casino');
+  const insecure = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./src/config.js')"], {
+    cwd: backendDir,
+    env: { ...env, BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino' },
+    encoding: 'utf8'
+  });
+  assert.notEqual(insecure.status, 0);
+  assert.match(insecure.stderr, /production must use HTTPS/);
+});
+
 test('production config keeps Betnex real-money disabled unless its production flags are explicitly set', () => {
   const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const env = {
