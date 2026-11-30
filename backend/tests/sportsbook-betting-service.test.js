@@ -7,7 +7,8 @@ import {
   getSportsbookBetAcceptanceReadiness,
   __sportsbookBetting,
   evaluateStoredBetPriceFreshness,
-  verifyProviderBetPrice
+  verifyProviderBetPrice,
+  assertProviderChecksFresh
 } from "../src/sportsbook-next/betting-service.js";
 
 const readyEnv = {
@@ -131,6 +132,33 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   assert.throws(() => verifyProviderBetPrice({
     ...payload, markets: [{ ...payload.markets[0], is_live: true }]
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+});
+
+test("provider quote freshness is rechecked at the ledger posting boundary", () => {
+  const now = Date.parse("2026-11-28T10:00:00.000Z");
+  const fresh = [{ providerGeneratedAt: "2026-11-28T09:59:59.000Z" }];
+  assert.equal(assertProviderChecksFresh(fresh, now, 300), true);
+  assert.equal(assertProviderChecksFresh([{ providerGeneratedAt: "2026-11-28T09:55:00.000Z" }], now, 300), true);
+  assert.throws(
+    () => assertProviderChecksFresh([{ providerGeneratedAt: "2026-11-28T09:54:59.999Z" }], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh([{ providerGeneratedAt: "2026-11-28T10:02:00.000Z" }], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh([{ providerGeneratedAt: "invalid" }], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh([], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh(fresh, now, null),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
 });
 
 test("client bet selections must use canonical Sportradar sport-event URNs", () => {
