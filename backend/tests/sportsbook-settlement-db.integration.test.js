@@ -257,6 +257,11 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       confirmFullTicketVoid: true
     });
     assert.equal(manualRefund.status, "VOID");
+    const manualLegStates = await pool.query(
+      "SELECT result_status FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1 ORDER BY leg_no",
+      [manualTicket]
+    );
+    assert.deepEqual(manualLegStates.rows.map(row => row.result_status), ["VOID", "VOID"]);
     assert.equal(Number(manualRefund.refundAmount), 1000);
     assert.equal(Number(manualRefund.reserveReleased), 1000);
     const manualAfter = await pool.query(
