@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
   acknowledgeSportsbookResultCorrection,
+  ownerVoidRefundPostponedSportsbookTicket,
   settleReadySportsbookTickets
 } from "../src/sportsbook-next/settlement-service.js";
 import { pool, closeDatabase } from "../src/db.js";
@@ -28,9 +29,23 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       "INSERT INTO ledger_accounts(id,owner_user_id,account_code,account_type,current_balance) VALUES($1,$2,$3,'MEMBER',0)",
       [randomUUID(), memberId, `MEMBER:${suffix}`]
     );
+    const clearingAccountId = randomUUID();
+    const holdAccountId = randomUUID();
     await pool.query(
-      "INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,'SYSTEM:SPORTSBOOK_HOLD','SYSTEM',10000) ON CONFLICT(account_code) DO UPDATE SET current_balance=ledger_accounts.current_balance+10000",
-      [randomUUID()]
+      "INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,'SYSTEM:CLEARING','SYSTEM',-10000),($2,'SYSTEM:SPORTSBOOK_HOLD','SYSTEM',10000) ON CONFLICT(account_code) DO NOTHING",
+      [clearingAccountId, holdAccountId]
+    );
+    const clearing = await pool.query("SELECT id FROM ledger_accounts WHERE account_code='SYSTEM:CLEARING'");
+    const hold = await pool.query("SELECT id FROM ledger_accounts WHERE account_code='SYSTEM:SPORTSBOOK_HOLD'");
+    const seedTransactionId = randomUUID();
+    await pool.query(
+      "INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'TEST_SPORTSBOOK_HOLD_SEED','SPORTSBOOK_TEST_SEED',$2,$3,'{}'::jsonb)",
+      [seedTransactionId, suffix, `seed:${suffix}`]
+    );
+    await pool.query(
+      `INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after)
+       VALUES($1,$2,$3,-10000,0,-10000),($4,$2,$5,10000,0,10000)`,
+      [randomUUID(), seedTransactionId, clearing.rows[0].id, randomUUID(), hold.rows[0].id]
     );
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended" } = {}) {
@@ -49,16 +64,18 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       return { eventId, marketKey, status, home, away, matchStatus };
     }
 
-    async function addTicket(label, legs, { review = false, stake = 1000, potential = 2000 } = {}) {
+    async function addTicket(label, legs, {
+      review = false, reviewReason = "TEST_REVIEW", stake = 1000, potential = 2000, status = "OPEN"
+    } = {}) {
       const ticketId = randomUUID();
       fixtureTickets.push(ticketId);
       await pool.query(
         `INSERT INTO sportsbook_v2_tickets(
           id,invoice,member_id,stake,total_odds,potential_payout,status,idempotency_key,
           balance_before,balance_after,review_required,review_reason
-        ) VALUES($1,$2,$3,$4,$5,$6,'OPEN',$7,0,0,$8,$9)`,
+        ) VALUES($1,$2,$3,$4,$5,$6,$10,$7,0,0,$8,$9)`,
         [ticketId, `DB-${suffix}-${label}`, memberId, stake, potential / stake,
-          potential, `key-${suffix}-${label}`, review, review ? "TEST_REVIEW" : null]
+          potential, `key-${suffix}-${label}`, review, review ? reviewReason : null, status]
       );
       for (let i = 0; i < legs.length; i++) {
         const leg = legs[i];
@@ -80,10 +97,16 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
             ) VALUES($1,'sportradar-soccer-v4',$2,$3,$4,now(),now(),TRUE,$5::jsonb)`,
             [leg.eventId, leg.result.status, leg.result.status === "cancelled" ? null : leg.result.home,
               leg.result.status === "cancelled" ? null : leg.result.away,
-              JSON.stringify({ sport_event_status: {
-                status: leg.result.status, match_status: leg.result.matchStatus || null,
-                home_normaltime_score: leg.result.home, away_normaltime_score: leg.result.away
-              } })]
+              JSON.stringify({
+                sport_event_status: {
+                  status: leg.result.status, match_status: leg.result.matchStatus || null,
+                  home_normaltime_score: leg.result.home, away_normaltime_score: leg.result.away
+                },
+                soccer_v4: {
+                  replaced_by: leg.result.replacedBy || null,
+                  review_required: leg.result.reviewRequired === true
+                }
+              })]
           );
         }
       }
@@ -157,6 +180,67 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
     await pool.query(`DROP TRIGGER ${conflictTrigger} ON sportsbook_v2_tickets`);
     await pool.query(`DROP FUNCTION public.${conflictFunction}()`);
+
+    // Owner manual void/refund: abandoned event, full audit + ledger reconciliation + idempotency.
+    const abandoned = await addEvent("manual-abandoned", { status: "abandoned", home: null, away: null, matchStatus: null });
+    const manualTicket = await addTicket("manual-abandoned", [{
+      ...abandoned,
+      result: { status: "abandoned", home: null, away: null, reviewRequired: true }
+    }], { review: true, reviewReason: "PROVIDER_EVENT_ABANDONED" });
+    const manualBefore = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    const manualRefund = await ownerVoidRefundPostponedSportsbookTicket({
+      ticketId: manualTicket, actorId, reason: "Provider marked the event abandoned and owner verified official evidence.",
+      evidenceReference: "sportradar-event-review:manual-abandoned",
+      confirmFullTicketVoid: true
+    });
+    assert.equal(manualRefund.status, "VOID");
+    assert.equal(Number(manualRefund.refundAmount), 1000);
+    assert.equal(Number(manualRefund.reserveReleased), 1000);
+    const manualAfter = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    assert.equal(Number(manualAfter.rows[0].current_balance) - Number(manualBefore.rows[0].current_balance), 1000);
+    const manualLedger = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' AND reference_id=$1",
+      [manualTicket]
+    );
+    assert.equal(manualLedger.rows[0].count, 2);
+    const manualAudit = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM audit_logs WHERE target_type='SPORTSBOOK_TICKET' AND target_id=$1 AND action='SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED'",
+      [manualTicket]
+    );
+    assert.equal(manualAudit.rows[0].count, 1);
+    await assert.rejects(
+      ownerVoidRefundPostponedSportsbookTicket({
+        ticketId: manualTicket, actorId, reason: "Repeat request should not issue another refund transaction.",
+        evidenceReference: "sportradar-event-review:manual-abandoned",
+        confirmFullTicketVoid: true
+      }),
+      assertCode("SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED")
+    );
+    const manualLedgerAfterDuplicate = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' AND reference_id=$1",
+      [manualTicket]
+    );
+    assert.equal(manualLedgerAfterDuplicate.rows[0].count, 2);
+
+    const historicalEvent = await addEvent("manual-historical", { status: "abandoned", home: null, away: null, matchStatus: null });
+    const historicalTicket = await addTicket("manual-historical", [{
+      ...historicalEvent,
+      result: { status: "abandoned", home: null, away: null, reviewRequired: true }
+    }], { review: true, reviewReason: "PROVIDER_EVENT_ABANDONED", status: "WON" });
+    await assert.rejects(
+      ownerVoidRefundPostponedSportsbookTicket({
+        ticketId: historicalTicket, actorId, reason: "Historical settled ticket must never be reversed by this path.",
+        evidenceReference: "sportradar-event-review:historical",
+        confirmFullTicketVoid: true
+      }),
+      assertCode("SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED")
+    );
 
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
