@@ -221,7 +221,7 @@ test('Betnex real-money mode requires explicit protocol verification', () => {
   assert.equal('callbackKey' in wallet.betnexWalletStatus(), false);
 });
 
-test('Betnex callback rejects invalid API key and returns the known member ledger balance', async () => {
+test('Betnex callback rejects invalid API key without querying or disclosing member balance', async () => {
   let transactions = 0;
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ api_key: 'wrong' }), {
@@ -231,8 +231,8 @@ test('Betnex callback rejects invalid API key and returns the known member ledge
   });
   assert.equal(result.status, 200);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
-  assert.equal(transactions, 1);
+  assert.equal(result.body.money, 0);
+  assert.equal(transactions, 0);
   assert.equal(store.state.transfers.length, 0);
 });
 
@@ -426,13 +426,13 @@ test('inactive member callback fails with HTTP 200 and no wallet mutation', asyn
   assert.equal(store.state.transfers.length, 0);
 });
 
-test('invalid API key responds HTTP 200 handle false with the current ledger balance', async () => {
+test('invalid API key responds HTTP 200 handle false without disclosing ledger balance', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ api_key: 'wrong' }), store);
   assert.equal(result.status, 200);
   assert.equal(result.body.success, false);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.account.current_balance, 2000);
 });
 
@@ -489,6 +489,7 @@ test('Betnex callback route is provider-reachable without the member proxy secre
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   const callbackRoute = app.slice(routeStart, routeEnd);
   assert.doesNotMatch(callbackRoute, /internal\(req,'member'\)/);
+  assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60\)/);
   assert.match(callbackRoute, /processBetnexCallback\(input\)/);
   assert.match(callbackRoute, /recordBetnexCallbackLog\(input,result\)/);
 });
