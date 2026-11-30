@@ -233,6 +233,41 @@ test("quota readiness accounts for all configured market pages and ticket reserv
     readiness.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
+test("readiness budgets current date per poll and each future date once daily", async () => {
+  const now = 1_800_000_000_000;
+  const fits = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(fits.enabled, true);
+  assert.deepEqual(fits.reasons, []);
+
+  const overBudget = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "243",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(overBudget.enabled, false);
+  assert.ok(overBudget.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
+});
+
 test("missing provider API key blocks acceptance readiness", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
