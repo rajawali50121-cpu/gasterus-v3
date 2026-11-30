@@ -44,8 +44,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     const source = await pool.query("SELECT id,current_balance FROM ledger_accounts WHERE account_code=$1", [sourceCode]);
     const holdBefore = Number(hold.rows[0].current_balance);
     const sourceBefore = Number(source.rows[0].current_balance);
-    await pool.query("UPDATE ledger_accounts SET current_balance=current_balance+10000 WHERE id=$1", [hold.rows[0].id]);
-    await pool.query("UPDATE ledger_accounts SET current_balance=current_balance-10000 WHERE id=$1", [source.rows[0].id]);
+    await pool.query("UPDATE ledger_accounts SET current_balance=current_balance+50000 WHERE id=$1", [hold.rows[0].id]);
+    await pool.query("UPDATE ledger_accounts SET current_balance=current_balance-50000 WHERE id=$1", [source.rows[0].id]);
     const seedTransactionId = randomUUID();
     await pool.query(
       "INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'TEST_SPORTSBOOK_HOLD_SEED','SPORTSBOOK_TEST_SEED',$2,$3,'{}'::jsonb)",
@@ -53,9 +53,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
     await pool.query(
       `INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after)
-       VALUES($1,$2,$3,-10000,$4,$5),($6,$2,$7,10000,$8,$9)`,
-      [randomUUID(), seedTransactionId, source.rows[0].id, sourceBefore, sourceBefore - 10000,
-        randomUUID(), hold.rows[0].id, holdBefore, holdBefore + 10000]
+       VALUES($1,$2,$3,-50000,$4,$5),($6,$2,$7,50000,$8,$9)`,
+      [randomUUID(), seedTransactionId, source.rows[0].id, sourceBefore, sourceBefore - 50000,
+        randomUUID(), hold.rows[0].id, holdBefore, holdBefore + 50000]
     );
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended" } = {}) {
@@ -127,7 +127,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     const ackEvent = await addEvent("ack");
     const ackTicket = await addTicket("ack", [{
       ...ackEvent, result: { status: "closed", home: 2, away: 1, matchStatus: "ended" }
-    }], { review: true });
+    }], { review: true, status: "WON" });
+    await pool.query("UPDATE sportsbook_v2_tickets SET settled_at=now() WHERE id=$1", [ackTicket]);
     const ack = await acknowledgeSportsbookResultCorrection({
       ticketId: ackTicket, actorId, note: "Verified current provider revision and reconciled ledger for this integration test.",
       financiallyReconciled: true
@@ -168,7 +169,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       ) VALUES($1,'sportradar-soccer-v4','closed',2,1,now(),now(),TRUE,'{"sport_event_status":{"match_status":"ended"}}'::jsonb)`,
       [conflictEvent.eventId]
     );
-    const conflictTicket = await addTicket("conflict", [conflictEvent], { review: true });
+    const conflictTicket = await addTicket("conflict", [conflictEvent], { review: true, status: "WON" });
+    await pool.query("UPDATE sportsbook_v2_tickets SET settled_at=now() WHERE id=$1", [conflictTicket]);
     const conflictFunction = `test_suppress_sportsbook_review_update_${suffix}`;
     const conflictTrigger = `test_suppress_sportsbook_review_update_${suffix}`;
     await pool.query(`
