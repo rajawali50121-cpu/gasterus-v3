@@ -343,7 +343,7 @@ test("Soccer result remains verified when generated_at is absent and receipt tim
   const results = normalizeSoccerResults({
     summaries: [{
       sport_event: { id: "sr:sport_event:9002" },
-      sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+      sport_event_status: { status: "closed", match_status: "ended", home_score: 2, away_score: 1 }
     }]
   }, "2026-11-27T12:00:00Z");
   assert.equal(results.length, 1);
