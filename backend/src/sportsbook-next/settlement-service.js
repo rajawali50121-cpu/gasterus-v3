@@ -22,6 +22,85 @@ function toOddsMicros(value) {
   return micros;
 }
 
+function parseProviderPayload(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value === "string") {
+    try { return JSON.parse(value); } catch { return {}; }
+  }
+  return {};
+}
+
+function validScore(value) {
+  return Number.isInteger(value) && value >= 0;
+}
+
+function soccerStatusPayload(result) {
+  const payload = parseProviderPayload(result?.provider_payload ?? result?.providerPayload);
+  return payload?.sport_event_status ?? payload?.sportEventStatus ?? {};
+}
+
+export function resolveSoccerSettlementScore(result) {
+  const statusPayload = soccerStatusPayload(result);
+  const matchStatus = String(statusPayload.match_status ?? "").toLowerCase() || null;
+  if (String(result?.event_status ?? "").toLowerCase() === "cancelled") {
+    return { ready: true, homeScore: null, awayScore: null, scoreBasis: "CANCELLED", matchStatus };
+  }
+
+  const homeNormal = statusPayload.home_normaltime_score;
+  const awayNormal = statusPayload.away_normaltime_score;
+  if (validScore(homeNormal) && validScore(awayNormal)) {
+    return { ready: true, homeScore: homeNormal, awayScore: awayNormal,
+      scoreBasis: "NORMAL_TIME", matchStatus };
+  }
+  if (["aet", "ap"].includes(matchStatus)) {
+    return { ready: false, reason: "REGULATION_SCORE_UNAVAILABLE", manualReview: true, matchStatus };
+  }
+  if (validScore(result?.home_score) && validScore(result?.away_score)) {
+    return { ready: true, homeScore: result.home_score, awayScore: result.away_score,
+      scoreBasis: "TOTAL_SCORE", matchStatus };
+  }
+  return { ready: false, reason: "RESULT_SCORE_INCOMPLETE", manualReview: true, matchStatus };
+}
+
+export function buildSoccerResultReviewSnapshot(result) {
+  const statusPayload = soccerStatusPayload(result);
+  return {
+    providerEventId: result?.provider_event_id ?? result?.providerEventId ?? null,
+    resultSource: result?.result_source ?? result?.resultSource ?? null,
+    eventStatus: String(result?.event_status ?? result?.eventStatus ?? "").toLowerCase(),
+    homeScore: validScore(result?.home_score) ? result.home_score : null,
+    awayScore: validScore(result?.away_score) ? result.away_score : null,
+    homeNormaltimeScore: validScore(statusPayload.home_normaltime_score) ? statusPayload.home_normaltime_score : null,
+    awayNormaltimeScore: validScore(statusPayload.away_normaltime_score) ? statusPayload.away_normaltime_score : null,
+    matchStatus: String(statusPayload.match_status ?? "").toLowerCase() || null,
+    verified: result?.verified === true,
+    receivedAt: result?.received_at ?? result?.receivedAt ?? null
+  };
+}
+
+function gradingScores(snapshot) {
+  if (validScore(snapshot?.homeNormaltimeScore) && validScore(snapshot?.awayNormaltimeScore)) {
+    return [snapshot.homeNormaltimeScore, snapshot.awayNormaltimeScore];
+  }
+  if (["aet", "ap"].includes(String(snapshot?.matchStatus ?? "").toLowerCase())) return [null, null];
+  const home = snapshot?.settlementHomeScore ?? snapshot?.homeScore;
+  const away = snapshot?.settlementAwayScore ?? snapshot?.awayScore;
+  return validScore(home) && validScore(away) ? [home, away] : [null, null];
+}
+
+export function hasResultChangedSinceBaseline(settledSnapshot, reviewedSnapshot, currentSnapshot) {
+  const baseline = reviewedSnapshot ?? settledSnapshot;
+  if (!baseline || !currentSnapshot) return false;
+  for (const key of ["resultSource", "eventStatus", "verified"]) {
+    if (baseline[key] !== currentSnapshot[key]) return true;
+  }
+  if (baseline.matchStatus && currentSnapshot.matchStatus &&
+      baseline.matchStatus !== currentSnapshot.matchStatus) return true;
+  const [baseHome, baseAway] = gradingScores(baseline);
+  const [currentHome, currentAway] = gradingScores(currentSnapshot);
+  return baseHome !== currentHome || baseAway !== currentAway;
+}
+
 export function evaluateSportsbookTicketResults(legs, results) {
   if (!Array.isArray(legs) || legs.length === 0 || !Array.isArray(results)) {
     return { ready: false, reason: "TICKET_DATA_INVALID", legStatuses: [] };
@@ -40,9 +119,13 @@ export function evaluateSportsbookTicketResults(legs, results) {
       return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
     }
     const status = String(result.event_status || "").toLowerCase();
-    const scoreComplete = Number.isInteger(result.home_score) && result.home_score >= 0 &&
-      Number.isInteger(result.away_score) && result.away_score >= 0;
-    const isFinal = status === "cancelled" || (status === "closed" && scoreComplete);
+    const score = resolveSoccerSettlementScore(result);
+    if (!score.ready) {
+      return { ready: false, reason: score.reason, legStatuses: [], manualReview: score.manualReview === true };
+    }
+    const isFinal = status === "cancelled" || (status === "closed" &&
+      (score.scoreBasis === "CANCELLED" ||
+        (validScore(score.homeScore) && validScore(score.awayScore))));
     if (!isFinal) {
       return { ready: false, reason: "RESULT_NOT_FINAL", legStatuses: [] };
     }
@@ -52,8 +135,8 @@ export function evaluateSportsbookTicketResults(legs, results) {
       outcomeCode: leg.outcome_code,
       result: {
         status,
-        homeScore: result.home_score,
-        awayScore: result.away_score,
+        homeScore: score.homeScore,
+        awayScore: score.awayScore,
         isFinal,
         verified: result.verified === true
       }
@@ -61,6 +144,7 @@ export function evaluateSportsbookTicketResults(legs, results) {
     if (!resultStatus) {
       return { ready: false, reason: "RESULT_MAPPING_UNRESOLVED", legStatuses: [], manualReview: true };
     }
+    const reviewSnapshot = buildSoccerResultReviewSnapshot(result);
     legStatuses.push({ legId: leg.id, resultStatus });
     resultPayloads.push({
       legId: leg.id,
@@ -69,6 +153,12 @@ export function evaluateSportsbookTicketResults(legs, results) {
       eventStatus: status,
       homeScore: result.home_score,
       awayScore: result.away_score,
+      homeNormaltimeScore: reviewSnapshot.homeNormaltimeScore,
+      awayNormaltimeScore: reviewSnapshot.awayNormaltimeScore,
+      settlementHomeScore: score.homeScore,
+      settlementAwayScore: score.awayScore,
+      scoreBasis: score.scoreBasis,
+      matchStatus: score.matchStatus,
       providerGeneratedAt: result.source_updated_at ?? null,
       receivedAt: result.received_at ?? null,
       verified: true
@@ -116,36 +206,48 @@ async function detectSettledResultCorrections(client) {
       SELECT DISTINCT ON (ticket_id) ticket_id,metadata
       FROM sportsbook_v2_settlement_revisions
       ORDER BY ticket_id,revision_no DESC
-    ), changed_tickets AS (
-      SELECT DISTINCT t.id
-      FROM sportsbook_v2_tickets t
-      JOIN latest_settlement ls ON ls.ticket_id=t.id
-      JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
-      JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
-      CROSS JOIN LATERAL jsonb_array_elements(
-        COALESCE(ls.metadata->'resultPayloads','[]'::jsonb)
-      ) prior
-      WHERE t.status <> 'OPEN'
-        AND t.settled_at IS NOT NULL
-        AND prior->>'providerEventId'=l.provider_event_id
-        AND r.received_at > t.settled_at
-        AND (
-          prior->>'resultSource' IS DISTINCT FROM r.result_source
-          OR prior->>'eventStatus' IS DISTINCT FROM r.event_status
-          OR NULLIF(prior->>'homeScore','')::integer IS DISTINCT FROM r.home_score
-          OR NULLIF(prior->>'awayScore','')::integer IS DISTINCT FROM r.away_score
-          OR COALESCE(prior->>'verified','false') <> r.verified::text
-        )
-        AND (t.reviewed_at IS NULL OR t.reviewed_at < r.received_at)
     )
-    UPDATE sportsbook_v2_tickets t
-    SET review_required=TRUE,
-        review_reason='PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
-        review_detected_at=CASE WHEN t.review_required THEN t.review_detected_at ELSE now() END
-    FROM changed_tickets changed
-    WHERE t.id=changed.id
-    RETURNING t.id
+    SELECT t.id AS ticket_id,t.reviewed_result_snapshot,
+           ls.metadata,l.provider_event_id,
+           r.result_source,r.event_status,r.home_score,r.away_score,
+           r.received_at,r.verified,r.provider_payload
+    FROM sportsbook_v2_tickets t
+    JOIN latest_settlement ls ON ls.ticket_id=t.id
+    JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+    JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+    WHERE t.status <> 'OPEN'
+      AND t.settled_at IS NOT NULL
+      AND r.received_at > t.settled_at
   `);
+
+  const changedTicketIds = new Set();
+  for (const row of result.rows) {
+    const metadata = parseProviderPayload(row.metadata);
+    const settled = Array.isArray(metadata.resultPayloads)
+      ? metadata.resultPayloads.find(item => item.providerEventId === row.provider_event_id)
+      : null;
+    if (!settled) continue;
+    const reviewedSnapshots = Array.isArray(row.reviewed_result_snapshot)
+      ? row.reviewed_result_snapshot
+      : parseProviderPayload(row.reviewed_result_snapshot);
+    const reviewed = Array.isArray(reviewedSnapshots)
+      ? reviewedSnapshots.find(item => item.providerEventId === row.provider_event_id)
+      : null;
+    const current = buildSoccerResultReviewSnapshot(row);
+    if (hasResultChangedSinceBaseline(settled, reviewed, current)) {
+      changedTicketIds.add(row.ticket_id);
+    }
+  }
+
+  if (changedTicketIds.size) {
+    await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET review_required=TRUE,
+          review_reason='PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
+          review_detected_at=CASE WHEN review_required THEN review_detected_at ELSE now() END
+      WHERE id = ANY($1::uuid[])
+    `, [[...changedTicketIds]]);
+  }
   const pending = await client.query(`
     SELECT COUNT(*)::int AS count
     FROM sportsbook_v2_tickets
@@ -412,17 +514,32 @@ export async function acknowledgeSportsbookResultCorrection({
       FROM sportsbook_v2_tickets
       WHERE id=$1
       FOR UPDATE
-    `, [ticketId]);
+    `);
     assert(current.rows[0], 404, "Tiket tidak ditemukan.", "SPORTSBOOK_REVIEW_TICKET_NOT_FOUND");
     assert(current.rows[0].review_required === true, 409,
       "Tiket tidak sedang berada dalam antrean review.", "SPORTSBOOK_REVIEW_NOT_PENDING");
 
+    const resultRows = await client.query(`
+      SELECT l.provider_event_id,r.result_source,r.event_status,r.home_score,r.away_score,
+             r.received_at,r.verified,r.provider_payload
+      FROM sportsbook_v2_ticket_legs l
+      LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+      WHERE l.ticket_id=$1
+      ORDER BY l.leg_no
+      FOR SHARE OF l
+    `, [ticketId]);
+    assert(resultRows.rowCount > 0 && resultRows.rows.every(row => row.result_source),
+      409, "Hasil terbaru untuk semua leg belum tersedia; review tidak dapat ditutup.",
+      "SPORTSBOOK_REVIEW_RESULT_SNAPSHOT_INCOMPLETE");
+    const reviewedSnapshot = resultRows.rows.map(buildSoccerResultReviewSnapshot);
+
     const updated = await client.query(`
       UPDATE sportsbook_v2_tickets
-      SET review_required=FALSE,reviewed_at=now(),reviewed_by=$2,review_note=$3
+      SET review_required=FALSE,reviewed_at=now(),reviewed_by=$2,review_note=$3,
+          reviewed_result_snapshot=$4::jsonb
       WHERE id=$1 AND review_required=TRUE
       RETURNING id,invoice,reviewed_at
-    `, [ticketId, actorId, cleanNote]);
+    `, [ticketId, actorId, cleanNote, JSON.stringify(reviewedSnapshot)]);
     assert(updated.rowCount === 1, 409,
       "Tiket berubah saat review.", "SPORTSBOOK_REVIEW_STATE_CONFLICT");
     await audit({
