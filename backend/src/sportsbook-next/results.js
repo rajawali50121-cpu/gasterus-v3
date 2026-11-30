@@ -34,8 +34,7 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
     Number.isInteger(status?.away_normaltime_score) && status.away_normaltime_score >= 0;
   const matchStatusKnown = typeof status?.match_status === "string" && status.match_status.trim().length > 0;
   const closedResultAmbiguous = eventStatus === "closed" && !matchStatusKnown && !normalTimeComplete;
-  const reviewRequired = eventStatus === "abandoned" || closedResultAmbiguous ||
-    (eventStatus === "postponed" && replacedBy !== null);
+  const reviewRequired = eventStatus === "abandoned" || eventStatus === "postponed" || closedResultAmbiguous;
 
   return {
     eventId,
