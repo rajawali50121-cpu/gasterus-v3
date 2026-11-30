@@ -16,6 +16,7 @@ The provider and financial paths are deliberately separate:
 - Soccer API v4 base: `https://api.sportradar.com/soccer/{trial|production}/v4/{language}`.
 - Both products authenticate server-side using the `x-api-key` header.
 - Prematch flow: Daily Sport Event Markets provides event metadata and market prices in the same paginated feed. The Change Log endpoint is not called by this release.
+- Trial access is documented as using the same real-world data as production, with lower rate limits and rare exceptions; it is not documented as a fixed five-event cap. A response with `X-Max-Results: 5` means the queried sport/date feed exposed five results for that request. Check the exact UTC date, configured bookmaker/competition coverage, and future dates before blaming pagination or the access tier.
 - Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
 
 Official references:
