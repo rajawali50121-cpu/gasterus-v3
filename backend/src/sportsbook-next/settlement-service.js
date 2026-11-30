@@ -278,6 +278,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       SELECT t.id,t.invoice,t.member_id,t.stake,t.status,t.potential_payout
       FROM sportsbook_v2_tickets t
       WHERE t.status = 'OPEN'
+        AND t.review_required = FALSE
         AND EXISTS (
           SELECT 1
           FROM sportsbook_v2_ticket_legs candidate_leg
