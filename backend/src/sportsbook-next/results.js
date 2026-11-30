@@ -30,7 +30,11 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
   const providerGeneratedAt = validTimestamp(generatedAt || item?.generated_at);
   const isFinal = FINAL_STATUSES.has(eventStatus);
   const scoreComplete = eventStatus === "cancelled" || (homeScore !== null && awayScore !== null);
-  const reviewRequired = eventStatus === "abandoned" ||
+  const normalTimeComplete = Number.isInteger(status?.home_normaltime_score) && status.home_normaltime_score >= 0 &&
+    Number.isInteger(status?.away_normaltime_score) && status.away_normaltime_score >= 0;
+  const matchStatusKnown = typeof status?.match_status === "string" && status.match_status.trim().length > 0;
+  const closedResultAmbiguous = eventStatus === "closed" && !matchStatusKnown && !normalTimeComplete;
+  const reviewRequired = eventStatus === "abandoned" || closedResultAmbiguous ||
     (eventStatus === "postponed" && replacedBy !== null);
 
   return {
@@ -47,7 +51,8 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
     // "closed" is Sportradar's confirmed-result state; a provider generation
     // timestamp is useful audit metadata but is not required by the summaries
     // endpoint contract. A provider-reported cancellation is terminal for void.
-    verified: eventStatus === "cancelled" || (eventStatus === "closed" && scoreComplete),
+    verified: eventStatus === "cancelled" ||
+      (eventStatus === "closed" && scoreComplete && !closedResultAmbiguous),
     payload: item
   };
 }
