@@ -5,6 +5,7 @@ import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
 import { getSportradarQuotaUsage, reserveSportradarCall } from "../src/sportsbook-next/quota.js";
 import { normalizeDailySchedule, normalizeDailySportEventMarkets, normalizeEventMarkets, normalizeSoccerResult } from "../src/sportsbook-next/normalize.js";
 import { getChangedSportEventIds, shouldReconcileChangeLog, SPORTRADAR_CHANGE_LOG_WINDOW_MS } from "../src/sportsbook-next/change-log.js";
+import { marketDateCacheKey, isUsableMarketDateCache, selectFutureMarketRefreshCandidate } from "../src/sportsbook-next/market-date-cache.js";
 
 const env = {
   SPORTRADAR_API_KEY: "test-key",
@@ -12,7 +13,8 @@ const env = {
   SPORTRADAR_MAX_CALLS_PER_30_DAYS: "2500",
   SPORTRADAR_MAX_CALLS_PER_HOUR: "20",
   SPORTRADAR_INITIAL_30_DAY_USAGE: "10",
-  SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true"
+  SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
+  SPORTRADAR_DAYS_AHEAD: "0"
 };
 
 test("config defaults to 150-minute refresh, current UTC date only and official Odds Comparison/Soccer v4 base URLs", () => {
@@ -26,6 +28,66 @@ test("config defaults to 150-minute refresh, current UTC date only and official 
   assert.equal(config.daysAhead, 0);
   assert.equal(config.prematchBaseUrl, "https://api.sportradar.com/oddscomparison-prematch/production/v2/en");
   assert.equal(config.soccerBaseUrl, "https://api.sportradar.com/soccer/production/v4/en");
+});
+
+
+test("trial config supports a three-day event horizon when rolling quota includes daily refreshes and revalidation reserve", () => {
+  const config = loadSportsbookConfig({
+    ...env,
+    SPORTRADAR_ACCESS_LEVEL: "trial",
+    SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+    SPORTRADAR_DAYS_AHEAD: "3",
+    SPORTRADAR_MAX_CALLS_PER_CYCLE: "4",
+    SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+  });
+  assert.equal(config.daysAhead, 3);
+  assert.equal(config.marketPagesPerCycle, 1);
+  assert.equal(config.maxCallsPerCycle, 4);
+  assert.equal(config.minimumMarketCalls30Days, 378);
+  assert.equal(config.minimumDiscoveryCalls30Days, 90);
+  assert.equal(config.minimumCalls30Days, 468);
+  assert.equal(config.betRevalidationCallsPer30Days, 90);
+  assert.equal(config.futureMarketRefreshIntervalMs, 24 * 60 * 60 * 1000);
+  assert.throws(() => loadSportsbookConfig({
+    ...env,
+    SPORTRADAR_ACCESS_LEVEL: "trial",
+    SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+    SPORTRADAR_DAYS_AHEAD: "3",
+    SPORTRADAR_MAX_CALLS_PER_CYCLE: "4",
+    SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "91"
+  }), /30-day budget is insufficient/);
+});
+
+test("future market cache selects missing dates first and then the stalest complete feed", () => {
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const fresh = {
+    fetchedAt: "2026-11-30T10:00:00.000Z",
+    pagination: { complete: true, total: 50, pages: 1 },
+    events: []
+  };
+  const stale = {
+    fetchedAt: "2026-11-29T10:00:00.000Z",
+    pagination: { complete: true, total: 50, pages: 1 },
+    events: []
+  };
+  assert.equal(marketDateCacheKey("sr:sport:1", "2026-12-01"),
+    "sportsbook:next:market-date:v1:sr:sport:1:2026-12-01");
+  assert.throws(() => marketDateCacheKey("invalid", "2026-12-01"),
+    /SPORTRADAR_MARKET_DATE_CACHE_KEY_INVALID/);
+  assert.equal(isUsableMarketDateCache(fresh), true);
+  assert.equal(isUsableMarketDateCache({ ...fresh, pagination: { complete: false } }), false);
+
+  const candidates = [
+    { sportId: "sr:sport:1", date: "2026-12-02", cache: fresh },
+    { sportId: "sr:sport:1", date: "2026-12-01", cache: null },
+    { sportId: "sr:sport:1", date: "2026-12-03", cache: stale }
+  ];
+  assert.equal(selectFutureMarketRefreshCandidate(candidates, now).date, "2026-12-01");
+  const withoutMissing = candidates.filter(item => item.cache);
+  assert.equal(selectFutureMarketRefreshCandidate(withoutMissing, now).date, "2026-12-03");
+  assert.equal(selectFutureMarketRefreshCandidate([candidates[0]], now), null);
 });
 
 test("Change Log remains disabled and excluded from the quota calculator", () => {
