@@ -56,7 +56,11 @@ export function loadSportsbookConfig(env = process.env) {
   // Additional pages are counted at runtime by the shared rolling quota guard.
   const minimumScheduleCalls30Days = 0;
   const marketPagesPerCycle = Math.ceil(targetEvents / marketPageSize);
-  const expectedMarketCallsPerCycle = marketPagesPerCycle * sportCount * dateCount;
+  // One current-day feed is refreshed every poll. At most one future date
+  // is refreshed in a cycle; all other future dates come from their complete
+  // last-known-good Redis caches. Three calls remain available for coverage
+  // discovery when its daily cache expires.
+  const expectedMarketCallsPerCycle = marketPagesPerCycle * sportCount;
   const minimumCallsPerCycle = expectedMarketCallsPerCycle + 3;
   const maxCallsPerCycle = requiredPositiveInteger(
     "SPORTRADAR_MAX_CALLS_PER_CYCLE",
