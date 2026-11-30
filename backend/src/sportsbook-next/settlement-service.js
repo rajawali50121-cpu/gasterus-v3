@@ -468,6 +468,216 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
   });
 }
 
+
+export async function ownerVoidRefundPostponedSportsbookTicket({
+  ticketId, actorId, reason, evidenceReference, confirmFullTicketVoid
+}) {
+  assert(typeof ticketId === "string" && /^[0-9a-f-]{36}$/i.test(ticketId), 400,
+    "ID tiket tidak valid.", "SPORTSBOOK_MANUAL_VOID_TICKET_ID_INVALID");
+  assert(confirmFullTicketVoid === true, 400,
+    "Owner harus mengonfirmasi pembatalan seluruh tiket dan refund penuh.", "SPORTSBOOK_MANUAL_VOID_CONFIRMATION_REQUIRED");
+  const cleanReason = String(reason || "").trim();
+  const cleanEvidence = String(evidenceReference || "").trim();
+  assert(cleanReason.length >= 30 && cleanReason.length <= 1000, 400,
+    "Alasan owner wajib 30–1000 karakter.", "SPORTSBOOK_MANUAL_VOID_REASON_INVALID");
+  assert(cleanEvidence.length >= 5 && cleanEvidence.length <= 500, 400,
+    "Referensi bukti wajib 5–500 karakter.", "SPORTSBOOK_MANUAL_VOID_EVIDENCE_INVALID");
+
+  return tx(async client => {
+    const ticketResult = await client.query(`
+      SELECT id,invoice,member_id,stake,potential_payout,status,review_required,
+             review_reason,settled_at,settlement_ledger_transaction_id
+      FROM sportsbook_v2_tickets
+      WHERE id=$1
+      FOR UPDATE
+    `, [ticketId]);
+    const ticket = ticketResult.rows[0];
+    assert(ticket, 404, "Tiket tidak ditemukan.", "SPORTSBOOK_MANUAL_VOID_TICKET_NOT_FOUND");
+    assert(ticket.status === "OPEN" && ticket.settled_at === null &&
+      ticket.settlement_ledger_transaction_id === null, 409,
+    "Hanya tiket OPEN yang belum pernah disettle yang dapat di-void/refund.", "SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED");
+    assert(ticket.review_required === true && [
+      "PROVIDER_EVENT_ABANDONED", "PROVIDER_EVENT_POSTPONED_REPLACED"
+    ].includes(ticket.review_reason), 409,
+    "Tiket bukan antrean postponed/abandoned yang memenuhi syarat.", "SPORTSBOOK_MANUAL_VOID_NOT_ELIGIBLE");
+
+    const legsResult = await client.query(`
+      SELECT l.id,l.leg_no,l.provider_event_id,l.result_status,
+             r.result_source,r.event_status,r.home_score,r.away_score,
+             r.received_at,r.verified,r.provider_payload
+      FROM sportsbook_v2_ticket_legs l
+      LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+      WHERE l.ticket_id=$1
+      ORDER BY l.leg_no
+      FOR UPDATE OF l
+    `, [ticketId]);
+    assert(legsResult.rowCount > 0 &&
+      legsResult.rows.every(row => row.result_status === "PENDING" && row.result_source),
+    409, "Semua leg harus masih pending dan memiliki snapshot hasil untuk direview.",
+    "SPORTSBOOK_MANUAL_VOID_RESULT_SNAPSHOT_INCOMPLETE");
+
+    const eligibleEvents = legsResult.rows.filter(row => {
+      const payload = parseProviderPayload(row.provider_payload);
+      const replacedBy = payload?.soccer_v4?.replaced_by;
+      return row.event_status === "abandoned" ||
+        (row.event_status === "postponed" && typeof replacedBy === "string" && replacedBy.length > 0);
+    });
+    assert(eligibleEvents.length > 0, 409,
+      "Tidak ditemukan event abandoned atau postponed dengan pengganti resmi.",
+      "SPORTSBOOK_MANUAL_VOID_PROVIDER_STATUS_NOT_ELIGIBLE");
+
+    const stake = Number(ticket.stake);
+    const potentialPayout = Number(ticket.potential_payout);
+    const unusedReserve = potentialPayout - stake;
+    assert(Number.isSafeInteger(stake) && stake > 0 &&
+      Number.isSafeInteger(unusedReserve) && unusedReserve >= 0, 500,
+    "Nilai stake atau reserve tiket tidak valid.", "SPORTSBOOK_MANUAL_VOID_FINANCIAL_DATA_INVALID");
+
+    await ensureSystemAccounts(client);
+    const refund = await postTransfer(client, {
+      memberId: ticket.member_id,
+      systemCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+      memberDelta: stake,
+      type: "SPORTSBOOK_BET_MANUAL_VOID_REFUND",
+      referenceType: "SPORTSBOOK_TICKET_MANUAL_VOID_REFUND",
+      referenceId: ticket.id,
+      idempotencyKey: `sportsbook:manual-void-refund:${ticket.id}:v1`,
+      metadata: {
+        invoice: ticket.invoice, reason: cleanReason, evidenceReference: cleanEvidence,
+        providerReviewReason: ticket.review_reason, refundAmount: stake
+      },
+      actorId,
+      requireSystemAvailable: true
+    });
+    assert(refund?.duplicate !== true && refund?.transactionId, 409,
+      "Transaksi refund sudah ada; diperlukan rekonsiliasi owner, bukan pengulangan kredit.",
+      "SPORTSBOOK_MANUAL_VOID_LEDGER_IDEMPOTENCY_CONFLICT");
+
+    let reserveRelease = null;
+    if (unusedReserve > 0) {
+      reserveRelease = await postSystemTransfer(client, {
+        fromCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+        toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
+        amount: unusedReserve,
+        type: "SPORTSBOOK_MANUAL_VOID_RESERVE_RELEASE",
+        referenceType: "SPORTSBOOK_TICKET_MANUAL_VOID_REFUND",
+        referenceId: ticket.id,
+        idempotencyKey: `sportsbook:manual-void-reserve-release:${ticket.id}:v1`,
+        metadata: { invoice: ticket.invoice, reason: "OWNER_MANUAL_VOID", released: unusedReserve },
+        actorId,
+        requireFromAvailable: true
+      });
+      assert(reserveRelease?.duplicate !== true && reserveRelease?.transactionId, 409,
+        "Pelepasan reserve terdeteksi duplikat; transaksi dibatalkan untuk rekonsiliasi.",
+        "SPORTSBOOK_MANUAL_VOID_RESERVE_IDEMPOTENCY_CONFLICT");
+    }
+
+    const ledgerIds = [refund.transactionId, reserveRelease?.transactionId].filter(Boolean);
+    const ledgerCheck = await client.query(`
+      SELECT t.id,COUNT(e.id)::int AS entry_count,
+             COALESCE(SUM(e.amount_signed),0)::bigint AS signed_total,
+             BOOL_AND(e.balance_after=e.balance_before+e.amount_signed) AS arithmetic_ok,
+             jsonb_agg(jsonb_build_object(
+               'accountCode',a.account_code,'ownerUserId',a.owner_user_id,
+               'amount',e.amount_signed
+             ) ORDER BY a.account_code) AS entries
+      FROM ledger_transactions t
+      LEFT JOIN ledger_entries e ON e.transaction_id=t.id
+      LEFT JOIN ledger_accounts a ON a.id=e.account_id
+      WHERE t.id=ANY($1::uuid[])
+      GROUP BY t.id
+    `, [ledgerIds]);
+    assert(ledgerCheck.rowCount === ledgerIds.length &&
+      ledgerCheck.rows.every(row => row.entry_count === 2 && Number(row.signed_total) === 0 &&
+        row.arithmetic_ok === true), 500,
+    "Rekonsiliasi double-entry refund/reserve gagal.", "SPORTSBOOK_MANUAL_VOID_LEDGER_RECONCILIATION_FAILED");
+
+    const accountCheck = await client.query(`
+      SELECT a.id,a.current_balance,COALESCE(SUM(e.amount_signed),0)::bigint AS calculated_balance
+      FROM ledger_accounts a
+      LEFT JOIN ledger_entries e ON e.account_id=a.id
+      WHERE a.id IN (
+        SELECT DISTINCT e.account_id FROM ledger_entries e WHERE e.transaction_id=ANY($1::uuid[])
+      )
+      GROUP BY a.id
+    `, [ledgerIds]);
+    assert(accountCheck.rowCount >= 2 &&
+      accountCheck.rows.every(row => Number(row.current_balance) === Number(row.calculated_balance)),
+    500, "Saldo akun ledger tidak cocok dengan total entry.", "SPORTSBOOK_MANUAL_VOID_ACCOUNT_RECONCILIATION_FAILED");
+
+    for (const leg of legsResult.rows) {
+      await client.query(`
+        UPDATE sportsbook_v2_ticket_legs
+        SET result_status='VOID',
+            result_payload=$1::jsonb
+        WHERE id=$2 AND ticket_id=$3 AND result_status='PENDING'
+      `, [JSON.stringify({
+        status: "VOID", source: "OWNER_MANUAL_REVIEW",
+        reason: cleanReason, evidenceReference: cleanEvidence,
+        providerEventId: leg.provider_event_id
+      }), leg.id, ticket.id]);
+    }
+
+    const revisionResult = await client.query(`
+      SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
+      FROM sportsbook_v2_settlement_revisions
+      WHERE ticket_id=$1
+    `, [ticket.id]);
+    const revisionNo = Number(revisionResult.rows[0].revision_no);
+    const resultRevisionIds = await loadResultRevisionIds(client,
+      legsResult.rows.map(row => row.provider_event_id));
+    const revisionId = randomUUID();
+    await client.query(`
+      INSERT INTO sportsbook_v2_settlement_revisions(
+        id,ticket_id,revision_no,previous_status,new_status,payout_amount,
+        ledger_transaction_id,result_revision_ids,actor_type,actor_id,reason,metadata
+      ) VALUES($1,$2,$3,'OPEN','VOID',$4,$5,$6::jsonb,'OWNER',$7,
+        'OWNER_MANUAL_VOID_POSTPONED_ABANDONED',$8::jsonb)
+    `, [
+      revisionId,ticket.id,revisionNo,stake,refund.transactionId,
+      JSON.stringify(resultRevisionIds),actorId,
+      JSON.stringify({
+        invoice: ticket.invoice, refundAmount: stake, unusedReserveReleased: unusedReserve,
+        refundLedgerTransactionId: refund.transactionId,
+        reserveReleaseLedgerTransactionId: reserveRelease?.transactionId ?? null,
+        reason: cleanReason, evidenceReference: cleanEvidence,
+        fullTicketVoidConfirmed: true,
+        eligibleEvents: eligibleEvents.map(row => ({
+          providerEventId: row.provider_event_id, eventStatus: row.event_status
+        }))
+      })
+    ]);
+
+    const reviewedSnapshot = legsResult.rows.map(buildSoccerResultReviewSnapshot);
+    const updated = await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET status='VOID',settled_at=now(),settlement_ledger_transaction_id=$2,
+          review_required=FALSE,reviewed_at=now(),reviewed_by=$3,review_note=$4,
+          reviewed_result_snapshot=$5::jsonb
+      WHERE id=$1 AND status='OPEN' AND review_required=TRUE
+      RETURNING id,invoice,status,stake,settled_at,settlement_ledger_transaction_id
+    `, [ticket.id,refund.transactionId,actorId,cleanReason,JSON.stringify(reviewedSnapshot)]);
+    assert(updated.rowCount === 1, 409,
+      "Status tiket berubah selama proses void/refund.", "SPORTSBOOK_MANUAL_VOID_STATE_CONFLICT");
+
+    await audit({
+      actorId, actorRole: "OWNER", action: "SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED",
+      targetType: "SPORTSBOOK_TICKET", targetId: ticket.id,
+      details: {
+        invoice: ticket.invoice, previousStatus: "OPEN", newStatus: "VOID",
+        stakeRefunded: stake, unusedReserveReleased: unusedReserve,
+        refundLedgerTransactionId: refund.transactionId,
+        reserveReleaseLedgerTransactionId: reserveRelease?.transactionId ?? null,
+        settlementRevisionId: revisionId, reason: cleanReason, evidenceReference: cleanEvidence,
+        fullTicketVoidConfirmed: true
+      },
+      client
+    });
+    return { ...updated.rows[0], refundAmount: stake, reserveReleased: unusedReserve,
+      ledgerTransactionId: refund.transactionId, settlementRevisionId: revisionId };
+  });
+}
+
 export const __sportsbookSettlement = {
   SUPPORTED_MARKET, SUPPORTED_RULE, SCALE
 };
