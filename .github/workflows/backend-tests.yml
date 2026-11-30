@@ -84,5 +84,10 @@ jobs:
           node --check scripts/reset-admin-password.mjs
       - name: Run full repository test suite
         run: npm test
+      - name: Run sportsbook transaction integration tests against PostgreSQL 18
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
+          SPORTSBOOK_DB_INTEGRATION: "true"
+        run: node --test backend/tests/sportsbook-settlement-db.integration.test.js
       - name: Run repository static checks
         run: npm run check
