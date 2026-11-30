@@ -262,13 +262,13 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
     const policy = FRACTIONAL_CALLBACK_POLICY === 'warn' ? 'warn' : 'reject';
     logger[policy === 'warn' ? 'warn' : 'error']('Betnex callback rejected: fractional or out-of-range amount', { policy });
     // TODO (menunggu keputusan Betnex): confirm callback amount precision and ledger unit before enabling any fractional conversion.
-    return response(400, false, false, 0, 'Nominal callback tidak valid.');
+    return response(400, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Nominal callback tidak valid.');
   }
   if (!resolvedMemberUuid || !serialNumber || !gameUid || !gameRound) {
     return response(400, false, false, 0, 'Payload callback tidak valid.');
   }
   if (currency !== MONEY_CURRENCY) {
-    return response(400, false, false, 0, 'Mata uang callback tidak valid.');
+    return response(400, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Mata uang callback tidak valid.');
   }
 
   let resolvedMemberId = null;
