@@ -624,6 +624,9 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
       }), leg.id, ticket.id]);
     }
 
+    const reviewedSnapshot = legsResult.rows
+      .filter(row => row.result_source)
+      .map(buildSoccerResultReviewSnapshot);
     const revisionResult = await client.query(`
       SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
       FROM sportsbook_v2_settlement_revisions
@@ -655,9 +658,6 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
       })
     ]);
 
-    const reviewedSnapshot = legsResult.rows
-      .filter(row => row.result_source)
-      .map(buildSoccerResultReviewSnapshot);
     const updated = await client.query(`
       UPDATE sportsbook_v2_tickets
       SET status='VOID',settled_at=now(),settlement_ledger_transaction_id=$2,
