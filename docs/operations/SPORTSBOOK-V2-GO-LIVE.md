@@ -25,6 +25,8 @@ Official references:
 - Monitoring Odds Changes: https://developer.sportradar.com/odds/docs/oc-ig-monitoring-odds-changes
 - Soccer API Basics: https://developer.sportradar.com/soccer/docs/soccer-ig-api-basics
 - Soccer Daily Summaries: https://developer.sportradar.com/soccer/reference/soccer-daily-summaries
+- Soccer event statuses and `match_status`: https://developer.sportradar.com/soccer/reference/soccer-faq
+- UOF Bet Settlement concepts (reference only; not the currently integrated result feed): https://docs.sportradar.com/uof/data-and-features/messages/event/bet-settlement
 
 ## Required independent services
 
@@ -55,7 +57,16 @@ Before enabling bets, verify all of the following from the provider account dash
 - The production Trial payload was reviewed: Soccer `sr:sport:1`, `sr:market:1` / `1x2`, `is_live=false`, no period specifier, and active `home`/`draw`/`away` outcomes across the observed books. Official OC Core documentation distinguishes market 1 (Soccer 1x2) from market 60 (1st-half 1x2). Migration 048 seeds this mapping as `PENDING`; migration 049 promotes it to `VERIFIED` and enables the catalog only when the exact candidate and lowercase outcome contract match. Runtime canonical outcome keys are uppercase (`HOME`/`DRAW`/`AWAY`).
 - A ticket does not depend on a separate Daily Schedules or Change Log poll being current: its event schedule, status, market, bookmaker, outcome, and odds are revalidated synchronously against Sportradar at placement. It is rejected for any provider mismatch/failure, unconfirmed or replaced event, started/near-kickoff event, removed/closed/live market or outcome, changed price, exhausted dedicated revalidation quota, unverified settlement mapping, stake/payout limits, insufficient balance, or other financial/session safeguards.
 - Fund `SYSTEM:SPORTSBOOK_RISK_RESERVE` through the approved finance/ledger process. Readiness requires its available balance to be at least the configured maximum single-ticket payout; insufficient reserve keeps bet acceptance disabled, and ticket-time atomic reservation remains the final safeguard.
-- Apply migrations 045–049 through the normal migration runner. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
+- Apply migrations 045–050 through the normal migration runner. Migration 050 adds the reviewed-result snapshot baseline used by correction review; the predeploy verifier must require it. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
+
+### Settlement grading contract
+
+- Odds Comparison Prematch v2 supplies the event/market/book/outcome identity and decimal prices; Soccer API v4 Daily Summaries supplies match status and scores. The GASTERUS settlement engine grades the accepted selection against that result contract; it does not use the AIO Socket.IO bet-calculation proxy as a settlement authority.
+- The Soccer v4 contract distinguishes total match scores from `home_normaltime_score` / `away_normaltime_score` and exposes `match_status`. Full-time 1X2 grading uses the normal-time score when Sportradar provides it. If the match ends after extra time (`aet`) or penalties (`ap`) but normal-time scores are absent, the ticket is held for manual review; total extra-time/penalty scores are not silently substituted.
+- `closed` is the result-confirmed event status. `ended` means the match is over but is not confirmation; pending, abandoned, suspended, postponed and unverified results do not settle automatically. A Sportradar-confirmed cancellation grades as full `VOID` for this supported market.
+- Phase-one grading is deliberately limited to full-time Soccer 1X2: each leg resolves to `WON`, `LOST` or full `VOID`. A losing leg loses the ticket; all-void parlay legs refund the stake; void legs are removed from a mixed parlay's odds product. Payout uses the odds accepted on the ticket and fixed-point arithmetic.
+- Sportradar Unified Odds Feed documentation also describes `void_factor` (full/partial refund) and `dead_heat_factor` (reduced payout). Those are UOF settlement-message concepts, not fields supplied by the currently integrated Odds Comparison v2 + Soccer v4 result flow. GASTERUS must not invent these factors or assume half-win/half-loss grading from this feed. Asian Handicap, totals, DNB, half-time, partial void, half-win/half-loss, dead heat and other sports stay disabled/display-only until their exact market contracts, result inputs, grading formulas, payout calculations and regression tests are implemented.
+- A provider result correction after settlement is compared with the original settlement snapshot. After owner reconciliation, the exact reviewed result snapshot is stored as a new baseline; identical subsequent polls do not reopen the same review, while a material later result change does. No automatic wallet reversal or credit is performed.
 
 The following flags must remain false until every gate above is proven:
 
@@ -101,7 +112,7 @@ Member endpoints:
 ## Release checklist
 
 - [ ] All three GitHub Actions workflows pass on the exact release commit.
-- [ ] Migrations 045–049 apply cleanly and schema readiness passes.
+- [ ] Migrations 045–050 apply cleanly and schema readiness passes.
 - [ ] Both Sportradar product entitlements and rolling usage baselines are confirmed.
 - [ ] Real, non-mock provider requests succeed for the configured account and expected coverage.
 - [ ] Confirm Change Log remains disabled in this release and no Change Log endpoint is called.
@@ -109,5 +120,5 @@ Member endpoints:
 - [ ] Soccer results worker and settlement worker heartbeats are healthy.
 - [ ] Risk reserve is funded and reconciled against finance records.
 - [ ] Owner/member session, CSRF, ticket history, responsible-play and audit flows pass staging E2E.
-- [ ] Test accepted tickets through win, loss, void, parlay void-leg, insufficient reserve, duplicate request, stale odds, missing result, corrected result and owner review scenarios.
+- [ ] Test accepted tickets through win, loss, cancelled-event void, parlay void-leg, insufficient reserve, duplicate request, stale odds, missing result, extra-time/penalty normal-time grading, missing normal-time-score manual review, first result correction, owner acknowledgement, identical repeated polling, and a second material correction.
 - [ ] Only after staging sign-off should the owner explicitly enable betting flags and deploy. No production deployment is performed by this PR.
