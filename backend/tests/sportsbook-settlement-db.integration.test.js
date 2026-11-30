@@ -19,6 +19,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
   const fixtureTickets = [];
   const eventIds = [];
   const marketKeys = [];
+  let eventCounter = 0;
   const assertCode = (code) => error => error?.code === code;
 
   try {
@@ -50,7 +51,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended" } = {}) {
-      const eventId = `sr:sport_event:${suffix}:${label}`;
+      const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
       const marketKey = `market:${suffix}:${label}`;
       eventIds.push(eventId);
       marketKeys.push(marketKey);
@@ -219,11 +220,11 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       providerGeneratedAt: new Date().toISOString(),
       verified: false,
       reviewRequired: true,
-      replacedBy: `sr:sport_event:${suffix}:replacement`,
+      replacedBy: `sr:sport_event:${Date.now()}${eventCounter + 1000}`,
       payload: {
         sport_event: {
           id: postponed.eventId,
-          replaced_by: { id: `sr:sport_event:${suffix}:replacement` }
+          replaced_by: { id: `sr:sport_event:${Date.now()}${eventCounter + 1000}` }
         },
         sport_event_status: { status: "postponed" }
       }
