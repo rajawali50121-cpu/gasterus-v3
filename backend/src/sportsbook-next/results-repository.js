@@ -225,7 +225,7 @@ export async function persistSoccerResultRevisions(results) {
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) projected += 1;
       if (result.verified === true) verified += 1;
-      if (result.reviewRequired === true &&
+      if (projection.rowCount && result.reviewRequired === true &&
           (result.status === "abandoned" ||
             (result.status === "postponed" && typeof result.replacedBy === "string" && result.replacedBy) ||
             result.status === "closed")) {
