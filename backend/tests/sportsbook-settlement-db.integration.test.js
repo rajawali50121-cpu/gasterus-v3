@@ -257,6 +257,42 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(postponedRefund.status, "VOID");
     assert.equal(Number(postponedRefund.refundAmount), 1000);
 
+    const postponedNoReplacement = await addEvent("manual-postponed-no-replacement", {
+      status: "postponed", home: null, away: null, matchStatus: null
+    });
+    const postponedNoReplacementTicket = await addTicket(
+      "manual-postponed-no-replacement", [postponedNoReplacement], { review: false }
+    );
+    await persistSoccerResultRevisions([{
+      eventId: postponedNoReplacement.eventId,
+      source: "sportradar-soccer-v4",
+      status: "postponed",
+      homeScore: null,
+      awayScore: null,
+      providerGeneratedAt: new Date().toISOString(),
+      verified: false,
+      reviewRequired: true,
+      replacedBy: null,
+      payload: {
+        sport_event: { id: postponedNoReplacement.eventId },
+        sport_event_status: { status: "postponed" }
+      }
+    }]);
+    const queuedPostponedNoReplacement = await pool.query(
+      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
+      [postponedNoReplacementTicket]
+    );
+    assert.equal(queuedPostponedNoReplacement.rows[0].review_required, true);
+    assert.equal(queuedPostponedNoReplacement.rows[0].review_reason, "PROVIDER_EVENT_POSTPONED");
+    const postponedNoReplacementRefund = await ownerVoidRefundPostponedSportsbookTicket({
+      ticketId: postponedNoReplacementTicket, actorId,
+      reason: "Provider postponed the match without publishing a replacement event; owner verified official status.",
+      evidenceReference: "sportradar-event-review:manual-postponed-no-replacement",
+      confirmFullTicketVoid: true
+    });
+    assert.equal(postponedNoReplacementRefund.status, "VOID");
+    assert.equal(Number(postponedNoReplacementRefund.refundAmount), 1000);
+
     const ambiguousClosed = await addEvent("closed-missing-match-status");
     const ambiguousTicket = await addTicket("closed-missing-match-status", [ambiguousClosed], { review: false });
     await persistSoccerResultRevisions([{
