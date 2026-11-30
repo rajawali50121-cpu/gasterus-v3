@@ -475,7 +475,11 @@ export async function listSportsbookResultCorrectionReviews({ limit = 50 } = {})
              'acceptedOdds',l.accepted_odds::text,
              'currentResult',jsonb_build_object(
                'status',r.event_status,'homeScore',r.home_score,
-               'awayScore',r.away_score,'receivedAt',r.received_at
+               'awayScore',r.away_score,
+               'homeNormaltimeScore',r.provider_payload #>> '{sport_event_status,home_normaltime_score}',
+               'awayNormaltimeScore',r.provider_payload #>> '{sport_event_status,away_normaltime_score}',
+               'matchStatus',r.provider_payload #>> '{sport_event_status,match_status}',
+               'receivedAt',r.received_at
              )
            ) ORDER BY l.leg_no),'[]'::jsonb) AS legs
     FROM sportsbook_v2_tickets t
@@ -521,14 +525,15 @@ export async function acknowledgeSportsbookResultCorrection({
 
     const resultRows = await client.query(`
       SELECT l.provider_event_id,r.result_source,r.event_status,r.home_score,r.away_score,
-             r.received_at,r.verified,r.provider_payload
+             r.received_at,r.verified,r.provider_payload,COUNT(*) OVER() AS leg_count
       FROM sportsbook_v2_ticket_legs l
       LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
       WHERE l.ticket_id=$1
       ORDER BY l.leg_no
       FOR SHARE OF l
     `, [ticketId]);
-    assert(resultRows.rowCount > 0 && resultRows.rows.every(row => row.result_source),
+    assert(resultRows.rowCount > 0 && resultRows.rowCount === Number(resultRows.rows[0]?.leg_count) &&
+      resultRows.rows.every(row => row.result_source),
       409, "Hasil terbaru untuk semua leg belum tersedia; review tidak dapat ditutup.",
       "SPORTSBOOK_REVIEW_RESULT_SNAPSHOT_INCOMPLETE");
     const reviewedSnapshot = resultRows.rows.map(buildSoccerResultReviewSnapshot);
