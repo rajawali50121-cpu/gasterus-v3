@@ -351,7 +351,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
   } catch (error) {
     if (error?.code === 'INSUFFICIENT_BALANCE' && resolvedMemberId) {
       // TODO (menunggu keputusan Betnex/bisnis): confirm the exact failure msg and money value.
-      return response(500, false, false, resolvedBalance, 'Saldo member tidak mencukupi.');
+      return response(400, false, false, resolvedBalance, 'Saldo member tidak mencukupi.');
     }
     logger.error('Betnex casino callback processing failed', { code: error?.code || 'CALLBACK_FAILED' });
     return response(500, false, false, resolvedBalance, 'Callback belum dapat diproses.');
