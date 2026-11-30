@@ -502,7 +502,7 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
       ticket.settlement_ledger_transaction_id === null && ticket.has_settlement_revision === false, 409,
     "Hanya tiket OPEN yang belum pernah disettle yang dapat di-void/refund.", "SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED");
     assert(ticket.review_required === true && [
-      "PROVIDER_EVENT_ABANDONED", "PROVIDER_EVENT_POSTPONED_REPLACED"
+      "PROVIDER_EVENT_ABANDONED", "PROVIDER_EVENT_POSTPONED_REPLACED", "PROVIDER_EVENT_POSTPONED"
     ].includes(ticket.review_reason), 409,
     "Tiket bukan antrean postponed/abandoned yang memenuhi syarat.", "SPORTSBOOK_MANUAL_VOID_NOT_ELIGIBLE");
 
@@ -525,11 +525,10 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
       if (!row.result_source || !row.received_at) return false;
       const payload = parseProviderPayload(row.provider_payload);
       const replacedBy = payload?.soccer_v4?.replaced_by;
-      return row.event_status === "abandoned" ||
-        (row.event_status === "postponed" && typeof replacedBy === "string" && replacedBy.length > 0);
+      return row.event_status === "abandoned" || row.event_status === "postponed";
     });
     assert(eligibleEvents.length > 0, 409,
-      "Tidak ditemukan event abandoned atau postponed dengan pengganti resmi.",
+      "Tidak ditemukan event abandoned atau postponed yang tercatat oleh provider.",
       "SPORTSBOOK_MANUAL_VOID_PROVIDER_STATUS_NOT_ELIGIBLE");
 
     const stake = Number(ticket.stake);
