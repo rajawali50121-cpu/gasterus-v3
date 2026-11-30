@@ -13,6 +13,8 @@ import { evaluateSoccer1x2Leg, evaluateTicketStatus } from "./settlement-rules.j
 const SUPPORTED_MARKET = "SOCCER_1X2_3WAY";
 const SUPPORTED_RULE = "SOCCER_1X2_3WAY";
 const SCALE = 1_000_000n;
+const EXTRA_TIME_MATCH_STATUSES = new Set(["aet", "ap", "overtime", "1st_extra", "2nd_extra",
+  "awaiting_penalties", "penalties", "extra_time_halftime"]);
 
 function toOddsMicros(value) {
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(value ?? "").trim());
@@ -55,8 +57,7 @@ export function resolveSoccerSettlementScore(result) {
   if (validScore(homeNormal) !== validScore(awayNormal)) {
     return { ready: false, reason: "REGULATION_SCORE_INCOMPLETE", manualReview: true, matchStatus };
   }
-  if (["aet", "ap", "overtime", "1st_extra", "2nd_extra",
-    "awaiting_penalties", "penalties", "extra_time_halftime"].includes(matchStatus)) {
+  if (EXTRA_TIME_MATCH_STATUSES.has(matchStatus)) {
     return { ready: false, reason: "REGULATION_SCORE_UNAVAILABLE", manualReview: true, matchStatus };
   }
   if (validScore(result?.home_score) && validScore(result?.away_score)) {
@@ -86,7 +87,7 @@ function gradingScores(snapshot) {
   if (validScore(snapshot?.homeNormaltimeScore) && validScore(snapshot?.awayNormaltimeScore)) {
     return [snapshot.homeNormaltimeScore, snapshot.awayNormaltimeScore];
   }
-  if (["aet", "ap"].includes(String(snapshot?.matchStatus ?? "").toLowerCase())) return [null, null];
+  if (EXTRA_TIME_MATCH_STATUSES.has(String(snapshot?.matchStatus ?? "").toLowerCase())) return [null, null];
   const home = snapshot?.settlementHomeScore ?? snapshot?.homeScore;
   const away = snapshot?.settlementAwayScore ?? snapshot?.awayScore;
   return validScore(home) && validScore(away) ? [home, away] : [null, null];
