@@ -121,6 +121,11 @@ export function evaluateSportsbookTicketResults(legs, results) {
     }
     const result = resultByEvent.get(leg.provider_event_id);
     if (!result || result.verified !== true) {
+      const providerStatus = String(result?.event_status || "").toLowerCase();
+      const providerMatchStatus = String(soccerStatusPayload(result)?.match_status ?? "").toLowerCase();
+      if (providerStatus === "closed" && !providerMatchStatus) {
+        return { ready: false, reason: "MATCH_STATUS_MISSING", legStatuses: [], manualReview: true };
+      }
       return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
     }
     const status = String(result.event_status || "").toLowerCase();
@@ -523,7 +528,7 @@ export async function acknowledgeSportsbookResultCorrection({
       FROM sportsbook_v2_tickets
       WHERE id=$1
       FOR UPDATE
-    `);
+    `, [ticketId]);
     assert(current.rows[0], 404, "Tiket tidak ditemukan.", "SPORTSBOOK_REVIEW_TICKET_NOT_FOUND");
     assert(current.rows[0].review_required === true, 409,
       "Tiket tidak sedang berada dalam antrean review.", "SPORTSBOOK_REVIEW_NOT_PENDING");
