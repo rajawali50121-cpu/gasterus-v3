@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   calculateSportsbookSettlementPayout,
   evaluateSportsbookTicketResults,
-  hasResultChangedSinceBaseline
+  hasResultChangedSinceBaseline,
+  resolveSoccerSettlementScore
 } from "../src/sportsbook-next/settlement-service.js";
 
 const leg = overrides => ({
@@ -65,6 +66,17 @@ test("unverified, missing, suspended or ended results remain unsettled", () => {
     const evaluation = evaluateSportsbookTicketResults([leg()], rows);
     assert.equal(evaluation.ready, false);
   }
+});
+
+test("score resolver never falls back to total score for closed result without match_status", () => {
+  const score = resolveSoccerSettlementScore(result({
+    home_score: 3,
+    away_score: 2,
+    provider_payload: { sport_event_status: { status: "closed" } }
+  }));
+  assert.equal(score.ready, false);
+  assert.equal(score.manualReview, true);
+  assert.equal(score.reason, "MATCH_STATUS_MISSING");
 });
 
 test("closed result without match_status or normal-time scores requires manual review", () => {
