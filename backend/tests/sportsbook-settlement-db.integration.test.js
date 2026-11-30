@@ -6,7 +6,7 @@ import {
   ownerVoidRefundPostponedSportsbookTicket,
   settleReadySportsbookTickets
 } from "../src/sportsbook-next/settlement-service.js";
-import { pool, closeDatabase } from "../src/db.js";
+import { pool, tx, closeDatabase } from "../src/db.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
@@ -47,16 +47,18 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     await pool.query("UPDATE ledger_accounts SET current_balance=current_balance+50000 WHERE id=$1", [hold.rows[0].id]);
     await pool.query("UPDATE ledger_accounts SET current_balance=current_balance-50000 WHERE id=$1", [source.rows[0].id]);
     const seedTransactionId = randomUUID();
-    await pool.query(
-      "INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'TEST_SPORTSBOOK_HOLD_SEED','SPORTSBOOK_TEST_SEED',$2,$3,'{}'::jsonb)",
-      [seedTransactionId, suffix, `seed:${suffix}`]
-    );
-    await pool.query(
-      `INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after)
-       VALUES($1,$2,$3,-50000,$4,$5),($6,$2,$7,50000,$8,$9)`,
-      [randomUUID(), seedTransactionId, source.rows[0].id, sourceBefore, sourceBefore - 50000,
-        randomUUID(), hold.rows[0].id, holdBefore, holdBefore + 50000]
-    );
+    await tx(async client => {
+      await client.query(
+        "INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'TEST_SPORTSBOOK_HOLD_SEED','SPORTSBOOK_TEST_SEED',$2,$3,'{}'::jsonb)",
+        [seedTransactionId, suffix, `seed:${suffix}`]
+      );
+      await client.query(
+        `INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after)
+         VALUES($1,$2,$3,-50000,$4,$5),($6,$2,$7,50000,$8,$9)`,
+        [randomUUID(), seedTransactionId, source.rows[0].id, sourceBefore, sourceBefore - 50000,
+          randomUUID(), hold.rows[0].id, holdBefore, holdBefore + 50000]
+      );
+    });
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended" } = {}) {
       const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
