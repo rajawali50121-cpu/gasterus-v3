@@ -149,18 +149,22 @@ export async function getSportsbookBetAcceptanceReadiness({
   const initialRaw = String(env.SPORTRADAR_INITIAL_30_DAY_USAGE ?? "").trim();
   const initialUsage = /^\d+$/.test(initialRaw) ? Number(initialRaw) : null;
   const marketPollMinutes = Number(env.SPORTSBOOK_POLL_MINUTES ?? 150);
-  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 0);
+  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 3);
   const sportCount = String(env.SPORTRADAR_SPORT_IDS || "sr:sport:1").split(",").map(value => value.trim()).filter(Boolean).length;
   const targetEvents = Number(env.SPORTRADAR_TARGET_EVENTS ?? 50);
   const marketPageSize = Number(env.SPORTRADAR_MARKET_PAGE_SIZE ?? 50);
-  const dateCount = Number.isInteger(daysAhead) && daysAhead >= 0 ? daysAhead + 1 : Number.POSITIVE_INFINITY;
   const marketCadenceValid = Number.isInteger(marketPollMinutes) && marketPollMinutes >= 1 &&
-    Number.isFinite(dateCount) && sportCount > 0 &&
-    Number.isSafeInteger(targetEvents) && targetEvents > 0 &&
+    Number.isSafeInteger(daysAhead) && daysAhead >= 0 && daysAhead <= 14 &&
+    sportCount > 0 && Number.isSafeInteger(targetEvents) && targetEvents > 0 &&
     Number.isSafeInteger(marketPageSize) && marketPageSize > 0;
   const marketPagesPerCycle = marketCadenceValid ? Math.ceil(targetEvents / marketPageSize) : Number.POSITIVE_INFINITY;
+  const currentDateRefreshes30Days = marketCadenceValid
+    ? Math.ceil((30 * 24 * 60) / marketPollMinutes) : Number.POSITIVE_INFINITY;
+  const futureDateRefreshes30Days = marketCadenceValid ? daysAhead * 30 : Number.POSITIVE_INFINITY;
+  // Match the worker: poll today every cycle, each configured future date once
+  // daily, and refresh the three metadata feeds once per day.
   const minimumMarketCalls = marketCadenceValid
-    ? Math.ceil((30 * 24 * 60) / marketPollMinutes) * marketPagesPerCycle * sportCount * dateCount
+    ? (currentDateRefreshes30Days + futureDateRefreshes30Days) * marketPagesPerCycle * sportCount
     : Number.POSITIVE_INFINITY;
   const minimumCalls = minimumMarketCalls + 90;
   const betRevalidationBudget = safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS");
