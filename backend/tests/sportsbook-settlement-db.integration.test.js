@@ -140,7 +140,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     const conflictTrigger = `test_suppress_sportsbook_review_update_${suffix}`;
     await pool.query(`
       CREATE FUNCTION public.${conflictFunction}() RETURNS trigger
-      LANGUAGE plpgsql AS $ BEGIN RETURN NULL; END $
+      LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'
     `);
     await pool.query(`
       CREATE TRIGGER ${conflictTrigger}
