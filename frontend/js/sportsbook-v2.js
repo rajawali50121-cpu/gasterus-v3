@@ -255,7 +255,7 @@ async function load(){
     setStatus(complete?"ready":"error",complete?"Feed tersinkron":"Feed belum lengkap");
     notice.textContent=complete
       ?(betAcceptanceEnabled
-        ?"Feed Sportradar tersinkron. Server mencocokkan harga dengan snapshot tersimpan dan memeriksa status event/market; ini bukan verifikasi real-time langsung ke provider."
+        ?"Feed Sportradar tersinkron. Harga diverifikasi ulang langsung ke Sportradar saat tiket dikirim; tiket ditolak jika harga, status, atau timestamp provider tidak valid."
         :"Odds tersedia untuk dilihat. Penerimaan taruhan masih terkunci sampai entitlement, kuota, settlement worker, mapping dan risk reserve siap.")
       :snapshot.quotaLimited
         ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
@@ -267,7 +267,7 @@ async function load(){
     }
     renderBetslip();
     betslipStatus.textContent=betAcceptanceEnabled
-      ?"Server memeriksa odds pada snapshot tersimpan sebelum transaksi; status provider real-time tidak dijamin oleh polling."
+      ?"Server memverifikasi ulang harga langsung ke Sportradar sebelum transaksi. Polling feed bukan jaminan harga akan tetap tersedia."
       :"Penerimaan taruhan belum memenuhi seluruh pemeriksaan keamanan.";
   }catch(error){
     root.replaceChildren(el("div","empty",error.message));
