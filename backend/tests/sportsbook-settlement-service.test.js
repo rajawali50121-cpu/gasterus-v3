@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateSportsbookSettlementPayout,
-  evaluateSportsbookTicketResults
+  evaluateSportsbookTicketResults,
+  hasResultChangedSinceBaseline
 } from "../src/sportsbook-next/settlement-service.js";
 
 const leg = overrides => ({
@@ -90,4 +91,61 @@ test("settlement payout rejects invalid stored ticket values", () => {
   assert.throws(() => calculateSportsbookSettlementPayout(0, "WON", [
     { accepted_odds: "2.10", resultStatus: "WON" }
   ]), error => error.code === "SPORTSBOOK_SETTLEMENT_PAYOUT_INVALID");
+});
+
+
+test("full-time 1X2 grades normal-time score when match continues to penalties", () => {
+  const providerResult = result({
+    home_score: 2,
+    away_score: 1,
+    provider_payload: {
+      sport_event_status: {
+        status: "closed",
+        match_status: "ap",
+        home_normaltime_score: 1,
+        away_normaltime_score: 1
+      }
+    }
+  });
+  const drawEvaluation = evaluateSportsbookTicketResults(
+    [leg({ outcome_code: "DRAW" })], [providerResult]
+  );
+  const homeEvaluation = evaluateSportsbookTicketResults(
+    [leg({ outcome_code: "HOME" })], [providerResult]
+  );
+  assert.equal(drawEvaluation.ready, true);
+  assert.equal(drawEvaluation.ticketStatus, "WON");
+  assert.equal(drawEvaluation.resultPayloads[0].scoreBasis, "NORMAL_TIME");
+  assert.equal(drawEvaluation.resultPayloads[0].settlementHomeScore, 1);
+  assert.equal(homeEvaluation.ticketStatus, "LOST");
+});
+
+test("extra-time or penalties without confirmed normal-time scores are sent to manual review", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: {
+      sport_event_status: { status: "closed", match_status: "aet" }
+    }
+  })]);
+  assert.equal(evaluation.ready, false);
+  assert.equal(evaluation.manualReview, true);
+  assert.equal(evaluation.reason, "REGULATION_SCORE_UNAVAILABLE");
+});
+
+test("reviewed result baseline suppresses identical repeat polls but detects a later score correction", () => {
+  const settled = {
+    providerEventId: "sr:sport_event:1001",
+    resultSource: "sportradar-soccer-v4",
+    eventStatus: "closed",
+    homeScore: 2,
+    awayScore: 1,
+    homeNormaltimeScore: 1,
+    awayNormaltimeScore: 1,
+    matchStatus: "ap",
+    verified: true
+  };
+  const reviewed = { ...settled, receivedAt: "2026-11-28T10:00:00Z" };
+  const repeatedPoll = { ...reviewed, receivedAt: "2026-11-28T11:00:00Z" };
+  const corrected = { ...repeatedPoll, homeNormaltimeScore: 2 };
+  assert.equal(hasResultChangedSinceBaseline(settled, reviewed, repeatedPoll), false);
+  assert.equal(hasResultChangedSinceBaseline(settled, reviewed, corrected), true);
 });
