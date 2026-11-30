@@ -10,7 +10,8 @@ const requiredMigrations = [
   "046_sportsbook_v2_bet_acceptance.sql",
   "047_sportsbook_v2_result_correction_review.sql",
   "048_sportsbook_v2_official_1x2_mapping_candidate.sql",
-  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql"
+  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql",
+  "050_sportsbook_v2_reviewed_result_snapshot.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -34,6 +35,7 @@ try {
       ('sportsbook_v2_tickets','reviewed_at'),
       ('sportsbook_v2_tickets','reviewed_by'),
       ('sportsbook_v2_tickets','review_note'),
+      ('sportsbook_v2_tickets','reviewed_result_snapshot'),
       ('sportsbook_v2_ticket_legs','provider_market_name'),
       ('sportsbook_v2_ticket_legs','provider_book_name'),
       ('sportsbook_v2_ticket_legs','provider_outcome_name'),
@@ -96,7 +98,7 @@ try {
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
-    columns: 20,
+    columns: 21,
     indexes: requiredIndexes.length,
     officialMapping: "VERIFIED_ENABLED"
   }));
