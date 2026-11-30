@@ -26,6 +26,7 @@ const result = overrides => ({
   source_updated_at: null,
   received_at: new Date("2026-11-27T12:00:00Z"),
   verified: true,
+  provider_payload: { sport_event_status: { status: "closed", match_status: "ended" } },
   ...overrides
 });
 
