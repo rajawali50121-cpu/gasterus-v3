@@ -227,10 +227,13 @@ export async function persistSoccerResultRevisions(results) {
       if (result.verified === true) verified += 1;
       if (result.reviewRequired === true &&
           (result.status === "abandoned" ||
-            (result.status === "postponed" && typeof result.replacedBy === "string" && result.replacedBy))) {
+            (result.status === "postponed" && typeof result.replacedBy === "string" && result.replacedBy) ||
+            result.status === "closed")) {
         const reviewReason = result.status === "abandoned"
           ? "PROVIDER_EVENT_ABANDONED"
-          : "PROVIDER_EVENT_POSTPONED_REPLACED";
+          : result.status === "postponed"
+            ? "PROVIDER_EVENT_POSTPONED_REPLACED"
+            : "PROVIDER_RESULT_MATCH_STATUS_MISSING";
         await client.query(`
           UPDATE sportsbook_v2_tickets t
           SET review_required=TRUE,
