@@ -92,14 +92,6 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
 
     // Correction review: successful acknowledgement executes SELECT/UPDATE/INSERT against PostgreSQL.
     const ackEvent = await addEvent("ack");
-    await pool.query(
-      `INSERT INTO sportsbook_v2_event_results(
-        provider_event_id,result_source,event_status,home_score,away_score,
-        source_updated_at,received_at,verified,provider_payload
-      ) VALUES($1,'sportradar-soccer-v4','closed',2,1,now(),now(),TRUE,
-        '{"sport_event_status":{"status":"closed","match_status":"ended","home_normaltime_score":2,"away_normaltime_score":1}}'::jsonb)`,
-      [ackEvent.eventId]
-    );
     const ackTicket = await addTicket("ack", [{
       ...ackEvent, result: { status: "closed", home: 2, away: 1, matchStatus: "ended" }
     }], { review: true });
