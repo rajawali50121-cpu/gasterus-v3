@@ -23,7 +23,7 @@ const theSportsDbKey = optionalSecret('THESPORTSDB_API_KEY');
 const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAPIDAPI_KEY');
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
-const betnexBaseUrlInput = String(process.env.BETNEX_BASE_URL || 'http://livecasinoapi.betnex.co:8055/casino').trim().replace(/\/+$/, '');
+const betnexBaseUrlInput = String(process.env.BETNEX_BASE_URL || (isProduction ? 'https://livecasinoapi.betnex.co/casino' : 'http://livecasinoapi.betnex.co:8055/casino')).trim().replace(/\/+$/, '');
 let betnexBaseUrl;
 try {
   const parsedBetnexBaseUrl = new URL(betnexBaseUrlInput);
