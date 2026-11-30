@@ -149,3 +149,22 @@ test("reviewed result baseline suppresses identical repeat polls but detects a l
   assert.equal(hasResultChangedSinceBaseline(settled, reviewed, repeatedPoll), false);
   assert.equal(hasResultChangedSinceBaseline(settled, reviewed, corrected), true);
 });
+
+
+test("Soccer 1X2 grades all three outcomes strictly from the confirmed result", () => {
+  const scenarios = [
+    { home: 2, away: 0, expected: { HOME: "WON", DRAW: "LOST", AWAY: "LOST" } },
+    { home: 1, away: 1, expected: { HOME: "LOST", DRAW: "WON", AWAY: "LOST" } },
+    { home: 0, away: 2, expected: { HOME: "LOST", DRAW: "LOST", AWAY: "WON" } }
+  ];
+  for (const scenario of scenarios) {
+    for (const [selection, expectedStatus] of Object.entries(scenario.expected)) {
+      const evaluation = evaluateSportsbookTicketResults(
+        [leg({ outcome_code: selection })],
+        [result({ home_score: scenario.home, away_score: scenario.away })]
+      );
+      assert.equal(evaluation.ready, true);
+      assert.equal(evaluation.legStatuses[0].resultStatus, expectedStatus);
+    }
+  }
+});
