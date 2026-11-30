@@ -57,6 +57,9 @@ export function resolveSoccerSettlementScore(result) {
   if (validScore(homeNormal) !== validScore(awayNormal)) {
     return { ready: false, reason: "REGULATION_SCORE_INCOMPLETE", manualReview: true, matchStatus };
   }
+  if (String(result?.event_status ?? "").toLowerCase() === "closed" && !matchStatus) {
+    return { ready: false, reason: "MATCH_STATUS_MISSING", manualReview: true, matchStatus };
+  }
   if (EXTRA_TIME_MATCH_STATUSES.has(matchStatus)) {
     return { ready: false, reason: "REGULATION_SCORE_UNAVAILABLE", manualReview: true, matchStatus };
   }
