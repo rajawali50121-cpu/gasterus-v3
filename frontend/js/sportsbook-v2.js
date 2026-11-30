@@ -252,11 +252,17 @@ async function load(){
       && snapshot.quotaLimited!==true
       && snapshot.budgetLimited!==true
       && (!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
-    setStatus(complete?"ready":"error",complete?"Feed tersinkron":"Feed belum lengkap");
+    const pendingDates=Array.isArray(snapshot.pendingMarketDates)?snapshot.pendingMarketDates.length:0;
+    const horizonComplete=snapshot.horizonComplete!==false;
+    const feedReady=complete&&horizonComplete;
+    setStatus(complete?(horizonComplete?"ready":"loading"):"error",
+      complete?(horizonComplete?"Feed tersinkron":"Melengkapi cakupan event"): "Feed belum lengkap");
     notice.textContent=complete
-      ?(betAcceptanceEnabled
-        ?"Feed Sportradar tersinkron. Harga diverifikasi ulang langsung ke Sportradar saat tiket dikirim; tiket ditolak jika harga, status, atau timestamp provider tidak valid."
-        :"Odds tersedia untuk dilihat. Penerimaan taruhan masih terkunci sampai entitlement, kuota, settlement worker, mapping dan risk reserve siap.")
+      ?(!horizonComplete
+        ?`Ada ${events.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
+        :betAcceptanceEnabled
+          ?"Feed Sportradar tersinkron. Harga diverifikasi ulang langsung ke Sportradar saat tiket dikirim; tiket ditolak jika harga, status, atau timestamp provider tidak valid."
+          :"Odds tersedia untuk dilihat. Penerimaan taruhan masih terkunci sampai entitlement, kuota, settlement worker, mapping dan risk reserve siap.")
       :snapshot.quotaLimited
         ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
         :snapshot.budgetLimited
