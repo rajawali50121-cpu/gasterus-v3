@@ -144,15 +144,17 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       [conflictEvent.eventId]
     );
     const conflictTicket = await addTicket("conflict", [conflictEvent], { review: true });
+    const conflictFunction = `test_suppress_sportsbook_review_update_${suffix}`;
+    const conflictTrigger = `test_suppress_sportsbook_review_update_${suffix}`;
     await pool.query(`
-      CREATE OR REPLACE FUNCTION pg_temp.suppress_sportsbook_review_update() RETURNS trigger
-      LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$
+      CREATE FUNCTION public.${conflictFunction}() RETURNS trigger
+      LANGUAGE plpgsql AS $ BEGIN RETURN NULL; END $
     `);
     await pool.query(`
-      CREATE TRIGGER suppress_sportsbook_review_update
+      CREATE TRIGGER ${conflictTrigger}
       BEFORE UPDATE ON sportsbook_v2_tickets
       FOR EACH ROW WHEN (OLD.id = '${conflictTicket}'::uuid)
-      EXECUTE FUNCTION pg_temp.suppress_sportsbook_review_update()
+      EXECUTE FUNCTION public.${conflictFunction}()
     `);
     await assert.rejects(
       acknowledgeSportsbookResultCorrection({
@@ -161,7 +163,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       }),
       assertCode("SPORTSBOOK_REVIEW_STATE_CONFLICT")
     );
-    await pool.query("DROP TRIGGER suppress_sportsbook_review_update ON sportsbook_v2_tickets");
+    await pool.query(`DROP TRIGGER ${conflictTrigger} ON sportsbook_v2_tickets`);
+    await pool.query(`DROP FUNCTION public.${conflictFunction}()`);
 
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
