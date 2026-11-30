@@ -254,7 +254,6 @@ async function load(){
       && (!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
     const pendingDates=Array.isArray(snapshot.pendingMarketDates)?snapshot.pendingMarketDates.length:0;
     const horizonComplete=snapshot.horizonComplete!==false;
-    const feedReady=complete&&horizonComplete;
     setStatus(complete?(horizonComplete?"ready":"loading"):"error",
       complete?(horizonComplete?"Feed tersinkron":"Melengkapi cakupan event"): "Feed belum lengkap");
     notice.textContent=complete
