@@ -84,7 +84,7 @@ test("closed soccer results remain verifiable when optional provider generated_a
   assert.equal(final.verified, true);
   const noTimestamp = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:10" },
-    sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+    sport_event_status: { status: "closed", match_status: "ended", home_score: 2, away_score: 1 }
   });
   assert.equal(noTimestamp.providerGeneratedAt, null);
   assert.equal(noTimestamp.verified, true);
