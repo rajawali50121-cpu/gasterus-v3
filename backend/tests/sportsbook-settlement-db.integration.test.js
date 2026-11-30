@@ -248,6 +248,14 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
     assert.equal(queuedPostponed.rows[0].review_required, true);
     assert.equal(queuedPostponed.rows[0].review_reason, "PROVIDER_EVENT_POSTPONED_REPLACED");
+    const postponedRefund = await ownerVoidRefundPostponedSportsbookTicket({
+      ticketId: postponedTicket, actorId,
+      reason: "Provider postponed and replaced this event; owner verified the replacement schedule evidence.",
+      evidenceReference: "sportradar-event-review:manual-postponed",
+      confirmFullTicketVoid: true
+    });
+    assert.equal(postponedRefund.status, "VOID");
+    assert.equal(Number(postponedRefund.refundAmount), 1000);
 
     const ambiguousClosed = await addEvent("closed-missing-match-status");
     const ambiguousTicket = await addTicket("closed-missing-match-status", [ambiguousClosed], { review: false });
