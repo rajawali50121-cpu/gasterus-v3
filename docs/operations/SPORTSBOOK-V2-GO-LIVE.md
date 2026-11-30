@@ -68,6 +68,16 @@ Before enabling bets, verify all of the following from the provider account dash
 - Sportradar Unified Odds Feed documentation also describes `void_factor` (full/partial refund) and `dead_heat_factor` (reduced payout). Those are UOF settlement-message concepts, not fields supplied by the currently integrated Odds Comparison v2 + Soccer v4 result flow. GASTERUS must not invent these factors or assume half-win/half-loss grading from this feed. Asian Handicap, totals, DNB, half-time, partial void, half-win/half-loss, dead heat and other sports stay disabled/display-only until their exact market contracts, result inputs, grading formulas, payout calculations and regression tests are implemented.
 - A provider result correction after settlement is compared with the original settlement snapshot. After owner reconciliation, the exact reviewed result snapshot is stored as a new baseline; identical subsequent polls do not reopen the same review, while a material later result change does. No automatic wallet reversal or credit is performed.
 
+### Owner-only postponed / abandoned ticket resolution
+
+- Soccer v4 `abandoned` events and `postponed` events with a provider `replaced_by` identifier are queued for owner review; they are not automatically graded as a loss, win, or void. The result repository marks only still-`OPEN` tickets for the affected event with `PROVIDER_EVENT_ABANDONED` or `PROVIDER_EVENT_POSTPONED_REPLACED`.
+- An authenticated OWNER must use the CSRF-protected `POST /api/owner/sportsbook/v2/result-reviews/:ticketId/void-refund` action, provide a reason (30–1000 characters), an evidence reference (5–500 characters), and explicitly confirm that the entire ticket is being voided and refunded. This is a full-ticket owner exception, including parlay tickets; it is not a per-leg automatic rule.
+- The service locks the ticket, legs, and provider result rows in one PostgreSQL transaction. It accepts only an `OPEN`, unsettled ticket still in the postponed/abandoned review queue, with all legs pending and complete result snapshots. It rejects already settled/historical tickets and result-correction reviews.
+- The member stake is credited through the existing double-entry ledger from `SYSTEM:SPORTSBOOK_HOLD`. Any unused ticket payout reserve is released from the same hold account to `SYSTEM:SPORTSBOOK_RISK_RESERVE`. Both postings use stable ticket-scoped idempotency keys. Duplicate ledger postings fail closed; they never trigger a second credit.
+- Before the ticket is marked `VOID`, the transaction checks both ledger postings for two balanced entries and valid entry arithmetic, then reconciles every affected account balance against its ledger entries. If any check fails, the entire transaction rolls back.
+- The same transaction marks all ticket legs `VOID`, writes an OWNER settlement revision, stores the reviewed provider snapshot, marks the ticket `VOID`, and appends an immutable audit-log record with the owner, reason, evidence reference, refund and reserve amounts, and ledger transaction IDs.
+- This action cannot rewrite settled tickets, prior settlement revisions, ledger transactions, or ledger entries. No historical transaction is edited or deleted.
+
 The following flags must remain false until every gate above is proven:
 
 - `SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED` (default off)
