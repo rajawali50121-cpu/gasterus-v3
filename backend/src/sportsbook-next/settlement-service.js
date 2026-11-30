@@ -52,7 +52,11 @@ export function resolveSoccerSettlementScore(result) {
     return { ready: true, homeScore: homeNormal, awayScore: awayNormal,
       scoreBasis: "NORMAL_TIME", matchStatus };
   }
-  if (["aet", "ap"].includes(matchStatus)) {
+  if (validScore(homeNormal) !== validScore(awayNormal)) {
+    return { ready: false, reason: "REGULATION_SCORE_INCOMPLETE", manualReview: true, matchStatus };
+  }
+  if (["aet", "ap", "overtime", "1st_extra", "2nd_extra",
+    "awaiting_penalties", "penalties", "extra_time_halftime"].includes(matchStatus)) {
     return { ready: false, reason: "REGULATION_SCORE_UNAVAILABLE", manualReview: true, matchStatus };
   }
   if (validScore(result?.home_score) && validScore(result?.away_score)) {
@@ -525,7 +529,9 @@ export async function acknowledgeSportsbookResultCorrection({
 
     const resultRows = await client.query(`
       SELECT l.provider_event_id,r.result_source,r.event_status,r.home_score,r.away_score,
-             r.received_at,r.verified,r.provider_payload,COUNT(*) OVER() AS leg_count
+             r.received_at,r.verified,r.provider_payload,
+             (SELECT COUNT(*)::int FROM sportsbook_v2_ticket_legs count_leg
+              WHERE count_leg.ticket_id=l.ticket_id) AS leg_count
       FROM sportsbook_v2_ticket_legs l
       LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
       WHERE l.ticket_id=$1
