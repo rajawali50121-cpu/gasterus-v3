@@ -643,6 +643,7 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
         reserveReleaseLedgerTransactionId: reserveRelease?.transactionId ?? null,
         reason: cleanReason, evidenceReference: cleanEvidence,
         fullTicketVoidConfirmed: true,
+        resultPayloads: reviewedSnapshot,
         eligibleEvents: eligibleEvents.map(row => ({
           providerEventId: row.provider_event_id, eventStatus: row.event_status
         }))
