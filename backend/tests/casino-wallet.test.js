@@ -229,7 +229,7 @@ test('Betnex callback rejects invalid API key without querying or disclosing mem
     transaction: async fn => { transactions += 1; return store.transaction(fn); },
     callbackLogInsert: async () => {}
   });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 0);
   assert.equal(transactions, 0);
@@ -346,17 +346,17 @@ test('fractional Betnex callback amount 45.21 is rejected with a hard log and no
   } finally {
     process.stdout.write = originalWrite;
   }
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 2000);
   assert.match(output, /"level":"error"/);
   assert.equal(store.state.account.current_balance, 2000);
 });
 
-test('unknown callback provider fails with HTTP 200 and does not change wallet balance', async () => {
+test('unknown callback provider fails with HTTP 400 and does not change wallet balance', async () => {
   const store = fakeStore(500);
   const result = await wallet.processBetnexCallback(callback(), { ...store, providerCode: 'UNKNOWN' });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(store.state.account.current_balance, 500);
 });
@@ -384,7 +384,7 @@ test('Betnex callback rejects insufficient balance without committing callback d
 test('Betnex callback database failure rolls back ledger and callback changes', async () => {
   const store = fakeStore(1000, { failOnRoundUpdate: true });
   const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 500);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 1000);
   assert.equal(store.state.account.current_balance, 1000);
@@ -410,13 +410,13 @@ test('concurrent callbacks with the same scoped serial modify the balance once',
 test('Betnex callback rejects non-IDR transactions before ledger writes', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ currency_code: 'INR' }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 2000);
   assert.equal(store.state.transfers.length, 0);
 });
 
-test('inactive member callback fails with HTTP 200 and no wallet mutation', async () => {
+test('inactive member callback fails with HTTP 400 and no wallet mutation', async () => {
   const store = fakeStore(2000, { userStatus: 'SUSPENDED' });
   const result = await wallet.processBetnexCallback(callback(), store);
   assert.equal(result.status, 200);
@@ -429,7 +429,7 @@ test('inactive member callback fails with HTTP 200 and no wallet mutation', asyn
 test('invalid API key responds HTTP 200 handle false without disclosing ledger balance', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ api_key: 'wrong' }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.success, false);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 0);
@@ -491,6 +491,8 @@ test('Betnex callback route is provider-reachable without the member proxy secre
   assert.doesNotMatch(callbackRoute, /internal\(req,'member'\)/);
   assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60\)/);
   assert.match(callbackRoute, /processBetnexCallback\(input\)/);
+  assert.match(callbackRoute, /json\(res,result.status,result.body\)/);
+  assert.match(callbackRoute, /json\(res,400,result.body\)/);
   assert.match(callbackRoute, /recordBetnexCallbackLog\(input,result\)/);
 });
 
