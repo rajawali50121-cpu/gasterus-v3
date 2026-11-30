@@ -487,7 +487,11 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
   return tx(async client => {
     const ticketResult = await client.query(`
       SELECT id,invoice,member_id,stake,potential_payout,status,review_required,
-             review_reason,settled_at,settlement_ledger_transaction_id
+             review_reason,settled_at,settlement_ledger_transaction_id,
+             EXISTS (
+               SELECT 1 FROM sportsbook_v2_settlement_revisions sr
+               WHERE sr.ticket_id=sportsbook_v2_tickets.id
+             ) AS has_settlement_revision
       FROM sportsbook_v2_tickets
       WHERE id=$1
       FOR UPDATE
@@ -495,7 +499,7 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
     const ticket = ticketResult.rows[0];
     assert(ticket, 404, "Tiket tidak ditemukan.", "SPORTSBOOK_MANUAL_VOID_TICKET_NOT_FOUND");
     assert(ticket.status === "OPEN" && ticket.settled_at === null &&
-      ticket.settlement_ledger_transaction_id === null, 409,
+      ticket.settlement_ledger_transaction_id === null && ticket.has_settlement_revision === false, 409,
     "Hanya tiket OPEN yang belum pernah disettle yang dapat di-void/refund.", "SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED");
     assert(ticket.review_required === true && [
       "PROVIDER_EVENT_ABANDONED", "PROVIDER_EVENT_POSTPONED_REPLACED"
