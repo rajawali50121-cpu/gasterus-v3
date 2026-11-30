@@ -247,7 +247,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
   const resolvedMemberUuid = memberIdFromBetnexAlias(memberAccountCode);
   if (!constantTimeSecretMatch(payload?.api_key, config.betnexCallbackKey)) {
     logger.warn('Betnex callback rejected', { reason: 'invalid-key' });
-    return response(200, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Callback key tidak valid.');
+    return response(200, false, false, 0, 'Callback key tidak valid.');
   }
 
   const serialNumber = clean(payload?.serial_number, 160);
