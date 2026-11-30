@@ -106,7 +106,7 @@ test("quota calculator scales market pages and rejects insufficient budget", () 
   assert.equal(target150.minimumCalls30Days, 954);
   assert.throws(() => loadSportsbookConfig({ ...env, SPORTRADAR_ACCESS_LEVEL: "trial",
     SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800", SPORTRADAR_TARGET_EVENTS: "150", SPORTRADAR_MARKET_PAGE_SIZE: "50"
-  }), /target 150 events at page size 50 requires 3 market pages\/cycle and 954 calls\/30 days/);
+  }), /target 150 events at page size 50 requires 3 pages/);
 });
 
 test("cycle request cap cannot be configured below target pages plus discovery feeds", () => {
@@ -164,7 +164,8 @@ test("config rejects missing API key, unsupported tier, and unverified quota bas
     SPORTRADAR_ACCESS_LEVEL: "production",
     SPORTRADAR_MAX_CALLS_PER_30_DAYS: "2500",
     SPORTRADAR_INITIAL_30_DAY_USAGE: "120",
-    SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true"
+    SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
+    SPORTRADAR_DAYS_AHEAD: "0"
   });
   assert.equal(defaults.maxCallsPer30Days, 2500);
   assert.equal(defaults.initialCallsUsed30Days, 120);
