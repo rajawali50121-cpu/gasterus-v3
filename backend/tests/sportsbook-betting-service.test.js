@@ -163,7 +163,7 @@ test("provider revalidation locks the exact Asian Handicap line, not only event 
       books: [{
         id: "sr:book:10", name: "Test Book",
         outcomes: [{
-          id: "sr:outcome:ah-home", type: "home", handicap: "-0.25",
+          id: "sr:outcome:ah-home", type: "home_handicap", handicap: "-0.25",
           odds_decimal: "2.00", removed: false
         }]
       }]
