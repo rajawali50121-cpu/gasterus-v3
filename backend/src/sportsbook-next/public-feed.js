@@ -127,9 +127,14 @@ export async function readPublicSportsbookSnapshot({
     })
   }));
 
+  const hasBettableSelection = projectedEvents.some(event =>
+    event.markets.some(market => market.books.some(book =>
+      book.outcomes.some(outcome => outcome.bettable === true)
+    ))
+  );
   return {
     ...snapshot, events: projectedEvents, ageMs, bettingMappingsAvailable,
     betAcceptanceEnabled: snapshot.complete === true && bettingMappingsAvailable &&
-      mappingRows.length > 0
+      hasBettableSelection
   };
 }
