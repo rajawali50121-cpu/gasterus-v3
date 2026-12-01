@@ -343,7 +343,10 @@ function mapExistingTicket(row, fingerprint) {
 }
 
 async function loadBettablePrice(client, leg, nowMs, env) {
-  const result = await client.query(`
+  const executeQuery = typeof client === "function" ? client : client?.query?.bind(client);
+  assert(typeof executeQuery === "function", 500,
+    "Koneksi database untuk validasi harga tidak tersedia.", "SPORTSBOOK_DATABASE_CLIENT_INVALID");
+  const result = await executeQuery(`
     SELECT e.provider_event_id, e.sport_id, e.scheduled_at, e.event_status,
            COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
            NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
