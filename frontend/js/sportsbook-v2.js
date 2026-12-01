@@ -56,7 +56,7 @@ function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",cur
 function preview(){
   const stake=Number(stakeInput.value);
   const odds=[...selectedLegs.values()].map(leg=>{
-    const match=/^(\\d+)(?:\\.(\\d{1,6}))?$/.exec(String(leg.expectedOdds));
+    const match=/^(\d+)(?:\.(\d{1,6}))?$/.exec(String(leg.expectedOdds));
     if(!match)return null;
     return BigInt(match[1])*1_000_000n+BigInt((match[2]||"").padEnd(6,"0")||"0");
   });
