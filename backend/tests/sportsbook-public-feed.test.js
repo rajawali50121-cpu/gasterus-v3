@@ -141,7 +141,7 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
           id: "sr:market:ah", name: "Asian Handicap", key: "sr:market:ah|Asian Handicap",
           specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [{
-            id: "sr:outcome:ah-home", type: "home", name: "Home",
+            id: "sr:outcome:ah-home", type: "home_handicap", name: "Home",
             selectionKey: "sr:outcome:ah-home|-0.25", line: "-0.25", oddsDecimal: 1.95
           }]}]
         },
@@ -160,7 +160,7 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
     {
       sport_id: "sr:sport:1", period_code: "FT",
       provider_market_id: "sr:market:ah", provider_market_name: "Asian Handicap",
-      specifiers: "", outcomes: { HOME: "HOME_HANDICAP", AWAY: "AWAY_HANDICAP" },
+      specifiers: "", outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
       market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
       settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY"
     },
