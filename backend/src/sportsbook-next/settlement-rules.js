@@ -42,6 +42,7 @@ function combineSplitResults(results) {
 
 export function evaluateSoccerMarketLeg({ marketCode, settlementRule, outcomeCode, lineValue, result }) {
   if (result?.verified !== true || result?.isFinal !== true) return null;
+  if (!Object.values(SUPPORTED_RULES).includes(marketCode) || marketCode !== settlementRule) return null;
   const status = String(result.status || "").toLowerCase();
   if (status === "cancelled") return "VOID";
   if (!Number.isInteger(result.homeScore) || result.homeScore < 0 ||
