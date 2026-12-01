@@ -46,8 +46,9 @@ test('sportsbook bet acceptance separates receipt time, change-log verification 
   assert.doesNotMatch(sportsbookBetAcceptanceSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
 });
 
-test('sportsbook ticket acceptance does not depend on internal schedule or Change Log timestamps and keeps ledger safeguards',()=>{
-  for(const token of ['SPORTRADAR_ACCESS_LEVEL','PRODUCTION_ENTITLEMENT_REQUIRED','postTransfer','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','enforceResponsiblePlay','requestFingerprint','NO_VERIFIED_MARKET_MAPPINGS','listMemberSportsbookTickets']) assert.ok(sportsbookBettingService.includes(token),token);
+test('sportsbook ticket acceptance supports Sportradar Trial and keeps ledger safeguards without internal schedule or Change Log timestamp gates',()=>{
+  for(const token of ['SPORTRADAR_ACCESS_LEVEL','SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED','SOCCER_ACCESS_LEVEL_UNSUPPORTED','postTransfer','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','enforceResponsiblePlay','requestFingerprint','NO_VERIFIED_MARKET_MAPPINGS','listMemberSportsbookTickets']) assert.ok(sportsbookBettingService.includes(token),token);
+  assert.ok(!sportsbookBettingService.includes('PRODUCTION_ENTITLEMENT_REQUIRED'));
   for(const token of ['CHANGE_LOG_WINDOW_STALE','change_log_verified_at','NO_FRESH_DAILY_SCHEDULES','SPORTSBOOK_SCHEDULE_NOT_VERIFIED','SCHEDULE_MAX_AGE_MINUTES']) assert.ok(!sportsbookBettingService.includes(token),token);
   assert.ok(sportsbookBettingService.includes('SUPPORTED_MARKET_CODE'));
   assert.ok(sportsbookBettingService.includes('SPORTSBOOK_SETTLEMENT_RULE_UNSUPPORTED'));
