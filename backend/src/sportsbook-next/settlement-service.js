@@ -14,6 +14,14 @@ const SUPPORTED_MARKET = "SOCCER_1X2_3WAY";
 const SUPPORTED_RULE = "SOCCER_1X2_3WAY";
 const SCALE = 1_000_000n;
 
+function parseProviderPayload(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value === "string") {
+    try { return JSON.parse(value); } catch { return {}; }
+  }
+  return {};
+}
+
 function toOddsMicros(value) {
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(value ?? "").trim());
   if (!match) throw new AppError(500, "Odds tiket tersimpan tidak valid.", "SPORTSBOOK_STORED_ODDS_INVALID");
@@ -36,10 +44,22 @@ export function evaluateSportsbookTicketResults(legs, results) {
       return { ready: false, reason: "SETTLEMENT_MAPPING_UNSUPPORTED", legStatuses: [], manualReview: true };
     }
     const result = resultByEvent.get(leg.provider_event_id);
-    if (!result || result.verified !== true) {
+    if (!result) return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
+    const status = String(result.event_status || "").toLowerCase();
+    if (result.result_source !== "sportradar-soccer-v4") {
+      return { ready: false, reason: "RESULT_SOURCE_UNSUPPORTED", legStatuses: [], manualReview: true };
+    }
+    const providerPayload = parseProviderPayload(result.provider_payload);
+    if (providerPayload?.soccer_v4?.review_required === true) {
+      return { ready: false, reason: "RESULT_REQUIRES_MANUAL_REVIEW", legStatuses: [], manualReview: true };
+    }
+    const scorePeriod = providerPayload?.soccer_v4?.score_period;
+    if (scorePeriod !== "NORMAL_TIME") {
+      return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [] };
+    }
+    if (result.verified !== true) {
       return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
     }
-    const status = String(result.event_status || "").toLowerCase();
     const scoreComplete = Number.isInteger(result.home_score) && result.home_score >= 0 &&
       Number.isInteger(result.away_score) && result.away_score >= 0;
     const isFinal = status === "cancelled" || (status === "closed" && scoreComplete);
@@ -69,6 +89,7 @@ export function evaluateSportsbookTicketResults(legs, results) {
       eventStatus: status,
       homeScore: result.home_score,
       awayScore: result.away_score,
+      scorePeriod,
       providerGeneratedAt: result.source_updated_at ?? null,
       receivedAt: result.received_at ?? null,
       verified: true
@@ -134,6 +155,7 @@ async function detectSettledResultCorrections(client) {
           OR prior->>'eventStatus' IS DISTINCT FROM r.event_status
           OR NULLIF(prior->>'homeScore','')::integer IS DISTINCT FROM r.home_score
           OR NULLIF(prior->>'awayScore','')::integer IS DISTINCT FROM r.away_score
+          OR prior->>'scorePeriod' IS DISTINCT FROM r.provider_payload->'soccer_v4'->>'score_period'
           OR COALESCE(prior->>'verified','false') <> r.verified::text
         )
         AND (t.reviewed_at IS NULL OR t.reviewed_at < r.received_at)
@@ -154,10 +176,22 @@ async function detectSettledResultCorrections(client) {
   return Number(pending.rows[0]?.count || 0);
 }
 
-export async function settleReadySportsbookTickets({ limit = 50, actorId = null } = {}) {
+async function markOpenTicketForManualReview(client, ticketId, reason) {
+  await client.query(`
+    UPDATE sportsbook_v2_tickets
+    SET review_required=TRUE,
+        review_reason=COALESCE(review_reason,$2),
+        review_detected_at=COALESCE(review_detected_at,now())
+    WHERE id=$1 AND status='OPEN'
+  `, [ticketId, String(reason || "SPORTSBOOK_RESULT_REQUIRES_MANUAL_REVIEW").slice(0,120)]);
+}
+
+export async function settleReadySportsbookTickets({ limit = 50, actorId = null, manualReviewEventIds = [] } = {}) {
   assert(Number.isInteger(limit) && limit >= 1 && limit <= 250, 400,
     "Batas settlement batch tidak valid.", "SPORTSBOOK_SETTLEMENT_BATCH_INVALID");
 
+  const reviewEventIds = [...new Set((Array.isArray(manualReviewEventIds) ? manualReviewEventIds : [])
+    .filter(value => typeof value === "string" && /^sr:sport_event:\\d+$/.test(value))].slice(0, 2000);
   return tx(async client => {
     const candidates = await client.query(`
       SELECT t.id,t.invoice,t.member_id,t.stake,t.status,t.potential_payout
@@ -166,16 +200,18 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         AND EXISTS (
           SELECT 1
           FROM sportsbook_v2_ticket_legs candidate_leg
-          JOIN sportsbook_v2_event_results candidate_result
+          LEFT JOIN sportsbook_v2_event_results candidate_result
             ON candidate_result.provider_event_id = candidate_leg.provider_event_id
           WHERE candidate_leg.ticket_id = t.id
-            AND candidate_result.verified = TRUE
-            AND candidate_result.event_status IN ('closed','cancelled')
+            AND (
+              candidate_leg.provider_event_id = ANY($2::text[])
+              OR candidate_result.event_status IN ('closed','cancelled')
+            )
         )
       ORDER BY t.accepted_at ASC
       LIMIT $1
       FOR UPDATE OF t SKIP LOCKED
-    `, [limit]);
+    `, [limit, reviewEventIds]);
 
     const summary = {
       scanned: candidates.rows.length, settled: 0, won: 0, lost: 0, void: 0,
@@ -195,6 +231,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       `, [ticket.id]);
       const legs = legResult.rows;
       if (!legs.length) {
+        await markOpenTicketForManualReview(client, ticket.id, "SPORTSBOOK_TICKET_LEGS_MISSING");
         summary.manualReview += 1;
         continue;
       }
@@ -210,8 +247,11 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
 
       const evaluation = evaluateSportsbookTicketResults(legs, providerResults.rows);
       if (!evaluation.ready) {
-        if (evaluation.manualReview) summary.manualReview += 1;
-        else summary.waiting += 1;
+        const eventNeedsReview = legs.some(leg => reviewEventIds.includes(leg.provider_event_id));
+        if (evaluation.manualReview || eventNeedsReview) {
+          await markOpenTicketForManualReview(client, ticket.id, evaluation.reason || "SOCCER_RESULT_MANUAL_REVIEW_REQUIRED");
+          summary.manualReview += 1;
+        } else summary.waiting += 1;
         continue;
       }
 
@@ -408,7 +448,7 @@ export async function acknowledgeSportsbookResultCorrection({
 
   return tx(async client => {
     const current = await client.query(`
-      SELECT id,invoice,review_required,review_reason
+      SELECT id,invoice,status,review_required,review_reason
       FROM sportsbook_v2_tickets
       WHERE id=$1
       FOR UPDATE
@@ -416,6 +456,9 @@ export async function acknowledgeSportsbookResultCorrection({
     assert(current.rows[0], 404, "Tiket tidak ditemukan.", "SPORTSBOOK_REVIEW_TICKET_NOT_FOUND");
     assert(current.rows[0].review_required === true, 409,
       "Tiket tidak sedang berada dalam antrean review.", "SPORTSBOOK_REVIEW_NOT_PENDING");
+    assert(current.rows[0].status !== "OPEN", 409,
+      "Tiket yang belum settled tidak boleh di-acknowledge; hasil harus diselesaikan terlebih dahulu.",
+      "SPORTSBOOK_REVIEW_TICKET_STILL_OPEN");
 
     const updated = await client.query(`
       UPDATE sportsbook_v2_tickets
