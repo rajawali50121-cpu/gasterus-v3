@@ -12,11 +12,23 @@ SET verified = FALSE,
         COALESCE(provider_payload->'soccer_v4', '{}'::jsonb) ||
           jsonb_build_object(
             'score_period_review_required', TRUE,
-            'review_reason', 'legacy_result_score_period_unverified'
+            'review_required', (
+              COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed', 'false') = 'true'
+              OR COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned', 'false') = 'true'
+            ),
+            'review_reason', CASE
+              WHEN COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed', 'false') = 'true' THEN 'result_decided_by_federation'
+              WHEN COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned', 'false') = 'true' THEN 'result_scout_abandoned'
+              ELSE 'legacy_result_score_period_unverified'
+            END
           )
       )
 WHERE result_source = 'sportradar-soccer-v4'
   AND verified = TRUE
-  AND COALESCE(provider_payload->'soccer_v4'->>'score_period', '') <> 'NORMAL_TIME';
+  AND (
+    COALESCE(provider_payload->'soccer_v4'->>'score_period', '') <> 'NORMAL_TIME'
+    OR COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed', 'false') = 'true'
+    OR COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned', 'false') = 'true'
+  );
 
 COMMIT;
