@@ -252,11 +252,16 @@ async function load(){
       && snapshot.quotaLimited!==true
       && snapshot.budgetLimited!==true
       && (!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
-    setStatus(complete?"ready":"error",complete?"Feed tersinkron":"Feed belum lengkap");
+    const pendingDates=Array.isArray(snapshot.pendingMarketDates)?snapshot.pendingMarketDates.length:0;
+    const horizonComplete=snapshot.horizonComplete!==false;
+    setStatus(complete?(horizonComplete?"ready":"loading"): "error",
+      complete?(horizonComplete?"Feed tersinkron":"Melengkapi cakupan event"): "Feed belum lengkap");
     notice.textContent=complete
-      ?(betAcceptanceEnabled
-        ?"Feed Trial Sportradar tersinkron. Setiap tiket divalidasi ulang terhadap event, market, bookmaker, outcome dan odds provider; settlement dilakukan oleh mesin internal GASTERUS."
-        :"Odds tersedia untuk dilihat. Penerimaan taruhan terkunci sampai akses Trial, kuota revalidasi, settlement internal, mapping, batas stake/payout dan risk reserve siap.")
+      ?(!horizonComplete
+        ?`Ada ${events.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
+        :betAcceptanceEnabled
+          ?"Feed Trial Sportradar tersinkron. Setiap tiket divalidasi ulang terhadap event, market, bookmaker, outcome dan odds provider; settlement dilakukan oleh mesin internal GASTERUS."
+          :"Odds tersedia untuk dilihat. Penerimaan taruhan terkunci sampai akses Trial, kuota revalidasi, settlement internal, mapping, batas stake/payout dan risk reserve siap.")
       :snapshot.quotaLimited
         ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
         :snapshot.budgetLimited
