@@ -385,6 +385,21 @@ test("Soccer FT 1X2 uses normal-time scores and preserves extra-time totals only
   assert.equal(result.scorePeriod, "NORMAL_TIME");
 });
 
+test("federation-decided and scout-abandoned results are quarantined for manual review", () => {
+  for (const patch of [{ decided_by_fed: true }, { scout_abandoned: true }]) {
+    const result = normalizeSoccerResult({
+      sport_event: { id: "sr:sport_event:9005" },
+      sport_event_status: {
+        status: "closed", home_score: 2, away_score: 1,
+        home_normaltime_score: 2, away_normaltime_score: 1, ...patch
+      }
+    });
+    assert.equal(result.verified, false);
+    assert.equal(result.reviewRequired, true);
+    assert.equal(result.reviewReason, patch.decided_by_fed ? "result_decided_by_federation" : "result_scout_abandoned");
+  }
+});
+
 test("Soccer closed result without normal-time scores is quarantined, never graded from total score", () => {
   const result = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:9004" },
