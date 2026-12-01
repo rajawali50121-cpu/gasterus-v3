@@ -10,7 +10,8 @@ const requiredMigrations = [
   "046_sportsbook_v2_bet_acceptance.sql",
   "047_sportsbook_v2_result_correction_review.sql",
   "048_sportsbook_v2_official_1x2_mapping_candidate.sql",
-  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql"
+  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql",
+  "050_sportsbook_v2_regulation_time_results.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -91,6 +92,22 @@ try {
       candidate.outcomes?.AWAY !== "AWAY" ||
       Object.keys(candidate.outcomes || {}).length !== 3) {
     throw new Error("Official Soccer FT 1X2 mapping must be VERIFIED/enabled with uppercase canonical outcome keys");
+  }
+
+  const unscopedResults = await pool.query(`
+    SELECT COUNT(*)::int AS count
+    FROM sportsbook_v2_event_results
+    WHERE result_source='sportradar-soccer-v4'
+      AND verified=TRUE
+      AND (
+        COALESCE(provider_payload->'soccer_v4'->>'score_period','') <> 'NORMAL_TIME'
+        OR COALESCE(provider_payload->'soccer_v4'->>'review_required','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned','false') = 'true'
+      )
+  `);
+  if (Number(unscopedResults.rows[0]?.count || 0) > 0) {
+    throw new Error("Verified Soccer results must carry the NORMAL_TIME score-period marker");
   }
 
   console.log(JSON.stringify({
