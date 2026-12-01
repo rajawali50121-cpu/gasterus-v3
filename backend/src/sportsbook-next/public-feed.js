@@ -101,37 +101,37 @@ export async function readPublicSportsbookSnapshot({
   const projectedEvents = events.map(event => {
     const eventBettable = event.startTimeConfirmed === true && !event.replacedBy;
     return {
-    ...event,
-    markets: event.markets.map(market => {
-      const specifiers = typeof market.specifiers === "string" ? market.specifiers : "";
-      const matches = mappingRows.filter(row =>
-        row.sport_id === event.sportId &&
-        row.period_code === "FT" &&
-        row.provider_market_id === market.id &&
-        row.provider_market_name === market.name &&
-        row.specifiers === specifiers
-      );
-      const candidate = matches.length === 1 ? matches[0] : null;
-      const contract = candidate ? SUPPORTED_SETTLEMENT_OUTCOMES[candidate.market_code] : null;
-      const mapping = contract && contract.rule === candidate.settlement_rule ? candidate : null;
-      const outcomeMap = mapping?.outcomes && typeof mapping.outcomes === "object" ? mapping.outcomes : {};
-      const books = market.books.map(book => ({
-        ...book,
-        outcomes: book.outcomes.map(outcome => {
-          const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
-          return {
-            ...outcome,
-            bettable: Boolean(eventBettable && mapping && !market.live && contract.outcomes.includes(outcomeCode))
-          };
-        })
-      }));
-      return {
-        ...market,
-        bettable: eventBettable && !market.live && books.some(book => book.outcomes.some(outcome => outcome.bettable)),
-        books
-      };
-    })
-  };
+      ...event,
+      markets: event.markets.map(market => {
+        const specifiers = typeof market.specifiers === "string" ? market.specifiers : "";
+        const matches = mappingRows.filter(row =>
+          row.sport_id === event.sportId &&
+          row.period_code === "FT" &&
+          row.provider_market_id === market.id &&
+          row.provider_market_name === market.name &&
+          row.specifiers === specifiers
+        );
+        const candidate = matches.length === 1 ? matches[0] : null;
+        const contract = candidate ? SUPPORTED_SETTLEMENT_OUTCOMES[candidate.market_code] : null;
+        const mapping = contract && contract.rule === candidate.settlement_rule ? candidate : null;
+        const outcomeMap = mapping?.outcomes && typeof mapping.outcomes === "object" ? mapping.outcomes : {};
+        const books = market.books.map(book => ({
+          ...book,
+          outcomes: book.outcomes.map(outcome => {
+            const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
+            return {
+              ...outcome,
+              bettable: Boolean(eventBettable && mapping && !market.live && contract.outcomes.includes(outcomeCode))
+            };
+          })
+        }));
+        return {
+          ...market,
+          bettable: eventBettable && !market.live && books.some(book => book.outcomes.some(outcome => outcome.bettable)),
+          books
+        };
+      })
+    };
   });
 
   const hasBettableSelection = projectedEvents.some(event =>
