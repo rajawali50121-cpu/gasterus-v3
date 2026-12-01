@@ -38,8 +38,8 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
   const scoreComplete = eventStatus === "cancelled" || (homeScore !== null && awayScore !== null);
   const decidedByFederation = status?.decided_by_fed === true;
   const scoutAbandoned = status?.scout_abandoned === true;
-  const reviewReason = eventStatus === "closed" && decidedByFederation ? "result_decided_by_federation"
-    : eventStatus === "closed" && scoutAbandoned ? "result_scout_abandoned"
+  const reviewReason = decidedByFederation ? "result_decided_by_federation"
+    : scoutAbandoned ? "result_scout_abandoned"
       : eventStatus === "closed" && !scoreComplete ? "normal_time_score_unavailable" : null;
   const reviewRequired = eventStatus === "abandoned" ||
     (eventStatus === "postponed" && replacedBy !== null) || reviewReason !== null;
