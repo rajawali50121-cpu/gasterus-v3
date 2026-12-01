@@ -43,7 +43,8 @@ function healthyRedis(now, {
   refreshPending = false, lastSuccessAgeMs = 15_000,
   soccerPaginationComplete = true, soccerRemaining = null,
   workerRemaining = null, betRevalidationRemaining = null,
-  monthlyUsed = null, maxCalls = 800, betLimit = 120
+  monthlyUsed = null, maxCalls = 800, betLimit = 120,
+  malformedQuotaUsage = false
 } = {}) {
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
@@ -61,9 +62,11 @@ function healthyRedis(now, {
     eval: async (_script, options) => {
       const args = options?.arguments || [];
       if (options?.keys?.length === 2) {
+        if (malformedQuotaUsage) return null;
         const soccerBaseline = Number(args[2] || 0);
         return [soccerRemaining === null ? soccerBaseline : Math.max(soccerBaseline, 800 - soccerRemaining)];
       }
+      if (malformedQuotaUsage) return null;
       const baseline = Number(args[2] || 0);
       const used = monthlyUsed ?? baseline;
       const workerLimit = maxCalls - betLimit;
@@ -228,6 +231,19 @@ test("quota readiness budgets a three-day Trial horizon using one daily future-d
   });
   assert.equal(readiness.enabled, true);
   assert.deepEqual(readiness.reasons, []);
+});
+
+test("readiness fails closed when either provider live quota ledger is unreadable", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { malformedQuotaUsage: true }),
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SOCCER_LIVE_QUOTA_USAGE_UNAVAILABLE"));
+  assert.ok(readiness.reasons.includes("SPORTRADAR_LIVE_QUOTA_USAGE_UNAVAILABLE"));
 });
 
 test("readiness fails closed when live Soccer v4 rolling usage cannot fund the result polling cadence", async () => {
