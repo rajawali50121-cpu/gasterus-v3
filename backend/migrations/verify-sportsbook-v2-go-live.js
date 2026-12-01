@@ -12,7 +12,8 @@ const requiredMigrations = [
   "048_sportsbook_v2_official_1x2_mapping_candidate.sql",
   "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql",
   "050_sportsbook_v2_regulation_time_results.sql",
-  "051_sportsbook_v2_reviewed_result_snapshot.sql"
+  "051_sportsbook_v2_reviewed_result_snapshot.sql",
+  "052_sportsbook_v2_asian_handicap_totals_settlement.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -44,7 +45,9 @@ try {
       ('sportsbook_v2_ticket_legs','market_code'),
       ('sportsbook_v2_ticket_legs','outcome_code'),
       ('sportsbook_v2_ticket_legs','settlement_rule'),
-      ('sportsbook_v2_ticket_legs','mapping_version')
+      ('sportsbook_v2_ticket_legs','mapping_version'),
+      ('sportsbook_v2_ticket_legs','line_value'),
+      ('sportsbook_v2_ticket_legs','period_code')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
@@ -113,7 +116,7 @@ try {
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
-    columns: 21,
+    columns: 23,
     indexes: requiredIndexes.length,
     officialMapping: "VERIFIED_ENABLED"
   }));
