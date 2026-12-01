@@ -192,6 +192,8 @@ export async function persistSoccerResultRevisions(results) {
           review_required: result.reviewRequired === true,
           review_reason: result.reviewReason ?? null,
           score_period: result.scorePeriod ?? "NORMAL_TIME",
+          decided_by_fed: result.decidedByFederation === true,
+          scout_abandoned: result.scoutAbandoned === true,
           total_home_score: result.totalHomeScore ?? null,
           total_away_score: result.totalAwayScore ?? null
         }
