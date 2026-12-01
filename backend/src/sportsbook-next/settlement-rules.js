@@ -43,23 +43,30 @@ function combineSplitResults(results) {
 export function evaluateSoccerMarketLeg({ marketCode, settlementRule, outcomeCode, lineValue, result }) {
   if (result?.verified !== true || result?.isFinal !== true) return null;
   if (!Object.values(SUPPORTED_RULES).includes(marketCode) || marketCode !== settlementRule) return null;
+
+  const selection = String(outcomeCode || "").toUpperCase();
+  const validOutcomes = {
+    SOCCER_1X2_3WAY: ["HOME", "DRAW", "AWAY"],
+    SOCCER_ASIAN_HANDICAP_2WAY: ["HOME_HANDICAP", "AWAY_HANDICAP"],
+    SOCCER_TOTALS_2WAY: ["OVER", "UNDER"]
+  };
+  if (!validOutcomes[marketCode].includes(selection)) return null;
+  if (marketCode !== SUPPORTED_RULES.SOCCER_1X2_3WAY) {
+    parseFixed(lineValue, "SPORTSBOOK_SETTLEMENT_LINE_INVALID");
+  }
+
   const status = String(result.status || "").toLowerCase();
   if (status === "cancelled") return "VOID";
   if (!Number.isInteger(result.homeScore) || result.homeScore < 0 ||
       !Number.isInteger(result.awayScore) || result.awayScore < 0) return null;
 
-  const selection = String(outcomeCode || "").toUpperCase();
-  if (marketCode === SUPPORTED_RULES.SOCCER_1X2_3WAY &&
-      settlementRule === SUPPORTED_RULES.SOCCER_1X2_3WAY) {
+  if (marketCode === SUPPORTED_RULES.SOCCER_1X2_3WAY) {
     const winner = result.homeScore > result.awayScore ? "HOME"
       : result.homeScore < result.awayScore ? "AWAY" : "DRAW";
-    if (!["HOME", "DRAW", "AWAY"].includes(selection)) return null;
     return selection === winner ? "WON" : "LOST";
   }
 
-  if (marketCode === SUPPORTED_RULES.SOCCER_ASIAN_HANDICAP_2WAY &&
-      settlementRule === SUPPORTED_RULES.SOCCER_ASIAN_HANDICAP_2WAY) {
-    if (!["HOME_HANDICAP", "AWAY_HANDICAP"].includes(selection)) return null;
+  if (marketCode === SUPPORTED_RULES.SOCCER_ASIAN_HANDICAP_2WAY) {
     const handicap = parseFixed(lineValue, "SPORTSBOOK_SETTLEMENT_LINE_INVALID");
     const margin = selection === "HOME_HANDICAP"
       ? BigInt(result.homeScore - result.awayScore) * SCALE
@@ -67,20 +74,14 @@ export function evaluateSoccerMarketLeg({ marketCode, settlementRule, outcomeCod
     return combineSplitResults(splitQuarterLine(handicap).map(line => compare(margin + line)));
   }
 
-  if (marketCode === SUPPORTED_RULES.SOCCER_TOTALS_2WAY &&
-      settlementRule === SUPPORTED_RULES.SOCCER_TOTALS_2WAY) {
-    if (!["OVER", "UNDER"].includes(selection)) return null;
-    const total = BigInt(result.homeScore + result.awayScore) * SCALE;
-    const line = parseFixed(lineValue, "SPORTSBOOK_SETTLEMENT_LINE_INVALID");
-    return combineSplitResults(splitQuarterLine(line).map(part => {
-      const comparison = compare(total - part);
-      return selection === "OVER"
-        ? comparison
-        : comparison === "WON" ? "LOST" : comparison === "LOST" ? "WON" : "PUSH";
-    }));
-  }
-
-  return null;
+  const total = BigInt(result.homeScore + result.awayScore) * SCALE;
+  const line = parseFixed(lineValue, "SPORTSBOOK_SETTLEMENT_LINE_INVALID");
+  return combineSplitResults(splitQuarterLine(line).map(part => {
+    const comparison = compare(total - part);
+    return selection === "OVER"
+      ? comparison
+      : comparison === "WON" ? "LOST" : comparison === "LOST" ? "WON" : "PUSH";
+  }));
 }
 
 export function calculateTicketPayout(stake, legs) {
