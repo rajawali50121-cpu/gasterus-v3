@@ -35,10 +35,7 @@ export function loadSportsbookConfig(env = process.env) {
   // the cycle is incomplete and its snapshot is never published.
   // GASTERUS does not impose a rolling one-hour cap.
   const maxCallsPerHour = 0;
-  // Change Log is intentionally disabled in this release. Market snapshots
-  // are refreshed through the complete paginated daily markets feed only.
-  const changeLogEnabled = false;
-  const changeLogPollSeconds = 0;
+  // Event and odds snapshots use the complete paginated Daily Sport Event Markets feed.
   // Trial access has a lower request quota, not an automatic one-day data
   // restriction. Future dates are refreshed once per day by the worker and
   // their request cost is included in the rolling 30-day budget below.
@@ -51,12 +48,9 @@ export function loadSportsbookConfig(env = process.env) {
   if (accessLevel === "trial" && sportIds.length !== 1) {
     throw new Error("Trial mode must track exactly one sport to protect the 30-day request budget");
   }
-  const minimumChangeLogCalls30Days = 0;
   const sportCount = sportIds.length;
-  const dateCount = daysAhead + 1;
   // One page per sport/date per configured market cycle is the minimum.
   // Additional pages are counted at runtime by the shared rolling quota guard.
-  const minimumScheduleCalls30Days = 0;
   const marketPagesPerCycle = Math.ceil(targetEvents / marketPageSize);
   // One current-day feed is refreshed every poll. At most one future date
   // is refreshed in a cycle; all other future dates come from their complete
@@ -93,8 +87,6 @@ export function loadSportsbookConfig(env = process.env) {
     apiKey, accessLevel, language, sportIds, daysAhead,
     pollIntervalMs: pollMinutes * MINUTE,
     maxCallsPerHour, maxCallsPer30Days, initialCallsUsed30Days,
-    changeLogEnabled, changeLogPollMs: changeLogPollSeconds * 1000,
-    minimumChangeLogCalls30Days, minimumScheduleCalls30Days,
     targetEvents, marketPageSize, marketPagesPerCycle, maxCallsPerCycle, betRevalidationCallsPer30Days,
     minimumMarketCalls30Days, minimumDiscoveryCalls30Days, minimumCalls30Days,
     futureMarketRefreshIntervalMs: FUTURE_MARKET_REFRESH_INTERVAL_MS,
