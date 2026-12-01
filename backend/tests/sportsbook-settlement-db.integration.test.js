@@ -8,6 +8,8 @@ import {
 } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
+import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
+import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
   Boolean(process.env.DATABASE_URL || process.env.DATABASE_URL_OVERRIDE);
@@ -59,6 +61,186 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
           randomUUID(), hold.rows[0].id, holdBefore, holdBefore + 50000]
       );
     });
+
+    // Exercise the real GASTERUS member ticket service and ledger with a
+    // mocked official Odds Comparison response in this disposable PostgreSQL DB.
+    await tx(async client => {
+      await postTransfer(client, {
+        memberId,
+        systemCode: sourceCode,
+        memberDelta: 10_000,
+        type: "TEST_SPORTSBOOK_MEMBER_FUNDING",
+        referenceType: "SPORTSBOOK_TEST_FUNDING",
+        referenceId: suffix,
+        idempotencyKey: `sportsbook-test:${suffix}:member-fund`,
+        actorId
+      });
+      await postSystemTransfer(client, {
+        fromCode: sourceCode,
+        toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
+        amount: 20_000,
+        type: "TEST_SPORTSBOOK_RISK_RESERVE_FUNDING",
+        referenceType: "SPORTSBOOK_TEST_FUNDING",
+        referenceId: suffix,
+        idempotencyKey: `sportsbook-test:${suffix}:risk-fund`,
+        actorId
+      });
+    });
+
+    const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
+    const acceptanceMarketKey = "sr:market:1|1x2";
+    const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+    eventIds.push(acceptanceEventId);
+    marketKeys.push(acceptanceMarketKey);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Integration Home','Integration Away',now(),$3::jsonb)`,
+      [acceptanceEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_markets(
+         provider_event_id,provider_market_key,provider_market_id,market_name,
+         is_live,is_active,snapshot_at,provider_payload
+       ) VALUES($1,$2,'sr:market:1','1x2',FALSE,TRUE,now(),$3::jsonb)`,
+      [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "" })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES($1,$2,'sr:market:1','sr:book:10','Integration Book','sr:outcome:1|',
+                'sr:outcome:1','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
+      [acceptanceEventId, acceptanceMarketKey]
+    );
+
+    const quotaRedisValues = new Map([
+      [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({ complete: true, quotaLimited: false, errorCount: 0 })],
+      [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true })],
+      [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ complete: true, pagination: { complete: true } })],
+      [__sportsbookBetting.SOCCER_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()],
+      [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true })],
+      [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()]
+    ]);
+    const fakeRedis = {
+      get: async key => quotaRedisValues.get(key) ?? null,
+      eval: async (_script, options) => options.keys.length === 2 ? [0] : [0, 0, 0, 0]
+    };
+    const acceptanceEnv = {
+      SPORTSBOOK_BET_ACCEPTANCE_ENABLED: "true",
+      SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED: "true",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90",
+      SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS: "300",
+      SPORTSBOOK_SETTLEMENT_ENABLED: "true",
+      SPORTSBOOK_SETTLEMENT_POLL_SECONDS: "15",
+      SPORTSBOOK_POLL_MINUTES: "180",
+      SPORTRADAR_ODDS_ENABLED: "true",
+      SPORTRADAR_API_KEY: "integration-test-key",
+      SPORTRADAR_ACCESS_LEVEL: "trial",
+      SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTRADAR_SPORT_IDS: "sr:sport:1",
+      SPORTRADAR_TARGET_EVENTS: "50",
+      SPORTRADAR_MARKET_PAGE_SIZE: "50",
+      SPORTRADAR_MAX_CALLS_PER_CYCLE: "4",
+      SPORTRADAR_SOCCER_ENABLED: "true",
+      SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
+      SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true",
+      SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
+      SPORTRADAR_SOCCER_POLL_MINUTES: "60",
+      SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
+      SPORTSBOOK_BET_MAX_STAKE_IDR: "10000",
+      SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000"
+    };
+    const makeProviderPayload = odds => ({
+      generated_at: new Date().toISOString(),
+      sport_event: {
+        id: acceptanceEventId,
+        start_time: acceptanceScheduledAt,
+        start_time_confirmed: true,
+        status: "not_started",
+        competitors: [
+          { qualifier: "home", name: "Integration Home" },
+          { qualifier: "away", name: "Integration Away" }
+        ]
+      },
+      markets: [{
+        id: "sr:market:1", name: "1x2", is_live: false, specifiers: "",
+        books: [{
+          id: "sr:book:10", name: "Integration Book", removed: false,
+          outcomes: [{
+            id: "sr:outcome:1", type: "home", odds_decimal: odds, removed: false
+          }]
+        }]
+      }]
+    });
+    let providerCalls = 0;
+    const providerClient = {
+      getSportEventMarkets: async () => {
+        providerCalls += 1;
+        return { body: makeProviderPayload("2.10") };
+      }
+    };
+    const memberSession = {
+      userId: memberId,
+      createdAt: new Date(Date.now() - 10_000).toISOString()
+    };
+    const acceptanceInput = {
+      stake: 1000,
+      idempotencyKey: `sportsbook-acceptance:${suffix}:one`,
+      legs: [{
+        providerEventId: acceptanceEventId,
+        providerMarketKey: acceptanceMarketKey,
+        providerBookId: "sr:book:10",
+        providerSelectionKey: "sr:outcome:1|",
+        expectedOdds: "2.10"
+      }]
+    };
+    const accepted = await createSportsbookTicket(memberSession, acceptanceInput, {
+      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
+    });
+    fixtureTickets.push(accepted.id);
+    assert.equal(accepted.duplicate, false);
+    assert.equal(accepted.status, "OPEN");
+    assert.equal(accepted.stake, 1000);
+    assert.equal(accepted.totalOdds, "2.100000");
+    assert.equal(accepted.potentialPayout, 2100);
+    assert.equal(accepted.balanceBefore, 10_000);
+    assert.equal(accepted.balanceAfter, 9_000);
+    assert.equal(providerCalls, 1);
+
+    const duplicate = await createSportsbookTicket(memberSession, acceptanceInput, {
+      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
+    });
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(duplicate.id, accepted.id);
+    assert.equal(providerCalls, 1);
+
+    const beforeChangedOdds = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    const changedOddsClient = {
+      getSportEventMarkets: async () => ({ body: makeProviderPayload("2.20") })
+    };
+    await assert.rejects(
+      createSportsbookTicket(memberSession, {
+        ...acceptanceInput, idempotencyKey: `sportsbook-acceptance:${suffix}:changed`
+      }, { redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient: changedOddsClient }),
+      assertCode("SPORTSBOOK_PRICE_CHANGED")
+    );
+    const afterChangedOdds = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    assert.equal(Number(afterChangedOdds.rows[0].current_balance), Number(beforeChangedOdds.rows[0].current_balance));
+    const acceptanceLedger = await verifyLedger(pool);
+    assert.equal(acceptanceLedger.balanced, true, JSON.stringify(acceptanceLedger));
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended", marketId = "sr:market:1" } = {}) {
       const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
