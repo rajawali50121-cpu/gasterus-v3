@@ -60,7 +60,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       );
     });
 
-    async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended" } = {}) {
+    async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended", marketId = "sr:market:1" } = {}) {
       const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
       const marketKey = `market:${suffix}:${label}`;
       eventIds.push(eventId);
@@ -70,8 +70,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         [eventId, status]
       );
       await pool.query(
-        "INSERT INTO sportsbook_v2_markets(provider_event_id,provider_market_key,provider_market_id,snapshot_at) VALUES($1,$2,'sr:market:1',now())",
-        [eventId, marketKey]
+        "INSERT INTO sportsbook_v2_markets(provider_event_id,provider_market_key,provider_market_id,snapshot_at) VALUES($1,$2,$3,now())",
+        [eventId, marketKey, marketId]
       );
       return { eventId, marketKey, status, home, away, matchStatus };
     }
@@ -95,11 +95,14 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
           `INSERT INTO sportsbook_v2_ticket_legs(
             id,ticket_id,leg_no,provider_event_id,provider_market_key,provider_market_id,
             provider_book_id,provider_selection_key,accepted_odds,source_updated_at,
-            market_code,outcome_code,settlement_rule
-          ) VALUES($1,$2,$3,$4,$5,'sr:market:1','db-test-book',$6,$7,now(),
-                   'SOCCER_1X2_3WAY',$8,'SOCCER_1X2_3WAY')`,
+            market_code,outcome_code,settlement_rule,line_value,period_code
+          ) VALUES($1,$2,$3,$4,$5,$6,'db-test-book',$7,$8,now(),
+                   $9,$10,$11,$12,$13)`,
           [randomUUID(), ticketId, i + 1, leg.eventId, leg.marketKey,
-            `selection-${label}-${i}`, leg.odds || "2.000000", leg.outcome || "HOME"]
+            leg.marketId || "sr:market:1", `selection-${label}-${i}`,
+            leg.odds || "2.000000", leg.marketCode || "SOCCER_1X2_3WAY",
+            leg.outcome || "HOME", leg.settlementRule || leg.marketCode || "SOCCER_1X2_3WAY",
+            leg.lineValue ?? null, leg.periodCode || "FT"]
         );
         if (leg.result) {
           await pool.query(
@@ -418,6 +421,62 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
       [[winTicket, lossTicket, voidTicket, parlayTicket]]
     );
+    // Quarter-line outcomes must settle through real PostgreSQL ledger transactions.
+    const ahHalfLostEvent = await addEvent("ah-half-lost", { home: 1, away: 1, marketId: "sr:market:256" });
+    const ahHalfWonEvent = await addEvent("ah-half-won", { home: 1, away: 1, marketId: "sr:market:256" });
+    const totalsHalfWonEvent = await addEvent("totals-half-won", { home: 1, away: 1, marketId: "sr:market:18" });
+    const ahHalfLostTicket = await addTicket("ah-half-lost", [{
+      ...ahHalfLostEvent, marketId: "sr:market:256", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
+      settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY", outcome: "HOME_HANDICAP",
+      lineValue: "-0.25", odds: "2.000000", result: ahHalfLostEvent
+    }], { stake: 1000, potential: 2000 });
+    const ahHalfWonTicket = await addTicket("ah-half-won", [{
+      ...ahHalfWonEvent, marketId: "sr:market:256", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
+      settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY", outcome: "AWAY_HANDICAP",
+      lineValue: "0.25", odds: "2.000000", result: ahHalfWonEvent
+    }], { stake: 1000, potential: 2000 });
+    const totalsHalfWonTicket = await addTicket("totals-half-won", [{
+      ...totalsHalfWonEvent, marketId: "sr:market:18", marketCode: "SOCCER_TOTALS_2WAY",
+      settlementRule: "SOCCER_TOTALS_2WAY", outcome: "UNDER",
+      lineValue: "2.25", odds: "2.000000", result: totalsHalfWonEvent
+    }], { stake: 1000, potential: 2000 });
+
+    const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
+    assert.equal(halfSummary.settled, 3);
+    assert.equal(halfSummary.lost, 1);
+    assert.equal(halfSummary.won, 2);
+    const halfStates = await pool.query(
+      "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+    );
+    const halfStatusById = new Map(halfStates.rows.map(row => [row.id, row.status]));
+    assert.equal(halfStatusById.get(ahHalfLostTicket), "LOST");
+    assert.equal(halfStatusById.get(ahHalfWonTicket), "WON");
+    assert.equal(halfStatusById.get(totalsHalfWonTicket), "WON");
+    const halfLegs = await pool.query(
+      "SELECT ticket_id,result_status,result_payload->>'lineValue' AS line_value FROM sportsbook_v2_ticket_legs WHERE ticket_id=ANY($1::uuid[])",
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+    );
+    const halfLegStatus = new Map(halfLegs.rows.map(row => [row.ticket_id, row]));
+    assert.equal(halfLegStatus.get(ahHalfLostTicket).result_status, "HALF_LOST");
+    assert.equal(halfLegStatus.get(ahHalfLostTicket).line_value, "-0.25");
+    assert.equal(halfLegStatus.get(ahHalfWonTicket).result_status, "HALF_WON");
+    assert.equal(halfLegStatus.get(ahHalfWonTicket).line_value, "0.25");
+    assert.equal(halfLegStatus.get(totalsHalfWonTicket).result_status, "HALF_WON");
+    assert.equal(halfLegStatus.get(totalsHalfWonTicket).line_value, "2.25");
+    const halfPayouts = await pool.query(
+      "SELECT t.id,COALESCE(SUM(e.amount_signed) FILTER (WHERE a.owner_user_id=$2),0)::bigint AS member_delta FROM sportsbook_v2_tickets t JOIN ledger_transactions lt ON lt.id=t.settlement_ledger_transaction_id JOIN ledger_entries e ON e.transaction_id=lt.id JOIN ledger_accounts a ON a.id=e.account_id WHERE t.id=ANY($1::uuid[]) GROUP BY t.id",
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket], memberId]
+    );
+    const actualPrimaryDeltas = new Map(halfPayouts.rows.map(row => [row.id, Number(row.member_delta)]));
+    assert.equal(actualPrimaryDeltas.get(ahHalfLostTicket), 500);
+    assert.equal(actualPrimaryDeltas.get(ahHalfWonTicket), 1500);
+    assert.equal(actualPrimaryDeltas.get(totalsHalfWonTicket), 1500);
+    const ledgerCheck = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+    );
+    assert.equal(ledgerCheck.rows[0].count, 3);
     const second = await settleReadySportsbookTickets({ limit: 50, actorId });
     const afterDuplicate = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
