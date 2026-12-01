@@ -8,7 +8,7 @@ import { evaluateOddsFreshness, FRESHNESS_CODES } from "./prematch-freshness-gua
 import { SportradarClient } from "./sportradar-client.js";
 import { loadSportsbookConfig } from "./config.js";
 import { normalizeEventMarkets } from "./normalize.js";
-import { reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
+import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
 
 const FEED_STATUS_KEY = "sportsbook:next:feed-status:v1";
 const SNAPSHOT_KEY = "sportsbook:next:snapshot:v1";
@@ -170,10 +170,26 @@ export async function getSportsbookBetAcceptanceReadiness({
   const betRevalidationBudget = safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS");
   if (!maxCalls || !Number.isSafeInteger(initialUsage) || initialUsage < 0 ||
       maxCalls - initialUsage < minimumCalls) reasons.push("ODDS_COMPARISON_QUOTA_BUDGET_INSUFFICIENT");
-  if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
-      (!betRevalidationBudget || !maxCalls || !Number.isSafeInteger(initialUsage) ||
-       maxCalls - initialUsage < minimumCalls + betRevalidationBudget)) {
-    reasons.push("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT");
+  if (maxCalls && Number.isSafeInteger(initialUsage) && initialUsage >= 0) {
+    try {
+      const quotaUsage = await getSportradarQuotaUsage(redis, {
+        initialCallsUsed30Days: initialUsage,
+        maxCallsPer30Days: maxCalls,
+        maxCallsPerHour: Number(env.SPORTRADAR_MAX_CALLS_PER_HOUR ?? 0),
+        betRevalidationCallsPer30Days: betRevalidationBudget || 0
+      });
+      if (quotaUsage.workerRemaining < minimumCalls) {
+        reasons.push("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT");
+      }
+      if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
+          quotaUsage.betRevalidationRemaining < 1) {
+        reasons.push("PROVIDER_REVALIDATION_LIVE_BUDGET_EXHAUSTED");
+      }
+    } catch {
+      reasons.push("SPORTRADAR_LIVE_QUOTA_USAGE_UNAVAILABLE");
+    }
+  } else {
+    reasons.push("SPORTRADAR_LIVE_QUOTA_CONFIG_INVALID");
   }
 
   if (!safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS")) reasons.push("PROVIDER_TIMESTAMP_MAX_AGE_NOT_CONFIGURED");
