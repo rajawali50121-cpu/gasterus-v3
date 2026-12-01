@@ -9,6 +9,7 @@ on:
       - "backend/tests/soccer-v4-worker.test.js"
       - "backend/tests/sportsbook-next-domain.test.js"
       - "backend/migrations/045_sportsbook_v2_result_receipt_times.sql"
+      - "backend/migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql"
       - "backend/tests/schema.test.js"
       - ".github/workflows/soccer-v4-worker-ci.yml"
 
