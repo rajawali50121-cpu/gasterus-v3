@@ -39,7 +39,11 @@ const readyEnv = {
   SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000000"
 };
 
-function healthyRedis(now, { refreshPending = false, lastSuccessAgeMs = 15_000, soccerPaginationComplete = true } = {}) {
+function healthyRedis(now, {
+  refreshPending = false, lastSuccessAgeMs = 15_000,
+  soccerPaginationComplete = true, workerRemaining = null,
+  betRevalidationRemaining = null, monthlyUsed = null
+} = {}) {
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
       complete: true, changeLogPoll: true, quotaLimited: false, errorCount: 0,
@@ -51,7 +55,20 @@ function healthyRedis(now, { refreshPending = false, lastSuccessAgeMs = 15_000, 
     [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true })],
     [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()]
   ]);
-  return { get: async key => values.get(key) ?? null };
+  return {
+    get: async key => values.get(key) ?? null,
+    eval: async (_script, options) => {
+      const args = options?.arguments || [];
+      const baseline = Number(args[2] || 0);
+      const maxCalls = Number(args[5] || 800);
+      const betLimit = Number(args[8] || 0);
+      const used = monthlyUsed ?? baseline;
+      const betUsed = betRevalidationRemaining === null ? 0 : Math.max(0, betLimit - betRevalidationRemaining);
+      const workerLimit = maxCalls - betLimit;
+      const workerUsed = workerRemaining === null ? baseline : Math.max(baseline, workerLimit - workerRemaining);
+      return [0, 0, used, workerUsed - baseline, betUsed];
+    }
+  };
 }
 
 test("stored price freshness fails closed for missing config, stale prices, and five-minute kickoff cutoff", () => {
@@ -203,6 +220,27 @@ test("quota readiness budgets a three-day Trial horizon using one daily future-d
   });
   assert.equal(readiness.enabled, true);
   assert.deepEqual(readiness.reasons, []);
+});
+
+test("readiness fails closed when live Redis quota counters consume worker or ticket reserve", async () => {
+  const now = 1_800_000_000_000;
+  const workerExhausted = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { workerRemaining: 100, betRevalidationRemaining: 120 }),
+    env: readyEnv, now
+  });
+  assert.equal(workerExhausted.enabled, false);
+  assert.ok(workerExhausted.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
+
+  const ticketReserveExhausted = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { workerRemaining: 680, betRevalidationRemaining: 0 }),
+    env: readyEnv, now
+  });
+  assert.equal(ticketReserveExhausted.enabled, false);
+  assert.ok(ticketReserveExhausted.reasons.includes("PROVIDER_REVALIDATION_LIVE_BUDGET_EXHAUSTED"));
 });
 
 test("quota readiness accounts for all configured market pages and ticket reserve", async () => {
