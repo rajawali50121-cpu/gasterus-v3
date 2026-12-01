@@ -68,17 +68,14 @@ test('sportsbook settlement uses confirmed results, SKIP LOCKED and the existing
   assert.ok(sportsbookBetAcceptanceSchema.includes('settlement_ledger_transaction_id'));
 });
 
-test('Daily Schedules and Odds Comparison market ingestion are separate feeds and persistence paths',()=>{
-  const start=sportsbookRepository.indexOf('export async function persistSportsbookSchedules');
-  const end=sportsbookRepository.indexOf('export async function persistSportsbookSnapshot',start);
-  assert.ok(start>=0&&end>start);
-  const scheduleWriter=sportsbookRepository.slice(start,end);
-  assert.ok(scheduleWriter.includes('INSERT INTO sportsbook_v2_events'));
-  assert.doesNotMatch(scheduleWriter,/INSERT INTO sportsbook_v2_(markets|prices)/);
-  assert.ok(sportsbookWorker.includes('client.getDailySchedules'));
+test('sportsbook Odds Comparison ingestion uses one active bulk market pipeline',()=>{
   assert.ok(sportsbookWorker.includes('client.getAllDailySportEventMarkets'));
-  assert.ok(sportsbookWorker.includes('normalizeDailySchedule'));
-  assert.ok(sportsbookWorker.includes('SCHEDULE_CURSOR_PREFIX'));
+  assert.ok(sportsbookWorker.includes('normalizeDailySportEventMarkets'));
+  assert.ok(sportsbookWorker.includes('persistSportsbookSnapshot'));
+  assert.ok(!sportsbookWorker.includes('client.getDailySchedules'));
+  assert.ok(!sportsbookWorker.includes('normalizeDailySchedule'));
+  assert.ok(!sportsbookWorker.includes('SCHEDULE_CURSOR_PREFIX'));
+  assert.ok(!sportsbookRepository.includes('persistSportsbookSchedules'));
 });
 
 test('settled result corrections are quarantined for audited owner review',()=>{
