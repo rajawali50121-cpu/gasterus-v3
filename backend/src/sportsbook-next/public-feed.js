@@ -58,6 +58,10 @@ export async function readPublicSportsbookSnapshot({
   }
 
   const events = snapshot.events.flatMap(event => {
+    const scheduledAt = Date.parse(String(event?.scheduled ?? ""));
+    const eventStatus = String(event?.status ?? "").toLowerCase();
+    if (!Number.isFinite(scheduledAt) || scheduledAt <= now ||
+        !["not_started", "scheduled"].includes(eventStatus)) return [];
     const markets = Array.isArray(event?.markets) ? event.markets.filter(hasValidOdds) : [];
     return markets.length ? [{ ...event, markets }] : [];
   });
@@ -94,7 +98,9 @@ export async function readPublicSportsbookSnapshot({
     bettingMappingsAvailable = false;
   }
 
-  const projectedEvents = events.map(event => ({
+  const projectedEvents = events.map(event => {
+    const eventBettable = event.startTimeConfirmed === true && !event.replacedBy;
+    return {
     ...event,
     markets: event.markets.map(market => {
       const specifiers = typeof market.specifiers === "string" ? market.specifiers : "";
@@ -115,17 +121,18 @@ export async function readPublicSportsbookSnapshot({
           const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
           return {
             ...outcome,
-            bettable: Boolean(mapping && !market.live && contract.outcomes.includes(outcomeCode))
+            bettable: Boolean(eventBettable && mapping && !market.live && contract.outcomes.includes(outcomeCode))
           };
         })
       }));
       return {
         ...market,
-        bettable: !market.live && books.some(book => book.outcomes.some(outcome => outcome.bettable)),
+        bettable: eventBettable && !market.live && books.some(book => book.outcomes.some(outcome => outcome.bettable)),
         books
       };
     })
-  }));
+  };
+  });
 
   const hasBettableSelection = projectedEvents.some(event =>
     event.markets.some(market => market.books.some(book =>
