@@ -216,6 +216,7 @@ test("quota readiness budgets a three-day Trial horizon using one daily future-d
       ...readyEnv,
       SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
       SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTSBOOK_POLL_MINUTES: "180",
       SPORTRADAR_DAYS_AHEAD: "3",
       SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
     },
@@ -298,7 +299,7 @@ test("Trial three-day horizon and separate bet reserve fit within the live rolli
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, {
       maxCalls: 800, betLimit: 90,
-      monthlyUsed: 242, workerRemaining: 468, betRevalidationRemaining: 90
+      monthlyUsed: 252, workerRemaining: 458, betRevalidationRemaining: 90
     }),
     env: {
       ...readyEnv,
