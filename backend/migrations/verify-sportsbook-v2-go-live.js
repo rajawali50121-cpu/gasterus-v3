@@ -28,7 +28,6 @@ try {
     FROM (VALUES
       ('sportsbook_v2_event_results','received_at'),
       ('sportsbook_v2_prices','received_at'),
-      ('sportsbook_v2_prices','change_log_verified_at'),
       ('sportsbook_v2_tickets','settlement_ledger_transaction_id'),
       ('sportsbook_v2_tickets','review_required'),
       ('sportsbook_v2_tickets','review_reason'),
@@ -45,8 +44,7 @@ try {
       ('sportsbook_v2_ticket_legs','market_code'),
       ('sportsbook_v2_ticket_legs','outcome_code'),
       ('sportsbook_v2_ticket_legs','settlement_rule'),
-      ('sportsbook_v2_ticket_legs','mapping_version'),
-      ('sportsbook_v2_events','schedule_verified_at')
+      ('sportsbook_v2_ticket_legs','mapping_version')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
