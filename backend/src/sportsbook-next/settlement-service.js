@@ -49,7 +49,15 @@ export function evaluateSportsbookTicketResults(legs, results) {
     }
     const status = String(result.event_status || "").toLowerCase();
     const providerPayload = parseProviderPayload(result.provider_payload);
-    const scorePeriod = providerPayload?.soccer_v4?.score_period;
+    const soccerResult = providerPayload?.soccer_v4;
+    if (result.result_source !== "sportradar-soccer-v4") {
+      return { ready: false, reason: "RESULT_SOURCE_UNVERIFIED", legStatuses: [], manualReview: true };
+    }
+    if (soccerResult?.review_required === true || soccerResult?.decided_by_fed === true ||
+        soccerResult?.scout_abandoned === true) {
+      return { ready: false, reason: "PROVIDER_RESULT_REQUIRES_MANUAL_REVIEW", legStatuses: [], manualReview: true };
+    }
+    const scorePeriod = soccerResult?.score_period;
     if (scorePeriod !== "NORMAL_TIME") {
       return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [], manualReview: true };
     }
