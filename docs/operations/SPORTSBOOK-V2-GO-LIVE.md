@@ -55,7 +55,7 @@ Before enabling bets, verify all of the following from the provider account dash
 - The production Trial payload was reviewed: Soccer `sr:sport:1`, `sr:market:1` / `1x2`, `is_live=false`, no period specifier, and active `home`/`draw`/`away` outcomes across the observed books. Official OC Core documentation distinguishes market 1 (Soccer 1x2) from market 60 (1st-half 1x2). Migration 048 seeds this mapping as `PENDING`; migration 049 promotes it to `VERIFIED` and enables the catalog only when the exact candidate and lowercase outcome contract match. Runtime canonical outcome keys are uppercase (`HOME`/`DRAW`/`AWAY`).
 - A ticket does not depend on a separate Daily Schedules or Change Log poll being current: its event schedule, status, market, bookmaker, outcome, and odds are revalidated synchronously against Sportradar at placement. It is rejected for any provider mismatch/failure, unconfirmed or replaced event, started/near-kickoff event, removed/closed/live market or outcome, changed price, exhausted dedicated revalidation quota, unverified settlement mapping, stake/payout limits, insufficient balance, or other financial/session safeguards.
 - Fund `SYSTEM:SPORTSBOOK_RISK_RESERVE` through the approved finance/ledger process. Readiness requires its available balance to be at least the configured maximum single-ticket payout; insufficient reserve keeps bet acceptance disabled, and ticket-time atomic reservation remains the final safeguard.
-- Apply migrations 045–050 through the normal migration runner. Migration 050 invalidates legacy verified result projections that lack an explicit normal-time score-period marker, so they must be re-fetched or manually reviewed before settlement. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
+- Apply migrations 045–051 through the normal migration runner. Migration 050 invalidates legacy verified result projections that lack an explicit normal-time score-period marker, so they must be re-fetched or manually reviewed before settlement. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
 
 The following flags must remain false until every gate above is proven:
 
@@ -86,11 +86,12 @@ Asian Handicap, totals, Draw No Bet, half-time, player props and other sports re
 - Losing stakes move from the sportsbook hold to clearing; winning/void payouts move from hold to the member; unused reserve returns to the risk-reserve account.
 - A changed provider result after settlement is flagged for owner review. The worker blocks new bets until the owner records that financial reconciliation was completed. No automatic reversal is made.
 
-Owner review endpoints (owner session required):
+Owner review endpoints (OWNER session + CSRF required for POST):
 - `GET /api/owner/sportsbook/v2/result-reviews?limit=50`
 - `POST /api/owner/sportsbook/v2/result-reviews/{ticketId}/acknowledge` with `{ "financiallyReconciled": true, "note": "..." }`
+- `POST /api/owner/sportsbook/v2/result-reviews/{ticketId}/void-refund` with `{ "confirmFullTicketVoid": true, "reason": "...", "evidenceReference": "..." }`
 
-The acknowledgement is an audited owner attestation. Use it only after checking the provider revision and completing any required manual ledger adjustment.
+Acknowledgement persists the exact reviewed provider-result snapshot. Later identical polls do not reopen review; material changes are quarantined again. The manual void/refund path applies only to eligible OPEN tickets with abandoned/postponed events and pending legs. It voids the entire ticket (including every parlay leg), refunds the original stake from the sportsbook hold, releases unused payout reserve, verifies double-entry balances, and records a settlement revision plus audit entry. Settled/historical tickets are rejected; ledger corrections must never happen outside the audited GASTERUS ledger flow.
 
 Member endpoints:
 - `GET /api/member/sportsbook/v2/eligibility`
@@ -101,7 +102,7 @@ Member endpoints:
 ## Release checklist
 
 - [ ] All three GitHub Actions workflows pass on the exact release commit.
-- [ ] Migrations 045–050 apply cleanly and schema readiness passes.
+- [ ] Migrations 045–051 apply cleanly and schema readiness passes.
 - [ ] Settlement regression verifies regulation-time scores are used for FT 1X2 and total extra-time scores are never used.
 - [ ] Trial access and rolling usage baselines for both Sportradar products are confirmed separately.
 - [ ] Real, non-mock provider requests succeed for the configured account and expected coverage.
@@ -111,4 +112,5 @@ Member endpoints:
 - [ ] Risk reserve is funded and reconciled against finance records.
 - [ ] Owner/member session, CSRF, ticket history, responsible-play and audit flows pass staging E2E.
 - [ ] Test accepted tickets through win, loss, void, parlay void-leg, insufficient reserve, duplicate request, stale odds, missing result, corrected result and owner review scenarios.
+- [ ] Run the PostgreSQL sportsbook settlement integration test against the isolated CI database; verify owner correction acknowledgement, unchanged-poll baseline, abandoned/postponed full-ticket refund, parlay leg voids, ledger reconciliation, and duplicate refund rejection.
 - [ ] Only after staging sign-off should the owner explicitly enable betting flags and deploy. No production deployment is performed by this PR.
