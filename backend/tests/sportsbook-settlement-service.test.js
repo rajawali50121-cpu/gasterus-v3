@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSoccerResultReviewSnapshot,
+  hasResultChangedSinceBaseline,
   calculateSportsbookSettlementPayout,
   evaluateSportsbookTicketResults
 } from "../src/sportsbook-next/settlement-service.js";
@@ -26,6 +28,42 @@ const result = overrides => ({
   verified: true,
   provider_payload: { soccer_v4: { score_period: "NORMAL_TIME" } },
   ...overrides
+});
+
+test("reviewed result snapshot prevents unchanged provider polls from reopening corrections", () => {
+  const source = result({
+    provider_payload: {
+      sport_event_status: {
+        status: "closed", match_status: "ended",
+        home_normaltime_score: 2, away_normaltime_score: 1
+      },
+      soccer_v4: {
+        score_period: "NORMAL_TIME",
+        total_home_score: 3, total_away_score: 1,
+        review_required: false
+      }
+    }
+  });
+  const baseline = buildSoccerResultReviewSnapshot(source);
+  const sameResultLater = buildSoccerResultReviewSnapshot({
+    ...source,
+    received_at: new Date("2026-11-27T13:00:00Z")
+  });
+  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, sameResultLater), false);
+
+  const corrected = buildSoccerResultReviewSnapshot({
+    ...source,
+    home_score: 1,
+    provider_payload: {
+      ...source.provider_payload,
+      sport_event_status: {
+        ...source.provider_payload.sport_event_status,
+        home_normaltime_score: 1
+      }
+    }
+  });
+  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, corrected), true);
+  assert.equal(baseline.scorePeriod, "NORMAL_TIME");
 });
 
 test("only confirmed Soccer closed results settle a mapped 1X2 leg", () => {
