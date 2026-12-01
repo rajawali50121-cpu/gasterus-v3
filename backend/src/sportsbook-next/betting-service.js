@@ -170,6 +170,11 @@ export async function getSportsbookBetAcceptanceReadiness({
   const betRevalidationBudget = safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS");
   if (!maxCalls || !Number.isSafeInteger(initialUsage) || initialUsage < 0 ||
       maxCalls - initialUsage < minimumCalls) reasons.push("ODDS_COMPARISON_QUOTA_BUDGET_INSUFFICIENT");
+  if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
+      (!betRevalidationBudget || !maxCalls || !Number.isSafeInteger(initialUsage) || initialUsage < 0 ||
+       maxCalls - initialUsage < minimumCalls + betRevalidationBudget)) {
+    reasons.push("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT");
+  }
   if (maxCalls && Number.isSafeInteger(initialUsage) && initialUsage >= 0) {
     try {
       const quotaUsage = await getSportradarQuotaUsage(redis, {
