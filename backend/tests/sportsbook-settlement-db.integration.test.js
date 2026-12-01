@@ -21,6 +21,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
   const marketKeys = [];
   let eventCounter = 0;
   const assertCode = (code) => error => error?.code === code;
+  const previousResultMaxAge = process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS;
 
   try {
     await pool.query(
@@ -396,7 +397,6 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       { ...parlayVoid, odds: "1.500000", result: { ...parlayVoid, status: "cancelled" } }
     ], { potential: 3000 });
 
-    const previousResultMaxAge = process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS;
     process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS = "3600";
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
     assert.equal(first.settled, 4);
