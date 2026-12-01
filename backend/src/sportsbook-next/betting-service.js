@@ -468,11 +468,17 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
   const market = normalized.markets.find(item => item.key === leg.providerMarketKey);
   assert(market && market.id === storedRow.provider_market_id && market.live === false, 409,
     "Market tidak tersedia atau sudah live menurut Sportradar.", "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+  const storedSpecifiers = String(storedRow.market_payload?.specifiers ?? "");
+  const providerSpecifiers = String(market.specifiers ?? "");
+  assert(providerSpecifiers === storedSpecifiers, 409,
+    "Specifier market berubah di Sportradar.", "SPORTSBOOK_PROVIDER_MARKET_SPECIFIER_CHANGED");
   const book = market.books.find(item => item.id === leg.providerBookId && item.removed !== true);
   assert(book, 409, "Bookmaker sudah tidak menyediakan market ini.", "SPORTSBOOK_PROVIDER_BOOK_REMOVED");
   const outcome = book.outcomes.find(item => item.selectionKey === leg.providerSelectionKey && item.removed !== true);
   assert(outcome && Number.isFinite(outcome.oddsDecimal) && outcome.oddsDecimal > 1, 409,
     "Outcome sudah tidak tersedia di Sportradar.", "SPORTSBOOK_PROVIDER_OUTCOME_REMOVED");
+  assert(String(outcome.type || "").toUpperCase() === String(storedRow.outcome_type || "").toUpperCase(), 409,
+    "Jenis outcome berubah di Sportradar.", "SPORTSBOOK_PROVIDER_OUTCOME_TYPE_CHANGED");
   const providerOddsMicros = decimalOddsToMicros(String(outcome.oddsDecimal));
   assert(providerOddsMicros === leg.expectedOddsMicros, 409,
     "Harga odds berubah di Sportradar. Periksa harga terbaru sebelum mengirim tiket.", "SPORTSBOOK_PRICE_CHANGED");
@@ -594,6 +600,9 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
         current.row.provider_market_id === before.provider_market_id &&
         current.row.provider_book_id === before.provider_book_id &&
         current.row.provider_selection_key === before.provider_selection_key &&
+        current.row.outcome_type === before.outcome_type &&
+        current.row.line_value === before.line_value &&
+        String(current.row.market_payload?.specifiers ?? "") === String(before.market_payload?.specifiers ?? "") &&
         current.outcomeCode === preflight[index].outcomeCode &&
         current.row.mapping_version === before.mapping_version,
       409, "Snapshot atau mapping berubah selama verifikasi provider. Kirim ulang tiket dengan odds terbaru.", "SPORTSBOOK_PROVIDER_SNAPSHOT_CHANGED");
