@@ -8,6 +8,7 @@ on:
       - "backend/migrations/043_sportsbook_v2_provider_timestamps.sql"
       - "backend/migrations/044_sportsbook_v2_market_results_settlement.sql"
       - "backend/migrations/046_sportsbook_v2_bet_acceptance.sql"
+      - "backend/migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql"
       - "backend/src/ledger.js"
       - "backend/tests/sportsbook-next-*.test.js"
       - "backend/tests/sportsbook-*-service.test.js"
