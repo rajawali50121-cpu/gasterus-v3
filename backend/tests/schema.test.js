@@ -97,7 +97,7 @@ test('official Soccer FT 1X2 mapping promotion uses observed production payload 
   assert.ok(sportsbookOfficialMappingVerified.includes("RAISE EXCEPTION 'Official Soccer FT 1X2 mapping promotion failed validation'"));
 });
 
-test('sportsbook regulation-time migration invalidates legacy total-score-only results',()=>{
+test('sportsbook regulation-time migration invalidates legacy total-score-only results',async()=>{
   assert.ok(sportsbookRegulationTimeResults.includes("verified = FALSE"));
   assert.ok(sportsbookRegulationTimeResults.includes("score_period_review_required"));
   assert.ok(sportsbookRegulationTimeResults.includes("received_at = now()"));
