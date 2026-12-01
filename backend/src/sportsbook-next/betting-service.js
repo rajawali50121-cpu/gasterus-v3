@@ -9,6 +9,7 @@ import { SportradarClient } from "./sportradar-client.js";
 import { loadSportsbookConfig } from "./config.js";
 import { normalizeEventMarkets } from "./normalize.js";
 import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
+import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 
 const FEED_STATUS_KEY = "sportsbook:next:feed-status:v1";
 const SNAPSHOT_KEY = "sportsbook:next:snapshot:v1";
@@ -144,6 +145,21 @@ export async function getSportsbookBetAcceptanceReadiness({
   if (!soccerMaxCalls || !Number.isSafeInteger(soccerInitialUsage) || soccerInitialUsage < 0 ||
       soccerInitialUsage > soccerMaxCalls || soccerMaxCalls - soccerInitialUsage < soccerMinimumCalls) {
     reasons.push("SOCCER_QUOTA_BUDGET_INSUFFICIENT");
+  }
+  if (soccerMaxCalls && Number.isSafeInteger(soccerInitialUsage) && soccerInitialUsage >= 0) {
+    try {
+      const soccerUsage = await getSoccerV4QuotaUsage(redis, {
+        initialCallsUsed30Days: soccerInitialUsage,
+        maxCallsPer30Days: soccerMaxCalls
+      });
+      if (soccerUsage.remaining < soccerMinimumCalls) {
+        reasons.push("SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT");
+      }
+    } catch {
+      reasons.push("SOCCER_LIVE_QUOTA_USAGE_UNAVAILABLE");
+    }
+  } else {
+    reasons.push("SOCCER_LIVE_QUOTA_CONFIG_INVALID");
   }
 
   const maxCalls = safeIntegerEnv(env, "SPORTRADAR_MAX_CALLS_PER_30_DAYS");
