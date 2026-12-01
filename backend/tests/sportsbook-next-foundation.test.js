@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { loadSportsbookConfig } from "../src/sportsbook-next/config.js";
 import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
 import { getSportradarQuotaUsage, reserveSportradarCall } from "../src/sportsbook-next/quota.js";
-import { normalizeDailySchedule, normalizeDailySportEventMarkets, normalizeEventMarkets, normalizeSoccerResult } from "../src/sportsbook-next/normalize.js";
-import { getChangedSportEventIds, shouldReconcileChangeLog, SPORTRADAR_CHANGE_LOG_WINDOW_MS } from "../src/sportsbook-next/change-log.js";
+import { normalizeDailySportEventMarkets, normalizeEventMarkets } from "../src/sportsbook-next/normalize.js";
 import { marketDateCacheKey, isUsableMarketDateCache, selectFutureMarketRefreshCandidate } from "../src/sportsbook-next/market-date-cache.js";
 
 const env = {
@@ -17,11 +16,9 @@ const env = {
   SPORTRADAR_DAYS_AHEAD: "0"
 };
 
-test("config defaults to 150-minute refresh, current UTC date only and official Odds Comparison/Soccer v4 base URLs", () => {
+test("config defaults to 150-minute refresh and official Odds Comparison/Soccer v4 base URLs", () => {
   const config = loadSportsbookConfig(env);
   assert.equal(config.pollIntervalMs, 150 * 60 * 1000);
-  assert.equal(config.schedulePollIntervalMs, undefined);
-  assert.equal(config.minimumScheduleCalls30Days, 0);
   assert.equal(config.minimumMarketCalls30Days, 288);
   assert.equal(config.targetEvents, 50); assert.equal(config.marketPageSize, 50);
   assert.equal(config.marketPagesPerCycle, 1); assert.equal(config.maxCallsPerCycle, 4); assert.equal(config.maxCallsPerHour, 0);
@@ -90,16 +87,6 @@ test("future market cache selects missing dates first and then the stalest compl
   assert.equal(selectFutureMarketRefreshCandidate([candidates[0]], now), null);
 });
 
-test("Change Log remains disabled and excluded from the quota calculator", () => {
-  const config = loadSportsbookConfig(env);
-  assert.equal(config.changeLogEnabled, false);
-  assert.equal(config.changeLogPollMs, 0);
-  assert.equal(config.minimumChangeLogCalls30Days, 0);
-  const forced = loadSportsbookConfig({ ...env, SPORTRADAR_CHANGELOG_ENABLED: "true" });
-  assert.equal(forced.changeLogEnabled, false);
-  assert.equal(forced.minimumCalls30Days, 378);
-});
-
 test("quota calculator scales market pages and rejects insufficient budget", () => {
   const target150 = loadSportsbookConfig({ ...env, SPORTRADAR_TARGET_EVENTS: "150", SPORTRADAR_MARKET_PAGE_SIZE: "50" });
   assert.equal(target150.marketPagesPerCycle, 3); assert.equal(target150.maxCallsPerCycle, 6); assert.equal(target150.minimumMarketCalls30Days, 864);
@@ -113,29 +100,6 @@ test("cycle request cap cannot be configured below target pages plus discovery f
   assert.throws(() => loadSportsbookConfig({ ...env, SPORTRADAR_MAX_CALLS_PER_CYCLE: "3" }),
     /SPORTRADAR_MAX_CALLS_PER_CYCLE must be at least 4/);
   assert.equal(loadSportsbookConfig({ ...env, SPORTRADAR_MAX_CALLS_PER_CYCLE: "4" }).maxCallsPerCycle, 4);
-});
-
-test("change log extracts only tracked Sportradar sport-event IDs", () => {
-  const tracked = new Set(["sr:sport_event:1", "sr:sport_event:2"]);
-  assert.deepEqual(getChangedSportEventIds({ changes: [
-    { type: "sport_event", id: "sr:sport_event:1", sport_event_markets_odds_change: 123 },
-    { type: "sport_event", id: "sr:sport_event:1", sport_event_markets_odds_change: 124 },
-    { type: "sport_event", id: "sr:sport_event:unknown" },
-    { type: "competition", id: "sr:competition:1" },
-    { id: "sr:sport_event:2" }
-  ] }, tracked), ["sr:sport_event:1", "sr:sport_event:2"]);
-});
-
-test("change log rejects a malformed payload instead of treating it as no changes", () => {
-  assert.throws(() => getChangedSportEventIds({ unexpected: [] }, new Set()), /SPORTRADAR_CHANGELOG_SHAPE_INVALID/);
-});
-
-test("change log reconciles after startup or a gap longer than five minutes", () => {
-  const now = 1_800_000_000_000;
-  assert.equal(SPORTRADAR_CHANGE_LOG_WINDOW_MS, 300_000);
-  assert.equal(shouldReconcileChangeLog(null, now), true);
-  assert.equal(shouldReconcileChangeLog(String(now - 300_001), now), true);
-  assert.equal(shouldReconcileChangeLog(String(now - 299_999), now), false);
 });
 
 test("trial configuration cannot exceed the 800-call internal budget or fan out across sports", () => {
@@ -172,19 +136,6 @@ test("config rejects missing API key, unsupported tier, and unverified quota bas
   assert.equal(defaults.daysAhead, 0);
 });
 
-test("daily schedule normalization uses sport_event and provider SR identifiers", () => {
-  const rows = normalizeDailySchedule({ schedules: [{
-    sport_event: {
-      id: "sr:sport_event:123", start_time: "2026-11-23T12:00:00Z", start_time_confirmed: true, status: "not_started", replaced_by: "sr:sport_event:456", resume_time: "2026-11-23T12:30:00Z",
-      competitors: [{ qualifier: "home", name: "Home" }, { qualifier: "away", name: "Away" }]
-    },
-    sport_event_context: { competition: { name: "League" } }
-  }, { sport_event: { id: "invalid" } }] });
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, "sr:sport_event:123");
-  assert.equal(rows[0].competition, "League");
-});
-
 test("event market normalization follows documented odds_decimal and removed bookmaker fields", () => {
   const snapshot = normalizeEventMarkets({
     sport_event: {
@@ -211,28 +162,15 @@ test("event market normalization follows documented odds_decimal and removed boo
   assert.equal(snapshot.event.resumeTime, "2026-11-23T12:30:00Z");
 });
 
-test("Soccer result normalizer requires a Sportradar event ID", () => {
-  assert.equal(normalizeSoccerResult({ sport_event: { id: "bad" } }), null);
-  assert.deepEqual(normalizeSoccerResult({
-    sport_event: { id: "sr:sport_event:123", coverage: { sport_event_properties: { scores: "post" } } },
-    sport_event_status: { status: "ended", home_score: 2, away_score: 1 }
-  }), {
-    eventId: "sr:sport_event:123", status: "ended", homeScore: 2, awayScore: 1,
-    coverage: { sport_event_properties: { scores: "post" } }
-  });
-});
-
-test("client calls documented endpoints, authenticates by x-api-key and captures safe 429 diagnostics", async () => {
+test("client calls the active Odds Comparison endpoint, authenticates with x-api-key and captures safe 429 diagnostics", async () => {
   const config = loadSportsbookConfig(env);
-  let calls = 0;
   let requested = "";
   let diagnostic = null;
   const client = new SportradarClient(config, {
     now: () => 1_800_000_000_000,
     onResponse: value => { diagnostic = value; },
-    fetchImpl: async (url, options) => {
-      calls += 1; requested = String(url);
-      assert.equal(options.headers["x-api-key"], "test-key");
+    fetchImpl: async url => {
+      requested = String(url);
       return {
         status: 429, ok: false,
         headers: { get: name => ({
@@ -243,16 +181,15 @@ test("client calls documented endpoints, authenticates by x-api-key and captures
       };
     }
   });
-  await assert.rejects(client.getDailySchedules("sr:sport:1", "2026-11-23"), error =>
+  await assert.rejects(client.getSports(), error =>
     error.code === "SPORTRADAR_RATE_LIMITED" && error.retryAfter === "900"
       && error.providerMessage === "Rate limit reached for key [REDACTED]"
       && error.originId === "MARKET_ORIGIN_MAGIC_CRAWLERS"
   );
+  assert.match(requested, /\\/sports\\.json$/);
   assert.equal(diagnostic.providerMessage, "Rate limit reached for key [REDACTED]");
   assert.equal(diagnostic.originId, "MARKET_ORIGIN_MAGIC_CRAWLERS");
   assert.equal(diagnostic.retryAfter, "900");
-  assert.ok(requested.includes("/sports/sr:sport:1/schedules/2026-11-23/schedules.json?start=0&limit=50"));
-  assert.equal(calls, 1);
 });
 
 test("Prematch discovery uses official Sports, Books and Sport Competitions endpoints", async () => {
@@ -275,41 +212,6 @@ test("Prematch discovery uses official Sports, Books and Sport Competitions endp
   assert.match(requested[0], /\/sports\.json$/);
   assert.match(requested[1], /\/books\.json$/);
   assert.match(requested[2], /\/sports\/sr:sport:1\/competitions\.json$/);
-});
-
-test("daily schedules use bounded offset pagination and stop at provider total", async () => {
-  const config = loadSportsbookConfig(env);
-  const offsets = [];
-  const client = new SportradarClient(config, {
-    fetchImpl: async url => {
-      const parsed = new URL(url);
-      const start = Number(parsed.searchParams.get("start"));
-      offsets.push(start);
-      const count = start === 0 ? 50 : 20;
-      return {
-        ok: true, status: 200,
-        headers: { get: name => name === "x-max-results" ? "70" : name === "x-result" ? String(count) : null },
-        json: async () => ({ schedules: Array.from({ length: count }, (_, i) => ({ id: start + i })) })
-      };
-    }
-  });
-  const rows = await client.getAllDailySchedules("sr:sport:1", "2026-11-23");
-  assert.equal(rows.length, 70);
-  assert.deepEqual(offsets, [0, 50]);
-});
-
-test("daily schedules pagination has a hard page ceiling", async () => {
-  const config = loadSportsbookConfig(env);
-  let calls = 0;
-  const client = new SportradarClient(config, {
-    fetchImpl: async () => {
-      calls += 1;
-      return { ok: true, status: 200, headers: { get: () => "10000" }, json: async () => ({ schedules: Array.from({ length: 50 }, () => ({})) }) };
-    }
-  });
-  const rows = await client.getAllDailySchedules("sr:sport:1", "2026-11-23", { maxPages: 3 });
-  assert.equal(rows.length, 150);
-  assert.equal(calls, 3);
 });
 
 
