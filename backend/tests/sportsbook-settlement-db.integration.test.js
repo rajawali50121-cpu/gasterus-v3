@@ -440,9 +440,18 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       settlementRule: "SOCCER_TOTALS_2WAY", outcome: "UNDER",
       lineValue: "2.25", odds: "2.000000", result: totalsHalfWonEvent
     }], { stake: 1000, potential: 2000 });
+    const unmappedEvent = await addEvent("unmapped-market", {
+      home: 2, away: 1, marketId: "sr:market:999"
+    });
+    const unmappedTicket = await addTicket("unmapped-market", [{
+      ...unmappedEvent, marketId: "sr:market:999", marketCode: "UNSUPPORTED_MARKET",
+      settlementRule: "UNSUPPORTED_MARKET", outcome: "HOME",
+      odds: "2.000000", result: unmappedEvent
+    }], { stake: 1000, potential: 2000 });
 
     const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
     assert.equal(halfSummary.settled, 3, JSON.stringify(halfSummary));
+    assert.equal(halfSummary.manualReview, 1, JSON.stringify(halfSummary));
     assert.equal(halfSummary.lost, 1);
     assert.equal(halfSummary.won, 2);
     const halfStates = await pool.query(
@@ -453,6 +462,13 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(halfStatusById.get(ahHalfLostTicket), "LOST");
     assert.equal(halfStatusById.get(ahHalfWonTicket), "WON");
     assert.equal(halfStatusById.get(totalsHalfWonTicket), "WON");
+    const unmappedState = await pool.query(
+      "SELECT status,review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
+      [unmappedTicket]
+    );
+    assert.equal(unmappedState.rows[0].status, "OPEN");
+    assert.equal(unmappedState.rows[0].review_required, true);
+    assert.equal(unmappedState.rows[0].review_reason, "SETTLEMENT_MAPPING_UNSUPPORTED");
     const halfLegs = await pool.query(
       "SELECT ticket_id,result_status,result_payload->>'lineValue' AS line_value FROM sportsbook_v2_ticket_legs WHERE ticket_id=ANY($1::uuid[])",
       [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
