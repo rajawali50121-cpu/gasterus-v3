@@ -441,8 +441,19 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       lineValue: "2.25", odds: "2.000000", result: totalsHalfWonEvent
     }], { stake: 1000, potential: 2000 });
 
+    const halfCandidatesDebug = await pool.query(`
+      SELECT t.invoice,t.status,t.review_required,t.review_reason,
+             l.provider_event_id,l.market_code,r.event_status,r.verified,
+             r.provider_payload->'soccer_v4'->>'review_required' AS result_review
+      FROM sportsbook_v2_tickets t
+      JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+      JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+      WHERE t.status='OPEN' AND r.verified=TRUE AND r.event_status IN ('closed','cancelled')
+      ORDER BY t.invoice,l.leg_no
+    `);
+    console.log("SPORTSBOOK_HALF_CANDIDATES", JSON.stringify(halfCandidatesDebug.rows));
     const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(halfSummary.settled, 3);
+    assert.equal(halfSummary.settled, 3, JSON.stringify(halfSummary));
     assert.equal(halfSummary.lost, 1);
     assert.equal(halfSummary.won, 2);
     const halfStates = await pool.query(
