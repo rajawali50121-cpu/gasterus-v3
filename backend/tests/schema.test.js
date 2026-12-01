@@ -10,6 +10,7 @@ const sportsbookOfficialMappingCandidate=await readFile(new URL('../migrations/0
 const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql',import.meta.url),'utf8');
 const sportsbookRegulationTimeResults=await readFile(new URL('../migrations/050_sportsbook_v2_regulation_time_results.sql',import.meta.url),'utf8');
 const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
+const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -52,7 +53,7 @@ test('sportsbook ticket acceptance supports Sportradar Trial and keeps ledger sa
   for(const token of ['SPORTRADAR_ACCESS_LEVEL','SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED','SOCCER_ACCESS_LEVEL_UNSUPPORTED','postTransfer','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','enforceResponsiblePlay','requestFingerprint','NO_VERIFIED_MARKET_MAPPINGS','listMemberSportsbookTickets']) assert.ok(sportsbookBettingService.includes(token),token);
   assert.ok(!sportsbookBettingService.includes('PRODUCTION_ENTITLEMENT_REQUIRED'));
   for(const token of ['CHANGE_LOG_WINDOW_STALE','change_log_verified_at','NO_FRESH_DAILY_SCHEDULES','SPORTSBOOK_SCHEDULE_NOT_VERIFIED','SCHEDULE_MAX_AGE_MINUTES']) assert.ok(!sportsbookBettingService.includes(token),token);
-  assert.ok(sportsbookBettingService.includes('SUPPORTED_MARKET_CODE'));
+  assert.ok(sportsbookBettingService.includes('SUPPORTED_SETTLEMENT_CONTRACTS'));
   assert.ok(sportsbookBettingService.includes('SPORTSBOOK_SETTLEMENT_RULE_UNSUPPORTED'));
   assert.ok(sportsbookWorker.includes('getAllDailySportEventMarkets'));
   assert.ok(!sportsbookWorker.includes('runChangeLogCycle'));
@@ -64,7 +65,7 @@ test('sportsbook acceptance cannot start before settlement is explicitly enabled
 });
 
 test('sportsbook settlement uses confirmed results, SKIP LOCKED and the existing double-entry ledger',()=>{
-  for(const token of ['FOR UPDATE OF t SKIP LOCKED','evaluateSoccer1x2Leg','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','PAYOUT_RESERVE_RELEASE','postSystemTransfer','postTransfer','SPORTSBOOK_TICKET_SETTLED']) assert.ok(sportsbookSettlementService.includes(token),token);
+  for(const token of ['FOR UPDATE OF t SKIP LOCKED','evaluateSoccerMarketLeg','calculateTicketPayout','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','PAYOUT_RESERVE_RELEASE','postSystemTransfer','postTransfer','SPORTSBOOK_TICKET_SETTLED']) assert.ok(sportsbookSettlementService.includes(token),token);
   assert.ok(sportsbookBetAcceptanceSchema.includes('settlement_ledger_transaction_id'));
 });
 
@@ -76,6 +77,18 @@ test('sportsbook Odds Comparison ingestion uses one active bulk market pipeline'
   assert.ok(!sportsbookWorker.includes('normalizeDailySchedule'));
   assert.ok(!sportsbookWorker.includes('SCHEDULE_CURSOR_PREFIX'));
   assert.ok(!sportsbookRepository.includes('persistSportsbookSchedules'));
+});
+
+test('sportsbook Asian Handicap and Totals settlement migration stores immutable lines and half results',()=>{
+  for(const token of ['ADD COLUMN IF NOT EXISTS line_value TEXT','ADD COLUMN IF NOT EXISTS period_code TEXT',
+    "'HALF_WON'","'HALF_LOST'","'PUSH'"]) assert.ok(sportsbookLineSettlementSchema.includes(token),token);
+  assert.doesNotMatch(sportsbookLineSettlementSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  const verifier = readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  return verifier.then(content => {
+    assert.ok(content.includes("052_sportsbook_v2_asian_handicap_totals_settlement.sql"));
+    assert.ok(content.includes("('sportsbook_v2_ticket_legs','line_value')"));
+    assert.ok(content.includes("('sportsbook_v2_ticket_legs','period_code')"));
+  });
 });
 
 test('settled result corrections are quarantined for audited owner review',()=>{
