@@ -14,6 +14,9 @@ const validSnapshot = {
   events: [{
     id: "sr:sport_event:123",
     scheduled: "2026-11-25T10:00:00.000Z",
+    status: "not_started",
+    startTimeConfirmed: true,
+    replacedBy: null,
     home: "Home",
     away: "Away",
     markets: [{
@@ -81,6 +84,59 @@ test("public feed excludes events and markets without valid prematch odds", asyn
   );
 });
 
+test("public feed hides events after kick-off and rejects invalid schedules", async () => {
+  const started = {
+    ...validSnapshot,
+    events: [{
+      ...validSnapshot.events[0],
+      status: "started",
+      scheduled: "2026-11-25T05:59:59.000Z"
+    }]
+  };
+  await assert.rejects(
+    readPublicSportsbookSnapshot({ redis: redisWith(started), now }),
+    error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE" && error.status === 503
+  );
+  const invalid = {
+    ...validSnapshot,
+    events: [{ ...validSnapshot.events[0], scheduled: "invalid-time" }]
+  };
+  await assert.rejects(
+    readPublicSportsbookSnapshot({ redis: redisWith(invalid), now }),
+    error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE" && error.status === 503
+  );
+});
+
+test("future but unconfirmed or replaced events remain display-only", async () => {
+  for (const patch of [
+    { startTimeConfirmed: false },
+    { replacedBy: "sr:sport_event:999" }
+  ]) {
+    const result = await readPublicSportsbookSnapshot({
+      redis: redisWith({
+        ...validSnapshot,
+        events: [{ ...validSnapshot.events[0], ...patch }]
+      }),
+      now,
+      loadMappings: async () => ({
+        rows: [{
+          sport_id: "sr:sport:1",
+          provider_market_id: "sr:market:1",
+          provider_market_name: "1X2",
+          period_code: "FT",
+          specifiers: "",
+          outcomes: { HOME: "HOME" },
+          market_code: "SOCCER_1X2_3WAY",
+          settlement_rule: "SOCCER_1X2_3WAY"
+        }]
+      })
+    });
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].markets[0].bettable, false);
+    assert.equal(result.betAcceptanceEnabled, false);
+  }
+});
+
 test("public feed reports Redis read failures without attempting provider calls", async () => {
   const calls = [];
   const redis = { get: async key => { calls.push(key); throw new Error("redis unavailable"); } };
@@ -139,7 +195,7 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
       sportId: "sr:sport:1",
       markets: [
         {
-          id: "sr:market:ah", name: "Asian Handicap", key: "sr:market:ah|Asian Handicap",
+          id: "sr:market:987", name: "Asian Handicap", key: "sr:market:987|Asian Handicap",
           specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [{
             id: "sr:outcome:ah-home", type: "home_handicap", name: "Home",
@@ -147,7 +203,7 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
           }]}]
         },
         {
-          id: "sr:market:total", name: "Total", key: "sr:market:total|Total",
+          id: "sr:market:988", name: "Total", key: "sr:market:988|Total",
           specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [{
             id: "sr:outcome:over", type: "over", name: "Over",
@@ -160,14 +216,14 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
   const rows = [
     {
       sport_id: "sr:sport:1", period_code: "FT",
-      provider_market_id: "sr:market:ah", provider_market_name: "Asian Handicap",
+      provider_market_id: "sr:market:987", provider_market_name: "Asian Handicap",
       specifiers: "", outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
       market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
       settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY"
     },
     {
       sport_id: "sr:sport:1", period_code: "FT",
-      provider_market_id: "sr:market:total", provider_market_name: "Total",
+      provider_market_id: "sr:market:988", provider_market_name: "Total",
       specifiers: "", outcomes: { OVER: "OVER", UNDER: "UNDER" },
       market_code: "SOCCER_TOTALS_2WAY",
       settlement_rule: "SOCCER_TOTALS_2WAY"
