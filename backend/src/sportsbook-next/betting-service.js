@@ -125,11 +125,12 @@ export async function getSportsbookBetAcceptanceReadiness({
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
   if (String(env.SPORTRADAR_ODDS_ENABLED || "").toLowerCase() !== "true") reasons.push("ODDS_WORKER_DISABLED");
   if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
-  if (String(env.SPORTRADAR_ACCESS_LEVEL || "").toLowerCase() !== "production") reasons.push("PRODUCTION_ENTITLEMENT_REQUIRED");
+  const oddsAccessLevel = String(env.SPORTRADAR_ACCESS_LEVEL || "").trim().toLowerCase();
+  if (!["trial", "production"].includes(oddsAccessLevel)) reasons.push("SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED");
   if (String(env.SPORTRADAR_QUOTA_BASELINE_CONFIRMED || "").toLowerCase() !== "true") reasons.push("QUOTA_BASELINE_UNCONFIRMED");
   if (String(env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() !== "true") reasons.push("SOCCER_RESULTS_WORKER_DISABLED");
-  const soccerAccessLevel = String(env.SPORTRADAR_SOCCER_ACCESS_LEVEL || env.SPORTRADAR_ACCESS_LEVEL || "").toLowerCase();
-  if (soccerAccessLevel !== "production") reasons.push("SOCCER_PRODUCTION_ENTITLEMENT_REQUIRED");
+  const soccerAccessLevel = String(env.SPORTRADAR_SOCCER_ACCESS_LEVEL || env.SPORTRADAR_ACCESS_LEVEL || "").trim().toLowerCase();
+  if (!["trial", "production"].includes(soccerAccessLevel)) reasons.push("SOCCER_ACCESS_LEVEL_UNSUPPORTED");
   if (String(env.SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED || "").toLowerCase() !== "true") reasons.push("SOCCER_QUOTA_BASELINE_UNCONFIRMED");
   const soccerMaxCalls = safeIntegerEnv(env, "SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS");
   const soccerInitialRaw = String(env.SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE ?? "").trim();
