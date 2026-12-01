@@ -74,15 +74,15 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
               INSERT INTO sportsbook_v2_prices(
                 provider_event_id,provider_market_key,provider_market_id,provider_book_id,provider_book_name,
                 provider_selection_key,provider_outcome_id,external_outcome_id,external_market_id,external_sport_event_id,field_id,player_id,player_name,outcome_type,outcome_name,
-                odds_decimal,opening_odds_decimal,line_value,is_active,source_updated_at,received_at,change_log_verified_at,provider_payload
-               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,TRUE,$19,$20,NULL,$21::jsonb)
+                odds_decimal,opening_odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,TRUE,$19,$20,$21::jsonb)
               ON CONFLICT(provider_event_id,provider_market_key,provider_book_id,provider_selection_key)
               DO UPDATE SET provider_book_name=excluded.provider_book_name,
                 provider_outcome_id=excluded.provider_outcome_id,external_outcome_id=excluded.external_outcome_id,external_market_id=excluded.external_market_id,external_sport_event_id=excluded.external_sport_event_id,field_id=excluded.field_id,player_id=excluded.player_id,player_name=excluded.player_name,outcome_type=excluded.outcome_type,
                 outcome_name=excluded.outcome_name,odds_decimal=excluded.odds_decimal,
                 opening_odds_decimal=excluded.opening_odds_decimal,line_value=excluded.line_value,
                 is_active=TRUE,source_updated_at=excluded.source_updated_at,
-                received_at=excluded.received_at,change_log_verified_at=NULL,
+                received_at=excluded.received_at,
                 provider_payload=excluded.provider_payload
             `,[
               event.id,market.key||`${market.id}|${market.name||market.id}`,market.id,book.id,book.name||null,key,outcome.id||null,
