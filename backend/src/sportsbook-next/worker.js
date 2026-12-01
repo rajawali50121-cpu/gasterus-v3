@@ -5,9 +5,9 @@ import { closeDatabase } from "./db.js";
 import { logger } from "../logger.js";
 import { loadSportsbookConfig, isSportradarOddsEnabled } from "./config.js";
 import { SportradarClient } from "./sportradar-client.js";
-import { normalizeDailySchedule, normalizeDailySportEventMarkets } from "./normalize.js";
+import { normalizeDailySportEventMarkets } from "./normalize.js";
 import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
-import { persistSportsbookSchedules, persistSportsbookSnapshot } from "./repository.js";
+import { persistSportsbookSnapshot } from "./repository.js";
 import { setSportsbookHalt, getSportsbookHalt, clearSportsbookHalt } from "./halt.js";
 import { marketDateCacheKey, isUsableMarketDateCache, selectFutureMarketRefreshCandidate } from "./market-date-cache.js";
 
@@ -17,11 +17,6 @@ const HEARTBEAT_KEY = "sportsbook:next:worker-heartbeat:v1";
 const FEED_STATUS_KEY = "sportsbook:next:feed-status:v1";
 const COVERAGE_KEY = "sportsbook:next:coverage:v1";
 const COVERAGE_TTL_SECONDS = 24 * 60 * 60;
-const SCHEDULE_CURSOR_PREFIX = "sportsbook:next:schedule-cursor:v1:";
-const SCHEDULE_COMPLETE_PREFIX = "sportsbook:next:schedule-complete:v1:";
-const SCHEDULE_CACHE_TTL_SECONDS = 60 * 60;
-const SCHEDULE_STATUS_KEY = "sportsbook:next:schedule-status:v1";
-const SCHEDULE_CURSOR_TTL_SECONDS = 48 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const shutdownController = new AbortController();
 let stopping = false;
@@ -97,80 +92,6 @@ async function refreshCoverage(config, client, { allowFetch = true } = {}) {
   };
   await redis.set(COVERAGE_KEY, JSON.stringify(coverage), { EX: COVERAGE_TTL_SECONDS });
   return coverage;
-}
-
-export async function syncDailySchedules(config, client, {
-  redisClient = redis,
-  persistSchedules = persistSportsbookSchedules,
-  now = () => new Date().toISOString(),
-  dateForDay = utcDate
-} = {}) {
-  const rows = [];
-  const status = [];
-  for (const sportId of config.sportIds) {
-    for (let day = 0; day <= config.daysAhead; day += 1) {
-      const date = dateForDay(day);
-      const completeKey = `${SCHEDULE_COMPLETE_PREFIX}${sportId}:${date}`;
-      if (await redisClient.get(completeKey)) continue;
-      if (client.cycleCalls >= config.maxCallsPerCycle) {
-        status.push({ sportId, date, deferred: true, reason: "CYCLE_BUDGET" });
-        continue;
-      }
-      const cursorKey = `${SCHEDULE_CURSOR_PREFIX}${sportId}:${date}`;
-      const cursorRaw = await redisClient.get(cursorKey);
-      const start = cursorRaw === null ? 0 : Number(cursorRaw);
-      if (!Number.isSafeInteger(start) || start < 0) {
-        throw new Error("SPORTRADAR_SCHEDULE_CURSOR_INVALID");
-      }
-      try {
-        const response = await client.getDailySchedules(sportId, date, { start, limit: 50 });
-        const scheduleItems = response.body?.schedules;
-        if (!Array.isArray(scheduleItems)) {
-          throw new Error("SPORTRADAR_DAILY_SCHEDULES_SHAPE_INVALID");
-        }
-        const normalized = normalizeDailySchedule({ schedules: scheduleItems });
-        const receivedAt = now();
-        await persistSchedules(normalized, sportId, receivedAt);
-        rows.push(...normalized);
-
-        const maxHeader = response.headers.get("x-max-results");
-        const resultHeader = response.headers.get("x-result");
-        const maxResults = maxHeader === null ? null : Number(maxHeader);
-        const receivedCount = resultHeader === null ? null : Number(resultHeader);
-        const hasMore = scheduleItems.length > 0 && (
-          (maxResults !== null && Number.isFinite(maxResults))
-            ? start + scheduleItems.length < maxResults
-            : (receivedCount !== null && Number.isFinite(receivedCount))
-              ? receivedCount >= 50
-              : scheduleItems.length >= 50
-        );
-        if (hasMore) {
-          await redisClient.set(cursorKey, String(start + scheduleItems.length), { EX: SCHEDULE_CURSOR_TTL_SECONDS });
-        } else {
-          await redisClient.del(cursorKey);
-          await redisClient.set(completeKey, receivedAt, { EX: SCHEDULE_CACHE_TTL_SECONDS });
-        }
-        status.push({
-          sportId, date, start, received: scheduleItems.length,
-          normalized: normalized.length, complete: !hasMore
-        });
-      } catch (error) {
-        if (["SPORTRADAR_HOURLY_QUOTA_EXHAUSTED","SPORTRADAR_30_DAY_QUOTA_EXHAUSTED","SPORTRADAR_RATE_LIMITED"].includes(error?.code)) {
-          status.push({
-            sportId, date, deferred: true, quotaLimited: true,
-            code: error.code, retryAfter: error.retryAfter || null
-          });
-          break;
-        }
-        status.push({ sportId, date, deferred: true, code: error?.code || "SCHEDULE_SYNC_FAILED" });
-        logger.warn("Sportradar Daily Schedules sync deferred", {
-          sportId, date, code: error?.code || "SCHEDULE_SYNC_FAILED"
-        });
-        break;
-      }
-    }
-  }
-  return { rows, status };
 }
 
 async function runCycle(config, client) {
@@ -466,8 +387,6 @@ async function main() {
   });
   logger.info("Sportradar sportsbook replacement worker started", {
     pollMinutes: config.pollIntervalMs / 60_000,
-    changeLogEnabled: config.changeLogEnabled,
-    changeLogPollSeconds: 0,
     minimumCalls30Days: config.minimumCalls30Days,
     sportCount: config.sportIds.length,
     daysAhead: config.daysAhead, targetEvents: config.targetEvents,
