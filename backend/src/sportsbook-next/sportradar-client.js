@@ -110,39 +110,6 @@ export class SportradarClient {
   getSports() { return this.request(this.config.prematchBaseUrl, "sports"); }
   getBooks() { return this.request(this.config.prematchBaseUrl, "books"); }
   getCompetitions(sportId) { return this.request(this.config.prematchBaseUrl, `sports/${encodeUrnPathSegment(sportId)}/competitions`); }
-  getDailySchedules(sportId, date, { start = 0, limit = 50 } = {}) {
-    return this.request(this.config.prematchBaseUrl,
-      `sports/${encodeUrnPathSegment(sportId)}/schedules/${encodeURIComponent(date)}/schedules`, { start, limit });
-  }
-  async getAllDailySchedules(sportId, date, { pageSize = 50, maxPages = 20 } = {}) {
-    const items = [];
-    let start = 0;
-    for (let page = 0; page < maxPages; page += 1) {
-      const result = await this.getDailySchedules(sportId, date, { start, limit: pageSize });
-      const rows = result.body?.schedules ?? [];
-      items.push(...rows);
-      const reportedHeader = result.headers.get("x-max-results");
-      const receivedHeader = result.headers.get("x-result");
-      const reported = reportedHeader === null ? null : Number(reportedHeader);
-      const received = receivedHeader === null ? null : Number(receivedHeader);
-      if (reported !== null && Number.isFinite(reported) && reported > start + rows.length) {
-        start += rows.length || pageSize;
-        continue;
-      }
-      if (received !== null && Number.isFinite(received) && received >= pageSize) {
-        start += rows.length || pageSize;
-        continue;
-      }
-      // Some provider responses omit pagination headers. A full page is the
-      // only safe signal to request the next offset; maxPages remains the cap.
-      if ((reportedHeader === null && receivedHeader === null) && rows.length >= pageSize) {
-        start += rows.length || pageSize;
-        continue;
-      }
-      break;
-    }
-    return items;
-  }
   getDailySportEventMarkets(sportId, date, { start = 0, limit = 50 } = {}) {
     return this.request(this.config.prematchBaseUrl,
       `sports/${encodeUrnPathSegment(sportId)}/schedules/${encodeURIComponent(date)}/sport_event_markets`, { start, limit });
@@ -190,9 +157,6 @@ export class SportradarClient {
   }
   getSportEventMarkets(eventId, { live = false } = {}) {
     return this.request(this.config.prematchBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/sport_event_markets`, { live });
-  }
-  getSoccerDailySchedules(date) {
-    return this.request(this.config.soccerBaseUrl, `schedules/${encodeURIComponent(date)}/schedules`);
   }
   getSoccerDailySummaries(date) {
     return this.request(this.config.soccerBaseUrl, `schedules/${encodeURIComponent(date)}/summaries`);
