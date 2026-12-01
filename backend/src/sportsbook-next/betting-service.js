@@ -4,7 +4,6 @@ import { AppError, assert } from "../errors.js";
 import { memberAccount, postSystemTransfer, postTransfer, SYSTEM_ACCOUNTS } from "../ledger.js";
 import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
-import { evaluateOddsFreshness, FRESHNESS_CODES } from "./prematch-freshness-guard.js";
 import { SportradarClient } from "./sportradar-client.js";
 import { loadSportsbookConfig } from "./config.js";
 import { normalizeEventMarkets } from "./normalize.js";
@@ -337,46 +336,6 @@ function mapExistingTicket(row, fingerprint) {
     balanceBefore: Number(row.balance_before), balanceAfter: Number(row.balance_after),
     duplicate: true
   };
-}
-
-export function evaluateStoredBetPriceFreshness({ receivedAt, scheduledAt, odds, expectedOdds, marketActive, priceActive, isLive, scheduleConfirmed, replacedBy, nowMs, maxAgeSeconds }) {
-  const invalid = (code, reason) => ({ ok: false, code, reason });
-  if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds <= 0) {
-    return invalid("SPORTSBOOK_PRICE_STALE", "Batas umur harga wajib dikonfigurasi.");
-  }
-  if (scheduleConfirmed !== true) {
-    return invalid("SPORTSBOOK_SCHEDULE_UNCONFIRMED", "Jadwal belum dikonfirmasi oleh Sportradar.");
-  }
-  if (typeof replacedBy === "string" && replacedBy) {
-    return invalid("SPORTSBOOK_EVENT_REPLACED", "Pertandingan telah digantikan oleh event provider lain.");
-  }
-  const capturedAt = Date.parse(String(receivedAt || ""));
-  const startsAt = Date.parse(String(scheduledAt || ""));
-  if (!Number.isFinite(capturedAt) || !Number.isFinite(startsAt) || !Number.isFinite(nowMs)) {
-    return invalid("SPORTSBOOK_PRICE_STALE", "Timestamp harga atau jadwal tidak valid.");
-  }
-  const result = evaluateOddsFreshness({
-    snapshot: {
-      capturedAt,
-      eventStartsAt: startsAt,
-      marketStatus: marketActive === true && priceActive === true && isLive === false ? "open" : "removed",
-      price: Number(odds)
-    },
-    clientPrice: Number(expectedOdds),
-    now: nowMs,
-    config: { maxAgeMinutes: maxAgeSeconds / 60, cutoffBeforeKickoffMinutes: KICKOFF_CUTOFF_MINUTES }
-  });
-  if (result.ok) return result;
-  if (result.code === FRESHNESS_CODES.STALE_SNAPSHOT) {
-    return invalid("SPORTSBOOK_PRICE_STALE", "Harga odds sudah kedaluwarsa. Muat ulang odds terbaru.");
-  }
-  if (result.code === FRESHNESS_CODES.EVENT_NEAR_KICKOFF || result.code === FRESHNESS_CODES.EVENT_STARTED) {
-    return invalid("SPORTSBOOK_KICKOFF_CUTOFF", result.reason);
-  }
-  if (result.code === FRESHNESS_CODES.PRICE_CHANGED) {
-    return invalid("SPORTSBOOK_PRICE_CHANGED", result.reason);
-  }
-  return invalid("SPORTSBOOK_PRICE_STALE", result.reason);
 }
 
 async function loadBettablePrice(client, leg, nowMs, env) {
