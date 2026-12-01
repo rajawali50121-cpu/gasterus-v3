@@ -72,23 +72,34 @@ test("provider outcome mapping is explicit and rejects unknown outcome types", (
 test("closed soccer results remain verifiable when optional provider generated_at is absent", () => {
   const live = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:10" },
-    sport_event_status: { status: "live", home_score: 1, away_score: 0 }
+    sport_event_status: { status: "live", home_score: 1, away_score: 0, home_normaltime_score: 1, away_normaltime_score: 0 }
   }, { generatedAt: "2026-11-25T01:00:00Z" });
   assert.equal(live.isFinal, false);
   assert.equal(live.verified, false);
   const final = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:10" },
-    sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+    sport_event_status: { status: "closed", home_score: 4, away_score: 2, home_normaltime_score: 1, away_normaltime_score: 2 }
   }, { generatedAt: "2026-11-25T01:00:00Z" });
   assert.equal(final.isFinal, true);
   assert.equal(final.verified, true);
+  assert.equal(final.homeScore, 1);
+  assert.equal(final.awayScore, 2);
+  assert.equal(final.totalHomeScore, 4);
+  assert.equal(final.totalAwayScore, 2);
   const noTimestamp = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:10" },
-    sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+    sport_event_status: { status: "closed", home_score: 2, away_score: 1, home_normaltime_score: 2, away_normaltime_score: 1 }
   });
   assert.equal(noTimestamp.providerGeneratedAt, null);
   assert.equal(noTimestamp.verified, true);
+  assert.equal(noTimestamp.scorePeriod, "NORMAL_TIME");
   assert.ok(noTimestamp.receivedAt);
+  const missingNormalTime = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:11" },
+    sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+  });
+  assert.equal(missingNormalTime.verified, false);
+  assert.equal(missingNormalTime.reviewRequired, true);
 });
 
 test("result feed validates its root shape and event identity", () => {
