@@ -94,6 +94,17 @@ try {
     throw new Error("Official Soccer FT 1X2 mapping must be VERIFIED/enabled with uppercase canonical outcome keys");
   }
 
+  const unscopedResults = await pool.query(`
+    SELECT COUNT(*)::int AS count
+    FROM sportsbook_v2_event_results
+    WHERE result_source='sportradar-soccer-v4'
+      AND verified=TRUE
+      AND COALESCE(provider_payload->'soccer_v4'->>'score_period','') <> 'NORMAL_TIME'
+  `);
+  if (Number(unscopedResults.rows[0]?.count || 0) > 0) {
+    throw new Error("Verified Soccer results must carry the NORMAL_TIME score-period marker");
+  }
+
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
