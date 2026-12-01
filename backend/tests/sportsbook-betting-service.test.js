@@ -89,6 +89,8 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   const stored = {
     scheduled_at: new Date("2026-11-28T11:00:00.000Z"),
     provider_market_id: "sr:market:1",
+    outcome_type: "home",
+    market_payload: { specifiers: "" },
     odds_decimal: "2.100"
   };
   const payload = {
@@ -149,6 +151,8 @@ test("provider revalidation locks the exact Asian Handicap line, not only event 
   const stored = {
     scheduled_at: new Date("2026-11-28T11:00:00.000Z"),
     provider_market_id: "sr:market:ah",
+    outcome_type: "home_handicap",
+    market_payload: { specifiers: "" },
     odds_decimal: "2.00",
     line_value: "-0.25"
   };
