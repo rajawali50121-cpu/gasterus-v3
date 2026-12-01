@@ -53,6 +53,17 @@ test("results without a recorded normal-time score period are quarantined", () =
   assert.equal(evaluation.reason, "RESULT_SCORE_PERIOD_UNVERIFIED");
 });
 
+test("only Soccer v4 provider results with explicit normal-time score metadata can settle", () => {
+  for (const patch of [
+    { result_source: "manual" },
+    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", review_required: true } } }
+  ]) {
+    const evaluation = evaluateSportsbookTicketResults([leg()], [result(patch)]);
+    assert.equal(evaluation.ready, false);
+    assert.equal(evaluation.manualReview, true);
+  }
+});
+
 test("cancelled is a provider-confirmed VOID even without scores", () => {
   const evaluation = evaluateSportsbookTicketResults(
     [leg()], [result({ event_status: "cancelled", home_score: null, away_score: null })]
