@@ -55,11 +55,17 @@ function el(tag,className,text){const node=document.createElement(tag);if(classN
 function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(value);}
 function preview(){
   const stake=Number(stakeInput.value);
-  const odds=[...selectedLegs.values()].map(leg=>Number(leg.expectedOdds));
-  if(!Number.isSafeInteger(stake)||stake<=0||!odds.length)return null;
-  const totalOdds=odds.reduce((total,value)=>total*value,1);
-  const payout=Math.floor(stake*totalOdds);
-  return {stake,totalOdds,payout};
+  const odds=[...selectedLegs.values()].map(leg=>{
+    const match=/^(\\d+)(?:\\.(\\d{1,6}))?$/.exec(String(leg.expectedOdds));
+    if(!match)return null;
+    return BigInt(match[1])*1_000_000n+BigInt((match[2]||"").padEnd(6,"0")||"0");
+  });
+  if(!Number.isSafeInteger(stake)||stake<=0||!odds.length||odds.some(value=>value===null||value<=1_000_000n))return null;
+  const numerator=odds.reduce((total,value)=>total*value,1n);
+  const totalOddsMicros=numerator/(1_000_000n**BigInt(odds.length-1));
+  const payout=(BigInt(stake)*totalOddsMicros)/1_000_000n;
+  if(payout>BigInt(Number.MAX_SAFE_INTEGER))return null;
+  return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:Number(payout)};
 }
 function renderBetslip(){
   betslip.replaceChildren();
@@ -126,7 +132,7 @@ function makeLeg(event,market,book,outcome){
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:market.name||market.id,
     bookLabel:book.name||book.id,
-    selectionLabel:outcome.name||outcome.type||outcome.id
+    selectionLabel:`${outcome.name||outcome.type||outcome.id}${outcome.line==null?"":` (${outcome.line})`}`
   };
 }
 function renderEvent(event){
@@ -159,7 +165,8 @@ function renderEvent(event){
           if(item.dataset.selected==="true")item.classList.add("selected");
           item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
         }
-        item.append(document.createTextNode(outcome.name||outcome.type||outcome.id||"Pilihan"));
+        const outcomeLabel=outcome.name||outcome.type||outcome.id||"Pilihan";
+        item.append(document.createTextNode(`${outcomeLabel}${outcome.line==null?"":` (${outcome.line})`}`));
         item.append(el("b","",Number(outcome.oddsDecimal).toFixed(2)));
         outcomes.append(item);
       }
@@ -186,7 +193,7 @@ function renderTicket(ticket){
     const row=el("div","ticket-leg");
     const teams=[leg.home,leg.away].filter(Boolean).join(" vs ")||leg.eventId;
     row.append(el("strong","",teams));
-    row.append(el("span","",`${leg.selection||leg.outcomeType||"Pilihan"} · ${leg.market||"Market"} · ${Number(leg.acceptedOdds).toFixed(2)} · ${leg.resultStatus}`));
+    row.append(el("span","",`${leg.selection||leg.outcomeType||"Pilihan"}${leg.lineValue==null?"":` (${leg.lineValue})`} · ${leg.market||"Market"} · ${Number(leg.acceptedOdds).toFixed(2)} · ${leg.resultStatus}`));
     card.append(row);
   }
   return card;
