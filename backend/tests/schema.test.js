@@ -100,6 +100,8 @@ test('official Soccer FT 1X2 mapping promotion uses observed production payload 
 test('sportsbook regulation-time migration invalidates legacy total-score-only results',async()=>{
   assert.ok(sportsbookRegulationTimeResults.includes("verified = FALSE"));
   assert.ok(sportsbookRegulationTimeResults.includes("score_period_review_required"));
+  assert.ok(sportsbookRegulationTimeResults.includes("review_required"));
+  assert.ok(sportsbookRegulationTimeResults.includes("provider_result_requires_manual_review"));
   assert.ok(sportsbookRegulationTimeResults.includes("received_at = now()"));
   const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
   assert.ok(verifier.includes("score_period"));
