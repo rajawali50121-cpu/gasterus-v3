@@ -137,6 +137,58 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
 });
 
+test("provider revalidation locks the exact Asian Handicap line, not only event and odds", () => {
+  const now = Date.parse("2026-11-28T10:00:00.000Z");
+  const leg = {
+    providerEventId: "sr:sport_event:321",
+    providerMarketKey: "sr:market:ah|Asian Handicap",
+    providerBookId: "sr:book:10",
+    providerSelectionKey: "sr:outcome:ah-home|-0.25",
+    expectedOddsMicros: 2_000_000n
+  };
+  const stored = {
+    scheduled_at: new Date("2026-11-28T11:00:00.000Z"),
+    provider_market_id: "sr:market:ah",
+    odds_decimal: "2.00",
+    line_value: "-0.25"
+  };
+  const payload = {
+    generated_at: "2026-11-28T09:59:59.000Z",
+    sport_event: {
+      id: leg.providerEventId, start_time: "2026-11-28T11:00:00Z",
+      start_time_confirmed: true, status: "not_started", competitors: []
+    },
+    markets: [{
+      id: "sr:market:ah", name: "Asian Handicap", is_live: false,
+      books: [{
+        id: "sr:book:10", name: "Test Book",
+        outcomes: [{
+          id: "sr:outcome:ah-home", type: "home", handicap: "-0.25",
+          odds_decimal: "2.00", removed: false
+        }]
+      }]
+    }]
+  };
+  const verified = verifyProviderBetPrice(payload, leg, stored, now);
+  assert.equal(verified.lineValue, "-0.25");
+  const changedLine = {
+    ...payload,
+    markets: [{
+      ...payload.markets[0],
+      books: [{
+        ...payload.markets[0].books[0],
+        outcomes: [{
+          ...payload.markets[0].books[0].outcomes[0],
+          handicap: "-0.5"
+        }]
+      }]
+    }]
+  };
+  assert.throws(() => verifyProviderBetPrice(changedLine, {
+    ...leg, providerSelectionKey: "sr:outcome:ah-home|-0.5"
+  }, stored, now), error => error.code === "SPORTSBOOK_SETTLEMENT_LINE_CHANGED");
+});
+
 test("client bet selections must use canonical Sportradar sport-event URNs", () => {
   const leg = normalizeSportsbookLegInput({
     providerEventId: "sr:sport_event:123456",
