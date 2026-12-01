@@ -15,6 +15,7 @@ const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
 const sportsbookRepository=await readFile(new URL('../src/sportsbook-next/repository.js',import.meta.url),'utf8');
 const sportsbookWorker=await readFile(new URL('../src/sportsbook-next/worker.js',import.meta.url),'utf8');
+const sportsbookApp=await readFile(new URL('../src/app.js',import.meta.url),'utf8');
 const memberExperienceSchema=await readFile(new URL('../migrations/003_member_experience.sql',import.meta.url),'utf8');
 const lotterySchema=await readFile(new URL('../migrations/004_lottery_enterprise.sql',import.meta.url),'utf8');
 const enterpriseBackofficeSchema=await readFile(new URL('../migrations/005_enterprise_backoffice.sql',import.meta.url),'utf8');
@@ -84,6 +85,12 @@ test('settled result corrections are quarantined for audited owner review',()=>{
   for(const token of ['schedule_verified_at','review_required','review_reason','review_detected_at','reviewed_at','reviewed_by','review_note']) assert.ok(sportsbookCorrectionReviewSchema.includes(token),token);
   assert.doesNotMatch(sportsbookCorrectionReviewSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
   for(const token of ['PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT','resultPayloads','financiallyReconciled','SPORTSBOOK_RESULT_CORRECTION_REVIEWED']) assert.ok(sportsbookSettlementService.includes(token),token);
+});
+
+test('owner result review persists provider snapshots and exposes full-ticket void/refund behind CSRF',()=>{
+  for(const token of ['buildSoccerResultReviewSnapshot','hasResultChangedSinceBaseline','reviewed_result_snapshot=$4::jsonb','ownerVoidRefundPostponedSportsbookTicket','SPORTSBOOK_MANUAL_VOID_LEDGER_RECONCILIATION_FAILED','SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED']) assert.ok(sportsbookSettlementService.includes(token),token);
+  assert.ok(sportsbookApp.includes('/void-refund'));
+  assert.ok(sportsbookApp.includes('requireCsrf(req,owner)'));
 });
 
 test('official Soccer FT 1X2 mapping is seeded only as pending and disabled pending live payload review',()=>{
