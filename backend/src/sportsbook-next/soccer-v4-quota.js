@@ -32,6 +32,30 @@ const RESERVE_SCRIPT = [
 "return {1, used + 1, limit}"
 ].join("\n");
 
+const USAGE_SCRIPT = [
+"local now = tonumber(ARGV[1])",
+"local cutoff = now - tonumber(ARGV[2])",
+"local baselineCount = tonumber(redis.call('HGET', KEYS[2], 'count') or ARGV[3])",
+"local baselineAt = tonumber(redis.call('HGET', KEYS[2], 'captured_at') or now)",
+"if baselineAt < cutoff then baselineCount = 0 end",
+"local rolling = redis.call('ZCOUNT', KEYS[1], cutoff, '+inf')",
+"return {baselineCount + rolling}"
+].join("\\n");
+
+export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
+  const result = await redis.eval(USAGE_SCRIPT, {
+    keys: [CALLS_KEY, BASELINE_KEY],
+    arguments: [String(now), String(WINDOW_MS), String(config.initialCallsUsed30Days)]
+  });
+  const used = Array.isArray(result) ? Number(result[0]) : config.initialCallsUsed30Days;
+  if (!Number.isSafeInteger(used) || used < 0) throw new Error("SOCCER_V4_QUOTA_USAGE_INVALID");
+  return {
+    used,
+    limit: config.maxCallsPer30Days,
+    remaining: Math.max(0, config.maxCallsPer30Days - used)
+  };
+}
+
 export async function reserveSoccerV4Call(redis, config, now = Date.now()) {
   const result = await redis.eval(RESERVE_SCRIPT, {
     keys: [CALLS_KEY, BASELINE_KEY],
@@ -69,4 +93,4 @@ export function selectSoccerV4DueDate(dates, lastPolls, now = Date.now(), todayU
     .sort((a, b) => a.dueAt - b.dueAt || a.priority - b.priority || a.date.localeCompare(b.date))[0]?.date ?? null;
 }
 
-export const __soccerQuota = { CALLS_KEY, BASELINE_KEY, RESERVE_SCRIPT, WINDOW_MS };
+export const __soccerQuota = { CALLS_KEY, BASELINE_KEY, RESERVE_SCRIPT, USAGE_SCRIPT, WINDOW_MS };
