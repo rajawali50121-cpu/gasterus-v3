@@ -9,6 +9,7 @@ const sportsbookCorrectionReviewSchema=await readFile(new URL('../migrations/047
 const sportsbookOfficialMappingCandidate=await readFile(new URL('../migrations/048_sportsbook_v2_official_1x2_mapping_candidate.sql',import.meta.url),'utf8');
 const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql',import.meta.url),'utf8');
 const sportsbookRegulationTimeResults=await readFile(new URL('../migrations/050_sportsbook_v2_regulation_time_results.sql',import.meta.url),'utf8');
+const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -109,6 +110,13 @@ test('sportsbook regulation-time migration invalidates legacy total-score-only r
   assert.ok(verifier.includes("NORMAL_TIME"));
   assert.ok(verifier.includes("Verified Soccer results must carry the NORMAL_TIME score-period marker"));
   assert.doesNotMatch(sportsbookRegulationTimeResults,/\bDROP\s+TABLE\b|\bTRUNCATE\b/i);
+});
+
+test('owner-reviewed result snapshot migration is additive and reopens legacy acknowledgements without a baseline',()=>{
+  assert.ok(sportsbookReviewedResultSnapshot.includes("ADD COLUMN IF NOT EXISTS reviewed_result_snapshot"));
+  assert.ok(sportsbookReviewedResultSnapshot.includes("LEGACY_REVIEW_BASELINE_MISSING"));
+  assert.ok(sportsbookReviewedResultSnapshot.includes("review_required=FALSE"));
+  assert.doesNotMatch(sportsbookReviewedResultSnapshot,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
