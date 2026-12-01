@@ -13,7 +13,8 @@ const requiredMigrations = [
   "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql",
   "050_sportsbook_v2_regulation_time_results.sql",
   "051_sportsbook_v2_reviewed_result_snapshot.sql",
-  "052_sportsbook_v2_asian_handicap_totals_settlement.sql"
+  "052_sportsbook_v2_asian_handicap_totals_settlement.sql",
+  "053_sportsbook_v2_asian_handicap_totals_catalog.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -97,6 +98,19 @@ try {
     throw new Error("Official Soccer FT 1X2 mapping must be VERIFIED/enabled with uppercase canonical outcome keys");
   }
 
+  const settlementCatalog = await pool.query(`
+    SELECT market_code,sport_id,settlement_rule
+    FROM sportsbook_v2_market_catalog
+    WHERE market_code = ANY($1::text[])
+  `, [["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]]);
+  const settlementCatalogByCode = new Map(settlementCatalog.rows.map(row => [row.market_code, row]));
+  for (const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]) {
+    const row = settlementCatalogByCode.get(marketCode);
+    if (!row || row.sport_id !== "sr:sport:1" || row.settlement_rule !== marketCode) {
+      throw new Error(`Missing or invalid Soccer settlement catalog contract: ${marketCode}`);
+    }
+  }
+
   const unscopedResults = await pool.query(`
     SELECT COUNT(*)::int AS count
     FROM sportsbook_v2_event_results
@@ -117,6 +131,7 @@ try {
     status: "verified",
     migrations: requiredMigrations.length,
     columns: 23,
+    settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMapping: "VERIFIED_ENABLED"
   }));
