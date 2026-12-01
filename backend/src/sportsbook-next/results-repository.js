@@ -77,11 +77,10 @@ export function buildSoccerResultCandidateGroups(events, {
     const kickoff = validDate(event.scheduledAt ?? event.scheduled_at);
     if (kickoff === null || kickoff > cutoff) continue;
     const status = String(event.resultStatus ?? event.result_status ?? event.event_status ?? "").toLowerCase();
-    const providerAt = validDate(event.providerGeneratedAt ?? event.provider_generated_at ?? event.source_updated_at);
-    const verified = (event.resultVerified ?? event.result_verified ?? event.verified) === true;
-    const isVerifiedFinal = status === "cancelled" || (status === "closed" && verified);
-    if (isVerifiedFinal) continue;
 
+    // Keep verified terminal results in the polling horizon. Soccer v4 results can
+    // be corrected after the initial "closed" response; correction review cannot
+    // detect a change unless a later Daily Summary is fetched and persisted.
     const replacedBy = replacedByFrom(event);
     if (status === "abandoned" || status === "postponed") {
       manualReviewEventIds.push(eventId);
