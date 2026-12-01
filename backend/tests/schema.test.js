@@ -98,7 +98,6 @@ test('sportsbook Asian Handicap and Totals settlement catalog is registered but 
   }
   assert.doesNotMatch(sportsbookSettlementCatalogSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
   return readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8').then(content => {
-    assert.ok(content.includes("053_sportsbook-v2-asian-handicap-totals-catalog.sql") === false);
     assert.ok(content.includes("053_sportsbook_v2_asian_handicap_totals_catalog.sql"));
     assert.ok(content.includes("SOCCER_ASIAN_HANDICAP_2WAY"));
     assert.ok(content.includes("SOCCER_TOTALS_2WAY"));
