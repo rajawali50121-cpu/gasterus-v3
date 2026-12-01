@@ -47,7 +47,7 @@ test('sportsbook market mapping, result and settlement revisions are additive an
 
 test('sportsbook bet acceptance separates receipt time, change-log verification and immutable settlement mapping',()=>{
   for(const token of ['received_at','change_log_verified_at','provider_market_name','provider_book_name','provider_outcome_name','provider_outcome_type','price_received_at','market_code','outcome_code','settlement_rule','mapping_version','ALTER COLUMN source_updated_at DROP NOT NULL']) assert.ok(sportsbookBetAcceptanceSchema.includes(token),token);
-  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('sportsbook ticket acceptance supports Sportradar Trial and keeps ledger safeguards without internal schedule or Change Log timestamp gates',()=>{
@@ -83,7 +83,7 @@ test('sportsbook Odds Comparison ingestion uses one active bulk market pipeline'
 test('sportsbook Asian Handicap and Totals settlement migration stores immutable lines and half results',()=>{
   for(const token of ['ADD COLUMN IF NOT EXISTS line_value TEXT','ADD COLUMN IF NOT EXISTS period_code TEXT',
     "'HALF_WON'","'HALF_LOST'","'PUSH'"]) assert.ok(sportsbookLineSettlementSchema.includes(token),token);
-  assert.doesNotMatch(sportsbookLineSettlementSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(sportsbookLineSettlementSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
   const verifier = readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
   return verifier.then(content => {
     assert.ok(content.includes("052_sportsbook_v2_asian_handicap_totals_settlement.sql"));
@@ -96,7 +96,7 @@ test('sportsbook Asian Handicap and Totals settlement catalog is registered but 
   for(const token of ["'SOCCER_ASIAN_HANDICAP_2WAY'","'SOCCER_TOTALS_2WAY'","'sr:sport:1'","settlement_rule <> market_code","FALSE"]) {
     assert.ok(sportsbookSettlementCatalogSchema.includes(token),token);
   }
-  assert.doesNotMatch(sportsbookSettlementCatalogSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(sportsbookSettlementCatalogSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
   return readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8').then(content => {
     assert.ok(content.includes("053_sportsbook_v2_asian_handicap_totals_catalog.sql"));
     assert.ok(content.includes("SOCCER_ASIAN_HANDICAP_2WAY"));
@@ -106,7 +106,7 @@ test('sportsbook Asian Handicap and Totals settlement catalog is registered but 
 
 test('settled result corrections are quarantined for audited owner review',()=>{
   for(const token of ['schedule_verified_at','review_required','review_reason','review_detected_at','reviewed_at','reviewed_by','review_note']) assert.ok(sportsbookCorrectionReviewSchema.includes(token),token);
-  assert.doesNotMatch(sportsbookCorrectionReviewSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(sportsbookCorrectionReviewSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
   for(const token of ['PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT','resultPayloads','financiallyReconciled','SPORTSBOOK_RESULT_CORRECTION_REVIEWED']) assert.ok(sportsbookSettlementService.includes(token),token);
 });
 
