@@ -1,0 +1,4 @@
+project_id = "xqfpnchumdazzrrlzbmm"
+
+[functions.gasterus-media-upload]
+verify_jwt = false
