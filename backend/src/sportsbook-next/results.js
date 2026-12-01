@@ -23,15 +23,26 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
 
   const eventStatus = typeof status?.status === "string" ? status.status.toLowerCase() : "unknown";
   const replacedBy = normalizeReplacedBy(event?.replaced_by);
+  // FT 1X2 is graded on regulation time. Sportradar's home_score/away_score
+  // are total match scores and can include extra time; never use them to grade FT.
   const homeScore = eventStatus === "cancelled" ? null
-    : Number.isInteger(status?.home_score) && status.home_score >= 0 ? status.home_score : null;
+    : Number.isInteger(status?.home_normaltime_score) && status.home_normaltime_score >= 0 ? status.home_normaltime_score : null;
   const awayScore = eventStatus === "cancelled" ? null
+    : Number.isInteger(status?.away_normaltime_score) && status.away_normaltime_score >= 0 ? status.away_normaltime_score : null;
+  const totalHomeScore = eventStatus === "cancelled" ? null
+    : Number.isInteger(status?.home_score) && status.home_score >= 0 ? status.home_score : null;
+  const totalAwayScore = eventStatus === "cancelled" ? null
     : Number.isInteger(status?.away_score) && status.away_score >= 0 ? status.away_score : null;
   const providerGeneratedAt = validTimestamp(generatedAt || item?.generated_at);
   const isFinal = FINAL_STATUSES.has(eventStatus);
   const scoreComplete = eventStatus === "cancelled" || (homeScore !== null && awayScore !== null);
+  const decidedByFederation = status?.decided_by_fed === true;
+  const scoutAbandoned = status?.scout_abandoned === true;
+  const reviewReason = eventStatus === "closed" && decidedByFederation ? "result_decided_by_federation"
+    : eventStatus === "closed" && scoutAbandoned ? "result_scout_abandoned"
+      : eventStatus === "closed" && !scoreComplete ? "normal_time_score_unavailable" : null;
   const reviewRequired = eventStatus === "abandoned" ||
-    (eventStatus === "postponed" && replacedBy !== null);
+    (eventStatus === "postponed" && replacedBy !== null) || reviewReason !== null;
 
   return {
     eventId,
@@ -41,13 +52,19 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
     status: eventStatus,
     homeScore,
     awayScore,
+    totalHomeScore,
+    totalAwayScore,
+    scorePeriod: "NORMAL_TIME",
+    decidedByFederation,
+    scoutAbandoned,
+    reviewReason,
     providerGeneratedAt,
     receivedAt: validTimestamp(receivedAt) || new Date().toISOString(),
     isFinal,
-    // "closed" is Sportradar's confirmed-result state; a provider generation
-    // timestamp is useful audit metadata but is not required by the summaries
-    // endpoint contract. A provider-reported cancellation is terminal for void.
-    verified: eventStatus === "cancelled" || (eventStatus === "closed" && scoreComplete),
+    // "closed" is Sportradar's confirmed-result state. FT 1X2 requires the
+    // normal-time score fields; a missing normal-time score is quarantined.
+    // A provider-reported cancellation is terminal for void.
+    verified: eventStatus === "cancelled" || (eventStatus === "closed" && scoreComplete && !reviewRequired),
     payload: item
   };
 }
@@ -62,7 +79,9 @@ export function normalizeSoccerResults(payload, receivedAt = null, generatedAtOv
       receivedAt
     });
     const previous = normalized.get(result.eventId);
-    const priority = value => value.status === "closed" || value.status === "cancelled" ? 2 : 1;
+    const priority = value => value.status === "cancelled" && value.verified ? 4
+      : value.status === "closed" && value.verified ? 3
+        : value.status === "closed" || value.status === "cancelled" ? 2 : 1;
     const previousAt = previous?.providerGeneratedAt ? Date.parse(previous.providerGeneratedAt) : 0;
     const currentAt = result.providerGeneratedAt ? Date.parse(result.providerGeneratedAt) : 0;
     if (!previous || priority(result) > priority(previous) ||
