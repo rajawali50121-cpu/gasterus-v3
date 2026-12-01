@@ -104,7 +104,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
-        AND pm.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
         AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
     return Number(result.rows[0]?.count || 0);
@@ -363,7 +363,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
       ON p.provider_event_id = m.provider_event_id
      AND p.provider_market_key = m.provider_market_key
     LEFT JOIN LATERAL (
-      SELECT pm.market_code, pm.settlement_rule, pm.mapping_status,
+      SELECT pm.market_code, catalog.settlement_rule, pm.mapping_status,
              pm.mapping_version, pm.period_code, pm.outcomes,
              COUNT(*) OVER() AS mapping_count
       FROM sportsbook_v2_provider_market_mappings pm
