@@ -102,6 +102,7 @@ export function evaluateSportsbookTicketResults(legs, results) {
     }
     const status = String(result.event_status || "").toLowerCase();
     const providerPayload = parseProviderPayload(result.provider_payload);
+    const providerStatus = providerPayload?.sport_event_status ?? {};
     const soccerResult = providerPayload?.soccer_v4;
     if (result.result_source !== "sportradar-soccer-v4") {
       return { ready: false, reason: "RESULT_SOURCE_UNVERIFIED", legStatuses: [], manualReview: true };
@@ -143,7 +144,13 @@ export function evaluateSportsbookTicketResults(legs, results) {
       eventStatus: status,
       homeScore: result.home_score,
       awayScore: result.away_score,
+      homeNormaltimeScore: validScore(providerStatus.home_normaltime_score) ? providerStatus.home_normaltime_score : null,
+      awayNormaltimeScore: validScore(providerStatus.away_normaltime_score) ? providerStatus.away_normaltime_score : null,
       scorePeriod,
+      matchStatus: String(providerStatus.match_status ?? "").toLowerCase() || null,
+      reviewRequired: soccerResult?.review_required === true,
+      decidedByFederation: soccerResult?.decided_by_fed === true,
+      scoutAbandoned: soccerResult?.scout_abandoned === true,
       providerGeneratedAt: result.source_updated_at ?? null,
       receivedAt: result.received_at ?? null,
       verified: true
