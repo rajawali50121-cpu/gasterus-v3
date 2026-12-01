@@ -109,8 +109,14 @@ export async function getSportradarQuotaUsage(redis, config, now = Date.now()) {
     keys: [KEY, BASELINE_KEY, WORKER_KEY, BET_KEY],
     arguments: [String(now), String(WINDOW_MS), String(config.initialCallsUsed30Days), String(HOUR_MS)]
   });
-  const [hourlyUsed, monthlyUsed, workerUsed, betUsed] = Array.isArray(result)
-    ? result.map(Number) : [0, config.initialCallsUsed30Days, config.initialCallsUsed30Days, 0];
+  if (!Array.isArray(result) || result.length < 4) {
+    throw new Error("SPORTRADAR_QUOTA_USAGE_UNAVAILABLE");
+  }
+  const usage = result.map(Number);
+  if (usage.some(value => !Number.isSafeInteger(value) || value < 0)) {
+    throw new Error("SPORTRADAR_QUOTA_USAGE_INVALID");
+  }
+  const [hourlyUsed, monthlyUsed, workerUsed, betUsed] = usage;
   const betLimit = config.betRevalidationCallsPer30Days || 0;
   const workerLimit = config.maxCallsPer30Days - betLimit;
   return {

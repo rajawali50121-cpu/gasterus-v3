@@ -4,11 +4,11 @@ import { AppError, assert } from "../errors.js";
 import { memberAccount, postSystemTransfer, postTransfer, SYSTEM_ACCOUNTS } from "../ledger.js";
 import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
-import { evaluateOddsFreshness, FRESHNESS_CODES } from "./prematch-freshness-guard.js";
 import { SportradarClient } from "./sportradar-client.js";
 import { loadSportsbookConfig } from "./config.js";
 import { normalizeEventMarkets } from "./normalize.js";
-import { reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
+import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
+import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 
 const FEED_STATUS_KEY = "sportsbook:next:feed-status:v1";
 const SNAPSHOT_KEY = "sportsbook:next:snapshot:v1";
@@ -20,8 +20,11 @@ const KICKOFF_CUTOFF_MINUTES = 5;
 const ODDS_SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const PROVIDER_PRODUCT = "oddscomparison-prematch-v2";
-const SUPPORTED_MARKET_CODE = "SOCCER_1X2_3WAY";
-const SUPPORTED_SETTLEMENT_RULE = "SOCCER_1X2_3WAY";
+const SUPPORTED_SETTLEMENT_CONTRACTS = Object.freeze({
+  SOCCER_1X2_3WAY: { rule: "SOCCER_1X2_3WAY", outcomes: ["HOME", "DRAW", "AWAY"], requiresLine: false },
+  SOCCER_ASIAN_HANDICAP_2WAY: { rule: "SOCCER_ASIAN_HANDICAP_2WAY", outcomes: ["HOME_HANDICAP", "AWAY_HANDICAP"], requiresLine: true },
+  SOCCER_TOTALS_2WAY: { rule: "SOCCER_TOTALS_2WAY", outcomes: ["OVER", "UNDER"], requiresLine: true }
+});
 
 function safeIntegerEnv(env, name) {
   const value = String(env[name] ?? "").trim();
@@ -100,8 +103,9 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
-        AND pm.market_code='SOCCER_1X2_3WAY'
-        AND catalog.settlement_rule='SOCCER_1X2_3WAY'
+        AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
     return Number(result.rows[0]?.count || 0);
   },
@@ -125,11 +129,12 @@ export async function getSportsbookBetAcceptanceReadiness({
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
   if (String(env.SPORTRADAR_ODDS_ENABLED || "").toLowerCase() !== "true") reasons.push("ODDS_WORKER_DISABLED");
   if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
-  if (String(env.SPORTRADAR_ACCESS_LEVEL || "").toLowerCase() !== "production") reasons.push("PRODUCTION_ENTITLEMENT_REQUIRED");
+  const oddsAccessLevel = String(env.SPORTRADAR_ACCESS_LEVEL || "").trim().toLowerCase();
+  if (!["trial", "production"].includes(oddsAccessLevel)) reasons.push("SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED");
   if (String(env.SPORTRADAR_QUOTA_BASELINE_CONFIRMED || "").toLowerCase() !== "true") reasons.push("QUOTA_BASELINE_UNCONFIRMED");
   if (String(env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() !== "true") reasons.push("SOCCER_RESULTS_WORKER_DISABLED");
-  const soccerAccessLevel = String(env.SPORTRADAR_SOCCER_ACCESS_LEVEL || env.SPORTRADAR_ACCESS_LEVEL || "").toLowerCase();
-  if (soccerAccessLevel !== "production") reasons.push("SOCCER_PRODUCTION_ENTITLEMENT_REQUIRED");
+  const soccerAccessLevel = String(env.SPORTRADAR_SOCCER_ACCESS_LEVEL || env.SPORTRADAR_ACCESS_LEVEL || "").trim().toLowerCase();
+  if (!["trial", "production"].includes(soccerAccessLevel)) reasons.push("SOCCER_ACCESS_LEVEL_UNSUPPORTED");
   if (String(env.SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED || "").toLowerCase() !== "true") reasons.push("SOCCER_QUOTA_BASELINE_UNCONFIRMED");
   const soccerMaxCalls = safeIntegerEnv(env, "SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS");
   const soccerInitialRaw = String(env.SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE ?? "").trim();
@@ -144,32 +149,71 @@ export async function getSportsbookBetAcceptanceReadiness({
       soccerInitialUsage > soccerMaxCalls || soccerMaxCalls - soccerInitialUsage < soccerMinimumCalls) {
     reasons.push("SOCCER_QUOTA_BUDGET_INSUFFICIENT");
   }
+  if (soccerMaxCalls && Number.isSafeInteger(soccerInitialUsage) && soccerInitialUsage >= 0) {
+    try {
+      const soccerUsage = await getSoccerV4QuotaUsage(redis, {
+        initialCallsUsed30Days: soccerInitialUsage,
+        maxCallsPer30Days: soccerMaxCalls
+      });
+      if (soccerUsage.remaining < soccerMinimumCalls) {
+        reasons.push("SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT");
+      }
+    } catch {
+      reasons.push("SOCCER_LIVE_QUOTA_USAGE_UNAVAILABLE");
+    }
+  } else {
+    reasons.push("SOCCER_LIVE_QUOTA_CONFIG_INVALID");
+  }
 
   const maxCalls = safeIntegerEnv(env, "SPORTRADAR_MAX_CALLS_PER_30_DAYS");
   const initialRaw = String(env.SPORTRADAR_INITIAL_30_DAY_USAGE ?? "").trim();
   const initialUsage = /^\d+$/.test(initialRaw) ? Number(initialRaw) : null;
   const marketPollMinutes = Number(env.SPORTSBOOK_POLL_MINUTES ?? 150);
-  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 0);
+  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 3);
   const sportCount = String(env.SPORTRADAR_SPORT_IDS || "sr:sport:1").split(",").map(value => value.trim()).filter(Boolean).length;
   const targetEvents = Number(env.SPORTRADAR_TARGET_EVENTS ?? 50);
   const marketPageSize = Number(env.SPORTRADAR_MARKET_PAGE_SIZE ?? 50);
-  const dateCount = Number.isInteger(daysAhead) && daysAhead >= 0 ? daysAhead + 1 : Number.POSITIVE_INFINITY;
+  const horizonValid = Number.isInteger(daysAhead) && daysAhead >= 0 && daysAhead <= 14;
   const marketCadenceValid = Number.isInteger(marketPollMinutes) && marketPollMinutes >= 1 &&
-    Number.isFinite(dateCount) && sportCount > 0 &&
+    horizonValid && sportCount > 0 &&
     Number.isSafeInteger(targetEvents) && targetEvents > 0 &&
     Number.isSafeInteger(marketPageSize) && marketPageSize > 0;
   const marketPagesPerCycle = marketCadenceValid ? Math.ceil(targetEvents / marketPageSize) : Number.POSITIVE_INFINITY;
+  const marketCycles30Days = marketCadenceValid
+    ? Math.ceil((30 * 24 * 60) / marketPollMinutes) : Number.POSITIVE_INFINITY;
+  const futureMarketRefreshes30Days = marketCadenceValid ? daysAhead * 30 : Number.POSITIVE_INFINITY;
   const minimumMarketCalls = marketCadenceValid
-    ? Math.ceil((30 * 24 * 60) / marketPollMinutes) * marketPagesPerCycle * sportCount * dateCount
+    ? (marketCycles30Days + futureMarketRefreshes30Days) * marketPagesPerCycle * sportCount
     : Number.POSITIVE_INFINITY;
   const minimumCalls = minimumMarketCalls + 90;
   const betRevalidationBudget = safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS");
   if (!maxCalls || !Number.isSafeInteger(initialUsage) || initialUsage < 0 ||
       maxCalls - initialUsage < minimumCalls) reasons.push("ODDS_COMPARISON_QUOTA_BUDGET_INSUFFICIENT");
   if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
-      (!betRevalidationBudget || !maxCalls || !Number.isSafeInteger(initialUsage) ||
+      (!betRevalidationBudget || !maxCalls || !Number.isSafeInteger(initialUsage) || initialUsage < 0 ||
        maxCalls - initialUsage < minimumCalls + betRevalidationBudget)) {
     reasons.push("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT");
+  }
+  if (maxCalls && Number.isSafeInteger(initialUsage) && initialUsage >= 0) {
+    try {
+      const quotaUsage = await getSportradarQuotaUsage(redis, {
+        initialCallsUsed30Days: initialUsage,
+        maxCallsPer30Days: maxCalls,
+        maxCallsPerHour: Number(env.SPORTRADAR_MAX_CALLS_PER_HOUR ?? 0),
+        betRevalidationCallsPer30Days: betRevalidationBudget || 0
+      });
+      if (quotaUsage.workerRemaining < minimumCalls) {
+        reasons.push("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT");
+      }
+      if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
+          quotaUsage.betRevalidationRemaining < 1) {
+        reasons.push("PROVIDER_REVALIDATION_LIVE_BUDGET_EXHAUSTED");
+      }
+    } catch {
+      reasons.push("SPORTRADAR_LIVE_QUOTA_USAGE_UNAVAILABLE");
+    }
+  } else {
+    reasons.push("SPORTRADAR_LIVE_QUOTA_CONFIG_INVALID");
   }
 
   if (!safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS")) reasons.push("PROVIDER_TIMESTAMP_MAX_AGE_NOT_CONFIGURED");
@@ -298,48 +342,11 @@ function mapExistingTicket(row, fingerprint) {
   };
 }
 
-export function evaluateStoredBetPriceFreshness({ receivedAt, scheduledAt, odds, expectedOdds, marketActive, priceActive, isLive, scheduleConfirmed, replacedBy, nowMs, maxAgeSeconds }) {
-  const invalid = (code, reason) => ({ ok: false, code, reason });
-  if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds <= 0) {
-    return invalid("SPORTSBOOK_PRICE_STALE", "Batas umur harga wajib dikonfigurasi.");
-  }
-  if (scheduleConfirmed !== true) {
-    return invalid("SPORTSBOOK_SCHEDULE_UNCONFIRMED", "Jadwal belum dikonfirmasi oleh Sportradar.");
-  }
-  if (typeof replacedBy === "string" && replacedBy) {
-    return invalid("SPORTSBOOK_EVENT_REPLACED", "Pertandingan telah digantikan oleh event provider lain.");
-  }
-  const capturedAt = Date.parse(String(receivedAt || ""));
-  const startsAt = Date.parse(String(scheduledAt || ""));
-  if (!Number.isFinite(capturedAt) || !Number.isFinite(startsAt) || !Number.isFinite(nowMs)) {
-    return invalid("SPORTSBOOK_PRICE_STALE", "Timestamp harga atau jadwal tidak valid.");
-  }
-  const result = evaluateOddsFreshness({
-    snapshot: {
-      capturedAt,
-      eventStartsAt: startsAt,
-      marketStatus: marketActive === true && priceActive === true && isLive === false ? "open" : "removed",
-      price: Number(odds)
-    },
-    clientPrice: Number(expectedOdds),
-    now: nowMs,
-    config: { maxAgeMinutes: maxAgeSeconds / 60, cutoffBeforeKickoffMinutes: KICKOFF_CUTOFF_MINUTES }
-  });
-  if (result.ok) return result;
-  if (result.code === FRESHNESS_CODES.STALE_SNAPSHOT) {
-    return invalid("SPORTSBOOK_PRICE_STALE", "Harga odds sudah kedaluwarsa. Muat ulang odds terbaru.");
-  }
-  if (result.code === FRESHNESS_CODES.EVENT_NEAR_KICKOFF || result.code === FRESHNESS_CODES.EVENT_STARTED) {
-    return invalid("SPORTSBOOK_KICKOFF_CUTOFF", result.reason);
-  }
-  if (result.code === FRESHNESS_CODES.PRICE_CHANGED) {
-    return invalid("SPORTSBOOK_PRICE_CHANGED", result.reason);
-  }
-  return invalid("SPORTSBOOK_PRICE_STALE", result.reason);
-}
-
 async function loadBettablePrice(client, leg, nowMs, env) {
-  const result = await client.query(`
+  const executeQuery = typeof client === "function" ? client : client?.query?.bind(client);
+  assert(typeof executeQuery === "function", 500,
+    "Koneksi database untuk validasi harga tidak tersedia.", "SPORTSBOOK_DATABASE_CLIENT_INVALID");
+  const result = await executeQuery(`
     SELECT e.provider_event_id, e.sport_id, e.scheduled_at, e.event_status,
            COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
            NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
@@ -347,7 +354,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
            m.is_live, m.is_active AS market_active, m.provider_payload AS market_payload,
            p.provider_book_id, p.provider_book_name, p.provider_selection_key,
            p.outcome_type, p.outcome_name,
-           p.odds_decimal::text AS odds_decimal, p.is_active AS price_active,
+           p.odds_decimal::text AS odds_decimal, p.line_value, p.is_active AS price_active,
            p.source_updated_at, p.received_at,
            mapped.market_code, mapped.settlement_rule, mapped.mapping_status,
            mapped.mapping_version, mapped.period_code, mapped.outcomes,
@@ -359,7 +366,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
       ON p.provider_event_id = m.provider_event_id
      AND p.provider_market_key = m.provider_market_key
     LEFT JOIN LATERAL (
-      SELECT pm.market_code, pm.settlement_rule, pm.mapping_status,
+      SELECT pm.market_code, catalog.settlement_rule, pm.mapping_status,
              pm.mapping_version, pm.period_code, pm.outcomes,
              COUNT(*) OVER() AS mapping_count
       FROM sportsbook_v2_provider_market_mappings pm
@@ -393,14 +400,21 @@ async function loadBettablePrice(client, leg, nowMs, env) {
   }
   assert(row.market_code && row.mapping_status === "VERIFIED", 409,
     "Market belum memiliki mapping settlement resmi yang diverifikasi.", "SPORTSBOOK_MARKET_UNMAPPED");
-  assert(row.market_code === SUPPORTED_MARKET_CODE && row.settlement_rule === SUPPORTED_SETTLEMENT_RULE,
+  const settlementContract = SUPPORTED_SETTLEMENT_CONTRACTS[String(row.market_code || "")];
+  assert(settlementContract && settlementContract.rule === row.settlement_rule,
     409, "Market ini belum didukung oleh evaluator settlement aktif.", "SPORTSBOOK_SETTLEMENT_RULE_UNSUPPORTED");
   assert(String(row.sport_id) === "sr:sport:1", 409,
     "Jenis olahraga ini belum diaktifkan untuk taruhan.", "SPORTSBOOK_SPORT_UNSUPPORTED");
   const outcomeMap = row.outcomes && typeof row.outcomes === "object" ? row.outcomes : {};
   const outcomeCode = outcomeMap[String(row.outcome_type || "").toUpperCase()];
-  assert(typeof outcomeCode === "string" && ["HOME", "DRAW", "AWAY"].includes(outcomeCode),
+  assert(typeof outcomeCode === "string" && settlementContract.outcomes.includes(outcomeCode),
     409, "Outcome belum memiliki mapping settlement yang diverifikasi.", "SPORTSBOOK_OUTCOME_UNMAPPED");
+  const lineValue = row.line_value == null ? null : String(row.line_value);
+  if (settlementContract.requiresLine) {
+    const lineNumber = Number(lineValue);
+    assert(lineValue !== null && Number.isFinite(lineNumber) && Number.isInteger(lineNumber * 4),
+      409, "Line market tidak valid untuk settlement Asian Handicap/Total.", "SPORTSBOOK_SETTLEMENT_LINE_INVALID");
+  }
   assert(row.market_active === true && row.price_active === true && row.is_live === false,
     409, "Market atau harga sudah ditutup.", "SPORTSBOOK_MARKET_NOT_OPEN");
   const eventStatus = String(row.event_status || "").toLowerCase();
@@ -421,7 +435,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
     "Harga odds berubah. Periksa harga terbaru sebelum mengirim tiket.", "SPORTSBOOK_PRICE_CHANGED");
 
 
-  return { row, outcomeCode, odds: row.odds_decimal };
+  return { row, outcomeCode, odds: row.odds_decimal, lineValue, periodCode: row.period_code };
 }
 
 export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = Date.now(), maxProviderAgeSeconds = 300) {
@@ -457,19 +471,30 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
   const market = normalized.markets.find(item => item.key === leg.providerMarketKey);
   assert(market && market.id === storedRow.provider_market_id && market.live === false, 409,
     "Market tidak tersedia atau sudah live menurut Sportradar.", "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+  const storedSpecifiers = String(storedRow.market_payload?.specifiers ?? "");
+  const providerSpecifiers = String(market.specifiers ?? "");
+  assert(providerSpecifiers === storedSpecifiers, 409,
+    "Specifier market berubah di Sportradar.", "SPORTSBOOK_PROVIDER_MARKET_SPECIFIER_CHANGED");
   const book = market.books.find(item => item.id === leg.providerBookId && item.removed !== true);
   assert(book, 409, "Bookmaker sudah tidak menyediakan market ini.", "SPORTSBOOK_PROVIDER_BOOK_REMOVED");
   const outcome = book.outcomes.find(item => item.selectionKey === leg.providerSelectionKey && item.removed !== true);
   assert(outcome && Number.isFinite(outcome.oddsDecimal) && outcome.oddsDecimal > 1, 409,
     "Outcome sudah tidak tersedia di Sportradar.", "SPORTSBOOK_PROVIDER_OUTCOME_REMOVED");
+  assert(String(outcome.type || "").toUpperCase() === String(storedRow.outcome_type || "").toUpperCase(), 409,
+    "Jenis outcome berubah di Sportradar.", "SPORTSBOOK_PROVIDER_OUTCOME_TYPE_CHANGED");
   const providerOddsMicros = decimalOddsToMicros(String(outcome.oddsDecimal));
   assert(providerOddsMicros === leg.expectedOddsMicros, 409,
     "Harga odds berubah di Sportradar. Periksa harga terbaru sebelum mengirim tiket.", "SPORTSBOOK_PRICE_CHANGED");
+  const providerLine = outcome.line == null ? null : Number(outcome.line);
+  const storedLine = storedRow.line_value == null ? null : Number(storedRow.line_value);
+  assert(providerLine === storedLine, 409,
+    "Line handicap/total berubah di Sportradar. Periksa pilihan terbaru.", "SPORTSBOOK_SETTLEMENT_LINE_CHANGED");
   const storedOddsMicros = decimalOddsToMicros(storedRow.odds_decimal);
   assert(providerOddsMicros === storedOddsMicros, 409,
     "Harga Sportradar tidak cocok dengan snapshot sportsbook.", "SPORTSBOOK_PROVIDER_SNAPSHOT_MISMATCH");
   return {
     odds: String(outcome.oddsDecimal),
+    lineValue: outcome.line == null ? null : String(outcome.line),
     providerGeneratedAt: normalized.providerGeneratedAt,
     verifiedAt: new Date(nowMs).toISOString()
   };
@@ -578,6 +603,9 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
         current.row.provider_market_id === before.provider_market_id &&
         current.row.provider_book_id === before.provider_book_id &&
         current.row.provider_selection_key === before.provider_selection_key &&
+        current.row.outcome_type === before.outcome_type &&
+        current.row.line_value === before.line_value &&
+        String(current.row.market_payload?.specifiers ?? "") === String(before.market_payload?.specifiers ?? "") &&
         current.outcomeCode === preflight[index].outcomeCode &&
         current.row.mapping_version === before.mapping_version,
       409, "Snapshot atau mapping berubah selama verifikasi provider. Kirim ulang tiket dengan odds terbaru.", "SPORTSBOOK_PROVIDER_SNAPSHOT_CHANGED");
@@ -630,14 +658,15 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
           id,ticket_id,leg_no,provider_event_id,provider_market_key,provider_market_id,
           provider_market_name,provider_book_id,provider_book_name,provider_selection_key,
           provider_outcome_name,provider_outcome_type,accepted_odds,source_updated_at,
-          price_received_at,market_code,outcome_code,settlement_rule,mapping_version
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+          price_received_at,market_code,outcome_code,settlement_rule,mapping_version,line_value,period_code
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
       `, [
         randomUUID(), ticketId, index + 1, row.provider_event_id, row.provider_market_key,
         row.provider_market_id, row.market_name, row.provider_book_id, row.provider_book_name,
         row.provider_selection_key, row.outcome_name, row.outcome_type,
         row.odds_decimal, row.source_updated_at, row.received_at, row.market_code,
-        outcomeCode, row.settlement_rule, row.mapping_version
+        outcomeCode, row.settlement_rule, row.mapping_version, row.line_value,
+        row.period_code
       ]);
     }
 
@@ -731,6 +760,8 @@ export async function listMemberSportsbookTickets(memberId, { limit = 20, offset
              'bookmaker',l.provider_book_name,
              'selection',l.provider_outcome_name,
              'outcomeType',l.provider_outcome_type,
+             'lineValue',l.line_value,
+             'periodCode',l.period_code,
              'acceptedOdds',l.accepted_odds::text,
              'resultStatus',l.result_status
            ) ORDER BY l.leg_no) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS legs

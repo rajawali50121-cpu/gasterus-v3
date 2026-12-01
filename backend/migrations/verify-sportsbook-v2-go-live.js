@@ -10,7 +10,11 @@ const requiredMigrations = [
   "046_sportsbook_v2_bet_acceptance.sql",
   "047_sportsbook_v2_result_correction_review.sql",
   "048_sportsbook_v2_official_1x2_mapping_candidate.sql",
-  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql"
+  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql",
+  "050_sportsbook_v2_regulation_time_results.sql",
+  "051_sportsbook_v2_reviewed_result_snapshot.sql",
+  "052_sportsbook_v2_asian_handicap_totals_settlement.sql",
+  "053_sportsbook_v2_asian_handicap_totals_catalog.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -26,7 +30,6 @@ try {
     FROM (VALUES
       ('sportsbook_v2_event_results','received_at'),
       ('sportsbook_v2_prices','received_at'),
-      ('sportsbook_v2_prices','change_log_verified_at'),
       ('sportsbook_v2_tickets','settlement_ledger_transaction_id'),
       ('sportsbook_v2_tickets','review_required'),
       ('sportsbook_v2_tickets','review_reason'),
@@ -34,6 +37,7 @@ try {
       ('sportsbook_v2_tickets','reviewed_at'),
       ('sportsbook_v2_tickets','reviewed_by'),
       ('sportsbook_v2_tickets','review_note'),
+      ('sportsbook_v2_tickets','reviewed_result_snapshot'),
       ('sportsbook_v2_ticket_legs','provider_market_name'),
       ('sportsbook_v2_ticket_legs','provider_book_name'),
       ('sportsbook_v2_ticket_legs','provider_outcome_name'),
@@ -43,7 +47,8 @@ try {
       ('sportsbook_v2_ticket_legs','outcome_code'),
       ('sportsbook_v2_ticket_legs','settlement_rule'),
       ('sportsbook_v2_ticket_legs','mapping_version'),
-      ('sportsbook_v2_events','schedule_verified_at')
+      ('sportsbook_v2_ticket_legs','line_value'),
+      ('sportsbook_v2_ticket_legs','period_code')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
@@ -93,10 +98,40 @@ try {
     throw new Error("Official Soccer FT 1X2 mapping must be VERIFIED/enabled with uppercase canonical outcome keys");
   }
 
+  const settlementCatalog = await pool.query(`
+    SELECT market_code,sport_id,settlement_rule
+    FROM sportsbook_v2_market_catalog
+    WHERE market_code = ANY($1::text[])
+  `, [["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]]);
+  const settlementCatalogByCode = new Map(settlementCatalog.rows.map(row => [row.market_code, row]));
+  for (const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]) {
+    const row = settlementCatalogByCode.get(marketCode);
+    if (!row || row.sport_id !== "sr:sport:1" || row.settlement_rule !== marketCode) {
+      throw new Error(`Missing or invalid Soccer settlement catalog contract: ${marketCode}`);
+    }
+  }
+
+  const unscopedResults = await pool.query(`
+    SELECT COUNT(*)::int AS count
+    FROM sportsbook_v2_event_results
+    WHERE result_source='sportradar-soccer-v4'
+      AND verified=TRUE
+      AND (
+        COALESCE(provider_payload->'soccer_v4'->>'score_period','') <> 'NORMAL_TIME'
+        OR COALESCE(provider_payload->'soccer_v4'->>'review_required','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned','false') = 'true'
+      )
+  `);
+  if (Number(unscopedResults.rows[0]?.count || 0) > 0) {
+    throw new Error("Verified Soccer results must carry the NORMAL_TIME score-period marker");
+  }
+
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
-    columns: 20,
+    columns: 23,
+    settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMapping: "VERIFIED_ENABLED"
   }));

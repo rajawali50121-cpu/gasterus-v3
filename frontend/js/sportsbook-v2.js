@@ -55,11 +55,17 @@ function el(tag,className,text){const node=document.createElement(tag);if(classN
 function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(value);}
 function preview(){
   const stake=Number(stakeInput.value);
-  const odds=[...selectedLegs.values()].map(leg=>Number(leg.expectedOdds));
-  if(!Number.isSafeInteger(stake)||stake<=0||!odds.length)return null;
-  const totalOdds=odds.reduce((total,value)=>total*value,1);
-  const payout=Math.floor(stake*totalOdds);
-  return {stake,totalOdds,payout};
+  const odds=[...selectedLegs.values()].map(leg=>{
+    const match=/^(\d+)(?:\.(\d{1,6}))?$/.exec(String(leg.expectedOdds));
+    if(!match)return null;
+    return BigInt(match[1])*1_000_000n+BigInt((match[2]||"").padEnd(6,"0")||"0");
+  });
+  if(!Number.isSafeInteger(stake)||stake<=0||!odds.length||odds.some(value=>value===null||value<=1_000_000n))return null;
+  const numerator=odds.reduce((total,value)=>total*value,1n);
+  const totalOddsMicros=numerator/(1_000_000n**BigInt(odds.length-1));
+  const payout=(BigInt(stake)*totalOddsMicros)/1_000_000n;
+  if(payout>BigInt(Number.MAX_SAFE_INTEGER))return null;
+  return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:Number(payout)};
 }
 function renderBetslip(){
   betslip.replaceChildren();
@@ -126,7 +132,7 @@ function makeLeg(event,market,book,outcome){
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:market.name||market.id,
     bookLabel:book.name||book.id,
-    selectionLabel:outcome.name||outcome.type||outcome.id
+    selectionLabel:`${outcome.name||outcome.type||outcome.id}${outcome.line==null?"":` (${outcome.line})`}`
   };
 }
 function renderEvent(event){
@@ -159,7 +165,8 @@ function renderEvent(event){
           if(item.dataset.selected==="true")item.classList.add("selected");
           item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
         }
-        item.append(document.createTextNode(outcome.name||outcome.type||outcome.id||"Pilihan"));
+        const outcomeLabel=outcome.name||outcome.type||outcome.id||"Pilihan";
+        item.append(document.createTextNode(`${outcomeLabel}${outcome.line==null?"":` (${outcome.line})`}`));
         item.append(el("b","",Number(outcome.oddsDecimal).toFixed(2)));
         outcomes.append(item);
       }
@@ -186,7 +193,7 @@ function renderTicket(ticket){
     const row=el("div","ticket-leg");
     const teams=[leg.home,leg.away].filter(Boolean).join(" vs ")||leg.eventId;
     row.append(el("strong","",teams));
-    row.append(el("span","",`${leg.selection||leg.outcomeType||"Pilihan"} · ${leg.market||"Market"} · ${Number(leg.acceptedOdds).toFixed(2)} · ${leg.resultStatus}`));
+    row.append(el("span","",`${leg.selection||leg.outcomeType||"Pilihan"}${leg.lineValue==null?"":` (${leg.lineValue})`} · ${leg.market||"Market"} · ${Number(leg.acceptedOdds).toFixed(2)} · ${leg.resultStatus}`));
     card.append(row);
   }
   return card;
@@ -212,7 +219,7 @@ async function submitTicket(){
   if(!summary||!selectedLegs.size)return;
   if(!localStorage.getItem("gasterus_token")){window.location.href="/index.html";return;}
   submitBet.disabled=true;submitBet.textContent="Memeriksa snapshot odds…";
-  betslipStatus.textContent="Memeriksa harga pada snapshot tersimpan, status event/market, batas risiko dan saldo.";
+  betslipStatus.textContent="Memeriksa harga langsung ke Sportradar, status event/market, batas risiko dan saldo.";
   const requestPayload={
     stake:summary.stake,
     legs:[...selectedLegs.values()].map(({providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds})=>({
@@ -252,11 +259,16 @@ async function load(){
       && snapshot.quotaLimited!==true
       && snapshot.budgetLimited!==true
       && (!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
-    setStatus(complete?"ready":"error",complete?"Feed tersinkron":"Feed belum lengkap");
+    const pendingDates=Array.isArray(snapshot.pendingMarketDates)?snapshot.pendingMarketDates.length:0;
+    const horizonComplete=snapshot.horizonComplete!==false;
+    setStatus(complete?(horizonComplete?"ready":"loading"): "error",
+      complete?(horizonComplete?"Feed tersinkron":"Melengkapi cakupan event"): "Feed belum lengkap");
     notice.textContent=complete
-      ?(betAcceptanceEnabled
-        ?"Feed Sportradar tersinkron. Server mencocokkan harga dengan snapshot tersimpan dan memeriksa status event/market; ini bukan verifikasi real-time langsung ke provider."
-        :"Odds tersedia untuk dilihat. Penerimaan taruhan masih terkunci sampai entitlement, kuota, settlement worker, mapping dan risk reserve siap.")
+      ?(!horizonComplete
+        ?`Ada ${events.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
+        :betAcceptanceEnabled
+          ?"Feed Trial Sportradar tersinkron. Setiap tiket divalidasi ulang terhadap event, market, bookmaker, outcome dan odds provider; settlement dilakukan oleh mesin internal GASTERUS."
+          :"Odds tersedia untuk dilihat. Penerimaan taruhan terkunci sampai akses Trial, kuota revalidasi, settlement internal, mapping, batas stake/payout dan risk reserve siap.")
       :snapshot.quotaLimited
         ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
         :snapshot.budgetLimited
@@ -267,7 +279,7 @@ async function load(){
     }
     renderBetslip();
     betslipStatus.textContent=betAcceptanceEnabled
-      ?"Server memeriksa odds pada snapshot tersimpan sebelum transaksi; status provider real-time tidak dijamin oleh polling."
+      ?"Server memvalidasi harga langsung ke Sportradar saat tiket dikirim; hasil dan pembayaran ditangani mesin settlement internal GASTERUS."
       :"Penerimaan taruhan belum memenuhi seluruh pemeriksaan keamanan.";
   }catch(error){
     root.replaceChildren(el("div","empty",error.message));

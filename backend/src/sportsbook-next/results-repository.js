@@ -66,7 +66,7 @@ export function buildSoccerResultCandidateGroups(events, {
       const providerAt = validDate(value.providerGeneratedAt ?? value.provider_generated_at ?? value.source_updated_at);
       const verified = (value.resultVerified ?? value.result_verified ?? value.verified) === true;
       if (state === "cancelled" || (state === "closed" && verified)) return 3;
-      if (state === "abandoned" || (state === "postponed" && replacedByFrom(value))) return 2;
+      if (state === "abandoned" || state === "postponed") return 2;
       return 1;
     };
     if (!existing || rank(event) > rank(existing)) uniqueEvents.set(eventId, { ...event, providerEventId: eventId });
@@ -83,9 +83,17 @@ export function buildSoccerResultCandidateGroups(events, {
     if (isVerifiedFinal) continue;
 
     const replacedBy = replacedByFrom(event);
-    if (status === "abandoned" || (status === "postponed" && replacedBy)) {
+    const providerPayload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
+    const reviewRequired = event.reviewRequired === true || providerPayload?.soccer_v4?.review_required === true;
+    const reviewReason = providerPayload?.soccer_v4?.review_reason;
+    if (reviewRequired || status === "abandoned" || status === "postponed") {
       manualReviewEventIds.push(eventId);
-      manualReviewEvents.push({ eventId, replacedBy, reason: status === "abandoned" ? "abandoned" : "postponed_replaced" });
+      manualReviewEvents.push({
+        eventId, replacedBy,
+        reason: typeof reviewReason === "string" && reviewReason
+          ? reviewReason
+          : status === "abandoned" ? "abandoned" : status === "postponed" ? "postponed_replaced" : "provider_result_requires_manual_review"
+      });
       continue;
     }
     if (kickoff < oldestAllowed) {
@@ -179,7 +187,16 @@ export async function persistSoccerResultRevisions(results) {
 
       const payload = JSON.stringify({
         ...(result.payload ?? {}),
-        soccer_v4: { replaced_by: result.replacedBy ?? null, review_required: result.reviewRequired === true }
+        soccer_v4: {
+          replaced_by: result.replacedBy ?? null,
+          review_required: result.reviewRequired === true,
+          review_reason: result.reviewReason ?? null,
+          score_period: result.scorePeriod ?? "NORMAL_TIME",
+          decided_by_fed: result.decidedByFederation === true,
+          scout_abandoned: result.scoutAbandoned === true,
+          total_home_score: result.totalHomeScore ?? null,
+          total_away_score: result.totalAwayScore ?? null
+        }
       });
       const revision = providerAt
         ? await client.query(`
@@ -225,6 +242,32 @@ export async function persistSoccerResultRevisions(results) {
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) projected += 1;
       if (result.verified === true) verified += 1;
+      if (projection.rowCount && result.reviewRequired === true &&
+          (result.status === "abandoned" || result.status === "postponed" || result.status === "closed")) {
+        const reviewReason = result.status === "abandoned"
+          ? "PROVIDER_EVENT_ABANDONED"
+          : result.status === "postponed"
+            ? (typeof result.replacedBy === "string" && result.replacedBy
+              ? "PROVIDER_EVENT_POSTPONED_REPLACED"
+              : "PROVIDER_EVENT_POSTPONED")
+            : result.decidedByFederation
+              ? "PROVIDER_RESULT_DECIDED_BY_FEDERATION"
+              : result.scoutAbandoned
+                ? "PROVIDER_RESULT_SCOUT_ABANDONED"
+                : "PROVIDER_RESULT_REQUIRES_MANUAL_REVIEW";
+        await client.query(`
+          UPDATE sportsbook_v2_tickets t
+          SET review_required=TRUE,
+              review_reason=$2,
+              review_detected_at=COALESCE(review_detected_at,now())
+          WHERE t.status='OPEN'
+            AND EXISTS (
+              SELECT 1 FROM sportsbook_v2_ticket_legs l
+              WHERE l.ticket_id=t.id AND l.provider_event_id=$1
+            )
+            AND t.review_required=FALSE
+        `, [storageEventId, reviewReason]);
+      }
     }
     return { received: results.length, inserted, duplicates, projected, verified };
   });

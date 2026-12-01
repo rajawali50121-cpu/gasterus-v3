@@ -6,7 +6,6 @@ import {
   normalizeSportsbookLegInput,
   getSportsbookBetAcceptanceReadiness,
   __sportsbookBetting,
-  evaluateStoredBetPriceFreshness,
   verifyProviderBetPrice
 } from "../src/sportsbook-next/betting-service.js";
 
@@ -17,32 +16,35 @@ const readyEnv = {
   SPORTRADAR_ODDS_ENABLED: "true",
   SPORTRADAR_API_KEY: "test-key-not-used",
   SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120",
-  SPORTRADAR_CHANGELOG_ENABLED: "true",
-  SPORTRADAR_ACCESS_LEVEL: "production",
+  SPORTRADAR_ACCESS_LEVEL: "trial",
   SPORTRADAR_SOCCER_ENABLED: "true",
-  SPORTRADAR_SOCCER_ACCESS_LEVEL: "production",
+  SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
   SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
   SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
   SPORTRADAR_SOCCER_POLL_MINUTES: "60",
   SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
   SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
-  SPORTRADAR_MAX_CALLS_PER_30_DAYS: "14000",
-  SPORTRADAR_SCHEDULE_POLL_MINUTES: "60",
+  SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
   SPORTSBOOK_POLL_MINUTES: "150",
   SPORTRADAR_DAYS_AHEAD: "0",
   SPORTRADAR_SPORT_IDS: "sr:sport:1",
   SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
-  SPORTRADAR_CHANGELOG_POLL_SECONDS: "240",
   SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS: "300",
   SPORTSBOOK_BET_MAX_STAKE_IDR: "100000",
   SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000000"
 };
 
-function healthyRedis(now, { refreshPending = false, lastSuccessAgeMs = 15_000, soccerPaginationComplete = true } = {}) {
+function healthyRedis(now, {
+  refreshPending = false, lastSuccessAgeMs = 15_000,
+  soccerPaginationComplete = true, soccerRemaining = null,
+  workerRemaining = null, betRevalidationRemaining = null,
+  monthlyUsed = null, maxCalls = 800, betLimit = 120,
+  malformedQuotaUsage = false
+} = {}) {
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
-      complete: true, changeLogPoll: true, quotaLimited: false, errorCount: 0,
+      complete: true, quotaLimited: false, errorCount: 0,
       reconcilePending: 0, changedPending: 0
     })],
     [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true, refreshPending })],
@@ -51,27 +53,29 @@ function healthyRedis(now, { refreshPending = false, lastSuccessAgeMs = 15_000, 
     [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true })],
     [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()]
   ]);
-  return { get: async key => values.get(key) ?? null };
-}
-
-test("stored price freshness fails closed for missing config, stale prices, and five-minute kickoff cutoff", () => {
-  const nowMs = Date.parse("2026-11-28T10:00:00.000Z");
-  const base = {
-    receivedAt: "2026-11-28T09:55:00.000Z",
-    scheduledAt: "2026-11-28T11:00:00.000Z",
-    odds: "2.10", expectedOdds: "2.10",
-    marketActive: true, priceActive: true, isLive: false,
-    scheduleConfirmed: true, replacedBy: null,
-    nowMs, maxAgeSeconds: 900
+  return {
+    get: async key => values.get(key) ?? null,
+    eval: async (_script, options) => {
+      const args = options?.arguments || [];
+      if (options?.keys?.length === 2) {
+        if (malformedQuotaUsage) return null;
+        const soccerBaseline = Number(args[2] || 0);
+        return [soccerRemaining === null ? soccerBaseline : Math.max(soccerBaseline, 800 - soccerRemaining)];
+      }
+      if (malformedQuotaUsage) return null;
+      const baseline = Number(args[2] || 0);
+      const used = monthlyUsed ?? baseline;
+      const workerLimit = maxCalls - betLimit;
+      const workerUsed = workerRemaining === null
+        ? baseline
+        : Math.max(baseline, workerLimit - workerRemaining);
+      const betUsed = betRevalidationRemaining === null
+        ? 0
+        : Math.max(0, betLimit - betRevalidationRemaining);
+      return [0, used, workerUsed, betUsed];
+    }
   };
-  assert.equal(evaluateStoredBetPriceFreshness(base).ok, true);
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, maxAgeSeconds: null }).code, "SPORTSBOOK_PRICE_STALE");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, scheduleConfirmed: false }).code, "SPORTSBOOK_SCHEDULE_UNCONFIRMED");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, replacedBy: "sr:sport_event:999" }).code, "SPORTSBOOK_EVENT_REPLACED");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, receivedAt: "2026-11-28T09:30:00.000Z" }).code, "SPORTSBOOK_PRICE_STALE");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, scheduledAt: "2026-11-28T10:04:59.000Z" }).code, "SPORTSBOOK_KICKOFF_CUTOFF");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, scheduledAt: "2026-11-28T10:05:00.000Z" }).code, "SPORTSBOOK_KICKOFF_CUTOFF");
-});
+}
 
 test("provider revalidation accepts only the exact active event, market, bookmaker, outcome and unchanged odds", () => {
   const now = Date.parse("2026-11-28T10:00:00.000Z");
@@ -85,6 +89,8 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   const stored = {
     scheduled_at: new Date("2026-11-28T11:00:00.000Z"),
     provider_market_id: "sr:market:1",
+    outcome_type: "home",
+    market_payload: { specifiers: "" },
     odds_decimal: "2.100"
   };
   const payload = {
@@ -131,6 +137,60 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   assert.throws(() => verifyProviderBetPrice({
     ...payload, markets: [{ ...payload.markets[0], is_live: true }]
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+});
+
+test("provider revalidation locks the exact Asian Handicap line, not only event and odds", () => {
+  const now = Date.parse("2026-11-28T10:00:00.000Z");
+  const leg = {
+    providerEventId: "sr:sport_event:321",
+    providerMarketKey: "sr:market:16|handicap",
+    providerBookId: "sr:book:10",
+    providerSelectionKey: "sr:outcome:ah-home|-0.25",
+    expectedOddsMicros: 2_000_000n
+  };
+  const stored = {
+    scheduled_at: new Date("2026-11-28T11:00:00.000Z"),
+    provider_market_id: "sr:market:16",
+    outcome_type: "home",
+    market_payload: { specifiers: "" },
+    odds_decimal: "2.00",
+    line_value: "-0.25"
+  };
+  const payload = {
+    generated_at: "2026-11-28T09:59:59.000Z",
+    sport_event: {
+      id: leg.providerEventId, start_time: "2026-11-28T11:00:00Z",
+      start_time_confirmed: true, status: "not_started", competitors: []
+    },
+    markets: [{
+      id: "sr:market:16", name: "handicap", is_live: false,
+      books: [{
+        id: "sr:book:10", name: "Test Book",
+        outcomes: [{
+          id: "sr:outcome:ah-home", type: "home", handicap: "-0.25",
+          odds_decimal: "2.00", removed: false
+        }]
+      }]
+    }]
+  };
+  const verified = verifyProviderBetPrice(payload, leg, stored, now);
+  assert.equal(verified.lineValue, "-0.25");
+  const changedLine = {
+    ...payload,
+    markets: [{
+      ...payload.markets[0],
+      books: [{
+        ...payload.markets[0].books[0],
+        outcomes: [{
+          ...payload.markets[0].books[0].outcomes[0],
+          handicap: "-0.5"
+        }]
+      }]
+    }]
+  };
+  assert.throws(() => verifyProviderBetPrice(changedLine, {
+    ...leg, providerSelectionKey: "sr:outcome:ah-home|-0.5"
+  }, stored, now), error => error.code === "SPORTSBOOK_SETTLEMENT_LINE_CHANGED");
 });
 
 test("client bet selections must use canonical Sportradar sport-event URNs", () => {
@@ -186,6 +246,73 @@ test("bet acceptance readiness requires explicit synchronous provider revalidati
   assert.deepEqual(readiness.reasons, ["PROVIDER_PRICE_REVALIDATION_DISABLED"]);
 });
 
+test("quota readiness budgets a three-day Trial horizon using one daily future-date refresh", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTSBOOK_POLL_MINUTES: "180",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_POLL_MINUTES: "180",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(readiness.enabled, true);
+  assert.deepEqual(readiness.reasons, []);
+});
+
+test("readiness fails closed when either provider live quota ledger is unreadable", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { malformedQuotaUsage: true }),
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SOCCER_LIVE_QUOTA_USAGE_UNAVAILABLE"));
+  assert.ok(readiness.reasons.includes("SPORTRADAR_LIVE_QUOTA_USAGE_UNAVAILABLE"));
+});
+
+test("readiness fails closed when live Soccer v4 rolling usage cannot fund the result polling cadence", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { soccerRemaining: 779 }),
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT"));
+});
+
+test("readiness fails closed when live Redis quota counters consume worker or ticket reserve", async () => {
+  const now = 1_800_000_000_000;
+  const workerExhausted = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { workerRemaining: 100, betRevalidationRemaining: 120 }),
+    env: readyEnv, now
+  });
+  assert.equal(workerExhausted.enabled, false);
+  assert.ok(workerExhausted.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
+
+  const ticketReserveExhausted = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, { workerRemaining: 680, betRevalidationRemaining: 0 }),
+    env: readyEnv, now
+  });
+  assert.equal(ticketReserveExhausted.enabled, false);
+  assert.ok(ticketReserveExhausted.reasons.includes("PROVIDER_REVALIDATION_LIVE_BUDGET_EXHAUSTED"));
+});
+
 test("quota readiness accounts for all configured market pages and ticket reserve", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
@@ -231,20 +358,58 @@ test("missing provider revalidation quota reserve blocks acceptance readiness", 
   assert.ok(readiness.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
-test("trial entitlement fails closed; synchronous provider checks replace snapshot freshness gates", async () => {
+test("Trial three-day horizon and separate bet reserve fit with a 180-minute refresh cadence", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, {
+      maxCalls: 800, betLimit: 90,
+      monthlyUsed: 252, workerRemaining: 458, betRevalidationRemaining: 90
+    }),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTSBOOK_POLL_MINUTES: "180",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(readiness.enabled, true);
+  assert.deepEqual(readiness.reasons, []);
+});
+
+test("Trial access supports member betting when its independent quotas and all safety gates pass", async () => {
   const now = 1_800_000_000_000;
   const trial = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
-    redis: healthyRedis(now), env: { ...readyEnv, SPORTRADAR_ACCESS_LEVEL: "trial", SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800" }, now
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_ACCESS_LEVEL: "trial",
+      SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800"
+    },
+    now
   });
-  assert.equal(trial.enabled, false);
-  assert.ok(trial.reasons.includes("PRODUCTION_ENTITLEMENT_REQUIRED"));
+  assert.equal(trial.enabled, true);
+  assert.deepEqual(trial.reasons, []);
+
+  const unsupported = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: { ...readyEnv, SPORTRADAR_ACCESS_LEVEL: "sandbox" },
+    now
+  });
+  assert.equal(unsupported.enabled, false);
+  assert.ok(unsupported.reasons.includes("SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED"));
 
   const pending = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { refreshPending: true }), env: readyEnv, now
   });
@@ -252,11 +417,10 @@ test("trial entitlement fails closed; synchronous provider checks replace snapsh
   assert.deepEqual(pending.reasons, []);
 });
 
-test("provider-current validation does not depend on Change Log timestamps", async () => {
+test("provider-current validation does not depend on bulk snapshot age", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { lastSuccessAgeMs: 5 * 60 * 1000 + 1 }), env: readyEnv, now
   });
@@ -268,7 +432,6 @@ test("no approved verified full-time mapping keeps betting disabled", async () =
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 0,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
@@ -280,7 +443,7 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
   const now = 1_800_000_000_000;
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
-      complete: true, changeLogPoll: true, quotaLimited: false, errorCount: 0
+      complete: true, quotaLimited: false, errorCount: 0
     })],
     [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true, refreshPending: false })],
     [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ cycleComplete: true })],
@@ -290,9 +453,8 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
   ]);
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
-    redis: { get: async key => values.get(key) ?? null },
+    redis: { get: async key => values.get(key) ?? null, eval: async () => [0, 0, 0, 0] },
     env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
@@ -330,7 +492,6 @@ test("insufficient independent Soccer product quota blocks bet acceptance", asyn
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "300" },
@@ -344,7 +505,6 @@ test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket i
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 9_999_999,
     redis: healthyRedis(now), env: readyEnv, now
   });
@@ -358,7 +518,6 @@ test("per-ticket provider schedule validation replaces a separate Daily Schedule
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 0,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });

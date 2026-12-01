@@ -1,36 +1,7 @@
 const arr = value => Array.isArray(value) ? value : [];
 
-export function isPersistableDiscoverySnapshot({ errors = [], quotaLimited = false, budgetLimited = false, truncated = false, events = [] } = {}) {
-  return errors.length === 0 && !quotaLimited && !budgetLimited && !truncated && events.length > 0;
-}
-
-export async function persistDiscoverySnapshotIfComplete(snapshot, { persist, redis, snapshotKey, ttlSeconds, incompleteReason = "SPORTRADAR_CYCLE_INCOMPLETE" }) {
-  const eligible = snapshot?.complete === true && isPersistableDiscoverySnapshot(snapshot);
-  if (!eligible) return { skipped: true, reason: incompleteReason };
-  const persisted = await persist(snapshot.events, snapshot.fetchedAt);
-  await redis.set(snapshotKey, JSON.stringify(snapshot), { EX: ttlSeconds });
-  return { skipped: false, persisted };
-}
-
 export function isRemoved(value) {
   return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
-}
-
-export function normalizeDailySchedule(payload) {
-  return arr(payload?.schedules ?? payload?.sport_events).flatMap(item => {
-    const event = item?.sport_event ?? item;
-    const id = event?.id;
-    if (typeof id !== "string" || !id.startsWith("sr:sport_event:")) return [];
-    return [{
-      id,
-      scheduled: event.start_time ?? null,
-      status: event.status ?? "unknown",
-      home: event.competitors?.find(c => c.qualifier === "home")?.name ?? null,
-      away: event.competitors?.find(c => c.qualifier === "away")?.name ?? null,
-      competition: item?.sport_event_context?.competition?.name ?? null,
-      competitionId: item?.sport_event_context?.competition?.id ?? null
-    }];
-  });
 }
 
 export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOString()) {
@@ -135,45 +106,4 @@ export function normalizeDailySportEventMarkets(payload, sportId, fetchedAt = ne
       markets: normalized.markets
     }];
   });
-}
-
-export function normalizeSoccerResult(item) {
-  const event = item?.sport_event;
-  const status = item?.sport_event_status;
-  const id = event?.id;
-  if (typeof id !== "string" || !id.startsWith("sr:sport_event:")) return null;
-  return {
-    eventId: id,
-    status: typeof status?.status === "string" ? status.status : "unknown",
-    homeScore: Number.isInteger(status?.home_score) ? status.home_score : null,
-    awayScore: Number.isInteger(status?.away_score) ? status.away_score : null,
-    coverage: event?.coverage ?? null
-  };
-}
-
-export function filterPrematchEvents(events, now = Date.now()) {
-  const filtered = { started: 0, invalidScheduled: 0, liveMarkets: 0 };
-  const kept = [];
-  for (const event of arr(events)) {
-    const scheduledAt = Date.parse(event?.scheduled ?? "");
-    if (!Number.isFinite(scheduledAt)) {
-      filtered.invalidScheduled += 1;
-      continue;
-    }
-    if (scheduledAt <= now) {
-      filtered.started += 1;
-      continue;
-    }
-    const markets = arr(event.markets);
-    const safeMarkets = markets.filter(market => {
-      if (market?.live === true) {
-        filtered.liveMarkets += 1;
-        return false;
-      }
-      return true;
-    });
-    if (safeMarkets.length === 0) continue;
-    kept.push({ ...event, markets: safeMarkets });
-  }
-  return { events: kept, filtered };
 }

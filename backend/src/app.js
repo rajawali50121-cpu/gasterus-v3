@@ -29,7 +29,7 @@ import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, 
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
 import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
-import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews } from './sportsbook-next/settlement-service.js';
+import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
 const route=(method,pattern,handler,options={})=>({method,pattern,handler,...options});
@@ -99,6 +99,19 @@ add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/[^/]+\/acknowledge$/,
   const result=await acknowledgeSportsbookResultCorrection({
     ticketId,actorId:owner.userId,note:payload.note,
     financiallyReconciled:payload.financiallyReconciled
+  });
+  ok(res,result);
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/[^/]+\/void-refund$/,async({req,res,url})=>{
+  const owner=await ownerSession(req);
+  requireCsrf(req,owner);
+  const segments=url.pathname.split('/');
+  const ticketId=segments[6];
+  const payload=await body(req,8192);
+  const result=await ownerVoidRefundPostponedSportsbookTicket({
+    ticketId,actorId:owner.userId,reason:payload.reason,
+    evidenceReference:payload.evidenceReference,
+    confirmFullTicketVoid:payload.confirmFullTicketVoid
   });
   ok(res,result);
 });

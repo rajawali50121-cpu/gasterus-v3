@@ -2,11 +2,11 @@
 
 ## Architecture
 
-The provider and financial paths are deliberately separate:
+Sportradar Trial is the only match/market/odds/result data supplier in this design. No paid upgrade is assumed or required. The provider supplies source data; all member betting decisions, payout calculation, grading and settlement remain in GASTERUS. The provider and financial paths are deliberately separate:
 
 1. **Odds Comparison Prematch v2 worker** imports event metadata and prices from every page of the official Daily Sport Event Markets feed, joined only by exact `sr:sport_event` URN. The worker completes pagination before publishing a snapshot. Change Log polling and separate Daily Schedules polling are disabled in this release.
-2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time and treats only verified `closed` results with complete scores, or provider-confirmed `cancelled`, as settleable.
-3. **Member API** exposes only operator-approved, verified full-time Soccer 1X2 selections. Before opening a financial transaction, the server requests the exact Sportradar Sport Event Markets endpoint for each leg and checks event ID, confirmed schedule, not-started status, replacement status, exact market/book/outcome identity, live/removed flags, and exact decimal odds. It then re-reads the stored snapshot and mapping inside the ledger transaction. Any provider, quota, timeout, price, or snapshot failure rejects the ticket. The feature remains default-off until production quota headroom and credentials are explicitly configured.
+2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time. The internal Soccer FT grading engine uses `home_normaltime_score` and `away_normaltime_score` for 1X2, Asian Handicap and Totals; `home_score`/`away_score` are total-match scores and may include extra time. Missing normal-time scores, federation-decided results, and scout-abandoned results are quarantined for manual review. Only verified `closed` normal-time results, or provider-confirmed `cancelled`, are settleable.
+3. **Member API** exposes operator-approved, verified full-time Soccer 1X2, Asian Handicap and Totals selections only when each exact provider market, period, line/specifier and outcome mapping is verified. Before opening a financial transaction, the server requests the exact Sportradar Sport Event Markets endpoint for each leg and checks event ID, confirmed schedule, not-started status, replacement status, exact market/book/outcome identity, outcome type, handicap/total line, live/removed flags, and exact decimal odds. It then re-reads the stored snapshot and mapping inside the ledger transaction. Any provider, quota, timeout, price, or snapshot failure rejects the ticket. The feature remains default-off until the configured Trial quota headroom, credentials, and all financial safety controls are explicitly verified.
 4. **Settlement worker** settles only verified result contracts, using the existing GASTERUS double-entry ledger. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. Unused reserve is released atomically.
 5. **Owner review queue** quarantines result changes received after settlement. No automatic wallet reversal or additional credit is attempted.
 
@@ -16,28 +16,29 @@ The provider and financial paths are deliberately separate:
 - Soccer API v4 base: `https://api.sportradar.com/soccer/{trial|production}/v4/{language}`.
 - Both products authenticate server-side using the `x-api-key` header.
 - Prematch flow: Daily Sport Event Markets provides event metadata and market prices in the same paginated feed. The Change Log endpoint is not called by this release.
-- Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
+- Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. FT 1X2, Asian Handicap and Totals use the documented normal-time score fields; total scores including extra time are retained only for audit. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
 
 Official references:
 - Odds Comparison API Basics: https://developer.sportradar.com/odds/docs/oc-ig-api-basics
+- OC Core Market Catalogue: https://developer.sportradar.com/odds/reference/oc-core-overview
+- Odds Comparison Fundamentals (market IDs, names and line fields): https://developer.sportradar.com/odds/docs/oc-ig-fundamentals
 - Sport Event Markets: https://developer.sportradar.com/odds/reference/oc-prematch-sport-event-markets
 - Sport Event Markets Change Log: https://developer.sportradar.com/odds/reference/oc-prematch-sport-event-markets-change-log
 - Monitoring Odds Changes: https://developer.sportradar.com/odds/docs/oc-ig-monitoring-odds-changes
 - Soccer API Basics: https://developer.sportradar.com/soccer/docs/soccer-ig-api-basics
 - Soccer Daily Summaries: https://developer.sportradar.com/soccer/reference/soccer-daily-summaries
 
-## Required independent services
+## Production worker topology
 
-Deploy these as separate Railway services from the same repository and shared PostgreSQL/Redis references. Do not run more than one replica of each polling worker unless its distributed lock and quota model is explicitly reviewed.
+The existing Railway production topology uses one combined sportsbook worker service in addition to the existing API, PostgreSQL and Redis. The combined service uses `deploy/Dockerfile.sportsbook-v2-worker`; `worker-supervisor.js` launches three isolated child processes:
 
-| Service | Entrypoint / image | Required flag |
+| Child process | Entrypoint | Independent switch |
 |---|---|---|
-| API | existing GASTERUS backend | existing production API |
-| Odds discovery (bulk markets) | `node src/sportsbook-next/worker.js` | `SPORTRADAR_ODDS_ENABLED=true` |
-| Soccer v4 results | `deploy/Dockerfile.soccer-v4-worker` | `SPORTRADAR_SOCCER_ENABLED=true` |
-| Ticket settlement | `deploy/Dockerfile.sportsbook-settlement-worker` | `SPORTSBOOK_SETTLEMENT_ENABLED=true` |
+| Odds discovery | `backend/src/sportsbook-next/worker.js` | `SPORTRADAR_ODDS_ENABLED` |
+| Soccer v4 results | `backend/src/sportsbook-next/soccer-v4-worker.js` | `SPORTRADAR_SOCCER_ENABLED` |
+| GASTERUS settlement | `backend/src/sportsbook-next/settlement-worker.js` | `SPORTSBOOK_SETTLEMENT_ENABLED` |
 
-The Odds Comparison worker remains separately controlled by its own quota flag. Change Log is hard-disabled in code; keep all betting flags false during initial deployment.
+The combined production worker must remain at one replica. The child processes have independent status/heartbeat keys and shared Redis locks/quota guards. CI also builds isolated Soccer and settlement worker images, but they are not additional Railway production services in the current topology. Enabling the feed does not enable bets; the API readiness gate independently blocks bet acceptance until every provider and financial control passes.
 
 ## Configuration gates
 
@@ -45,17 +46,17 @@ Use `backend/.env.sportsbook-v2.example` as a variable-name reference only. Set 
 
 Before enabling bets, verify all of the following from the provider account dashboard and runtime:
 
-- Odds Comparison and Soccer v4 each have **production** entitlement.
+- The configured access level for Odds Comparison and Soccer v4 must be available on the provider account. GASTERUS uses **Trial** for both products; Production entitlement is not required by the GASTERUS betting or settlement engine.
 - Record the current rolling 30-day usage separately for each product and set the matching baseline-confirmed flag only after checking provider reporting.
-- Change Log is disabled. Do not set `SPORTRADAR_CHANGELOG_ENABLED=true`; code intentionally ignores that flag. Bulk snapshots remain on a 150-minute cadence and are only a selection/mapping cache: their ingestion age does not gate a ticket. Every ticket is revalidated against the documented `GET /sport_events/{sport_event_id}/sport_event_markets.json` endpoint. Require `SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS` (example: 300 seconds) and reject provider responses whose `generated_at` timestamp is missing, in the future beyond clock-skew tolerance, or older than this limit. The pre-kickoff cutoff is five minutes. Each call uses the same Redis rolling 30-day quota ledger and global request pacing as the worker. Configure `SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED=true` only after provider production access and usage are confirmed, and set `SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS` to a finance/operations-approved positive reserve. The worker is capped at total quota minus this reserve; ticket checks have their own rolling reserve cap. Both caps fail closed.
+- Change Log is disabled. Do not set `SPORTRADAR_CHANGELOG_ENABLED=true`; code intentionally ignores that flag. Bulk snapshots remain on a 180-minute cadence and are only a selection/mapping cache: their ingestion age does not gate a ticket. Every ticket is revalidated against the documented `GET /sport_events/{sport_event_id}/sport_event_markets.json` endpoint. Require `SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS` (example: 300 seconds) and reject provider responses whose `generated_at` timestamp is missing, in the future beyond clock-skew tolerance, or older than this limit. The pre-kickoff cutoff is five minutes. Each call uses the same Redis rolling 30-day quota ledger and global request pacing as the worker. Configure `SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED=true` only after the account's actual Trial access and rolling usage are confirmed, and set `SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS` to a finance/operations-approved positive reserve. The worker is capped at total quota minus this reserve; ticket checks have their own rolling reserve cap. Both caps fail closed.
 - Soccer v4 Daily Summaries polling is fixed at 60 minutes. The current default lookback is two historical dates, so the minimum cadence projection is 720 current-date hourly requests + 60 historical daily requests = 780 calls/30 days before pagination. This is a separate Soccer product quota; pagination can require additional calls and Redis quota reservation remains authoritative.
-- Daily Schedules are not polled separately: the official Daily Sport Event Markets feed carries `sport_event.start_time` and `sport_event.status`, which update stored event metadata. Each requested sport/date feed is reconciled only after all its pages complete; a complete empty feed also deactivates omitted events, while partial/quota-limited feeds never replace the last-known-good snapshot. Odds polling is every 150 minutes. Set `SPORTRADAR_TARGET_EVENTS` and `SPORTRADAR_MARKET_PAGE_SIZE` for the planning projection: `ceil(targetEvents / pageSize)` market pages per sport/date per cycle. The strict `SPORTRADAR_MAX_CALLS_PER_CYCLE` ceiling is checked before quota reservation; if pagination exceeds it, the snapshot is not published. Discovery calls are skipped when they would consume capacity needed by a complete market feed. Defaults (50 events, page size 50, one sport/date) project 288 market calls + 90 daily discovery calls = 378 calls/30 days; 150 events at page size 50 project 954 and fail closed under the internal 800-call trial budget. The example per-cycle ceiling is 4 (one planned market page plus three discovery calls). Page size 50 is a configured planning value; verify the actual feed's pagination headers. Snapshot telemetry records X-Max-Results, page count, returned items and reserved requests without extra API calls.
+- Daily Schedules are not polled separately: the official Daily Sport Event Markets feed carries `sport_event.start_time` and `sport_event.status`, which update stored event metadata. Each requested sport/date feed is reconciled only after all its pages complete; a complete empty feed also deactivates omitted events, while partial/quota-limited feeds never replace the last-known-good snapshot. The Trial configuration uses a **three-day event horizon**: the current UTC date is refreshed every 180 minutes; future dates are each cached only after complete pagination and refreshed approximately once per day, one due date per polling cycle. Cached future odds retain their original source/receipt timestamps and are never restamped as fresh when reused. A first-time horizon is populated over successive cycles, and the UI displays the number of future dates still pending. Set `SPORTRADAR_TARGET_EVENTS` and `SPORTRADAR_MARKET_PAGE_SIZE` for the planning projection: `ceil(targetEvents / pageSize)` pages per feed. With 50 target events, page size 50, one sport and a 180-minute cadence, the minimum projection is 240 current-day calls + 90 future-date refresh calls + 90 daily discovery calls = **420 Odds Comparison calls/30 days**, before extra pages and ticket-time revalidation. The internal Odds Comparison ceiling remains 800 calls/rolling 30 days; an additional dedicated bet revalidation reserve is carved out of this same ceiling, and the provider's actual rolling usage is authoritative. The example per-cycle ceiling is 4 (one current-day page plus up to three discovery calls; a future-date refresh may use the spare cycle budget and defer discovery for that cycle). At 150 target events/page size 50, additional pages are charged dynamically and the 800-call quota guard can defer or stop a cycle; partial feeds are never published. Page size 50 is a planning value; verify actual pagination headers. Snapshot telemetry records X-Max-Results, page count, returned items and reserved requests without extra API calls.
 - Configure explicit positive maximum stake and maximum payout.
 - The Soccer result worker heartbeat and settlement worker heartbeat/status must be fresh and healthy.
-- The production Trial payload was reviewed: Soccer `sr:sport:1`, `sr:market:1` / `1x2`, `is_live=false`, no period specifier, and active `home`/`draw`/`away` outcomes across the observed books. Official OC Core documentation distinguishes market 1 (Soccer 1x2) from market 60 (1st-half 1x2). Migration 048 seeds this mapping as `PENDING`; migration 049 promotes it to `VERIFIED` and enables the catalog only when the exact candidate and lowercase outcome contract match. Runtime canonical outcome keys are uppercase (`HOME`/`DRAW`/`AWAY`).
+- The production Trial payload was reviewed: Soccer `sr:sport:1`, `sr:market:1` / `1x2`, `is_live=false`, no period specifier, and active `home`/`draw`/`away` outcomes across the observed books. Official OC Core documentation distinguishes market 1 (Soccer 1x2) from market 60 (1st-half 1x2). Migration 048 seeds this mapping as `PENDING`; migration 049 promotes it to `VERIFIED` and enables the catalog only when the exact candidate matches; normalized canonical outcome values are uppercase `HOME`, `DRAW`, and `AWAY`. Runtime canonical outcome keys are uppercase (`HOME`/`DRAW`/`AWAY`).
 - A ticket does not depend on a separate Daily Schedules or Change Log poll being current: its event schedule, status, market, bookmaker, outcome, and odds are revalidated synchronously against Sportradar at placement. It is rejected for any provider mismatch/failure, unconfirmed or replaced event, started/near-kickoff event, removed/closed/live market or outcome, changed price, exhausted dedicated revalidation quota, unverified settlement mapping, stake/payout limits, insufficient balance, or other financial/session safeguards.
 - Fund `SYSTEM:SPORTSBOOK_RISK_RESERVE` through the approved finance/ledger process. Readiness requires its available balance to be at least the configured maximum single-ticket payout; insufficient reserve keeps bet acceptance disabled, and ticket-time atomic reservation remains the final safeguard.
-- Apply migrations 045–049 through the normal migration runner. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
+- Apply migrations 045–053 through the normal migration runner. Migration 050 invalidates legacy verified result projections that lack an explicit normal-time score-period marker, so they must be re-fetched or manually reviewed before settlement. Migration 049 promotes only the exact Trial-observed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
 
 The following flags must remain false until every gate above is proven:
 
@@ -66,7 +67,7 @@ The following flags must remain false until every gate above is proven:
 
 ## Market mapping policy
 
-Only full-time Soccer 1X2 is enabled by this phase. Mapping rows must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the entitled account's actual Odds Comparison payloads. Do not seed guessed market IDs or names.
+The settlement evaluator and bet-acceptance path implement Soccer FT 1X2, Asian Handicap and Totals, including exact line locking, quarter-line `HALF_WON` and `HALF_LOST` grading, and fixed-point parlay payout. The only mapping verified from the configured Trial payload so far is Soccer FT 1X2; Asian Handicap and Totals become selectable and bettable as soon as their actual Trial market IDs, names, outcome types, lines and specifiers are inspected and explicitly approved. The official OC Core catalogue lists Soccer market IDs 14 (handicap with `hcp`), 16 (handicap) and 18 (total), but the Odds Comparison payload model allows the same market ID to appear with different names; therefore the exact `(sport_id, market_id, market_name, period_code, specifiers)` tuple and observed outcome types must be verified from this Trial account. Never map by market ID alone or infer a provider market from a generic label. Every mapping must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the configured Trial account's actual Odds Comparison payloads. The currently approved Soccer FT 1X2 contract uses uppercase canonical outcome keys `HOME`, `DRAW`, and `AWAY` after normalizing the provider's observed home/draw/away outcome types. Do not seed guessed market IDs or names.
 
 The server rejects:
 - missing, disabled, pending, ambiguous, or non-verified mappings;
@@ -75,7 +76,7 @@ The server rejects:
 - changed, removed, suspended, live, started, or near-kickoff prices;
 - unsupported settlement rules.
 
-Asian Handicap, totals, Draw No Bet, half-time, player props and other sports remain display-only until their grading, void, push, correction and regression tests are implemented.
+Asian Handicap and Totals have evaluator, bet-acceptance contract and regression coverage; their selections remain non-bettable only until exact Trial payload mappings are verified and approved. Draw No Bet, half-time, player props and other sports remain display-only until their own grading, void, push, correction and regression tests are implemented.
 
 ## Financial and settlement controls
 
@@ -86,11 +87,12 @@ Asian Handicap, totals, Draw No Bet, half-time, player props and other sports re
 - Losing stakes move from the sportsbook hold to clearing; winning/void payouts move from hold to the member; unused reserve returns to the risk-reserve account.
 - A changed provider result after settlement is flagged for owner review. The worker blocks new bets until the owner records that financial reconciliation was completed. No automatic reversal is made.
 
-Owner review endpoints (owner session required):
+Owner review endpoints (OWNER session + CSRF required for POST):
 - `GET /api/owner/sportsbook/v2/result-reviews?limit=50`
 - `POST /api/owner/sportsbook/v2/result-reviews/{ticketId}/acknowledge` with `{ "financiallyReconciled": true, "note": "..." }`
+- `POST /api/owner/sportsbook/v2/result-reviews/{ticketId}/void-refund` with `{ "confirmFullTicketVoid": true, "reason": "...", "evidenceReference": "..." }`
 
-The acknowledgement is an audited owner attestation. Use it only after checking the provider revision and completing any required manual ledger adjustment.
+Acknowledgement persists the exact reviewed provider-result snapshot. Later identical polls do not reopen review; material changes are quarantined again. The manual void/refund path applies only to eligible OPEN tickets with abandoned/postponed events and pending legs. It voids the entire ticket (including every parlay leg), refunds the original stake from the sportsbook hold, releases unused payout reserve, verifies double-entry balances, and records a settlement revision plus audit entry. Settled/historical tickets are rejected; ledger corrections must never happen outside the audited GASTERUS ledger flow.
 
 Member endpoints:
 - `GET /api/member/sportsbook/v2/eligibility`
@@ -101,8 +103,10 @@ Member endpoints:
 ## Release checklist
 
 - [ ] All three GitHub Actions workflows pass on the exact release commit.
-- [ ] Migrations 045–049 apply cleanly and schema readiness passes.
-- [ ] Both Sportradar product entitlements and rolling usage baselines are confirmed.
+- [ ] Migrations 045–051 apply cleanly and schema readiness passes.
+- [ ] Settlement regression verifies regulation-time scores are used for FT markets and total extra-time scores are never used.
+- [ ] Asian Handicap and Totals line tests cover whole, half and quarter lines, including `HALF_WON`, `HALF_LOST`, `PUSH` and parlay payout.
+- [ ] Trial access and rolling usage baselines for both Sportradar products are confirmed separately.
 - [ ] Real, non-mock provider requests succeed for the configured account and expected coverage.
 - [ ] Confirm Change Log remains disabled in this release and no Change Log endpoint is called.
 - [x] Soccer FT 1X2 mapping is verified against the actual production Trial payload and official market catalogue.
@@ -110,4 +114,5 @@ Member endpoints:
 - [ ] Risk reserve is funded and reconciled against finance records.
 - [ ] Owner/member session, CSRF, ticket history, responsible-play and audit flows pass staging E2E.
 - [ ] Test accepted tickets through win, loss, void, parlay void-leg, insufficient reserve, duplicate request, stale odds, missing result, corrected result and owner review scenarios.
+- [ ] Run the PostgreSQL sportsbook settlement integration test against the isolated CI database; verify owner correction acknowledgement, unchanged-poll baseline, abandoned/postponed full-ticket refund, parlay leg voids, ledger reconciliation, and duplicate refund rejection.
 - [ ] Only after staging sign-off should the owner explicitly enable betting flags and deploy. No production deployment is performed by this PR.
