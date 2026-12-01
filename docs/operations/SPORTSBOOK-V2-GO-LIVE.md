@@ -2,7 +2,7 @@
 
 ## Architecture
 
-The provider and financial paths are deliberately separate:
+Sportradar Trial is the only match/market/odds/result data supplier in this design. No paid upgrade is assumed or required. The provider supplies source data; all member betting decisions, payout calculation, grading and settlement remain in GASTERUS. The provider and financial paths are deliberately separate:
 
 1. **Odds Comparison Prematch v2 worker** imports event metadata and prices from every page of the official Daily Sport Event Markets feed, joined only by exact `sr:sport_event` URN. The worker completes pagination before publishing a snapshot. Change Log polling and separate Daily Schedules polling are disabled in this release.
 2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time. Full-time 1X2 is graded only from `home_normaltime_score` and `away_normaltime_score`; `home_score`/`away_score` are total-match scores and may include extra time. Missing normal-time scores, federation-decided results, and scout-abandoned results are quarantined for manual review. Only verified `closed` normal-time results, or provider-confirmed `cancelled`, are settleable.
@@ -26,18 +26,17 @@ Official references:
 - Soccer API Basics: https://developer.sportradar.com/soccer/docs/soccer-ig-api-basics
 - Soccer Daily Summaries: https://developer.sportradar.com/soccer/reference/soccer-daily-summaries
 
-## Required independent services
+## Production worker topology
 
-Deploy these as separate Railway services from the same repository and shared PostgreSQL/Redis references. Do not run more than one replica of each polling worker unless its distributed lock and quota model is explicitly reviewed.
+The existing Railway production topology uses one combined sportsbook worker service in addition to the existing API, PostgreSQL and Redis. The combined service uses `deploy/Dockerfile.sportsbook-v2-worker`; `worker-supervisor.js` launches three isolated child processes:
 
-| Service | Entrypoint / image | Required flag |
+| Child process | Entrypoint | Independent switch |
 |---|---|---|
-| API | existing GASTERUS backend | existing production API |
-| Odds discovery (bulk markets) | `node src/sportsbook-next/worker.js` | `SPORTRADAR_ODDS_ENABLED=true` |
-| Soccer v4 results | `deploy/Dockerfile.soccer-v4-worker` | `SPORTRADAR_SOCCER_ENABLED=true` |
-| Ticket settlement | `deploy/Dockerfile.sportsbook-settlement-worker` | `SPORTSBOOK_SETTLEMENT_ENABLED=true` |
+| Odds discovery | `backend/src/sportsbook-next/worker.js` | `SPORTRADAR_ODDS_ENABLED` |
+| Soccer v4 results | `backend/src/sportsbook-next/soccer-v4-worker.js` | `SPORTRADAR_SOCCER_ENABLED` |
+| GASTERUS settlement | `backend/src/sportsbook-next/settlement-worker.js` | `SPORTSBOOK_SETTLEMENT_ENABLED` |
 
-The Odds Comparison worker remains separately controlled by its own quota flag. Change Log is hard-disabled in code; keep all betting flags false during initial deployment.
+The combined production worker must remain at one replica. The child processes have independent status/heartbeat keys and shared Redis locks/quota guards. CI also builds isolated Soccer and settlement worker images, but they are not additional Railway production services in the current topology. Enabling the feed does not enable bets; the API readiness gate independently blocks bet acceptance until every provider and financial control passes.
 
 ## Configuration gates
 
@@ -49,7 +48,7 @@ Before enabling bets, verify all of the following from the provider account dash
 - Record the current rolling 30-day usage separately for each product and set the matching baseline-confirmed flag only after checking provider reporting.
 - Change Log is disabled. Do not set `SPORTRADAR_CHANGELOG_ENABLED=true`; code intentionally ignores that flag. Bulk snapshots remain on a 150-minute cadence and are only a selection/mapping cache: their ingestion age does not gate a ticket. Every ticket is revalidated against the documented `GET /sport_events/{sport_event_id}/sport_event_markets.json` endpoint. Require `SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS` (example: 300 seconds) and reject provider responses whose `generated_at` timestamp is missing, in the future beyond clock-skew tolerance, or older than this limit. The pre-kickoff cutoff is five minutes. Each call uses the same Redis rolling 30-day quota ledger and global request pacing as the worker. Configure `SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED=true` only after the account's actual Trial access and rolling usage are confirmed, and set `SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS` to a finance/operations-approved positive reserve. The worker is capped at total quota minus this reserve; ticket checks have their own rolling reserve cap. Both caps fail closed.
 - Soccer v4 Daily Summaries polling is fixed at 60 minutes. The current default lookback is two historical dates, so the minimum cadence projection is 720 current-date hourly requests + 60 historical daily requests = 780 calls/30 days before pagination. This is a separate Soccer product quota; pagination can require additional calls and Redis quota reservation remains authoritative.
-- Daily Schedules are not polled separately: the official Daily Sport Event Markets feed carries `sport_event.start_time` and `sport_event.status`, which update stored event metadata. Each requested sport/date feed is reconciled only after all its pages complete; a complete empty feed also deactivates omitted events, while partial/quota-limited feeds never replace the last-known-good snapshot. Odds polling is every 150 minutes. Set `SPORTRADAR_TARGET_EVENTS` and `SPORTRADAR_MARKET_PAGE_SIZE` for the planning projection: `ceil(targetEvents / pageSize)` market pages per sport/date per cycle. The strict `SPORTRADAR_MAX_CALLS_PER_CYCLE` ceiling is checked before quota reservation; if pagination exceeds it, the snapshot is not published. Discovery calls are skipped when they would consume capacity needed by a complete market feed. Defaults (50 events, page size 50, one sport/date) project 288 market calls + 90 daily discovery calls = 378 calls/30 days; 150 events at page size 50 project 954 and fail closed under the internal 800-call trial budget. The example per-cycle ceiling is 4 (one planned market page plus three discovery calls). Page size 50 is a configured planning value; verify the actual feed's pagination headers. Snapshot telemetry records X-Max-Results, page count, returned items and reserved requests without extra API calls.
+- Daily Schedules are not polled separately: the official Daily Sport Event Markets feed carries `sport_event.start_time` and `sport_event.status`, which update stored event metadata. Each requested sport/date feed is reconciled only after all its pages complete; a complete empty feed also deactivates omitted events, while partial/quota-limited feeds never replace the last-known-good snapshot. The Trial configuration uses a **three-day event horizon**: the current UTC date is refreshed every 150 minutes; future dates are each cached only after complete pagination and refreshed approximately once per day, one due date per polling cycle. Cached future odds retain their original source/receipt timestamps and are never restamped as fresh when reused. A first-time horizon is populated over successive cycles, and the UI displays the number of future dates still pending. Set `SPORTRADAR_TARGET_EVENTS` and `SPORTRADAR_MARKET_PAGE_SIZE` for the planning projection: `ceil(targetEvents / pageSize)` pages per feed. With 50 target events, page size 50, one sport and a 150-minute cadence, the minimum projection is 288 current-day calls + 90 future-date refresh calls + 90 daily discovery calls = **468 Odds Comparison calls/30 days**, before extra pages and ticket-time revalidation. The internal Odds Comparison ceiling remains 800 calls/rolling 30 days; an additional dedicated bet revalidation reserve is carved out of this same ceiling, and the provider's actual rolling usage is authoritative. The example per-cycle ceiling is 4 (one current-day page plus up to three discovery calls; a future-date refresh may use the spare cycle budget and defer discovery for that cycle). At 150 target events/page size 50, additional pages are charged dynamically and the 800-call quota guard can defer or stop a cycle; partial feeds are never published. Page size 50 is a planning value; verify actual pagination headers. Snapshot telemetry records X-Max-Results, page count, returned items and reserved requests without extra API calls.
 - Configure explicit positive maximum stake and maximum payout.
 - The Soccer result worker heartbeat and settlement worker heartbeat/status must be fresh and healthy.
 - The production Trial payload was reviewed: Soccer `sr:sport:1`, `sr:market:1` / `1x2`, `is_live=false`, no period specifier, and active `home`/`draw`/`away` outcomes across the observed books. Official OC Core documentation distinguishes market 1 (Soccer 1x2) from market 60 (1st-half 1x2). Migration 048 seeds this mapping as `PENDING`; migration 049 promotes it to `VERIFIED` and enables the catalog only when the exact candidate and lowercase outcome contract match. Runtime canonical outcome keys are uppercase (`HOME`/`DRAW`/`AWAY`).
@@ -66,7 +65,7 @@ The following flags must remain false until every gate above is proven:
 
 ## Market mapping policy
 
-Only full-time Soccer 1X2 is enabled by this phase. Mapping rows must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the entitled account's actual Odds Comparison payloads. Do not seed guessed market IDs or names.
+Only full-time Soccer 1X2 is enabled by this phase. Mapping rows must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the configured Trial account's actual Odds Comparison payloads. The currently approved Soccer FT 1X2 contract uses uppercase canonical outcome keys `HOME`, `DRAW`, and `AWAY` after normalizing the provider's observed home/draw/away outcome types. Do not seed guessed market IDs or names.
 
 The server rejects:
 - missing, disabled, pending, ambiguous, or non-verified mappings;
