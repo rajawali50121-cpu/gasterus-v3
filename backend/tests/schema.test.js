@@ -11,6 +11,7 @@ const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/04
 const sportsbookRegulationTimeResults=await readFile(new URL('../migrations/050_sportsbook_v2_regulation_time_results.sql',import.meta.url),'utf8');
 const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
 const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
+const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -88,6 +89,19 @@ test('sportsbook Asian Handicap and Totals settlement migration stores immutable
     assert.ok(content.includes("052_sportsbook_v2_asian_handicap_totals_settlement.sql"));
     assert.ok(content.includes("('sportsbook_v2_ticket_legs','line_value')"));
     assert.ok(content.includes("('sportsbook_v2_ticket_legs','period_code')"));
+  });
+});
+
+test('sportsbook Asian Handicap and Totals settlement catalog is registered but never guessed/enabled',()=>{
+  for(const token of ["'SOCCER_ASIAN_HANDICAP_2WAY'","'SOCCER_TOTALS_2WAY'","'sr:sport:1'","settlement_rule <> market_code","FALSE"]) {
+    assert.ok(sportsbookSettlementCatalogSchema.includes(token),token);
+  }
+  assert.doesNotMatch(sportsbookSettlementCatalogSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  return readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8').then(content => {
+    assert.ok(content.includes("053_sportsbook-v2-asian-handicap-totals-catalog.sql") === false);
+    assert.ok(content.includes("053_sportsbook_v2_asian_handicap_totals_catalog.sql"));
+    assert.ok(content.includes("SOCCER_ASIAN_HANDICAP_2WAY"));
+    assert.ok(content.includes("SOCCER_TOTALS_2WAY"));
   });
 });
 
