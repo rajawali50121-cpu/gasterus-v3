@@ -65,7 +65,7 @@ function healthyRedis(now, {
       const workerLimit = maxCalls - betLimit;
       const workerUsed = workerRemaining === null
         ? baseline
-        : baseline + Math.max(0, workerLimit - workerRemaining);
+        : Math.max(baseline, workerLimit - workerRemaining);
       const betUsed = betRevalidationRemaining === null
         ? 0
         : Math.max(0, betLimit - betRevalidationRemaining);
