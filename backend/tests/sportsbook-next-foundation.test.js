@@ -16,9 +16,9 @@ const env = {
   SPORTRADAR_DAYS_AHEAD: "0"
 };
 
-test("config defaults to 150-minute refresh and official Odds Comparison/Soccer v4 base URLs", () => {
+test("config defaults to 180-minute refresh and official Odds Comparison/Soccer v4 base URLs", () => {
   const config = loadSportsbookConfig(env);
-  assert.equal(config.pollIntervalMs, 150 * 60 * 1000);
+  assert.equal(config.pollIntervalMs, 180 * 60 * 1000);
   assert.equal(config.minimumMarketCalls30Days, 288);
   assert.equal(config.targetEvents, 50); assert.equal(config.marketPageSize, 50);
   assert.equal(config.marketPagesPerCycle, 1); assert.equal(config.maxCallsPerCycle, 4); assert.equal(config.maxCallsPerHour, 0);
@@ -43,7 +43,7 @@ test("trial config supports a three-day event horizon when rolling quota include
   assert.equal(config.maxCallsPerCycle, 4);
   assert.equal(config.minimumMarketCalls30Days, 378);
   assert.equal(config.minimumDiscoveryCalls30Days, 90);
-  assert.equal(config.minimumCalls30Days, 468);
+  assert.equal(config.minimumCalls30Days, 420);
   assert.equal(config.betRevalidationCallsPer30Days, 90);
   assert.equal(config.futureMarketRefreshIntervalMs, 24 * 60 * 60 * 1000);
   assert.throws(() => loadSportsbookConfig({
