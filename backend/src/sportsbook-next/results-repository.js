@@ -83,9 +83,17 @@ export function buildSoccerResultCandidateGroups(events, {
     if (isVerifiedFinal) continue;
 
     const replacedBy = replacedByFrom(event);
-    if (status === "abandoned" || (status === "postponed" && replacedBy)) {
+    const providerPayload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
+    const reviewRequired = event.reviewRequired === true || providerPayload?.soccer_v4?.review_required === true;
+    const reviewReason = providerPayload?.soccer_v4?.review_reason;
+    if (reviewRequired || status === "abandoned" || (status === "postponed" && replacedBy)) {
       manualReviewEventIds.push(eventId);
-      manualReviewEvents.push({ eventId, replacedBy, reason: status === "abandoned" ? "abandoned" : "postponed_replaced" });
+      manualReviewEvents.push({
+        eventId, replacedBy,
+        reason: typeof reviewReason === "string" && reviewReason
+          ? reviewReason
+          : status === "abandoned" ? "abandoned" : status === "postponed" ? "postponed_replaced" : "provider_result_requires_manual_review"
+      });
       continue;
     }
     if (kickoff < oldestAllowed) {
@@ -179,7 +187,14 @@ export async function persistSoccerResultRevisions(results) {
 
       const payload = JSON.stringify({
         ...(result.payload ?? {}),
-        soccer_v4: { replaced_by: result.replacedBy ?? null, review_required: result.reviewRequired === true }
+        soccer_v4: {
+          replaced_by: result.replacedBy ?? null,
+          review_required: result.reviewRequired === true,
+          review_reason: result.reviewReason ?? null,
+          score_period: result.scorePeriod ?? "NORMAL_TIME",
+          total_home_score: result.totalHomeScore ?? null,
+          total_away_score: result.totalAwayScore ?? null
+        }
       });
       const revision = providerAt
         ? await client.query(`
