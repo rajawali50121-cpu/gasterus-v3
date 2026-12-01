@@ -305,6 +305,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         "Payout settlement melebihi potensi payout saat diterima.", "SPORTSBOOK_SETTLEMENT_PAYOUT_EXCEEDS_ACCEPTED");
 
       let ledger = null;
+      const ledgerTransactionIds = [];
       const potentialPayout = Number(ticket.potential_payout);
       const profitReserve = potentialPayout - stake;
       assert(profitReserve >= 0, 500, "Cadangan payout tiket tidak valid.", "SPORTSBOOK_RISK_RESERVE_INVALID");
@@ -328,6 +329,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         assert(returned?.duplicate !== true && returned?.transactionId, 500,
           "Pengembalian payout ke member gagal.", "SPORTSBOOK_SETTLEMENT_MEMBER_RETURN_FAILED");
         ledger = returned;
+        ledgerTransactionIds.push(returned.transactionId);
       }
 
       const lossAmount = Math.max(stake - payout, 0);
@@ -347,6 +349,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         assert(lost?.duplicate !== true && lost?.transactionId, 500,
           "Pemindahan bagian stake yang kalah gagal.", "SPORTSBOOK_SETTLEMENT_LOSS_TRANSFER_FAILED");
         ledger ??= lost;
+        ledgerTransactionIds.push(lost.transactionId);
       }
 
       const reserveRelease = potentialPayout - Math.max(stake, payout);
@@ -368,6 +371,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         assert(released?.duplicate !== true && released?.transactionId, 500,
           "Pelepasan risk reserve gagal.", "SPORTSBOOK_RISK_RESERVE_RELEASE_FAILED");
         ledger ??= released;
+        ledgerTransactionIds.push(released.transactionId);
       }
       assert(ledger?.duplicate !== true && ledger?.transactionId, 500,
         "Settlement tidak menghasilkan transaksi ledger utama.", "SPORTSBOOK_SETTLEMENT_LEDGER_CONFLICT");
@@ -401,7 +405,8 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         JSON.stringify({
           invoice: ticket.invoice,
           legs: evaluation.legStatuses,
-          resultPayloads: evaluation.resultPayloads
+          resultPayloads: evaluation.resultPayloads,
+          ledgerTransactionIds
         })
       ]);
 
@@ -420,7 +425,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         details: {
           invoice: ticket.invoice, status: ticketStatus,
           payout, settlementRevisionId: revisionId, ledgerTransactionId: ledger.transactionId,
-          resultRevisionIds
+          ledgerTransactionIds, resultRevisionIds
         },
         client
       });
