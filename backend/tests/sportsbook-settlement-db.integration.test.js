@@ -422,16 +422,16 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       [[winTicket, lossTicket, voidTicket, parlayTicket]]
     );
     // Quarter-line outcomes must settle through real PostgreSQL ledger transactions.
-    const ahHalfLostEvent = await addEvent("ah-half-lost", { home: 1, away: 1, marketId: "sr:market:256" });
-    const ahHalfWonEvent = await addEvent("ah-half-won", { home: 1, away: 1, marketId: "sr:market:256" });
+    const ahHalfLostEvent = await addEvent("ah-half-lost", { home: 1, away: 1, marketId: "sr:market:16" });
+    const ahHalfWonEvent = await addEvent("ah-half-won", { home: 1, away: 1, marketId: "sr:market:16" });
     const totalsHalfWonEvent = await addEvent("totals-half-won", { home: 1, away: 1, marketId: "sr:market:18" });
     const ahHalfLostTicket = await addTicket("ah-half-lost", [{
-      ...ahHalfLostEvent, marketId: "sr:market:256", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
+      ...ahHalfLostEvent, marketId: "sr:market:16", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
       settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY", outcome: "HOME_HANDICAP",
       lineValue: "-0.25", odds: "2.000000", result: ahHalfLostEvent
     }], { stake: 1000, potential: 2000 });
     const ahHalfWonTicket = await addTicket("ah-half-won", [{
-      ...ahHalfWonEvent, marketId: "sr:market:256", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
+      ...ahHalfWonEvent, marketId: "sr:market:16", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
       settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY", outcome: "AWAY_HANDICAP",
       lineValue: "0.25", odds: "2.000000", result: ahHalfWonEvent
     }], { stake: 1000, potential: 2000 });
