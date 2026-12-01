@@ -261,7 +261,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
     `, [limit]);
 
     const summary = {
-      scanned: candidates.rows.length, settled: 0, won: 0, lost: 0, void: 0,
+      scanned: candidates.rows.length, settled: 0, won: 0, lost: 0, void: 0, push: 0,
       waiting: 0, manualReview: 0, liquidityBlocked: 0, correctionsDetected: 0
     };
     summary.correctionsDetected = await detectSettledResultCorrections(client);
@@ -270,7 +270,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
     for (const ticket of candidates.rows) {
       const legResult = await client.query(`
         SELECT id,provider_event_id,provider_market_key,market_code,outcome_code,
-               settlement_rule,accepted_odds::text AS accepted_odds,result_status
+               settlement_rule,line_value,period_code,accepted_odds::text AS accepted_odds,result_status
         FROM sportsbook_v2_ticket_legs
         WHERE ticket_id = $1
         ORDER BY leg_no ASC
@@ -302,80 +302,83 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         accepted_odds: leg.accepted_odds,
         resultStatus: evaluation.legStatuses.find(item => item.legId === leg.id)?.resultStatus
       }));
-      const payout = calculateSportsbookSettlementPayout(
-        Number(ticket.stake), evaluation.ticketStatus, settlementLegs
+      const stake = Number(ticket.stake);
+      const payout = calculateSportsbookSettlementPayout(stake, settlementLegs);
+      const ticketStatus = evaluateTicketStatus(
+        evaluation.legStatuses.map(item => item.resultStatus), { stake, payout }
       );
-      assert(payout <= Number(ticket.potential_payout) || evaluation.ticketStatus === "VOID", 500,
+      assert(ticketStatus, 500,
+        "Status settlement tidak dapat ditentukan dari hasil setiap leg.", "SPORTSBOOK_SETTLEMENT_STATUS_INVALID");
+      assert(payout <= Number(ticket.potential_payout), 500,
         "Payout settlement melebihi potensi payout saat diterima.", "SPORTSBOOK_SETTLEMENT_PAYOUT_EXCEEDS_ACCEPTED");
 
-      let ledger;
-      const profitReserve = Number(ticket.potential_payout) - Number(ticket.stake);
+      let ledger = null;
+      const potentialPayout = Number(ticket.potential_payout);
+      const profitReserve = potentialPayout - stake;
       assert(profitReserve >= 0, 500, "Cadangan payout tiket tidak valid.", "SPORTSBOOK_RISK_RESERVE_INVALID");
 
-      if (evaluation.ticketStatus === "LOST") {
-        ledger = await postSystemTransfer(client, {
-          fromCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
-          toCode: SYSTEM_ACCOUNTS.CLEARING,
-          amount: Number(ticket.stake),
-          type: "SPORTSBOOK_BET_LOST",
-          referenceType: "SPORTSBOOK_TICKET_SETTLEMENT",
-          referenceId: ticket.id,
-          idempotencyKey: `sportsbook:settlement:${ticket.id}:lost-stake:v1`,
-          metadata: { invoice: ticket.invoice, payout: 0 },
-          actorId,
-          requireFromAvailable: true
-        });
-        if (profitReserve > 0) {
-          const released = await postSystemTransfer(client, {
-            fromCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
-            toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
-            amount: profitReserve,
-            type: "SPORTSBOOK_PAYOUT_RESERVE_RELEASE",
-            referenceType: "SPORTSBOOK_TICKET_SETTLEMENT",
-            referenceId: ticket.id,
-            idempotencyKey: `sportsbook:settlement:${ticket.id}:reserve-release:v1`,
-            metadata: { invoice: ticket.invoice, reason: "LOST", released: profitReserve },
-            actorId,
-            requireFromAvailable: true
-          });
-          assert(released?.duplicate !== true && released?.transactionId, 500,
-            "Pelepasan risk reserve gagal.", "SPORTSBOOK_RISK_RESERVE_RELEASE_FAILED");
-        }
-      } else {
-        ledger = await postTransfer(client, {
+      if (payout > 0) {
+        const returned = await postTransfer(client, {
           memberId: ticket.member_id,
           systemCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
           memberDelta: payout,
-          type: evaluation.ticketStatus === "VOID" ? "SPORTSBOOK_BET_VOID_REFUND" : "SPORTSBOOK_BET_PAYOUT",
+          type: ticketStatus === "VOID" ? "SPORTSBOOK_BET_VOID_REFUND"
+            : ticketStatus === "PUSH" ? "SPORTSBOOK_BET_PUSH_RETURN"
+              : payout < stake ? "SPORTSBOOK_BET_PARTIAL_LOSS_RETURN"
+                : "SPORTSBOOK_BET_PAYOUT",
           referenceType: "SPORTSBOOK_TICKET_SETTLEMENT",
           referenceId: ticket.id,
-          idempotencyKey: `sportsbook:settlement:${ticket.id}:payout:v1`,
-          metadata: { invoice: ticket.invoice, payout, resultStatus: evaluation.ticketStatus },
+          idempotencyKey: `sportsbook:settlement:${ticket.id}:member-return:v1`,
+          metadata: { invoice: ticket.invoice, payout, resultStatus: ticketStatus },
           actorId,
           requireSystemAvailable: true
         });
-        const unusedReserve = Number(ticket.potential_payout) - payout;
-        assert(unusedReserve >= 0, 500,
-          "Payout melebihi cadangan tiket.", "SPORTSBOOK_RISK_RESERVE_UNDERFUNDED");
-        if (unusedReserve > 0) {
-          const released = await postSystemTransfer(client, {
-            fromCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
-            toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
-            amount: unusedReserve,
-            type: "SPORTSBOOK_PAYOUT_RESERVE_RELEASE",
-            referenceType: "SPORTSBOOK_TICKET_SETTLEMENT",
-            referenceId: ticket.id,
-            idempotencyKey: `sportsbook:settlement:${ticket.id}:reserve-release:v1`,
-            metadata: { invoice: ticket.invoice, reason: evaluation.ticketStatus, released: unusedReserve },
-            actorId,
-            requireFromAvailable: true
-          });
-          assert(released?.duplicate !== true && released?.transactionId, 500,
-            "Pelepasan risk reserve gagal.", "SPORTSBOOK_RISK_RESERVE_RELEASE_FAILED");
-        }
+        assert(returned?.duplicate !== true && returned?.transactionId, 500,
+          "Pengembalian payout ke member gagal.", "SPORTSBOOK_SETTLEMENT_MEMBER_RETURN_FAILED");
+        ledger = returned;
+      }
+
+      const lossAmount = Math.max(stake - payout, 0);
+      if (lossAmount > 0) {
+        const lost = await postSystemTransfer(client, {
+          fromCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+          toCode: SYSTEM_ACCOUNTS.CLEARING,
+          amount: lossAmount,
+          type: payout > 0 ? "SPORTSBOOK_BET_PARTIAL_LOSS" : "SPORTSBOOK_BET_LOST",
+          referenceType: "SPORTSBOOK_TICKET_SETTLEMENT",
+          referenceId: ticket.id,
+          idempotencyKey: `sportsbook:settlement:${ticket.id}:loss-remainder:v1`,
+          metadata: { invoice: ticket.invoice, payout, lossAmount, resultStatus: ticketStatus },
+          actorId,
+          requireFromAvailable: true
+        });
+        assert(lost?.duplicate !== true && lost?.transactionId, 500,
+          "Pemindahan bagian stake yang kalah gagal.", "SPORTSBOOK_SETTLEMENT_LOSS_TRANSFER_FAILED");
+        ledger ??= lost;
+      }
+
+      const reserveRelease = potentialPayout - Math.max(stake, payout);
+      assert(reserveRelease >= 0, 500,
+        "Payout melebihi cadangan tiket.", "SPORTSBOOK_RISK_RESERVE_UNDERFUNDED");
+      if (reserveRelease > 0) {
+        const released = await postSystemTransfer(client, {
+          fromCode: SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+          toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
+          amount: reserveRelease,
+          type: "SPORTSBOOK_PAYOUT_RESERVE_RELEASE",
+          referenceType: "SPORTSBOOK_TICKET_SETTLEMENT",
+          referenceId: ticket.id,
+          idempotencyKey: `sportsbook:settlement:${ticket.id}:reserve-release:v1`,
+          metadata: { invoice: ticket.invoice, reason: ticketStatus, released: reserveRelease },
+          actorId,
+          requireFromAvailable: true
+        });
+        assert(released?.duplicate !== true && released?.transactionId, 500,
+          "Pelepasan risk reserve gagal.", "SPORTSBOOK_RISK_RESERVE_RELEASE_FAILED");
+        ledger ??= released;
       }
       assert(ledger?.duplicate !== true && ledger?.transactionId, 500,
-        "Settlement menemukan transaksi ledger duplikat yang tidak diharapkan.", "SPORTSBOOK_SETTLEMENT_LEDGER_CONFLICT");
+        "Settlement tidak menghasilkan transaksi ledger utama.", "SPORTSBOOK_SETTLEMENT_LEDGER_CONFLICT");
 
       for (const item of evaluation.legStatuses) {
         const payload = evaluation.resultPayloads.find(value => value.legId === item.legId);
@@ -400,9 +403,9 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
           ledger_transaction_id,result_revision_ids,actor_type,actor_id,reason,metadata
         ) VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7::jsonb,'SYSTEM',$8,$9,$10::jsonb)
       `, [
-        revisionId,ticket.id,revisionNo,evaluation.ticketStatus,payout,ledger.transactionId,
+        revisionId,ticket.id,revisionNo,ticketStatus,payout,ledger.transactionId,
         JSON.stringify(resultRevisionIds),actorId,
-        `PROVIDER_CONFIRMED_SOCCER_1X2_${evaluation.ticketStatus}`,
+        `PROVIDER_CONFIRMED_SOCCER_MARKETS_${ticketStatus}`,
         JSON.stringify({
           invoice: ticket.invoice,
           legs: evaluation.legStatuses,
@@ -415,7 +418,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         SET status = $1, settled_at = now(), settlement_ledger_transaction_id = $2
         WHERE id = $3 AND status = 'OPEN'
         RETURNING id
-      `, [evaluation.ticketStatus,ledger.transactionId,ticket.id]);
+      `, [ticketStatus,ledger.transactionId,ticket.id]);
       assert(updated.rowCount === 1, 500,
         "Status tiket berubah selama settlement.", "SPORTSBOOK_SETTLEMENT_STATE_CONFLICT");
 
@@ -423,14 +426,14 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         actorId, actorRole: "SYSTEM", action: "SPORTSBOOK_TICKET_SETTLED",
         targetType: "SPORTSBOOK_TICKET", targetId: ticket.id,
         details: {
-          invoice: ticket.invoice, status: evaluation.ticketStatus,
+          invoice: ticket.invoice, status: ticketStatus,
           payout, settlementRevisionId: revisionId, ledgerTransactionId: ledger.transactionId,
           resultRevisionIds
         },
         client
       });
       summary.settled += 1;
-      summary[evaluation.ticketStatus.toLowerCase()] += 1;
+      summary[ticketStatus.toLowerCase()] += 1;
     }
     return summary;
   });
