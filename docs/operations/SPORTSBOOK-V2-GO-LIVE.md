@@ -6,7 +6,7 @@ Sportradar Trial is the only match/market/odds/result data supplier in this desi
 
 1. **Odds Comparison Prematch v2 worker** imports event metadata and prices from every page of the official Daily Sport Event Markets feed, joined only by exact `sr:sport_event` URN. The worker completes pagination before publishing a snapshot. Change Log polling and separate Daily Schedules polling are disabled in this release.
 2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time. The internal Soccer FT grading engine uses `home_normaltime_score` and `away_normaltime_score` for 1X2, Asian Handicap and Totals; `home_score`/`away_score` are total-match scores and may include extra time. Missing normal-time scores, federation-decided results, and scout-abandoned results are quarantined for manual review. Only verified `closed` normal-time results, or provider-confirmed `cancelled`, are settleable.
-3. **Member API** exposes only operator-approved, verified full-time Soccer 1X2 selections. Before opening a financial transaction, the server requests the exact Sportradar Sport Event Markets endpoint for each leg and checks event ID, confirmed schedule, not-started status, replacement status, exact market/book/outcome identity, outcome type, handicap/total line, live/removed flags, and exact decimal odds. It then re-reads the stored snapshot and mapping inside the ledger transaction. Any provider, quota, timeout, price, or snapshot failure rejects the ticket. The feature remains default-off until the configured Trial quota headroom, credentials, and all financial safety controls are explicitly verified.
+3. **Member API** exposes operator-approved, verified full-time Soccer 1X2, Asian Handicap and Totals selections only when each exact provider market, period, line/specifier and outcome mapping is verified. Before opening a financial transaction, the server requests the exact Sportradar Sport Event Markets endpoint for each leg and checks event ID, confirmed schedule, not-started status, replacement status, exact market/book/outcome identity, outcome type, handicap/total line, live/removed flags, and exact decimal odds. It then re-reads the stored snapshot and mapping inside the ledger transaction. Any provider, quota, timeout, price, or snapshot failure rejects the ticket. The feature remains default-off until the configured Trial quota headroom, credentials, and all financial safety controls are explicitly verified.
 4. **Settlement worker** settles only verified result contracts, using the existing GASTERUS double-entry ledger. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. Unused reserve is released atomically.
 5. **Owner review queue** quarantines result changes received after settlement. No automatic wallet reversal or additional credit is attempted.
 
@@ -16,7 +16,7 @@ Sportradar Trial is the only match/market/odds/result data supplier in this desi
 - Soccer API v4 base: `https://api.sportradar.com/soccer/{trial|production}/v4/{language}`.
 - Both products authenticate server-side using the `x-api-key` header.
 - Prematch flow: Daily Sport Event Markets provides event metadata and market prices in the same paginated feed. The Change Log endpoint is not called by this release.
-- Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. FT 1X2 uses the documented normal-time score fields; total scores including extra time are retained only for audit. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
+- Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. FT 1X2, Asian Handicap and Totals use the documented normal-time score fields; total scores including extra time are retained only for audit. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
 
 Official references:
 - Odds Comparison API Basics: https://developer.sportradar.com/odds/docs/oc-ig-api-basics
@@ -65,7 +65,7 @@ The following flags must remain false until every gate above is proven:
 
 ## Market mapping policy
 
-The settlement evaluator now implements Soccer FT 1X2, Asian Handicap and Totals, including quarter-line `HALF_WON` and `HALF_LOST` grading and fixed-point parlay payout. Only the exact Soccer FT 1X2 provider mapping has been verified from the configured Trial payload so far; Asian Handicap and Totals remain display-only until their actual Trial market IDs, names, outcome types, lines and specifiers have been inspected and explicitly approved. Every mapping must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the configured Trial account's actual Odds Comparison payloads. The currently approved Soccer FT 1X2 contract uses uppercase canonical outcome keys `HOME`, `DRAW`, and `AWAY` after normalizing the provider's observed home/draw/away outcome types. Do not seed guessed market IDs or names.
+The settlement evaluator and bet-acceptance path implement Soccer FT 1X2, Asian Handicap and Totals, including exact line locking, quarter-line `HALF_WON` and `HALF_LOST` grading, and fixed-point parlay payout. The only mapping verified from the configured Trial payload so far is Soccer FT 1X2; Asian Handicap and Totals become selectable and bettable as soon as their actual Trial market IDs, names, outcome types, lines and specifiers are inspected and explicitly approved. The code must never infer or guess those provider mappings. Every mapping must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the configured Trial account's actual Odds Comparison payloads. The currently approved Soccer FT 1X2 contract uses uppercase canonical outcome keys `HOME`, `DRAW`, and `AWAY` after normalizing the provider's observed home/draw/away outcome types. Do not seed guessed market IDs or names.
 
 The server rejects:
 - missing, disabled, pending, ambiguous, or non-verified mappings;
@@ -74,7 +74,7 @@ The server rejects:
 - changed, removed, suspended, live, started, or near-kickoff prices;
 - unsupported settlement rules.
 
-Asian Handicap and Totals have evaluator and regression coverage, but remain display-only until exact Trial payload mappings are verified and approved. Draw No Bet, half-time, player props and other sports remain display-only until their own grading, void, push, correction and regression tests are implemented.
+Asian Handicap and Totals have evaluator, bet-acceptance contract and regression coverage; their selections remain non-bettable only until exact Trial payload mappings are verified and approved. Draw No Bet, half-time, player props and other sports remain display-only until their own grading, void, push, correction and regression tests are implemented.
 
 ## Financial and settlement controls
 
