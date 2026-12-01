@@ -14,6 +14,14 @@ const SUPPORTED_MARKET = "SOCCER_1X2_3WAY";
 const SUPPORTED_RULE = "SOCCER_1X2_3WAY";
 const SCALE = 1_000_000n;
 
+function parseProviderPayload(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value === "string") {
+    try { return JSON.parse(value); } catch { return {}; }
+  }
+  return {};
+}
+
 function toOddsMicros(value) {
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(value ?? "").trim());
   if (!match) throw new AppError(500, "Odds tiket tersimpan tidak valid.", "SPORTSBOOK_STORED_ODDS_INVALID");
@@ -40,6 +48,11 @@ export function evaluateSportsbookTicketResults(legs, results) {
       return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
     }
     const status = String(result.event_status || "").toLowerCase();
+    const providerPayload = parseProviderPayload(result.provider_payload);
+    const scorePeriod = providerPayload?.soccer_v4?.score_period;
+    if (scorePeriod !== "NORMAL_TIME") {
+      return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [], manualReview: true };
+    }
     const scoreComplete = Number.isInteger(result.home_score) && result.home_score >= 0 &&
       Number.isInteger(result.away_score) && result.away_score >= 0;
     const isFinal = status === "cancelled" || (status === "closed" && scoreComplete);
@@ -69,6 +82,7 @@ export function evaluateSportsbookTicketResults(legs, results) {
       eventStatus: status,
       homeScore: result.home_score,
       awayScore: result.away_score,
+      scorePeriod,
       providerGeneratedAt: result.source_updated_at ?? null,
       receivedAt: result.received_at ?? null,
       verified: true
@@ -134,6 +148,7 @@ async function detectSettledResultCorrections(client) {
           OR prior->>'eventStatus' IS DISTINCT FROM r.event_status
           OR NULLIF(prior->>'homeScore','')::integer IS DISTINCT FROM r.home_score
           OR NULLIF(prior->>'awayScore','')::integer IS DISTINCT FROM r.away_score
+          OR prior->>'scorePeriod' IS DISTINCT FROM r.provider_payload->'soccer_v4'->>'score_period'
           OR COALESCE(prior->>'verified','false') <> r.verified::text
         )
         AND (t.reviewed_at IS NULL OR t.reviewed_at < r.received_at)
