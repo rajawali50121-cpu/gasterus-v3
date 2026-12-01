@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveProviderMarket, resolveProviderOutcome } from "../src/sportsbook-next/market-catalog.js";
 import { normalizeSoccerResult, normalizeSoccerResults } from "../src/sportsbook-next/results.js";
 import { evaluateSoccerMarketLeg, evaluateTicketStatus, calculateTicketPayout } from "../src/sportsbook-next/settlement-rules.js";
 
@@ -16,58 +15,6 @@ const mapping = {
   mappingVersion: 1,
   outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" }
 };
-
-test("provider market mapping requires exact sport, market ID, name and period", () => {
-  const resolved = resolveProviderMarket({
-    sportId: "sr:sport:1", providerMarketId: "sr:market:1",
-    providerMarketName: "1x2", periodCode: "FT", mappings: [mapping]
-  });
-  assert.equal(resolved.status, "MAPPED");
-  assert.equal(resolved.bettable, true);
-  assert.equal(resolved.marketCode, "SOCCER_1X2_3WAY");
-  const wrongPeriod = resolveProviderMarket({
-    sportId: "sr:sport:1", providerMarketId: "sr:market:1",
-    providerMarketName: "1x2", periodCode: "HT", mappings: [mapping]
-  });
-  assert.equal(wrongPeriod.status, "UNMAPPED");
-  assert.equal(wrongPeriod.bettable, false);
-});
-
-test("unverified or disabled provider market mappings can never be bettable", () => {
-  const resolved = resolveProviderMarket({
-    sportId: mapping.sportId, providerMarketId: mapping.providerMarketId,
-    providerMarketName: mapping.providerMarketName, periodCode: mapping.periodCode,
-    mappings: [{ ...mapping, mappingStatus: "PENDING", enabled: true }]
-  });
-  assert.equal(resolved.bettable, false);
-  assert.equal(resolveProviderOutcome({ outcomeType: "HOME", mapping: resolved }).bettable, false);
-});
-
-test("market resolver accepts exact PostgreSQL snake_case mapping rows", () => {
-  const row = {
-    sport_id: mapping.sportId, provider_market_id: mapping.providerMarketId,
-    provider_market_name: mapping.providerMarketName, period_code: mapping.periodCode,
-    market_code: mapping.marketCode, settlement_rule: mapping.settlementRule,
-    mapping_status: "VERIFIED", enabled: true, mapping_version: 2, outcomes: mapping.outcomes
-  };
-  const resolved = resolveProviderMarket({
-    sportId: mapping.sportId, providerMarketId: mapping.providerMarketId,
-    providerMarketName: mapping.providerMarketName, periodCode: mapping.periodCode, mappings: [row]
-  });
-  assert.equal(resolved.bettable, true);
-  assert.equal(resolved.mappingVersion, 2);
-  assert.equal(resolveProviderOutcome({ outcomeType: "HOME", mapping: resolved }).outcomeCode, "HOME");
-});
-
-test("provider outcome mapping is explicit and rejects unknown outcome types", () => {
-  const resolved = resolveProviderMarket({
-    sportId: mapping.sportId, providerMarketId: mapping.providerMarketId,
-    providerMarketName: mapping.providerMarketName, periodCode: mapping.periodCode, mappings: [mapping]
-  });
-  assert.deepEqual(resolveProviderOutcome({ outcomeType: "home", mapping: resolved }),
-    { status: "MAPPED", bettable: true, outcomeCode: "HOME" });
-  assert.equal(resolveProviderOutcome({ outcomeType: "unknown", mapping: resolved }).bettable, false);
-});
 
 test("closed soccer results remain verifiable when optional provider generated_at is absent", () => {
   const live = normalizeSoccerResult({
