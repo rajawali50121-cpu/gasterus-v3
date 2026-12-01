@@ -143,14 +143,14 @@ test("provider revalidation locks the exact Asian Handicap line, not only event 
   const now = Date.parse("2026-11-28T10:00:00.000Z");
   const leg = {
     providerEventId: "sr:sport_event:321",
-    providerMarketKey: "sr:market:ah|Asian Handicap",
+    providerMarketKey: "sr:market:256|Asian Handicap",
     providerBookId: "sr:book:10",
     providerSelectionKey: "sr:outcome:ah-home|-0.25",
     expectedOddsMicros: 2_000_000n
   };
   const stored = {
     scheduled_at: new Date("2026-11-28T11:00:00.000Z"),
-    provider_market_id: "sr:market:ah",
+    provider_market_id: "sr:market:256",
     outcome_type: "home_handicap",
     market_payload: { specifiers: "" },
     odds_decimal: "2.00",
@@ -163,7 +163,7 @@ test("provider revalidation locks the exact Asian Handicap line, not only event 
       start_time_confirmed: true, status: "not_started", competitors: []
     },
     markets: [{
-      id: "sr:market:ah", name: "Asian Handicap", is_live: false,
+      id: "sr:market:256", name: "Asian Handicap", is_live: false,
       books: [{
         id: "sr:book:10", name: "Test Book",
         outcomes: [{
