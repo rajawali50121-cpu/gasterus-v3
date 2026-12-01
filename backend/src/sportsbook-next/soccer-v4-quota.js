@@ -47,7 +47,10 @@ export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
     keys: [CALLS_KEY, BASELINE_KEY],
     arguments: [String(now), String(WINDOW_MS), String(config.initialCallsUsed30Days)]
   });
-  const used = Array.isArray(result) ? Number(result[0]) : config.initialCallsUsed30Days;
+  if (!Array.isArray(result) || result.length < 1) {
+    throw new Error("SOCCER_V4_QUOTA_USAGE_UNAVAILABLE");
+  }
+  const used = Number(result[0]);
   if (!Number.isSafeInteger(used) || used < 0) throw new Error("SOCCER_V4_QUOTA_USAGE_INVALID");
   return {
     used,
