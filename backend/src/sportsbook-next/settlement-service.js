@@ -44,17 +44,21 @@ export function evaluateSportsbookTicketResults(legs, results) {
       return { ready: false, reason: "SETTLEMENT_MAPPING_UNSUPPORTED", legStatuses: [], manualReview: true };
     }
     const result = resultByEvent.get(leg.provider_event_id);
-    if (!result || result.verified !== true) {
-      return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
-    }
+    if (!result) return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
     const status = String(result.event_status || "").toLowerCase();
     if (result.result_source !== "sportradar-soccer-v4") {
       return { ready: false, reason: "RESULT_SOURCE_UNSUPPORTED", legStatuses: [], manualReview: true };
     }
     const providerPayload = parseProviderPayload(result.provider_payload);
+    if (providerPayload?.soccer_v4?.review_required === true) {
+      return { ready: false, reason: "RESULT_REQUIRES_MANUAL_REVIEW", legStatuses: [], manualReview: true };
+    }
     const scorePeriod = providerPayload?.soccer_v4?.score_period;
-    if (scorePeriod !== "NORMAL_TIME" || providerPayload?.soccer_v4?.review_required === true) {
-      return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [], manualReview: true };
+    if (scorePeriod !== "NORMAL_TIME") {
+      return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [] };
+    }
+    if (result.verified !== true) {
+      return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
     }
     const scoreComplete = Number.isInteger(result.home_score) && result.home_score >= 0 &&
       Number.isInteger(result.away_score) && result.away_score >= 0;
