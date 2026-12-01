@@ -72,14 +72,6 @@ export function hasResultChangedSinceBaseline(settledSnapshot, reviewedSnapshot,
   return Object.keys(before).some(key => before[key] !== current[key]);
 }
 
-function toOddsMicros(value) {
-  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(value ?? "").trim());
-  if (!match) throw new AppError(500, "Odds tiket tersimpan tidak valid.", "SPORTSBOOK_STORED_ODDS_INVALID");
-  const micros = BigInt(match[1]) * SCALE + BigInt((match[2] || "").padEnd(6, "0") || "0");
-  assert(micros > SCALE, 500, "Odds tiket tersimpan tidak valid.", "SPORTSBOOK_STORED_ODDS_INVALID");
-  return micros;
-}
-
 export function evaluateSportsbookTicketResults(legs, results) {
   if (!Array.isArray(legs) || legs.length === 0 || !Array.isArray(results)) {
     return { ready: false, reason: "TICKET_DATA_INVALID", legStatuses: [] };
