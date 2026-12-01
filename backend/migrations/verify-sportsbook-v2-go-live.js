@@ -10,7 +10,8 @@ const requiredMigrations = [
   "046_sportsbook_v2_bet_acceptance.sql",
   "047_sportsbook_v2_result_correction_review.sql",
   "048_sportsbook_v2_official_1x2_mapping_candidate.sql",
-  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql"
+  "049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql",
+  "050_sportsbook_v2_regulation_time_results.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
