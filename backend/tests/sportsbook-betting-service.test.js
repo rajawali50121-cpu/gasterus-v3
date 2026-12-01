@@ -18,16 +18,16 @@ const readyEnv = {
   SPORTRADAR_API_KEY: "test-key-not-used",
   SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120",
   SPORTRADAR_CHANGELOG_ENABLED: "true",
-  SPORTRADAR_ACCESS_LEVEL: "production",
+  SPORTRADAR_ACCESS_LEVEL: "trial",
   SPORTRADAR_SOCCER_ENABLED: "true",
-  SPORTRADAR_SOCCER_ACCESS_LEVEL: "production",
+  SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
   SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
   SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
   SPORTRADAR_SOCCER_POLL_MINUTES: "60",
   SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
   SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
-  SPORTRADAR_MAX_CALLS_PER_30_DAYS: "14000",
+  SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
   SPORTRADAR_SCHEDULE_POLL_MINUTES: "60",
   SPORTSBOOK_POLL_MINUTES: "150",
   SPORTRADAR_DAYS_AHEAD: "0",
@@ -231,20 +231,35 @@ test("missing provider revalidation quota reserve blocks acceptance readiness", 
   assert.ok(readiness.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
-test("trial entitlement fails closed; synchronous provider checks replace snapshot freshness gates", async () => {
+test("Trial access supports member betting when its independent quotas and all safety gates pass", async () => {
   const now = 1_800_000_000_000;
   const trial = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
-    redis: healthyRedis(now), env: { ...readyEnv, SPORTRADAR_ACCESS_LEVEL: "trial", SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800" }, now
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_ACCESS_LEVEL: "trial",
+      SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800"
+    },
+    now
   });
-  assert.equal(trial.enabled, false);
-  assert.ok(trial.reasons.includes("PRODUCTION_ENTITLEMENT_REQUIRED"));
+  assert.equal(trial.enabled, true);
+  assert.deepEqual(trial.reasons, []);
+
+  const unsupported = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: { ...readyEnv, SPORTRADAR_ACCESS_LEVEL: "sandbox" },
+    now
+  });
+  assert.equal(unsupported.enabled, false);
+  assert.ok(unsupported.reasons.includes("SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED"));
 
   const pending = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { refreshPending: true }), env: readyEnv, now
   });
