@@ -40,7 +40,7 @@ const USAGE_SCRIPT = [
 "if baselineAt < cutoff then baselineCount = 0 end",
 "local rolling = redis.call('ZCOUNT', KEYS[1], cutoff, '+inf')",
 "return {baselineCount + rolling}"
-].join("\\n");
+].join("\n");
 
 export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
   const result = await redis.eval(USAGE_SCRIPT, {
