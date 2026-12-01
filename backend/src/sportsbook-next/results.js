@@ -73,7 +73,9 @@ export function normalizeSoccerResults(payload, receivedAt = null, generatedAtOv
       receivedAt
     });
     const previous = normalized.get(result.eventId);
-    const priority = value => value.status === "closed" || value.status === "cancelled" ? 2 : 1;
+    const priority = value => value.status === "cancelled" && value.verified ? 4
+      : value.status === "closed" && value.verified ? 3
+        : value.status === "closed" || value.status === "cancelled" ? 2 : 1;
     const previousAt = previous?.providerGeneratedAt ? Date.parse(previous.providerGeneratedAt) : 0;
     const currentAt = result.providerGeneratedAt ? Date.parse(result.providerGeneratedAt) : 0;
     if (!previous || priority(result) > priority(previous) ||
