@@ -8,7 +8,7 @@ const SUPPORTED_RULES = Object.freeze({
 });
 
 function parseFixed(value, code) {
-  const match = /^([+-]?)(\\d+)(?:\\.(\\d{1,6}))?$/.exec(String(value ?? "").trim());
+  const match = /^([+-]?)(\d+)(?:\.(\d{1,6}))?$/.exec(String(value ?? "").trim());
   if (!match) throw new TypeError(code);
   const amount = BigInt(match[2]) * SCALE + BigInt((match[3] || "").padEnd(6, "0") || "0");
   return match[1] === "-" ? -amount : amount;
@@ -88,11 +88,11 @@ export function calculateTicketPayout(stake, legs) {
   }
   const multipliers = legs.map(leg => {
     const status = String(leg.resultStatus || "").toUpperCase();
+    const odds = parseFixed(leg.acceptedOdds ?? leg.accepted_odds, "SPORTSBOOK_ODDS_INVALID");
+    if (odds <= SCALE) throw new TypeError("SPORTSBOOK_ODDS_INVALID");
     if (status === "LOST") return 0n;
     if (status === "VOID" || status === "PUSH") return SCALE;
     if (status === "HALF_LOST") return HALF;
-    const odds = parseFixed(leg.acceptedOdds ?? leg.accepted_odds, "SPORTSBOOK_ODDS_INVALID");
-    if (odds <= SCALE) throw new TypeError("SPORTSBOOK_ODDS_INVALID");
     if (status === "WON") return odds;
     if (status === "HALF_WON") return (odds + SCALE) / 2n;
     throw new TypeError("SPORTSBOOK_RESULT_STATUS_INVALID");
@@ -108,7 +108,7 @@ export function evaluateTicketStatus(statuses, { stake, payout } = {}) {
   if (!Array.isArray(statuses) || statuses.length === 0 ||
       statuses.some(status => !["WON", "LOST", "VOID", "PUSH", "HALF_WON", "HALF_LOST"].includes(status))) return null;
   if (!Number.isSafeInteger(stake) || stake <= 0 || !Number.isSafeInteger(payout) || payout < 0) return null;
-  if (statuses.every(status => status === "VOID" || status === "PUSH")) return "VOID";
+  if (statuses.every(status => status === "VOID")) return "VOID";
   if (payout < stake) return "LOST";
   if (payout === stake) return "PUSH";
   return "WON";
