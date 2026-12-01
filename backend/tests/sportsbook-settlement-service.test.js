@@ -24,6 +24,7 @@ const result = overrides => ({
   source_updated_at: null,
   received_at: new Date("2026-11-27T12:00:00Z"),
   verified: true,
+  provider_payload: { soccer_v4: { score_period: "NORMAL_TIME" } },
   ...overrides
 });
 
@@ -41,6 +42,15 @@ test("ended is not final and cannot settle a ticket", () => {
   );
   assert.equal(evaluation.ready, false);
   assert.equal(evaluation.reason, "RESULT_NOT_FINAL");
+});
+
+test("results without a recorded normal-time score period are quarantined", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: { soccer_v4: { score_period: "TOTAL_MATCH" } }
+  })]);
+  assert.equal(evaluation.ready, false);
+  assert.equal(evaluation.manualReview, true);
+  assert.equal(evaluation.reason, "RESULT_SCORE_PERIOD_UNVERIFIED");
 });
 
 test("cancelled is a provider-confirmed VOID even without scores", () => {
