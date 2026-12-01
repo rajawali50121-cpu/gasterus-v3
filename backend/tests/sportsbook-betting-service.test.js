@@ -337,6 +337,7 @@ test("Trial three-day horizon and separate bet reserve fit within the live rolli
       ...readyEnv,
       SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
       SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTSBOOK_POLL_MINUTES: "180",
       SPORTRADAR_DAYS_AHEAD: "3",
       SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
     },
