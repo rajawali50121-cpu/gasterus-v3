@@ -6,7 +6,6 @@ import {
   normalizeSportsbookLegInput,
   getSportsbookBetAcceptanceReadiness,
   __sportsbookBetting,
-  evaluateStoredBetPriceFreshness,
   verifyProviderBetPrice
 } from "../src/sportsbook-next/betting-service.js";
 
@@ -17,7 +16,6 @@ const readyEnv = {
   SPORTRADAR_ODDS_ENABLED: "true",
   SPORTRADAR_API_KEY: "test-key-not-used",
   SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120",
-  SPORTRADAR_CHANGELOG_ENABLED: "true",
   SPORTRADAR_ACCESS_LEVEL: "trial",
   SPORTRADAR_SOCCER_ENABLED: "true",
   SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
@@ -28,12 +26,10 @@ const readyEnv = {
   SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
   SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
-  SPORTRADAR_SCHEDULE_POLL_MINUTES: "60",
   SPORTSBOOK_POLL_MINUTES: "150",
   SPORTRADAR_DAYS_AHEAD: "0",
   SPORTRADAR_SPORT_IDS: "sr:sport:1",
   SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
-  SPORTRADAR_CHANGELOG_POLL_SECONDS: "240",
   SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS: "300",
   SPORTSBOOK_BET_MAX_STAKE_IDR: "100000",
   SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000000"
@@ -48,7 +44,7 @@ function healthyRedis(now, {
 } = {}) {
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
-      complete: true, changeLogPoll: true, quotaLimited: false, errorCount: 0,
+      complete: true, quotaLimited: false, errorCount: 0,
       reconcilePending: 0, changedPending: 0
     })],
     [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true, refreshPending })],
@@ -80,25 +76,6 @@ function healthyRedis(now, {
     }
   };
 }
-
-test("stored price freshness fails closed for missing config, stale prices, and five-minute kickoff cutoff", () => {
-  const nowMs = Date.parse("2026-11-28T10:00:00.000Z");
-  const base = {
-    receivedAt: "2026-11-28T09:55:00.000Z",
-    scheduledAt: "2026-11-28T11:00:00.000Z",
-    odds: "2.10", expectedOdds: "2.10",
-    marketActive: true, priceActive: true, isLive: false,
-    scheduleConfirmed: true, replacedBy: null,
-    nowMs, maxAgeSeconds: 900
-  };
-  assert.equal(evaluateStoredBetPriceFreshness(base).ok, true);
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, maxAgeSeconds: null }).code, "SPORTSBOOK_PRICE_STALE");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, scheduleConfirmed: false }).code, "SPORTSBOOK_SCHEDULE_UNCONFIRMED");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, replacedBy: "sr:sport_event:999" }).code, "SPORTSBOOK_EVENT_REPLACED");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, receivedAt: "2026-11-28T09:30:00.000Z" }).code, "SPORTSBOOK_PRICE_STALE");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, scheduledAt: "2026-11-28T10:04:59.000Z" }).code, "SPORTSBOOK_KICKOFF_CUTOFF");
-  assert.equal(evaluateStoredBetPriceFreshness({ ...base, scheduledAt: "2026-11-28T10:05:00.000Z" }).code, "SPORTSBOOK_KICKOFF_CUTOFF");
-});
 
 test("provider revalidation accepts only the exact active event, market, bookmaker, outcome and unchanged odds", () => {
   const now = Date.parse("2026-11-28T10:00:00.000Z");
@@ -384,11 +361,10 @@ test("Trial access supports member betting when its independent quotas and all s
   assert.deepEqual(pending.reasons, []);
 });
 
-test("provider-current validation does not depend on Change Log timestamps", async () => {
+test("provider-current validation does not depend on bulk snapshot age", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { lastSuccessAgeMs: 5 * 60 * 1000 + 1 }), env: readyEnv, now
   });
@@ -400,7 +376,6 @@ test("no approved verified full-time mapping keeps betting disabled", async () =
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 0,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
@@ -412,7 +387,7 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
   const now = 1_800_000_000_000;
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
-      complete: true, changeLogPoll: true, quotaLimited: false, errorCount: 0
+      complete: true, quotaLimited: false, errorCount: 0
     })],
     [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true, refreshPending: false })],
     [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ cycleComplete: true })],
@@ -422,7 +397,6 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
   ]);
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: { get: async key => values.get(key) ?? null, eval: async () => [0, 0, 0, 0] },
     env: readyEnv, now
@@ -462,7 +436,6 @@ test("insufficient independent Soccer product quota blocks bet acceptance", asyn
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "300" },
@@ -476,7 +449,6 @@ test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket i
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 9_999_999,
     redis: healthyRedis(now), env: readyEnv, now
   });
@@ -490,7 +462,6 @@ test("per-ticket provider schedule validation replaces a separate Daily Schedule
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadScheduleCount: async () => 0,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
