@@ -186,7 +186,7 @@ test("client calls the active Odds Comparison endpoint, authenticates with x-api
       && error.providerMessage === "Rate limit reached for key [REDACTED]"
       && error.originId === "MARKET_ORIGIN_MAGIC_CRAWLERS"
   );
-  assert.match(requested, /\\/sports\\.json$/);
+  assert.ok(requested.endsWith("/sports.json"));
   assert.equal(diagnostic.providerMessage, "Rate limit reached for key [REDACTED]");
   assert.equal(diagnostic.originId, "MARKET_ORIGIN_MAGIC_CRAWLERS");
   assert.equal(diagnostic.retryAfter, "900");
