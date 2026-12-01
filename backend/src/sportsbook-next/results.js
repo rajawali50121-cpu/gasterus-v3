@@ -64,7 +64,7 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
     // "closed" is Sportradar's confirmed-result state. FT 1X2 requires the
     // normal-time score fields; a missing normal-time score is quarantined.
     // A provider-reported cancellation is terminal for void.
-    verified: eventStatus === "cancelled" || (eventStatus === "closed" && scoreComplete),
+    verified: eventStatus === "cancelled" || (eventStatus === "closed" && scoreComplete && !reviewRequired),
     payload: item
   };
 }
