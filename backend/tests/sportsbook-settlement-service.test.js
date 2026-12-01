@@ -36,6 +36,19 @@ test("only confirmed Soccer closed results settle a mapped 1X2 leg", () => {
   assert.equal(evaluation.resultPayloads[0].providerGeneratedAt, null);
 });
 
+test("non-Sportradar or provider-review results cannot settle", () => {
+  for (const patch of [
+    { result_source: "manual" },
+    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", review_required: true } } },
+    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", decided_by_fed: true } } },
+    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", scout_abandoned: true } } }
+  ]) {
+    const evaluation = evaluateSportsbookTicketResults([leg()], [result(patch)]);
+    assert.equal(evaluation.ready, false);
+    assert.equal(evaluation.manualReview, true);
+  }
+});
+
 test("results without an explicit normal-time score marker are quarantined", () => {
   const evaluation = evaluateSportsbookTicketResults([leg()], [result({
     provider_payload: { soccer_v4: { score_period: "TOTAL_MATCH" } }
