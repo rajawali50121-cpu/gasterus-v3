@@ -20,8 +20,11 @@ const KICKOFF_CUTOFF_MINUTES = 5;
 const ODDS_SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const PROVIDER_PRODUCT = "oddscomparison-prematch-v2";
-const SUPPORTED_MARKET_CODE = "SOCCER_1X2_3WAY";
-const SUPPORTED_SETTLEMENT_RULE = "SOCCER_1X2_3WAY";
+const SUPPORTED_SETTLEMENT_CONTRACTS = Object.freeze({
+  SOCCER_1X2_3WAY: { rule: "SOCCER_1X2_3WAY", outcomes: ["HOME", "DRAW", "AWAY"], requiresLine: false },
+  SOCCER_ASIAN_HANDICAP_2WAY: { rule: "SOCCER_ASIAN_HANDICAP_2WAY", outcomes: ["HOME_HANDICAP", "AWAY_HANDICAP"], requiresLine: true },
+  SOCCER_TOTALS_2WAY: { rule: "SOCCER_TOTALS_2WAY", outcomes: ["OVER", "UNDER"], requiresLine: true }
+});
 
 function safeIntegerEnv(env, name) {
   const value = String(env[name] ?? "").trim();
@@ -100,8 +103,9 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
-        AND pm.market_code='SOCCER_1X2_3WAY'
-        AND catalog.settlement_rule='SOCCER_1X2_3WAY'
+        AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND pm.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
     return Number(result.rows[0]?.count || 0);
   },
@@ -347,7 +351,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
            m.is_live, m.is_active AS market_active, m.provider_payload AS market_payload,
            p.provider_book_id, p.provider_book_name, p.provider_selection_key,
            p.outcome_type, p.outcome_name,
-           p.odds_decimal::text AS odds_decimal, p.is_active AS price_active,
+           p.odds_decimal::text AS odds_decimal, p.line_value, p.is_active AS price_active,
            p.source_updated_at, p.received_at,
            mapped.market_code, mapped.settlement_rule, mapped.mapping_status,
            mapped.mapping_version, mapped.period_code, mapped.outcomes,
@@ -393,14 +397,21 @@ async function loadBettablePrice(client, leg, nowMs, env) {
   }
   assert(row.market_code && row.mapping_status === "VERIFIED", 409,
     "Market belum memiliki mapping settlement resmi yang diverifikasi.", "SPORTSBOOK_MARKET_UNMAPPED");
-  assert(row.market_code === SUPPORTED_MARKET_CODE && row.settlement_rule === SUPPORTED_SETTLEMENT_RULE,
+  const settlementContract = SUPPORTED_SETTLEMENT_CONTRACTS[String(row.market_code || "")];
+  assert(settlementContract && settlementContract.rule === row.settlement_rule,
     409, "Market ini belum didukung oleh evaluator settlement aktif.", "SPORTSBOOK_SETTLEMENT_RULE_UNSUPPORTED");
   assert(String(row.sport_id) === "sr:sport:1", 409,
     "Jenis olahraga ini belum diaktifkan untuk taruhan.", "SPORTSBOOK_SPORT_UNSUPPORTED");
   const outcomeMap = row.outcomes && typeof row.outcomes === "object" ? row.outcomes : {};
   const outcomeCode = outcomeMap[String(row.outcome_type || "").toUpperCase()];
-  assert(typeof outcomeCode === "string" && ["HOME", "DRAW", "AWAY"].includes(outcomeCode),
+  assert(typeof outcomeCode === "string" && settlementContract.outcomes.includes(outcomeCode),
     409, "Outcome belum memiliki mapping settlement yang diverifikasi.", "SPORTSBOOK_OUTCOME_UNMAPPED");
+  const lineValue = row.line_value == null ? null : String(row.line_value);
+  if (settlementContract.requiresLine) {
+    const lineNumber = Number(lineValue);
+    assert(lineValue !== null && Number.isFinite(lineNumber) && Number.isInteger(lineNumber * 4),
+      409, "Line market tidak valid untuk settlement Asian Handicap/Total.", "SPORTSBOOK_SETTLEMENT_LINE_INVALID");
+  }
   assert(row.market_active === true && row.price_active === true && row.is_live === false,
     409, "Market atau harga sudah ditutup.", "SPORTSBOOK_MARKET_NOT_OPEN");
   const eventStatus = String(row.event_status || "").toLowerCase();
@@ -421,7 +432,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
     "Harga odds berubah. Periksa harga terbaru sebelum mengirim tiket.", "SPORTSBOOK_PRICE_CHANGED");
 
 
-  return { row, outcomeCode, odds: row.odds_decimal };
+  return { row, outcomeCode, odds: row.odds_decimal, lineValue, periodCode: row.period_code };
 }
 
 export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = Date.now(), maxProviderAgeSeconds = 300) {
@@ -465,11 +476,16 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
   const providerOddsMicros = decimalOddsToMicros(String(outcome.oddsDecimal));
   assert(providerOddsMicros === leg.expectedOddsMicros, 409,
     "Harga odds berubah di Sportradar. Periksa harga terbaru sebelum mengirim tiket.", "SPORTSBOOK_PRICE_CHANGED");
+  const providerLine = outcome.line == null ? null : Number(outcome.line);
+  const storedLine = storedRow.line_value == null ? null : Number(storedRow.line_value);
+  assert(providerLine === storedLine, 409,
+    "Line handicap/total berubah di Sportradar. Periksa pilihan terbaru.", "SPORTSBOOK_SETTLEMENT_LINE_CHANGED");
   const storedOddsMicros = decimalOddsToMicros(storedRow.odds_decimal);
   assert(providerOddsMicros === storedOddsMicros, 409,
     "Harga Sportradar tidak cocok dengan snapshot sportsbook.", "SPORTSBOOK_PROVIDER_SNAPSHOT_MISMATCH");
   return {
     odds: String(outcome.oddsDecimal),
+    lineValue: outcome.line == null ? null : String(outcome.line),
     providerGeneratedAt: normalized.providerGeneratedAt,
     verifiedAt: new Date(nowMs).toISOString()
   };
@@ -630,14 +646,15 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
           id,ticket_id,leg_no,provider_event_id,provider_market_key,provider_market_id,
           provider_market_name,provider_book_id,provider_book_name,provider_selection_key,
           provider_outcome_name,provider_outcome_type,accepted_odds,source_updated_at,
-          price_received_at,market_code,outcome_code,settlement_rule,mapping_version
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+          price_received_at,market_code,outcome_code,settlement_rule,mapping_version,line_value,period_code
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
       `, [
         randomUUID(), ticketId, index + 1, row.provider_event_id, row.provider_market_key,
         row.provider_market_id, row.market_name, row.provider_book_id, row.provider_book_name,
         row.provider_selection_key, row.outcome_name, row.outcome_type,
         row.odds_decimal, row.source_updated_at, row.received_at, row.market_code,
-        outcomeCode, row.settlement_rule, row.mapping_version
+        outcomeCode, row.settlement_rule, row.mapping_version, row.line_value,
+        row.period_code
       ]);
     }
 
@@ -731,6 +748,8 @@ export async function listMemberSportsbookTickets(memberId, { limit = 20, offset
              'bookmaker',l.provider_book_name,
              'selection',l.provider_outcome_name,
              'outcomeType',l.provider_outcome_type,
+             'lineValue',l.line_value,
+             'periodCode',l.period_code,
              'acceptedOdds',l.accepted_odds::text,
              'resultStatus',l.result_status
            ) ORDER BY l.leg_no) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS legs
