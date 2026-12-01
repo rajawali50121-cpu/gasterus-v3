@@ -225,6 +225,7 @@ test("quota readiness budgets a three-day Trial horizon using one daily future-d
       SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
       SPORTSBOOK_POLL_MINUTES: "180",
       SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_POLL_MINUTES: "180",
       SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
     },
     now
@@ -324,7 +325,7 @@ test("missing provider revalidation quota reserve blocks acceptance readiness", 
   assert.ok(readiness.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
-test("Trial three-day horizon and separate bet reserve fit within the live rolling quota", async () => {
+test("Trial three-day horizon and separate bet reserve fit with a 180-minute refresh cadence", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
