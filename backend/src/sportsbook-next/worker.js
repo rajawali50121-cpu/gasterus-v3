@@ -9,6 +9,7 @@ import { normalizeDailySchedule, normalizeDailySportEventMarkets } from "./norma
 import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
 import { persistSportsbookSchedules, persistSportsbookSnapshot } from "./repository.js";
 import { setSportsbookHalt, getSportsbookHalt, clearSportsbookHalt } from "./halt.js";
+import { marketDateCacheKey, isUsableMarketDateCache, selectFutureMarketRefreshCandidate } from "./market-date-cache.js";
 
 const SNAPSHOT_KEY = "sportsbook:next:snapshot:v1";
 const LOCK_KEY = "sportsbook:next:poll-lock:v1";
@@ -179,130 +180,256 @@ async function runCycle(config, client) {
 
   client.cycleCalls = 0;
   const events = new Map();
+  const freshEvents = new Map();
   const marketFeeds = [];
-  const marketScopes = [];
+  const freshScopes = [];
   const errors = [];
   let quotaLimited = false;
   let quotaReason = null;
   let quotaDetails = null;
   let budgetLimited = false;
+  let futureRefreshDeferred = false;
   let coverage = null;
+  const today = utcDate(0);
+  const futureCandidates = [];
+
   try {
-    // Daily Sport Event Markets supplies event metadata and prices together.
-    // No separate Daily Schedules or Change Log polling is active in this worker.
+    // Future-day feeds are cached only after complete pagination. Keep the
+    // last-known-good cache visible while refreshing one overdue date/cycle.
     for (const sportId of config.sportIds) {
-      for (let day = 0; day <= config.daysAhead; day += 1) {
+      for (let day = 1; day <= config.daysAhead; day += 1) {
         const date = utcDate(day);
-        try {
-          const result = await client.getAllDailySportEventMarkets(sportId, date, { pageSize: config.marketPageSize, maxPages: 1000 });
-          marketFeeds.push({ sportId, date, maxResults: result.pagination?.total ?? null, pages: result.pagination?.pages ?? 0, returned: result.pagination?.received ?? 0, complete: result.pagination?.complete === true });
-          if (result.pagination?.complete !== true) {
-            const error = new Error("SPORTRADAR_FEED_PAGINATION_INCOMPLETE");
-            error.code = error.message;
-            error.pagination = result.pagination;
-            throw error;
-          }
-          const rows = normalizeDailySportEventMarkets(result.body, sportId, new Date().toISOString());
-          const mappingEvidence = rows.flatMap(event => (event.markets || [])
-            .filter(market => market.id === "sr:market:1" || String(market.name || "").toLowerCase() === "1x2")
-            .map(market => ({
-              eventId: event.id,
-              scheduled: event.scheduled,
-              marketId: market.id,
-              marketName: market.name,
-              specifiers: market.specifiers ?? null,
-              live: market.live,
-              books: (market.books || []).map(book => ({
-                bookId: book.id,
-                bookName: book.name,
-                outcomeTypes: [...new Set((book.outcomes || []).map(outcome => String(outcome.type || "unknown")))].sort(),
-                activeOutcomeCount: (book.outcomes || []).filter(outcome =>
-                  outcome.removed !== true && Number.isFinite(outcome.oddsDecimal) && outcome.oddsDecimal > 1
-                ).length
-              }))
-            }))).slice(0, 5);
-          if (mappingEvidence.length) {
-            logger.info("Sportradar Soccer FT 1X2 mapping evidence", {
-              date, sampleCount: mappingEvidence.length, samples: mappingEvidence
-            });
-          }
-          marketScopes.push({ sportId, date, ids: rows.map(event => event.id) });
-          for (const event of rows) events.set(event.id, event);
-        } catch (error) {
-          if (error?.code === "SPORTRADAR_CYCLE_BUDGET_EXHAUSTED") {
-            budgetLimited = true;
-            break;
-          }
-          if (["SPORTRADAR_HOURLY_QUOTA_EXHAUSTED","SPORTRADAR_30_DAY_QUOTA_EXHAUSTED"].includes(error?.code)) {
-            quotaLimited = true;
-            quotaReason = error.code;
-            quotaDetails = { scope: error.quotaScope || null, used: error.quotaUsed ?? null, limit: error.quotaLimit ?? null, retryAfter: error.retryAfter || null };
-            break;
-          }
-          throw error;
+        const key = marketDateCacheKey(sportId, date);
+        const raw = await redis.get(key);
+        let cache = null;
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (isUsableMarketDateCache(parsed) &&
+                parsed.sportId === sportId && parsed.date === date) cache = parsed;
+          } catch { /* invalid cache is treated as missing and re-fetched */ }
         }
+        futureCandidates.push({ sportId, date, key, cache });
+      }
+    }
+
+    // If daily coverage discovery is due, reserve its three requests and
+    // defer future refresh until a later cycle.
+    let coverageCacheFresh = false;
+    const coverageRaw = await redis.get(COVERAGE_KEY);
+    if (coverageRaw) {
+      try {
+        const cached = JSON.parse(coverageRaw);
+        const checkedAt = Date.parse(cached?.checkedAt || "");
+        coverageCacheFresh = Number.isFinite(checkedAt) &&
+          Date.now() - checkedAt >= 0 &&
+          Date.now() - checkedAt < COVERAGE_TTL_SECONDS * 1000;
+      } catch { /* refresh malformed coverage cache below */ }
+    }
+    const futureCandidate = coverageCacheFresh
+      ? selectFutureMarketRefreshCandidate(
+          futureCandidates.map(({ sportId, date, cache }) => ({ sportId, date, cache })),
+          Date.now(),
+          config.futureMarketRefreshIntervalMs
+        )
+      : null;
+
+    async function fetchMarketDate(sportId, date, { future = false } = {}) {
+      const result = await client.getAllDailySportEventMarkets(sportId, date, {
+        pageSize: config.marketPageSize,
+        maxPages: 1000
+      });
+      if (result.pagination?.complete !== true) {
+        const error = new Error("SPORTRADAR_FEED_PAGINATION_INCOMPLETE");
+        error.code = error.message;
+        error.pagination = result.pagination;
+        throw error;
+      }
+      const fetchedAt = new Date().toISOString();
+      const rows = normalizeDailySportEventMarkets(result.body, sportId, fetchedAt)
+        .map(event => ({ ...event, marketSnapshotAt: fetchedAt }));
+      marketFeeds.push({
+        sportId, date, maxResults: result.pagination?.total ?? null,
+        pages: result.pagination?.pages ?? 0, returned: result.pagination?.received ?? 0,
+        complete: true, cached: false, fetchedAt
+      });
+      freshScopes.push({ sportId, date, ids: rows.map(event => event.id) });
+      for (const event of rows) {
+        events.set(event.id, event);
+        freshEvents.set(event.id, event);
+      }
+      if (future) {
+        await redis.set(marketDateCacheKey(sportId, date), JSON.stringify({
+          version: 1, sportId, date, fetchedAt,
+          pagination: result.pagination, events: rows
+        }), { EX: config.marketDateCacheTtlSeconds });
+      }
+      return rows;
+    }
+
+    // Current UTC date remains refreshed on every poll cycle.
+    for (const sportId of config.sportIds) {
+      try {
+        await fetchMarketDate(sportId, today);
+      } catch (error) {
+        if (error?.code === "SPORTRADAR_CYCLE_BUDGET_EXHAUSTED") {
+          budgetLimited = true;
+          break;
+        }
+        if (["SPORTRADAR_HOURLY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED"].includes(error?.code)) {
+          quotaLimited = true;
+          quotaReason = error.code;
+          quotaDetails = {
+            scope: error.quotaScope || null,
+            used: error.quotaUsed ?? null,
+            limit: error.quotaLimit ?? null,
+            retryAfter: error.retryAfter || null
+          };
+          break;
+        }
+        throw error;
       }
       if (quotaLimited || budgetLimited) break;
     }
 
-    // Daily Schedules are not polled separately; event metadata and prices
-    // are ingested together from the complete Daily Sport Event Markets feed.
-    const scheduleSync = { rows: [], status: [] };
-    // Keep the market-page count while discovery runs so callsThisCycle reports
-    // every reserved provider request, not just the final discovery phase.
-    // Discovery is optional metadata. Never let it consume the slots needed by a complete market feed.
+    // Refresh at most one future date per cycle. An incomplete request never
+    // replaces the cache, and a cycle-budget deferral preserves the last copy.
+    if (!quotaLimited && !budgetLimited && futureCandidate &&
+        client.cycleCalls < config.maxCallsPerCycle) {
+      try {
+        await fetchMarketDate(futureCandidate.sportId, futureCandidate.date, { future: true });
+      } catch (error) {
+        if (error?.code === "SPORTRADAR_CYCLE_BUDGET_EXHAUSTED") {
+          futureRefreshDeferred = true;
+        } else if (["SPORTRADAR_HOURLY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED"].includes(error?.code)) {
+          quotaLimited = true;
+          quotaReason = error.code;
+          quotaDetails = {
+            scope: error.quotaScope || null,
+            used: error.quotaUsed ?? null,
+            limit: error.quotaLimit ?? null,
+            retryAfter: error.retryAfter || null
+          };
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    // Include complete cached future days, except a date just replaced from
+    // the provider. Cached events retain their original per-feed timestamp.
+    for (const candidate of futureCandidates) {
+      const replaced = futureCandidate &&
+        candidate.sportId === futureCandidate.sportId &&
+        candidate.date === futureCandidate.date &&
+        marketFeeds.some(feed => feed.sportId === candidate.sportId &&
+          feed.date === candidate.date && feed.cached === false);
+      if (replaced || !isUsableMarketDateCache(candidate.cache)) continue;
+      marketFeeds.push({
+        sportId: candidate.sportId, date: candidate.date,
+        maxResults: candidate.cache.pagination.total ?? candidate.cache.events.length,
+        pages: candidate.cache.pagination.pages ?? 0,
+        returned: candidate.cache.events.length, complete: true,
+        cached: true, fetchedAt: candidate.cache.fetchedAt
+      });
+      for (const event of candidate.cache.events) events.set(event.id, event);
+    }
+
+    const pendingMarketDates = futureCandidates
+      .filter(candidate => !isUsableMarketDateCache(candidate.cache) &&
+        !marketFeeds.some(feed => feed.sportId === candidate.sportId &&
+          feed.date === candidate.date && feed.cached === false))
+      .map(({ sportId, date }) => ({ sportId, date }));
+
+    // Metadata discovery is optional and cannot block a complete odds feed.
     const discoveryCalls = 3;
-    const canRefreshCoverage = client.cycleCalls + discoveryCalls <= config.maxCallsPerCycle;
-    coverage = await refreshCoverage(config, client, {
-      allowFetch: !quotaLimited && !budgetLimited && canRefreshCoverage
-    });
+    const canRefreshCoverage = !quotaLimited && !budgetLimited &&
+      client.cycleCalls + discoveryCalls <= config.maxCallsPerCycle;
+    coverage = await refreshCoverage(config, client, { allowFetch: canRefreshCoverage });
 
     const pricedEvents = [...events.values()];
-
+    const freshSnapshotEvents = [...freshEvents.values()];
     const receivedAt = new Date().toISOString();
-    const sourceTimes = pricedEvents.map(event => Date.parse(event.providerGeneratedAt || "")).filter(Number.isFinite);
+    const sourceTimes = pricedEvents.map(event =>
+      Date.parse(event.providerGeneratedAt || "")
+    ).filter(Number.isFinite);
+    const currentDateComplete =
+      freshScopes.filter(scope => scope.date === today).length === config.sportIds.length;
+    const horizonComplete = currentDateComplete &&
+      marketFeeds.length >= config.sportIds.length * (config.daysAhead + 1) &&
+      pendingMarketDates.length === 0 &&
+      marketFeeds.every(feed => feed.complete === true);
+    const snapshotComplete = currentDateComplete && !quotaLimited &&
+      !budgetLimited && errors.length === 0 &&
+      marketFeeds.every(feed => feed.complete === true);
+
+    // Persist only feeds fetched in this cycle. Re-stamping cached future
+    // prices would otherwise make old provider odds appear fresh.
+    const persisted = snapshotComplete
+      ? await persistSportsbookSnapshot(freshSnapshotEvents, receivedAt, {
+          complete: true, scopes: freshScopes
+        })
+      : {
+          skipped: true,
+          reason: quotaReason || (budgetLimited
+            ? "SPORTRADAR_CYCLE_BUDGET_EXHAUSTED"
+            : "SPORTRADAR_CURRENT_DATE_FEED_INCOMPLETE")
+        };
+
     const snapshot = {
       schemaVersion: 1,
       provider: "sportradar-odds-comparison-prematch-v2",
       fetchedAt: receivedAt,
-      providerGeneratedAt: sourceTimes.length ? new Date(Math.max(...sourceTimes)).toISOString() : null,
+      providerGeneratedAt: sourceTimes.length
+        ? new Date(Math.max(...sourceTimes)).toISOString() : null,
       receivedAt,
-      complete: errors.length === 0 && !quotaLimited && !budgetLimited && marketScopes.length === config.sportIds.length * (config.daysAhead + 1) && marketFeeds.every(feed => feed.complete === true),
+      complete: snapshotComplete,
+      horizonComplete,
+      pendingMarketDates,
       emptyFeed: pricedEvents.length === 0,
       callsThisCycle: client.cycleCalls,
-      marketPagesThisCycle: marketFeeds.reduce((sum, feed) => sum + feed.pages, 0), marketFeeds,
-      quotaLimited,
-      quotaReason,
-      quotaDetails,
-      budgetLimited,
-      coverage,
-      scheduleSync: scheduleSync.status,
-      events: pricedEvents,
-      errors
+      marketPagesThisCycle: marketFeeds
+        .filter(feed => feed.cached !== true)
+        .reduce((sum, feed) => sum + feed.pages, 0),
+      marketFeeds,
+      quotaLimited, quotaReason, quotaDetails,
+      budgetLimited, futureRefreshDeferred,
+      coverage, events: pricedEvents, errors
     };
-    // Never replace a last-known-good snapshot with partial or quota-truncated data.
-    const persisted = snapshot.complete
-      ? await persistSportsbookSnapshot(pricedEvents, snapshot.receivedAt, { complete: snapshot.complete, scopes: marketScopes })
-      : { skipped: true, reason: quotaReason || (budgetLimited ? "SPORTRADAR_CYCLE_BUDGET_EXHAUSTED" : (pricedEvents.length === 0 ? "SPORTRADAR_EMPTY_FEED" : "SPORTRADAR_CYCLE_INCOMPLETE")) };
+
     if (snapshot.complete) {
-      await redis.set(SNAPSHOT_KEY, JSON.stringify(snapshot), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) });
+      await redis.set(SNAPSHOT_KEY, JSON.stringify(snapshot), {
+        EX: Math.ceil(config.maxSnapshotAgeMs / 1000)
+      });
     }
-    await redis.set(FEED_STATUS_KEY, JSON.stringify({ attemptedAt: snapshot.receivedAt, complete: snapshot.complete, quotaLimited, quotaReason, quotaDetails, budgetLimited, scheduleSync: scheduleSync.status, errorCount: errors.length }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) });
-    await redis.set(HEARTBEAT_KEY, snapshot.receivedAt, { EX: 600 });
+    await redis.set(FEED_STATUS_KEY, JSON.stringify({
+      attemptedAt: receivedAt, complete: snapshot.complete,
+      horizonComplete, pendingMarketDates, quotaLimited, quotaReason,
+      quotaDetails, budgetLimited, futureRefreshDeferred,
+      scheduleSync: [], errorCount: errors.length
+    }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) });
+    await redis.set(HEARTBEAT_KEY, receivedAt, { EX: 600 });
+
     return {
-      events: pricedEvents.length, scheduled: events.size, calls: snapshot.callsThisCycle,
-      marketPages: snapshot.marketPagesThisCycle, marketFeeds, persisted, errors: errors.length, quotaLimited, quotaReason, quotaDetails, budgetLimited, emptyFeed: snapshot.emptyFeed,
-      complete: snapshot.complete,
-      scheduleSync: scheduleSync.status,
+      events: pricedEvents.length, scheduled: pricedEvents.length,
+      freshEvents: freshSnapshotEvents.length, pendingMarketDates,
+      calls: snapshot.callsThisCycle, marketPages: snapshot.marketPagesThisCycle,
+      marketFeeds, persisted, errors: errors.length,
+      quotaLimited, quotaReason, quotaDetails, budgetLimited,
+      futureRefreshDeferred, emptyFeed: snapshot.emptyFeed,
+      complete: snapshot.complete, horizonComplete,
       coverageFeeds: coverage ? {
-        sport: coverage.sport,
-        bookmakers: coverage.books.length,
+        sport: coverage.sport, bookmakers: coverage.books.length,
         competitionsWithMarkets: coverage.competitions.length,
         checkedAt: coverage.checkedAt
       } : null
     };
   } catch (error) {
-    await redis.set(FEED_STATUS_KEY, JSON.stringify({ attemptedAt: new Date().toISOString(), complete: false, providerError: error?.code || "SPORTRADAR_POLL_FAILED", httpStatus: error?.httpStatus || null, retryAfter: error?.retryAfter || null }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) }).catch(() => {});
+    await redis.set(FEED_STATUS_KEY, JSON.stringify({
+      attemptedAt: new Date().toISOString(), complete: false,
+      providerError: error?.code || "SPORTRADAR_POLL_FAILED",
+      httpStatus: error?.httpStatus || null, retryAfter: error?.retryAfter || null
+    }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) }).catch(() => {});
     throw error;
   } finally {
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {

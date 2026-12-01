@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateSportsbookSettlementPayout,
-  evaluateSportsbookTicketResults
+  evaluateSportsbookTicketResults,
+  hasResultChangedSinceBaseline,
+  resolveSoccerSettlementScore
 } from "../src/sportsbook-next/settlement-service.js";
 
 const leg = overrides => ({
@@ -24,6 +26,7 @@ const result = overrides => ({
   source_updated_at: null,
   received_at: new Date("2026-11-27T12:00:00Z"),
   verified: true,
+  provider_payload: { sport_event_status: { status: "closed", match_status: "ended" } },
   ...overrides
 });
 
@@ -66,6 +69,39 @@ test("unverified, missing, suspended or ended results remain unsettled", () => {
   }
 });
 
+test("score resolver never falls back to total score for closed result without match_status", () => {
+  const score = resolveSoccerSettlementScore(result({
+    home_score: 3,
+    away_score: 2,
+    provider_payload: { sport_event_status: { status: "closed" } }
+  }));
+  assert.equal(score.ready, false);
+  assert.equal(score.manualReview, true);
+  assert.equal(score.reason, "MATCH_STATUS_MISSING");
+});
+
+test("closed result without match_status or normal-time scores requires manual review", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: { sport_event_status: { status: "closed" } },
+    verified: false
+  })]);
+  assert.equal(evaluation.ready, false);
+  assert.equal(evaluation.manualReview, true);
+  assert.equal(evaluation.reason, "MATCH_STATUS_MISSING");
+});
+
+test("closed result without match_status can use complete normal-time scores", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: {
+      sport_event_status: {
+        status: "closed", home_normaltime_score: 2, away_normaltime_score: 1
+      }
+    }
+  })]);
+  assert.equal(evaluation.ready, true);
+  assert.equal(evaluation.resultPayloads[0].scoreBasis, "NORMAL_TIME");
+});
+
 test("unmapped settlement contract is quarantined instead of graded as a loss", () => {
   const evaluation = evaluateSportsbookTicketResults(
     [leg({ market_code: "UNKNOWN", settlement_rule: "UNKNOWN" })], [result()]
@@ -90,4 +126,80 @@ test("settlement payout rejects invalid stored ticket values", () => {
   assert.throws(() => calculateSportsbookSettlementPayout(0, "WON", [
     { accepted_odds: "2.10", resultStatus: "WON" }
   ]), error => error.code === "SPORTSBOOK_SETTLEMENT_PAYOUT_INVALID");
+});
+
+
+test("full-time 1X2 grades normal-time score when match continues to penalties", () => {
+  const providerResult = result({
+    home_score: 2,
+    away_score: 1,
+    provider_payload: {
+      sport_event_status: {
+        status: "closed",
+        match_status: "ap",
+        home_normaltime_score: 1,
+        away_normaltime_score: 1
+      }
+    }
+  });
+  const drawEvaluation = evaluateSportsbookTicketResults(
+    [leg({ outcome_code: "DRAW" })], [providerResult]
+  );
+  const homeEvaluation = evaluateSportsbookTicketResults(
+    [leg({ outcome_code: "HOME" })], [providerResult]
+  );
+  assert.equal(drawEvaluation.ready, true);
+  assert.equal(drawEvaluation.ticketStatus, "WON");
+  assert.equal(drawEvaluation.resultPayloads[0].scoreBasis, "NORMAL_TIME");
+  assert.equal(drawEvaluation.resultPayloads[0].settlementHomeScore, 1);
+  assert.equal(homeEvaluation.ticketStatus, "LOST");
+});
+
+test("extra-time or penalties without confirmed normal-time scores are sent to manual review", () => {
+  const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+    provider_payload: {
+      sport_event_status: { status: "closed", match_status: "aet" }
+    }
+  })]);
+  assert.equal(evaluation.ready, false);
+  assert.equal(evaluation.manualReview, true);
+  assert.equal(evaluation.reason, "REGULATION_SCORE_UNAVAILABLE");
+});
+
+test("reviewed result baseline suppresses identical repeat polls but detects a later score correction", () => {
+  const settled = {
+    providerEventId: "sr:sport_event:1001",
+    resultSource: "sportradar-soccer-v4",
+    eventStatus: "closed",
+    homeScore: 2,
+    awayScore: 1,
+    homeNormaltimeScore: 1,
+    awayNormaltimeScore: 1,
+    matchStatus: "ap",
+    verified: true
+  };
+  const reviewed = { ...settled, receivedAt: "2026-11-28T10:00:00Z" };
+  const repeatedPoll = { ...reviewed, receivedAt: "2026-11-28T11:00:00Z" };
+  const corrected = { ...repeatedPoll, homeNormaltimeScore: 2 };
+  assert.equal(hasResultChangedSinceBaseline(settled, reviewed, repeatedPoll), false);
+  assert.equal(hasResultChangedSinceBaseline(settled, reviewed, corrected), true);
+});
+
+
+test("Soccer 1X2 grades all three outcomes strictly from the confirmed result", () => {
+  const scenarios = [
+    { home: 2, away: 0, expected: { HOME: "WON", DRAW: "LOST", AWAY: "LOST" } },
+    { home: 1, away: 1, expected: { HOME: "LOST", DRAW: "WON", AWAY: "LOST" } },
+    { home: 0, away: 2, expected: { HOME: "LOST", DRAW: "LOST", AWAY: "WON" } }
+  ];
+  for (const scenario of scenarios) {
+    for (const [selection, expectedStatus] of Object.entries(scenario.expected)) {
+      const evaluation = evaluateSportsbookTicketResults(
+        [leg({ outcome_code: selection })],
+        [result({ home_score: scenario.home, away_score: scenario.away })]
+      );
+      assert.equal(evaluation.ready, true);
+      assert.equal(evaluation.legStatuses[0].resultStatus, expectedStatus);
+    }
+  }
 });

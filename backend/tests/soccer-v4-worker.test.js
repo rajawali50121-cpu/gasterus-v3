@@ -279,6 +279,24 @@ test("Soccer postponed event with replaced_by is excluded and replacement ID is 
   }]);
 });
 
+test("Soccer postponed event without replaced_by is excluded from polling and queued for owner review", () => {
+  const normalized = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:7002" },
+    sport_event_status: { status: "postponed" }
+  }, { generatedAt: "2026-11-26T12:00:00Z", receivedAt: "2026-11-27T12:00:00Z" });
+  assert.equal(normalized.reviewRequired, true);
+  assert.equal(normalized.replacedBy, null);
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00Z", {
+      resultStatus: "postponed", providerPayload: normalized.payload
+    })
+  ], { now: RESULT_NOW });
+  assert.deepEqual(groups.dates, []);
+  assert.deepEqual(groups.manualReviewEvents, [{
+    eventId: "sr:sport_event:7002", replacedBy: null, reason: "postponed"
+  }]);
+});
+
 test("Soccer suspended remains a result candidate", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00Z", { resultStatus: "suspended" })
@@ -343,7 +361,7 @@ test("Soccer result remains verified when generated_at is absent and receipt tim
   const results = normalizeSoccerResults({
     summaries: [{
       sport_event: { id: "sr:sport_event:9002" },
-      sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+      sport_event_status: { status: "closed", match_status: "ended", home_score: 2, away_score: 1 }
     }]
   }, "2026-11-27T12:00:00Z");
   assert.equal(results.length, 1);

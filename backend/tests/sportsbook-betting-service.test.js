@@ -7,7 +7,8 @@ import {
   getSportsbookBetAcceptanceReadiness,
   __sportsbookBetting,
   evaluateStoredBetPriceFreshness,
-  verifyProviderBetPrice
+  verifyProviderBetPrice,
+  assertProviderChecksFresh
 } from "../src/sportsbook-next/betting-service.js";
 
 const readyEnv = {
@@ -133,6 +134,33 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
 });
 
+test("provider quote freshness is rechecked at the ledger posting boundary", () => {
+  const now = Date.parse("2026-11-28T10:00:00.000Z");
+  const fresh = [{ providerGeneratedAt: "2026-11-28T09:59:59.000Z" }];
+  assert.equal(assertProviderChecksFresh(fresh, now, 300), true);
+  assert.equal(assertProviderChecksFresh([{ providerGeneratedAt: "2026-11-28T09:55:00.000Z" }], now, 300), true);
+  assert.throws(
+    () => assertProviderChecksFresh([{ providerGeneratedAt: "2026-11-28T09:54:59.999Z" }], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh([{ providerGeneratedAt: "2026-11-28T10:02:00.000Z" }], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh([{ providerGeneratedAt: "invalid" }], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh([], now, 300),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+  assert.throws(
+    () => assertProviderChecksFresh(fresh, now, null),
+    error => error.code === "SPORTSBOOK_PROVIDER_DATA_STALE"
+  );
+});
+
 test("client bet selections must use canonical Sportradar sport-event URNs", () => {
   const leg = normalizeSportsbookLegInput({
     providerEventId: "sr:sport_event:123456",
@@ -203,6 +231,41 @@ test("quota readiness accounts for all configured market pages and ticket reserv
   assert.equal(readiness.enabled, false);
   assert.ok(readiness.reasons.includes("ODDS_COMPARISON_QUOTA_BUDGET_INSUFFICIENT") ||
     readiness.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
+});
+
+test("readiness budgets current date per poll and each future date once daily", async () => {
+  const now = 1_800_000_000_000;
+  const fits = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(fits.enabled, true);
+  assert.deepEqual(fits.reasons, []);
+
+  const overBudget = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "243",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(overBudget.enabled, false);
+  assert.ok(overBudget.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
 test("missing provider API key blocks acceptance readiness", async () => {

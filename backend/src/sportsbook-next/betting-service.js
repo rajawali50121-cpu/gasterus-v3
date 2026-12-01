@@ -149,18 +149,22 @@ export async function getSportsbookBetAcceptanceReadiness({
   const initialRaw = String(env.SPORTRADAR_INITIAL_30_DAY_USAGE ?? "").trim();
   const initialUsage = /^\d+$/.test(initialRaw) ? Number(initialRaw) : null;
   const marketPollMinutes = Number(env.SPORTSBOOK_POLL_MINUTES ?? 150);
-  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 0);
+  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 3);
   const sportCount = String(env.SPORTRADAR_SPORT_IDS || "sr:sport:1").split(",").map(value => value.trim()).filter(Boolean).length;
   const targetEvents = Number(env.SPORTRADAR_TARGET_EVENTS ?? 50);
   const marketPageSize = Number(env.SPORTRADAR_MARKET_PAGE_SIZE ?? 50);
-  const dateCount = Number.isInteger(daysAhead) && daysAhead >= 0 ? daysAhead + 1 : Number.POSITIVE_INFINITY;
   const marketCadenceValid = Number.isInteger(marketPollMinutes) && marketPollMinutes >= 1 &&
-    Number.isFinite(dateCount) && sportCount > 0 &&
-    Number.isSafeInteger(targetEvents) && targetEvents > 0 &&
+    Number.isSafeInteger(daysAhead) && daysAhead >= 0 && daysAhead <= 14 &&
+    sportCount > 0 && Number.isSafeInteger(targetEvents) && targetEvents > 0 &&
     Number.isSafeInteger(marketPageSize) && marketPageSize > 0;
   const marketPagesPerCycle = marketCadenceValid ? Math.ceil(targetEvents / marketPageSize) : Number.POSITIVE_INFINITY;
+  const currentDateRefreshes30Days = marketCadenceValid
+    ? Math.ceil((30 * 24 * 60) / marketPollMinutes) : Number.POSITIVE_INFINITY;
+  const futureDateRefreshes30Days = marketCadenceValid ? daysAhead * 30 : Number.POSITIVE_INFINITY;
+  // Match the worker: poll today every cycle, each configured future date once
+  // daily, and refresh the three metadata feeds once per day.
   const minimumMarketCalls = marketCadenceValid
-    ? Math.ceil((30 * 24 * 60) / marketPollMinutes) * marketPagesPerCycle * sportCount * dateCount
+    ? (currentDateRefreshes30Days + futureDateRefreshes30Days) * marketPagesPerCycle * sportCount
     : Number.POSITIVE_INFINITY;
   const minimumCalls = minimumMarketCalls + 90;
   const betRevalidationBudget = safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS");
@@ -475,6 +479,20 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
   };
 }
 
+export function assertProviderChecksFresh(providerChecks, nowMs = Date.now(), maxAgeSeconds) {
+  const stale = () => {
+    throw new AppError(503, "Verifikasi harga Sportradar sudah kedaluwarsa sebelum ledger diposting. Kirim ulang tiket.", "SPORTSBOOK_PROVIDER_DATA_STALE");
+  };
+  if (!Array.isArray(providerChecks) || providerChecks.length < 1 ||
+      !Number.isFinite(nowMs) || !Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds < 1) stale();
+  for (const check of providerChecks) {
+    const generatedAt = Date.parse(String(check?.providerGeneratedAt || ""));
+    if (!Number.isFinite(generatedAt) || generatedAt > nowMs + 60_000 ||
+        nowMs - generatedAt > maxAgeSeconds * 1000) stale();
+  }
+  return true;
+}
+
 function createTicketProviderClient(redis, env) {
   let config;
   try {
@@ -640,6 +658,12 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
         outcomeCode, row.settlement_rule, row.mapping_version
       ]);
     }
+
+    // Re-check provider generated_at at the exact financial posting boundary.
+    // DB snapshot equality alone cannot prove the provider quote is still fresh.
+    assertProviderChecksFresh(
+      providerChecks, Date.now(), safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS")
+    );
 
     const ledger = await postTransfer(client, {
       memberId: session.userId,

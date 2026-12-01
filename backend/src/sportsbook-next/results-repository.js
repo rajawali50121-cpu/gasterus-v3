@@ -66,7 +66,7 @@ export function buildSoccerResultCandidateGroups(events, {
       const providerAt = validDate(value.providerGeneratedAt ?? value.provider_generated_at ?? value.source_updated_at);
       const verified = (value.resultVerified ?? value.result_verified ?? value.verified) === true;
       if (state === "cancelled" || (state === "closed" && verified)) return 3;
-      if (state === "abandoned" || (state === "postponed" && replacedByFrom(value))) return 2;
+      if (state === "abandoned" || state === "postponed") return 2;
       return 1;
     };
     if (!existing || rank(event) > rank(existing)) uniqueEvents.set(eventId, { ...event, providerEventId: eventId });
@@ -83,9 +83,12 @@ export function buildSoccerResultCandidateGroups(events, {
     if (isVerifiedFinal) continue;
 
     const replacedBy = replacedByFrom(event);
-    if (status === "abandoned" || (status === "postponed" && replacedBy)) {
+    if (status === "abandoned" || status === "postponed") {
       manualReviewEventIds.push(eventId);
-      manualReviewEvents.push({ eventId, replacedBy, reason: status === "abandoned" ? "abandoned" : "postponed_replaced" });
+      manualReviewEvents.push({
+        eventId, replacedBy,
+        reason: status === "abandoned" ? "abandoned" : replacedBy ? "postponed_replaced" : "postponed"
+      });
       continue;
     }
     if (kickoff < oldestAllowed) {
@@ -225,6 +228,28 @@ export async function persistSoccerResultRevisions(results) {
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) projected += 1;
       if (result.verified === true) verified += 1;
+      if (projection.rowCount && result.reviewRequired === true &&
+          (result.status === "abandoned" || result.status === "postponed" || result.status === "closed")) {
+        const reviewReason = result.status === "abandoned"
+          ? "PROVIDER_EVENT_ABANDONED"
+          : result.status === "postponed"
+            ? (typeof result.replacedBy === "string" && result.replacedBy
+              ? "PROVIDER_EVENT_POSTPONED_REPLACED"
+              : "PROVIDER_EVENT_POSTPONED")
+            : "PROVIDER_RESULT_MATCH_STATUS_MISSING";
+        await client.query(`
+          UPDATE sportsbook_v2_tickets t
+          SET review_required=TRUE,
+              review_reason=$2,
+              review_detected_at=COALESCE(review_detected_at,now())
+          WHERE t.status='OPEN'
+            AND EXISTS (
+              SELECT 1 FROM sportsbook_v2_ticket_legs l
+              WHERE l.ticket_id=t.id AND l.provider_event_id=$1
+            )
+            AND t.review_required=FALSE
+        `, [storageEventId, reviewReason]);
+      }
     }
     return { received: results.length, inserted, duplicates, projected, verified };
   });

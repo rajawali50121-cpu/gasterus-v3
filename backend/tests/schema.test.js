@@ -8,6 +8,7 @@ const sportsbookBetAcceptanceSchema=await readFile(new URL('../migrations/046_sp
 const sportsbookCorrectionReviewSchema=await readFile(new URL('../migrations/047_sportsbook_v2_result_correction_review.sql',import.meta.url),'utf8');
 const sportsbookOfficialMappingCandidate=await readFile(new URL('../migrations/048_sportsbook_v2_official_1x2_mapping_candidate.sql',import.meta.url),'utf8');
 const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql',import.meta.url),'utf8');
+const sportsbookReviewedResultSnapshotSchema=await readFile(new URL('../migrations/050_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -117,4 +118,12 @@ test('sportsbook result persistence allows optional provider time and records re
   assert.doesNotMatch(sportsbookResultsRepository,/new Date\\(\\)/);
   assert.ok(sportsbookResultsRepository.includes('ON CONFLICT (provider_event_id,result_source,received_at)'));
   assert.doesNotMatch(sportsbookResultsRepository,/if \\(!result\\?\\.providerGeneratedAt\\) continue;/);
+});
+
+test('sportsbook result review stores an immutable comparison baseline and settlement gates require it',()=>{
+  assert.ok(sportsbookReviewedResultSnapshotSchema.includes('reviewed_result_snapshot JSONB NOT NULL DEFAULT'));
+  assert.ok(sportsbookReviewedResultSnapshotSchema.includes('LEGACY_REVIEW_BASELINE_MISSING'));
+  assert.doesNotMatch(sportsbookReviewedResultSnapshotSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.ok(sportsbookSettlementService.includes('reviewed_result_snapshot'));
+  assert.ok(sportsbookSettlementService.includes('hasResultChangedSinceBaseline'));
 });

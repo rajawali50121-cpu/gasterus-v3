@@ -1,3 +1,5 @@
+import { FUTURE_MARKET_REFRESH_INTERVAL_MS, MARKET_DATE_CACHE_TTL_SECONDS } from "./market-date-cache.js";
+
 const MINUTE = 60_000;
 
 function requiredPositiveInteger(name, value) {
@@ -37,11 +39,12 @@ export function loadSportsbookConfig(env = process.env) {
   // are refreshed through the complete paginated daily markets feed only.
   const changeLogEnabled = false;
   const changeLogPollSeconds = 0;
-  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 0);
-  if (!Number.isSafeInteger(daysAhead) || daysAhead < 0 || daysAhead > (accessLevel === "trial" ? 0 : 14)) {
-    throw new Error(accessLevel === "trial"
-      ? "Trial mode supports only the current UTC date (SPORTRADAR_DAYS_AHEAD=0)"
-      : "SPORTRADAR_DAYS_AHEAD must be an integer between 0 and 14");
+  // Trial access has a lower request quota, not an automatic one-day data
+  // restriction. Future dates are refreshed once per day by the worker and
+  // their request cost is included in the rolling 30-day budget below.
+  const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 3);
+  if (!Number.isSafeInteger(daysAhead) || daysAhead < 0 || daysAhead > 14) {
+    throw new Error("SPORTRADAR_DAYS_AHEAD must be an integer between 0 and 14");
   }
   const sportIds = String(env.SPORTRADAR_SPORT_IDS || "sr:sport:1").split(",").map(v => v.trim()).filter(Boolean);
   if (!sportIds.length || sportIds.some(id => !/^sr:sport:\d+$/.test(id))) throw new Error("SPORTRADAR_SPORT_IDS must be comma-separated Sportradar sport URNs");
@@ -55,7 +58,11 @@ export function loadSportsbookConfig(env = process.env) {
   // Additional pages are counted at runtime by the shared rolling quota guard.
   const minimumScheduleCalls30Days = 0;
   const marketPagesPerCycle = Math.ceil(targetEvents / marketPageSize);
-  const expectedMarketCallsPerCycle = marketPagesPerCycle * sportCount * dateCount;
+  // One current-day feed is refreshed every poll. At most one future date
+  // is refreshed in a cycle; all other future dates come from their complete
+  // last-known-good Redis caches. Three calls remain available for coverage
+  // discovery when its daily cache expires.
+  const expectedMarketCallsPerCycle = marketPagesPerCycle * sportCount;
   const minimumCallsPerCycle = expectedMarketCallsPerCycle + 3;
   const maxCallsPerCycle = requiredPositiveInteger(
     "SPORTRADAR_MAX_CALLS_PER_CYCLE",
@@ -65,7 +72,11 @@ export function loadSportsbookConfig(env = process.env) {
     throw new Error(`SPORTRADAR_MAX_CALLS_PER_CYCLE must be at least ${minimumCallsPerCycle} for the configured target and discovery feeds`);
   }
   const marketCycles30Days = Math.ceil((30 * 24 * 60) / pollMinutes);
-  const minimumMarketCalls30Days = marketCycles30Days * marketPagesPerCycle * sportCount * dateCount;
+  // Current UTC date: every configured poll cycle. Future dates: one refresh
+  // per date per day, scheduled one date at a time by the worker.
+  const futureMarketRefreshes30Days = daysAhead * 30;
+  const minimumMarketCalls30Days =
+    (marketCycles30Days + futureMarketRefreshes30Days) * marketPagesPerCycle * sportCount;
   const minimumDiscoveryCalls30Days = 3 * 30;
   const minimumCalls30Days = minimumMarketCalls30Days + minimumDiscoveryCalls30Days;
   const betRevalidationCallsPer30Days = Number(env.SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS ?? 0);
@@ -75,7 +86,7 @@ export function loadSportsbookConfig(env = process.env) {
   }
   const availableCalls30Days = maxCallsPer30Days - initialCallsUsed30Days;
   if (availableCalls30Days < minimumCalls30Days + betRevalidationCallsPer30Days) {
-    throw new Error(`Sportradar 30-day budget is insufficient: target ${targetEvents} events at page size ${marketPageSize} requires ${marketPagesPerCycle} market pages/cycle and ${minimumCalls30Days} calls/30 days; worker requires ${minimumCalls30Days}, provider revalidation reserve requires ${betRevalidationCallsPer30Days}, available ${availableCalls30Days}`);
+    throw new Error(`Sportradar 30-day budget is insufficient: target ${targetEvents} events at page size ${marketPageSize} requires ${marketPagesPerCycle} pages; current-day refresh every ${pollMinutes} minutes plus ${daysAhead} future dates refreshed daily requires ${minimumMarketCalls30Days} market calls and ${minimumDiscoveryCalls30Days} discovery calls (total ${minimumCalls30Days}); provider revalidation reserve requires ${betRevalidationCallsPer30Days}, available ${availableCalls30Days}`);
   }
   const language = String(env.SPORTRADAR_LANGUAGE || "en").trim();
   return Object.freeze({
@@ -86,6 +97,8 @@ export function loadSportsbookConfig(env = process.env) {
     minimumChangeLogCalls30Days, minimumScheduleCalls30Days,
     targetEvents, marketPageSize, marketPagesPerCycle, maxCallsPerCycle, betRevalidationCallsPer30Days,
     minimumMarketCalls30Days, minimumDiscoveryCalls30Days, minimumCalls30Days,
+    futureMarketRefreshIntervalMs: FUTURE_MARKET_REFRESH_INTERVAL_MS,
+    marketDateCacheTtlSeconds: MARKET_DATE_CACHE_TTL_SECONDS,
     maxSnapshotAgeMs: pollMinutes * MINUTE * 2,
     prematchBaseUrl: `https://api.sportradar.com/oddscomparison-prematch/${accessLevel}/v2/${language}`,
     soccerBaseUrl: `https://api.sportradar.com/soccer/${accessLevel}/v4/${language}`,

@@ -78,17 +78,50 @@ test("closed soccer results remain verifiable when optional provider generated_a
   assert.equal(live.verified, false);
   const final = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:10" },
-    sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+    sport_event_status: { status: "closed", match_status: "ended", home_score: 2, away_score: 1 }
   }, { generatedAt: "2026-11-25T01:00:00Z" });
   assert.equal(final.isFinal, true);
   assert.equal(final.verified, true);
   const noTimestamp = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:10" },
-    sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
+    sport_event_status: { status: "closed", match_status: "ended", home_score: 2, away_score: 1 }
   });
   assert.equal(noTimestamp.providerGeneratedAt, null);
   assert.equal(noTimestamp.verified, true);
   assert.ok(noTimestamp.receivedAt);
+});
+
+test("closed Soccer result without match_status or normal-time scores is quarantined", () => {
+  const ambiguous = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:11" },
+    sport_event_status: { status: "closed", home_score: 3, away_score: 2 }
+  });
+  assert.equal(ambiguous.isFinal, true);
+  assert.equal(ambiguous.verified, false);
+  assert.equal(ambiguous.reviewRequired, true);
+});
+
+test("postponed Soccer result always requires owner review even without replaced_by", () => {
+  const postponed = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:13" },
+    sport_event_status: { status: "postponed" }
+  });
+  assert.equal(postponed.isFinal, false);
+  assert.equal(postponed.verified, false);
+  assert.equal(postponed.replacedBy, null);
+  assert.equal(postponed.reviewRequired, true);
+});
+
+test("closed Soccer result without match_status remains verifiable with complete normal-time scores", () => {
+  const complete = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:12" },
+    sport_event_status: {
+      status: "closed", home_score: 3, away_score: 2,
+      home_normaltime_score: 1, away_normaltime_score: 1
+    }
+  });
+  assert.equal(complete.verified, true);
+  assert.equal(complete.reviewRequired, false);
 });
 
 test("result feed validates its root shape and event identity", () => {
