@@ -5,7 +5,7 @@
 The provider and financial paths are deliberately separate:
 
 1. **Odds Comparison Prematch v2 worker** imports event metadata and prices from every page of the official Daily Sport Event Markets feed, joined only by exact `sr:sport_event` URN. The worker completes pagination before publishing a snapshot. Change Log polling and separate Daily Schedules polling are disabled in this release.
-2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time and treats only verified `closed` results with complete scores, or provider-confirmed `cancelled`, as settleable.
+2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time. Full-time 1X2 is graded only from `home_normaltime_score` and `away_normaltime_score`; `home_score`/`away_score` are total-match scores and may include extra time. Missing normal-time scores, federation-decided results, and scout-abandoned results are quarantined for manual review. Only verified `closed` normal-time results, or provider-confirmed `cancelled`, are settleable.
 3. **Member API** exposes only operator-approved, verified full-time Soccer 1X2 selections. Before opening a financial transaction, the server requests the exact Sportradar Sport Event Markets endpoint for each leg and checks event ID, confirmed schedule, not-started status, replacement status, exact market/book/outcome identity, live/removed flags, and exact decimal odds. It then re-reads the stored snapshot and mapping inside the ledger transaction. Any provider, quota, timeout, price, or snapshot failure rejects the ticket. The feature remains default-off until production quota headroom and credentials are explicitly configured.
 4. **Settlement worker** settles only verified result contracts, using the existing GASTERUS double-entry ledger. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. Unused reserve is released atomically.
 5. **Owner review queue** quarantines result changes received after settlement. No automatic wallet reversal or additional credit is attempted.
@@ -16,7 +16,7 @@ The provider and financial paths are deliberately separate:
 - Soccer API v4 base: `https://api.sportradar.com/soccer/{trial|production}/v4/{language}`.
 - Both products authenticate server-side using the `x-api-key` header.
 - Prematch flow: Daily Sport Event Markets provides event metadata and market prices in the same paginated feed. The Change Log endpoint is not called by this release.
-- Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
+- Soccer results use Soccer v4 Daily Summaries and preserve the exact `sr:sport_event:` URN. FT 1X2 uses the documented normal-time score fields; total scores including extra time are retained only for audit. Do not join by team names, kickoff time, or legacy `sr:match:` IDs.
 
 Official references:
 - Odds Comparison API Basics: https://developer.sportradar.com/odds/docs/oc-ig-api-basics
@@ -55,7 +55,7 @@ Before enabling bets, verify all of the following from the provider account dash
 - The production Trial payload was reviewed: Soccer `sr:sport:1`, `sr:market:1` / `1x2`, `is_live=false`, no period specifier, and active `home`/`draw`/`away` outcomes across the observed books. Official OC Core documentation distinguishes market 1 (Soccer 1x2) from market 60 (1st-half 1x2). Migration 048 seeds this mapping as `PENDING`; migration 049 promotes it to `VERIFIED` and enables the catalog only when the exact candidate and lowercase outcome contract match. Runtime canonical outcome keys are uppercase (`HOME`/`DRAW`/`AWAY`).
 - A ticket does not depend on a separate Daily Schedules or Change Log poll being current: its event schedule, status, market, bookmaker, outcome, and odds are revalidated synchronously against Sportradar at placement. It is rejected for any provider mismatch/failure, unconfirmed or replaced event, started/near-kickoff event, removed/closed/live market or outcome, changed price, exhausted dedicated revalidation quota, unverified settlement mapping, stake/payout limits, insufficient balance, or other financial/session safeguards.
 - Fund `SYSTEM:SPORTSBOOK_RISK_RESERVE` through the approved finance/ledger process. Readiness requires its available balance to be at least the configured maximum single-ticket payout; insufficient reserve keeps bet acceptance disabled, and ticket-time atomic reservation remains the final safeguard.
-- Apply migrations 045–049 through the normal migration runner. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
+- Apply migrations 045–050 through the normal migration runner. Migration 050 invalidates legacy verified result projections that lack an explicit normal-time score-period marker, so they must be re-fetched or manually reviewed before settlement. Migration 049 promotes only the exact production-reviewed Soccer FT 1X2 mapping and stores uppercase canonical outcome keys. Do not manually skip earlier migrations. Migration 045 backfills a legacy result's local `received_at` from its latest result-revision receipt time; if no revision exists, the exact historical receipt time is unknowable and the migration timestamp is used as a conservative baseline. It never copies provider `source_updated_at` into local receipt time. Migration 046 backfills price receipt time from the local market `snapshot_at`, and legacy ticket-leg receipt time from its local `created_at`; provider timestamps remain separate.
 
 The following flags must remain false until every gate above is proven:
 
@@ -101,7 +101,8 @@ Member endpoints:
 ## Release checklist
 
 - [ ] All three GitHub Actions workflows pass on the exact release commit.
-- [ ] Migrations 045–049 apply cleanly and schema readiness passes.
+- [ ] Migrations 045–050 apply cleanly and schema readiness passes.
+- [ ] Settlement regression verifies regulation-time scores are used for FT 1X2 and total extra-time scores are never used.
 - [ ] Both Sportradar product entitlements and rolling usage baselines are confirmed.
 - [ ] Real, non-mock provider requests succeed for the configured account and expected coverage.
 - [ ] Confirm Change Log remains disabled in this release and no Change Log endpoint is called.
