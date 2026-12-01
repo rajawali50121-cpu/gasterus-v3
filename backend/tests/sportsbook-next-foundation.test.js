@@ -53,7 +53,7 @@ test("trial config supports a three-day event horizon when rolling quota include
     SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
     SPORTRADAR_DAYS_AHEAD: "3",
     SPORTRADAR_MAX_CALLS_PER_CYCLE: "4",
-    SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "91"
+    SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "139"
   }), /30-day budget is insufficient/);
 });
 
@@ -89,8 +89,8 @@ test("future market cache selects missing dates first and then the stalest compl
 
 test("quota calculator scales market pages and rejects insufficient budget", () => {
   const target150 = loadSportsbookConfig({ ...env, SPORTRADAR_TARGET_EVENTS: "150", SPORTRADAR_MARKET_PAGE_SIZE: "50" });
-  assert.equal(target150.marketPagesPerCycle, 3); assert.equal(target150.maxCallsPerCycle, 6); assert.equal(target150.minimumMarketCalls30Days, 864);
-  assert.equal(target150.minimumCalls30Days, 954);
+  assert.equal(target150.marketPagesPerCycle, 3); assert.equal(target150.maxCallsPerCycle, 6); assert.equal(target150.minimumMarketCalls30Days, 720);
+  assert.equal(target150.minimumCalls30Days, 810);
   assert.throws(() => loadSportsbookConfig({ ...env, SPORTRADAR_ACCESS_LEVEL: "trial",
     SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800", SPORTRADAR_TARGET_EVENTS: "150", SPORTRADAR_MARKET_PAGE_SIZE: "50"
   }), /target 150 events at page size 50 requires 3 pages/);
