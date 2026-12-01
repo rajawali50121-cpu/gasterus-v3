@@ -158,8 +158,4 @@ export class SportradarClient {
   getSportEventMarkets(eventId, { live = false } = {}) {
     return this.request(this.config.prematchBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/sport_event_markets`, { live });
   }
-  getSoccerDailySummaries(date) {
-    return this.request(this.config.soccerBaseUrl, `schedules/${encodeURIComponent(date)}/summaries`);
-  }
-  getSoccerLiveSummaries() { return this.request(this.config.soccerBaseUrl, "schedules/live/summaries"); }
 }
