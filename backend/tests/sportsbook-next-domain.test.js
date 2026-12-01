@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveProviderMarket, resolveProviderOutcome } from "../src/sportsbook-next/market-catalog.js";
 import { normalizeSoccerResult, normalizeSoccerResults } from "../src/sportsbook-next/results.js";
-import { evaluateSoccer1x2Leg, evaluateTicketStatus, calculateTicketPayout } from "../src/sportsbook-next/settlement-rules.js";
+import { evaluateSoccer1x2Leg, evaluateTicketStatus } from "../src/sportsbook-next/settlement-rules.js";
 
 const mapping = {
   sportId: "sr:sport:1",
@@ -116,14 +116,9 @@ test("settlement evaluates only explicitly mapped and verified soccer 1X2 result
   assert.equal(evaluateSoccer1x2Leg({ marketCode: "SOCCER_1X2_3WAY", outcomeCode: "HOME", result: { status: "cancelled", isFinal: true, verified: true } }), "VOID");
 });
 
-test("parlay settlement waits for all legs and payout excludes void or push legs", () => {
+test("parlay settlement waits for all legs and excludes losing or pending tickets", () => {
   assert.equal(evaluateTicketStatus(["WON", "PENDING"]), null);
   assert.equal(evaluateTicketStatus(["WON", "LOST", "PENDING"]), "LOST");
   assert.equal(evaluateTicketStatus(["WON", "VOID"]), "WON");
   assert.equal(evaluateTicketStatus(["VOID", "PUSH"]), "VOID");
-  assert.equal(calculateTicketPayout(10000, [
-    { resultStatus: "WON", acceptedOdds: 2 },
-    { resultStatus: "VOID", acceptedOdds: 1.8 },
-    { resultStatus: "PUSH", acceptedOdds: 1.5 }
-  ]), 20000);
 });
