@@ -115,6 +115,7 @@ test("public feed marks only an exact verified full-time 1X2 mapping as bettable
     sport_id: "sr:sport:1",
     provider_market_id: "sr:market:1",
     provider_market_name: "1X2",
+    period_code: "FT",
     specifiers: "",
     outcomes: { HOME: "HOME" },
     market_code: "SOCCER_1X2_3WAY",
