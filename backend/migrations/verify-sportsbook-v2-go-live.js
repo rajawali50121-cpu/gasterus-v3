@@ -99,7 +99,12 @@ try {
     FROM sportsbook_v2_event_results
     WHERE result_source='sportradar-soccer-v4'
       AND verified=TRUE
-      AND COALESCE(provider_payload->'soccer_v4'->>'score_period','') <> 'NORMAL_TIME'
+      AND (
+        COALESCE(provider_payload->'soccer_v4'->>'score_period','') <> 'NORMAL_TIME'
+        OR COALESCE(provider_payload->'soccer_v4'->>'review_required','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned','false') = 'true'
+      )
   `);
   if (Number(unscopedResults.rows[0]?.count || 0) > 0) {
     throw new Error("Verified Soccer results must carry the NORMAL_TIME score-period marker");
