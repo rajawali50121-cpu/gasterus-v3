@@ -20,6 +20,8 @@ Sportradar Trial is the only match/market/odds/result data supplier in this desi
 
 Official references:
 - Odds Comparison API Basics: https://developer.sportradar.com/odds/docs/oc-ig-api-basics
+- OC Core Market Catalogue: https://developer.sportradar.com/odds/reference/oc-core-overview
+- Odds Comparison Fundamentals (market IDs, names and line fields): https://developer.sportradar.com/odds/docs/oc-ig-fundamentals
 - Sport Event Markets: https://developer.sportradar.com/odds/reference/oc-prematch-sport-event-markets
 - Sport Event Markets Change Log: https://developer.sportradar.com/odds/reference/oc-prematch-sport-event-markets-change-log
 - Monitoring Odds Changes: https://developer.sportradar.com/odds/docs/oc-ig-monitoring-odds-changes
@@ -65,7 +67,7 @@ The following flags must remain false until every gate above is proven:
 
 ## Market mapping policy
 
-The settlement evaluator and bet-acceptance path implement Soccer FT 1X2, Asian Handicap and Totals, including exact line locking, quarter-line `HALF_WON` and `HALF_LOST` grading, and fixed-point parlay payout. The only mapping verified from the configured Trial payload so far is Soccer FT 1X2; Asian Handicap and Totals become selectable and bettable as soon as their actual Trial market IDs, names, outcome types, lines and specifiers are inspected and explicitly approved. The code must never infer or guess those provider mappings. Every mapping must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the configured Trial account's actual Odds Comparison payloads. The currently approved Soccer FT 1X2 contract uses uppercase canonical outcome keys `HOME`, `DRAW`, and `AWAY` after normalizing the provider's observed home/draw/away outcome types. Do not seed guessed market IDs or names.
+The settlement evaluator and bet-acceptance path implement Soccer FT 1X2, Asian Handicap and Totals, including exact line locking, quarter-line `HALF_WON` and `HALF_LOST` grading, and fixed-point parlay payout. The only mapping verified from the configured Trial payload so far is Soccer FT 1X2; Asian Handicap and Totals become selectable and bettable as soon as their actual Trial market IDs, names, outcome types, lines and specifiers are inspected and explicitly approved. The official OC Core catalogue lists Soccer market IDs 14 (handicap with `hcp`), 16 (handicap) and 18 (total), but the Odds Comparison payload model allows the same market ID to appear with different names; therefore the exact `(sport_id, market_id, market_name, period_code, specifiers)` tuple and observed outcome types must be verified from this Trial account. Never map by market ID alone or infer a provider market from a generic label. Every mapping must be based on the exact provider market ID, provider market name, sport ID, full-time period, and outcome types observed from the configured Trial account's actual Odds Comparison payloads. The currently approved Soccer FT 1X2 contract uses uppercase canonical outcome keys `HOME`, `DRAW`, and `AWAY` after normalizing the provider's observed home/draw/away outcome types. Do not seed guessed market IDs or names.
 
 The server rejects:
 - missing, disabled, pending, ambiguous, or non-verified mappings;
