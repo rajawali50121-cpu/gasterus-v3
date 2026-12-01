@@ -286,8 +286,28 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
 
       const evaluation = evaluateSportsbookTicketResults(legs, providerResults.rows);
       if (!evaluation.ready) {
-        if (evaluation.manualReview) summary.manualReview += 1;
-        else summary.waiting += 1;
+        if (evaluation.manualReview) {
+          const reviewReason = String(evaluation.reason || "SETTLEMENT_MANUAL_REVIEW").slice(0, 120);
+          const queued = await client.query(`
+            UPDATE sportsbook_v2_tickets
+            SET review_required=TRUE,
+                review_reason=$2,
+                review_detected_at=COALESCE(review_detected_at,now())
+            WHERE id=$1 AND status='OPEN' AND review_required=FALSE
+            RETURNING id
+          `, [ticket.id, reviewReason]);
+          if (queued.rowCount === 1) {
+            await audit({
+              actorId, actorRole: "SYSTEM", action: "SPORTSBOOK_TICKET_MANUAL_REVIEW_REQUIRED",
+              targetType: "SPORTSBOOK_TICKET", targetId: ticket.id,
+              details: { invoice: ticket.invoice, reason: reviewReason },
+              client
+            });
+          }
+          summary.manualReview += 1;
+        } else {
+          summary.waiting += 1;
+        }
         continue;
       }
 
