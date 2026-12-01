@@ -101,6 +101,10 @@ test('sportsbook regulation-time migration invalidates legacy total-score-only r
   assert.ok(sportsbookRegulationTimeResults.includes("verified = FALSE"));
   assert.ok(sportsbookRegulationTimeResults.includes("score_period_review_required"));
   assert.ok(sportsbookRegulationTimeResults.includes("received_at = now()"));
+  const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  assert.ok(verifier.includes("score_period"));
+  assert.ok(verifier.includes("NORMAL_TIME"));
+  assert.ok(verifier.includes("Verified Soccer results must carry the NORMAL_TIME score-period marker"));
   assert.doesNotMatch(sportsbookRegulationTimeResults,/\bDROP\s+TABLE\b|\bTRUNCATE\b/i);
 });
 
