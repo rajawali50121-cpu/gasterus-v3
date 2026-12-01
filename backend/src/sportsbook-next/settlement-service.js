@@ -70,6 +70,22 @@ export function resolveSoccerSettlementScore(result) {
   return { ready: false, reason: "RESULT_SCORE_INCOMPLETE", manualReview: true, matchStatus };
 }
 
+export function areSettlementResultsFresh(results, now = Date.now(),
+  maxAgeSeconds = Number(process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS)) {
+  if (!Array.isArray(results) || results.length === 0 ||
+      !Number.isFinite(now) || !Number.isInteger(maxAgeSeconds) || maxAgeSeconds <= 0) return false;
+  const maxAgeMs = maxAgeSeconds * 1000;
+  return results.every(result => {
+    const receivedAt = result?.received_at ?? result?.receivedAt;
+    const receivedMs = receivedAt instanceof Date
+      ? receivedAt.getTime()
+      : Date.parse(String(receivedAt ?? ""));
+    if (!Number.isFinite(receivedMs)) return false;
+    const ageMs = now - receivedMs;
+    return ageMs >= 0 && ageMs <= maxAgeMs;
+  });
+}
+
 export function buildSoccerResultReviewSnapshot(result) {
   const statusPayload = soccerStatusPayload(result);
   return {
@@ -323,6 +339,14 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
         WHERE provider_event_id = ANY($1::text[])
         FOR SHARE
       `, [eventIds]);
+
+      const databaseClock = await client.query("SELECT now() AS now");
+      const settlementNow = new Date(databaseClock.rows[0].now).getTime();
+      if (providerResults.rows.length !== eventIds.length ||
+          !areSettlementResultsFresh(providerResults.rows, settlementNow)) {
+        summary.waiting += 1;
+        continue;
+      }
 
       const evaluation = evaluateSportsbookTicketResults(legs, providerResults.rows);
       if (!evaluation.ready) {
