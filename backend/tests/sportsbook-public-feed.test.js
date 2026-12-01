@@ -130,6 +130,57 @@ test("public feed marks only an exact verified full-time 1X2 mapping as bettable
   assert.equal(result.betAcceptanceEnabled, true);
 });
 
+test("public feed exposes verified Asian Handicap and Totals mappings only", async () => {
+  const snapshot = {
+    ...validSnapshot,
+    events: [{
+      ...validSnapshot.events[0],
+      sportId: "sr:sport:1",
+      markets: [
+        {
+          id: "sr:market:ah", name: "Asian Handicap", key: "sr:market:ah|Asian Handicap",
+          specifiers: null, live: false,
+          books: [{ id: "book-1", outcomes: [{
+            id: "sr:outcome:ah-home", type: "home", name: "Home",
+            selectionKey: "sr:outcome:ah-home|-0.25", line: "-0.25", oddsDecimal: 1.95
+          }]}]
+        },
+        {
+          id: "sr:market:total", name: "Total", key: "sr:market:total|Total",
+          specifiers: null, live: false,
+          books: [{ id: "book-1", outcomes: [{
+            id: "sr:outcome:over", type: "over", name: "Over",
+            selectionKey: "sr:outcome:over|2.25", line: "2.25", oddsDecimal: 1.90
+          }]}]
+        }
+      ]
+    }]
+  };
+  const rows = [
+    {
+      sport_id: "sr:sport:1", period_code: "FT",
+      provider_market_id: "sr:market:ah", provider_market_name: "Asian Handicap",
+      specifiers: "", outcomes: { HOME: "HOME_HANDICAP", AWAY: "AWAY_HANDICAP" },
+      market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY"
+    },
+    {
+      sport_id: "sr:sport:1", period_code: "FT",
+      provider_market_id: "sr:market:total", provider_market_name: "Total",
+      specifiers: "", outcomes: { OVER: "OVER", UNDER: "UNDER" },
+      market_code: "SOCCER_TOTALS_2WAY",
+      settlement_rule: "SOCCER_TOTALS_2WAY"
+    }
+  ];
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith(snapshot), now,
+    loadMappings: async () => ({ rows })
+  });
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, true);
+  assert.equal(result.events[0].markets[1].books[0].outcomes[0].bettable, true);
+  assert.equal(result.betAcceptanceEnabled, true);
+});
+
 test("ambiguous or absent mapping leaves all odds display-only", async () => {
   const result = await readPublicSportsbookSnapshot({
     redis: redisWith(validSnapshot), now,
