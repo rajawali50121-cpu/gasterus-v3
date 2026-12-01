@@ -40,9 +40,11 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
   const scoutAbandoned = status?.scout_abandoned === true;
   const reviewReason = decidedByFederation ? "result_decided_by_federation"
     : scoutAbandoned ? "result_scout_abandoned"
-      : eventStatus === "closed" && !scoreComplete ? "normal_time_score_unavailable" : null;
-  const reviewRequired = eventStatus === "abandoned" ||
-    (eventStatus === "postponed" && replacedBy !== null) || reviewReason !== null;
+      : eventStatus === "abandoned" ? "provider_event_abandoned"
+        : eventStatus === "postponed" ? (replacedBy ? "provider_event_postponed_replaced" : "provider_event_postponed")
+          : eventStatus === "closed" && !scoreComplete ? "normal_time_score_unavailable" : null;
+  // Every postponed/abandoned event is quarantined, whether or not a replacement ID exists.
+  const reviewRequired = eventStatus === "abandoned" || eventStatus === "postponed" || reviewReason !== null;
 
   return {
     eventId,
