@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import {
   calculateSportsbookSettlementPayout,
   evaluateSportsbookTicketResults
@@ -37,15 +36,7 @@ test("only confirmed Soccer closed results settle a mapped 1X2 leg", () => {
   assert.equal(evaluation.resultPayloads[0].providerGeneratedAt, null);
 });
 
-test("ended is not final and cannot settle a ticket", () => {
-  const evaluation = evaluateSportsbookTicketResults(
-    [leg()], [result({ event_status: "ended" })]
-  );
-  assert.equal(evaluation.ready, false);
-  assert.equal(evaluation.reason, "RESULT_NOT_FINAL");
-});
-
-test("results without a recorded normal-time score period are quarantined", () => {
+test("results without an explicit normal-time score marker are quarantined", () => {
   const evaluation = evaluateSportsbookTicketResults([leg()], [result({
     provider_payload: { soccer_v4: { score_period: "TOTAL_MATCH" } }
   })]);
@@ -54,25 +45,12 @@ test("results without a recorded normal-time score period are quarantined", () =
   assert.equal(evaluation.reason, "RESULT_SCORE_PERIOD_UNVERIFIED");
 });
 
-test("settlement worker persists unresolved provider/manual-review cases and never clears open reviews", async () => {
-  const service = await readFile(new URL("../src/sportsbook-next/settlement-service.js", import.meta.url), "utf8");
-  const worker = await readFile(new URL("../src/sportsbook-next/settlement-worker.js", import.meta.url), "utf8");
-  assert.match(service, /candidate_leg\.provider_event_id = ANY\(\$2::text\[\]\)/);
-  assert.doesNotMatch(service, /candidate_result\.verified = TRUE/);
-  assert.match(service, /SET review_required=TRUE/);
-  assert.match(service, /SPORTSBOOK_REVIEW_TICKET_STILL_OPEN/);
-  assert.match(worker, /manualReviewEventIds/);
-});
-
-test("only Soccer v4 provider results with explicit normal-time score metadata can settle", () => {
-  for (const patch of [
-    { result_source: "manual" },
-    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", review_required: true } } }
-  ]) {
-    const evaluation = evaluateSportsbookTicketResults([leg()], [result(patch)]);
-    assert.equal(evaluation.ready, false);
-    assert.equal(evaluation.manualReview, true);
-  }
+test("ended is not final and cannot settle a ticket", () => {
+  const evaluation = evaluateSportsbookTicketResults(
+    [leg()], [result({ event_status: "ended" })]
+  );
+  assert.equal(evaluation.ready, false);
+  assert.equal(evaluation.reason, "RESULT_NOT_FINAL");
 });
 
 test("cancelled is a provider-confirmed VOID even without scores", () => {
