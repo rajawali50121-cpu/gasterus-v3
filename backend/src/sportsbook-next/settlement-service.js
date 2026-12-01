@@ -8,11 +8,8 @@ import {
   postTransfer,
   SYSTEM_ACCOUNTS
 } from "../ledger.js";
-import { evaluateSoccer1x2Leg, evaluateTicketStatus } from "./settlement-rules.js";
+import { evaluateSoccerMarketLeg, evaluateTicketStatus, calculateTicketPayout, __sportsbookSettlementRules } from "./settlement-rules.js";
 
-const SUPPORTED_MARKET = "SOCCER_1X2_3WAY";
-const SUPPORTED_RULE = "SOCCER_1X2_3WAY";
-const SCALE = 1_000_000n;
 
 function parseProviderPayload(value) {
   if (value && typeof value === "object") return value;
@@ -92,10 +89,6 @@ export function evaluateSportsbookTicketResults(legs, results) {
   const resultPayloads = [];
 
   for (const leg of legs) {
-    if (leg.market_code !== SUPPORTED_MARKET || leg.settlement_rule !== SUPPORTED_RULE ||
-        !["HOME", "DRAW", "AWAY"].includes(String(leg.outcome_code || "").toUpperCase())) {
-      return { ready: false, reason: "SETTLEMENT_MAPPING_UNSUPPORTED", legStatuses: [], manualReview: true };
-    }
     const result = resultByEvent.get(leg.provider_event_id);
     if (!result || result.verified !== true) {
       return { ready: false, reason: "RESULT_NOT_VERIFIED", legStatuses: [] };
@@ -112,29 +105,30 @@ export function evaluateSportsbookTicketResults(legs, results) {
       return { ready: false, reason: "PROVIDER_RESULT_REQUIRES_MANUAL_REVIEW", legStatuses: [], manualReview: true };
     }
     const scorePeriod = soccerResult?.score_period;
-    if (scorePeriod !== "NORMAL_TIME") {
+    if (status !== "cancelled" && scorePeriod !== "NORMAL_TIME") {
       return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [], manualReview: true };
     }
-    const scoreComplete = Number.isInteger(result.home_score) && result.home_score >= 0 &&
-      Number.isInteger(result.away_score) && result.away_score >= 0;
+    const scoreComplete = validScore(result.home_score) && validScore(result.away_score);
     const isFinal = status === "cancelled" || (status === "closed" && scoreComplete);
-    if (!isFinal) {
-      return { ready: false, reason: "RESULT_NOT_FINAL", legStatuses: [] };
-    }
+    if (!isFinal) return { ready: false, reason: "RESULT_NOT_FINAL", legStatuses: [] };
 
-    const resultStatus = evaluateSoccer1x2Leg({
-      marketCode: leg.market_code,
-      outcomeCode: leg.outcome_code,
-      result: {
-        status,
-        homeScore: result.home_score,
-        awayScore: result.away_score,
-        isFinal,
-        verified: result.verified === true
-      }
-    });
+    let resultStatus;
+    try {
+      resultStatus = evaluateSoccerMarketLeg({
+        marketCode: leg.market_code,
+        settlementRule: leg.settlement_rule,
+        outcomeCode: leg.outcome_code,
+        lineValue: leg.line_value,
+        result: {
+          status, homeScore: result.home_score, awayScore: result.away_score,
+          isFinal, verified: result.verified === true
+        }
+      });
+    } catch {
+      return { ready: false, reason: "SETTLEMENT_LINE_INVALID", legStatuses: [], manualReview: true };
+    }
     if (!resultStatus) {
-      return { ready: false, reason: "RESULT_MAPPING_UNRESOLVED", legStatuses: [], manualReview: true };
+      return { ready: false, reason: "SETTLEMENT_MAPPING_UNSUPPORTED", legStatuses: [], manualReview: true };
     }
     legStatuses.push({ legId: leg.id, resultStatus });
     resultPayloads.push({
@@ -146,39 +140,35 @@ export function evaluateSportsbookTicketResults(legs, results) {
       awayScore: result.away_score,
       homeNormaltimeScore: validScore(providerStatus.home_normaltime_score) ? providerStatus.home_normaltime_score : null,
       awayNormaltimeScore: validScore(providerStatus.away_normaltime_score) ? providerStatus.away_normaltime_score : null,
-      scorePeriod,
+      scorePeriod: scorePeriod ?? null,
       matchStatus: String(providerStatus.match_status ?? "").toLowerCase() || null,
       reviewRequired: soccerResult?.review_required === true,
       decidedByFederation: soccerResult?.decided_by_fed === true,
       scoutAbandoned: soccerResult?.scout_abandoned === true,
+      marketCode: leg.market_code,
+      settlementRule: leg.settlement_rule,
+      outcomeCode: leg.outcome_code,
+      lineValue: leg.line_value ?? null,
+      periodCode: leg.period_code ?? "FT",
       providerGeneratedAt: result.source_updated_at ?? null,
       receivedAt: result.received_at ?? null,
       verified: true
     });
   }
-
-  const ticketStatus = evaluateTicketStatus(legStatuses.map(item => item.resultStatus));
-  if (!ticketStatus) return { ready: false, reason: "TICKET_RESULT_INCOMPLETE", legStatuses: [] };
-  return { ready: true, ticketStatus, legStatuses, resultPayloads };
+  return { ready: true, legStatuses, resultPayloads };
 }
 
-export function calculateSportsbookSettlementPayout(stake, ticketStatus, legs) {
+export function calculateSportsbookSettlementPayout(stake, legs) {
   if (!Number.isSafeInteger(stake) || stake <= 0 || !Array.isArray(legs) || legs.length === 0) {
     throw new AppError(500, "Data payout tiket tidak valid.", "SPORTSBOOK_SETTLEMENT_PAYOUT_INVALID");
   }
-  if (ticketStatus === "LOST") return 0;
-  assert(ticketStatus === "WON" || ticketStatus === "VOID", 500,
-    "Status settlement tidak dikenal.", "SPORTSBOOK_SETTLEMENT_STATUS_INVALID");
-  const winningLegs = legs.filter(leg => leg.resultStatus === "WON");
-  if (ticketStatus === "VOID" || winningLegs.length === 0) return stake;
-  const micros = winningLegs.map(leg => toOddsMicros(leg.accepted_odds));
-  const numerator = micros.reduce((product, value) => product * value, 1n);
-  const totalOddsMicros = numerator / (SCALE ** BigInt(micros.length - 1));
-  const payout = (BigInt(stake) * totalOddsMicros) / SCALE;
-  if (payout > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new AppError(500, "Payout melebihi batas numerik.", "SPORTSBOOK_SETTLEMENT_PAYOUT_OVERFLOW");
+  try {
+    return calculateTicketPayout(stake, legs);
+  } catch (error) {
+    throw new AppError(500, "Data hasil atau odds tersimpan tidak valid untuk perhitungan payout.", "SPORTSBOOK_SETTLEMENT_PAYOUT_INVALID", {
+      cause: error?.code || error?.message || "UNKNOWN"
+    });
   }
-  return Number(payout);
 }
 
 async function loadResultRevisionIds(client, eventIds) {
@@ -663,7 +653,7 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
 }
 
 export const __sportsbookSettlement = {
-  SUPPORTED_MARKET, SUPPORTED_RULE, SCALE
+  ...__sportsbookSettlementRules
 };
 
 
