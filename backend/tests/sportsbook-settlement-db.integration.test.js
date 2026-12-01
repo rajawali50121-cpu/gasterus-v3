@@ -396,6 +396,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       { ...parlayVoid, odds: "1.500000", result: { ...parlayVoid, status: "cancelled" } }
     ], { potential: 3000 });
 
+    const previousResultMaxAge = process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS;
+    process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS = "3600";
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
     assert.equal(first.settled, 4);
     assert.equal(first.won, 2);
@@ -425,6 +427,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(second.settled, 0);
     assert.equal(afterDuplicate.rows[0].count, beforeDuplicate.rows[0].count);
   } finally {
+    if (previousResultMaxAge === undefined) delete process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS;
+    else process.env.SPORTSBOOK_SETTLEMENT_RESULT_MAX_AGE_SECONDS = previousResultMaxAge;
     // The CI database is disposable. Keep its append-only audit and ledger evidence intact.
     await closeDatabase();
   }
