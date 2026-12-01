@@ -78,7 +78,7 @@ export async function readPublicSportsbookSnapshot({
     const mapped = await loadMappings(`
       SELECT pm.sport_id,pm.provider_market_id,pm.provider_market_name,pm.period_code,
              COALESCE(pm.provider_definition->>'specifiers','') AS specifiers,
-             pm.outcomes,pm.market_code,pm.settlement_rule
+             pm.outcomes,pm.market_code,catalog.settlement_rule
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
@@ -88,7 +88,7 @@ export async function readPublicSportsbookSnapshot({
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
-        AND pm.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
         AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
     mappingRows = mapped.rows;
