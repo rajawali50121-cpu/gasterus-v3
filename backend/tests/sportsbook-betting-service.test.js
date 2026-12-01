@@ -42,7 +42,8 @@ const readyEnv = {
 function healthyRedis(now, {
   refreshPending = false, lastSuccessAgeMs = 15_000,
   soccerPaginationComplete = true, workerRemaining = null,
-  betRevalidationRemaining = null, monthlyUsed = null
+  betRevalidationRemaining = null, monthlyUsed = null,
+  maxCalls = 800, betLimit = 120
 } = {}) {
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
@@ -60,13 +61,15 @@ function healthyRedis(now, {
     eval: async (_script, options) => {
       const args = options?.arguments || [];
       const baseline = Number(args[2] || 0);
-      const maxCalls = Number(args[5] || 800);
-      const betLimit = Number(args[8] || 0);
       const used = monthlyUsed ?? baseline;
-      const betUsed = betRevalidationRemaining === null ? 0 : Math.max(0, betLimit - betRevalidationRemaining);
       const workerLimit = maxCalls - betLimit;
-      const workerUsed = workerRemaining === null ? baseline : Math.max(baseline, workerLimit - workerRemaining);
-      return [0, 0, used, workerUsed - baseline, betUsed];
+      const workerUsed = workerRemaining === null
+        ? baseline
+        : baseline + Math.max(0, workerLimit - workerRemaining);
+      const betUsed = betRevalidationRemaining === null
+        ? 0
+        : Math.max(0, betLimit - betRevalidationRemaining);
+      return [0, used, workerUsed, betUsed];
     }
   };
 }
@@ -288,6 +291,28 @@ test("missing provider revalidation quota reserve blocks acceptance readiness", 
   assert.ok(readiness.reasons.includes("PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
+test("Trial three-day horizon and separate bet reserve fit within the live rolling quota", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getSportsbookBetAcceptanceReadiness({
+    loadMappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now, {
+      maxCalls: 800, betLimit: 90,
+      monthlyUsed: 242, workerRemaining: 468, betRevalidationRemaining: 90
+    }),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_INITIAL_30_DAY_USAGE: "242",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(readiness.enabled, true);
+  assert.deepEqual(readiness.reasons, []);
+});
+
 test("Trial access supports member betting when its independent quotas and all safety gates pass", async () => {
   const now = 1_800_000_000_000;
   const trial = await getSportsbookBetAcceptanceReadiness({
@@ -364,7 +389,7 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
     loadMappingCount: async () => 1,
     loadScheduleCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
-    redis: { get: async key => values.get(key) ?? null },
+    redis: { get: async key => values.get(key) ?? null, eval: async () => [0, 0, 0, 0] },
     env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
