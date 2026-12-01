@@ -195,15 +195,15 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
       sportId: "sr:sport:1",
       markets: [
         {
-          id: "sr:market:987", name: "Asian Handicap", key: "sr:market:987|Asian Handicap",
+          id: "sr:market:16", name: "handicap", key: "sr:market:16|handicap",
           specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [{
-            id: "sr:outcome:ah-home", type: "home_handicap", name: "Home",
+            id: "sr:outcome:ah-home", type: "home", name: "Home",
             selectionKey: "sr:outcome:ah-home|-0.25", line: "-0.25", oddsDecimal: 1.95
           }]}]
         },
         {
-          id: "sr:market:988", name: "Total", key: "sr:market:988|Total",
+          id: "sr:market:18", name: "total", key: "sr:market:18|total",
           specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [{
             id: "sr:outcome:over", type: "over", name: "Over",
@@ -216,14 +216,14 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
   const rows = [
     {
       sport_id: "sr:sport:1", period_code: "FT",
-      provider_market_id: "sr:market:987", provider_market_name: "Asian Handicap",
-      specifiers: "", outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
+      provider_market_id: "sr:market:16", provider_market_name: "handicap",
+      specifiers: "", outcomes: { HOME: "HOME_HANDICAP", AWAY: "AWAY_HANDICAP" },
       market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
       settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY"
     },
     {
       sport_id: "sr:sport:1", period_code: "FT",
-      provider_market_id: "sr:market:988", provider_market_name: "Total",
+      provider_market_id: "sr:market:18", provider_market_name: "total",
       specifiers: "", outcomes: { OVER: "OVER", UNDER: "UNDER" },
       market_code: "SOCCER_TOTALS_2WAY",
       settlement_rule: "SOCCER_TOTALS_2WAY"
