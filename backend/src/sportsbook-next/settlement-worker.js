@@ -6,6 +6,7 @@ import { settleReadySportsbookTickets } from "./settlement-service.js";
 
 const HEARTBEAT_KEY = "sportsbook:settlement:heartbeat:v1";
 const STATUS_KEY = "sportsbook:settlement:status:v1";
+const SOCCER_STATUS_KEY = "sportsbook:soccer-v4:status:v1";
 let stopping = false;
 const shutdown = new AbortController();
 process.once("SIGTERM", () => { stopping = true; shutdown.abort(); });
@@ -33,7 +34,11 @@ async function main() {
   while (!stopping) {
     const completedAt = new Date().toISOString();
     try {
-      const summary = await settleReadySportsbookTickets({ limit: batchSize });
+      const soccerStatusRaw = await redis.get(SOCCER_STATUS_KEY);
+      const soccerStatus = soccerStatusRaw ? JSON.parse(soccerStatusRaw) : {};
+      const manualReviewEventIds = Array.isArray(soccerStatus.manualReviewEventIds)
+        ? soccerStatus.manualReviewEventIds : [];
+      const summary = await settleReadySportsbookTickets({ limit: batchSize, manualReviewEventIds });
       const healthy = summary.liquidityBlocked === 0 &&
         summary.manualReview === 0 && summary.correctionsDetected === 0;
       await redis.set(STATUS_KEY, JSON.stringify({
