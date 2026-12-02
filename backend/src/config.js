@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bool, boundedInt, int, naturalInt, optionalSecret, requiredSecret, text, unboundedInt } from './env.js';
@@ -38,6 +39,27 @@ try {
   throw new Error('BETNEX_BASE_URL is invalid. Use http://livecasinoapi.betnex.co:8055/casino for testing or https://livecasinoapi.betnex.co/casino for production; production must use HTTPS.');
 }
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const normalizeIp = value => {
+  const ip = String(value || '').trim().toLowerCase();
+  return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+};
+const parseBetnexIpList = name => {
+  const values = String(process.env[name] || '').split(',').map(normalizeIp).filter(Boolean);
+  if (values.some(ip => !isIP(ip))) throw new Error(`${name} must contain comma-separated literal IP addresses.`);
+  return [...new Set(values)];
+};
+const betnexCallbackAllowedIps = parseBetnexIpList('BETNEX_CALLBACK_ALLOWED_IPS');
+const betnexTrustedProxyIps = parseBetnexIpList('BETNEX_TRUSTED_PROXY_IPS');
+const betnexForwardedIpHeader = String(process.env.BETNEX_FORWARDED_IP_HEADER || '').trim().toLowerCase();
+if (betnexForwardedIpHeader && !['cf-connecting-ip', 'x-real-ip', 'x-forwarded-for'].includes(betnexForwardedIpHeader)) {
+  throw new Error('BETNEX_FORWARDED_IP_HEADER must be cf-connecting-ip, x-real-ip, or x-forwarded-for.');
+}
+if (betnexTrustedProxyIps.length && !betnexForwardedIpHeader) {
+  throw new Error('BETNEX_FORWARDED_IP_HEADER is required when BETNEX_TRUSTED_PROXY_IPS is configured.');
+}
+// Betnex confirms AES is mandatory but has not published the account-specific cipher/KDF/IV
+// parameters. Keep production encryption unavailable in code until those details are implemented.
+const betnexProductionEncryptionReady = false;
 
 
 export const config = Object.freeze({
