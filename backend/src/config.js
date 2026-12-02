@@ -60,6 +60,7 @@ if (betnexTrustedProxyIps.length && !betnexForwardedIpHeader) {
 // Betnex confirms AES is mandatory but has not published the account-specific cipher/KDF/IV
 // parameters. Keep production encryption unavailable in code until those details are implemented.
 const betnexProductionEncryptionReady = false;
+const betnexRequiresProductionSecurity = isProduction || betnexBaseUrl.startsWith('https://');
 
 
 export const config = Object.freeze({
@@ -185,9 +186,10 @@ export const config = Object.freeze({
   betnexForwardedIpHeader,
   isProduction,
   betnexProductionEncryptionReady,
+  betnexRequiresProductionSecurity,
   betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) &&
     betnexProtocolVerified &&
-    (!isProduction || (betnexProductionEncryptionReady && betnexCallbackAllowedIps.length > 0))
+    (!betnexRequiresProductionSecurity || (betnexProductionEncryptionReady && betnexCallbackAllowedIps.length > 0))
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
