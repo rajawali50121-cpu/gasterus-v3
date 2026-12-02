@@ -104,6 +104,22 @@ function parseRedisJson(raw, code) {
   }
 }
 
+export function getSportradarCommercialApprovalBlocker(env = process.env, now = Date.now()) {
+  if (String(env.SPORTRADAR_BETTING_USE_APPROVED || "").toLowerCase() !== "true") {
+    return "SPORTRADAR_BETTING_COMMERCIAL_APPROVAL_REQUIRED";
+  }
+  const reference = String(env.SPORTRADAR_BETTING_APPROVAL_REFERENCE || "").trim();
+  if (!reference || reference.length > 200) {
+    return "SPORTRADAR_BETTING_COMMERCIAL_APPROVAL_EVIDENCE_MISSING";
+  }
+  const reviewedAtRaw = String(env.SPORTRADAR_BETTING_APPROVAL_REVIEWED_AT || "").trim();
+  const reviewedAt = Date.parse(reviewedAtRaw);
+  if (!reviewedAtRaw || !Number.isFinite(reviewedAt) || reviewedAt > now + 60_000) {
+    return "SPORTRADAR_BETTING_COMMERCIAL_APPROVAL_REVIEW_DATE_INVALID";
+  }
+  return null;
+}
+
 export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
   loadMappingCount = async () => {
@@ -133,6 +149,8 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 }) {
   const reasons = [];
+  const commercialApprovalBlocker = getSportradarCommercialApprovalBlocker(env, now);
+  if (commercialApprovalBlocker) reasons.push(commercialApprovalBlocker);
   if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() !== "true") {
     reasons.push("PROVIDER_PRICE_REVALIDATION_DISABLED");
   }
