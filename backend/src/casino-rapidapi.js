@@ -74,7 +74,7 @@ function clean(value, max = 120) {
 }
 
 function guessCategory(code, name = '') {
-  const c = `${String(code || '')} ${String(name || '')}`.toUpperCase();
+  const c = `${String(code || '')} ${String(name || '')}`.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (/SPORT|BETBY|PRONET|CMD|SBO|SABA|BTI|IAE|LUCKY|KOOL|TOPBET/.test(c)) return 'SPORTSBOOK';
   if (/LIVE|EVO|EZUGI|VIVO|DREAM|SAGAMING|WM|SEXY|CREED|ATMOS|ASTAR/.test(c)) return 'LIVE_CASINO';
   if (/AVIATOR|AVIATRIX|SMARTSOFT|SPRIBE|TURBO|INOUT|GALAXYS/.test(c)) return 'CRASH_ARCADE';
