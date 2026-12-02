@@ -167,7 +167,7 @@ add('GET',/^\/api\/member\/history\/betting$/,async({req,res,url})=>{
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
   if(isSupabaseMemberHistorySyncEnabled()){
-    const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset});
+    const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset,status:url.searchParams.get('status')});
     ok(res,{items:page.items,limit:page.limit,offset:page.offset,total:page.total});
     return;
   }
@@ -264,7 +264,24 @@ add('GET',/^\/api\/member\/history\/wallet-requests$/,async({req,res,url})=>{
   `,[member.userId,limit,offset]);
   ok(res,{items:result.rows,limit,offset,total:null,source:'railway'});
 });
-add('GET',/^\/api\/member\/wallet-requests$/,async({req,res})=>{const s=await memberSession(req);ok(res,await listMemberRequests(s.userId));});
+add('GET',/^\/api\/member\/wallet-requests$/,async({req,res})=>{
+  const member=await memberSession(req);
+  if(isSupabaseMemberHistorySyncEnabled()){
+    const page=await listSupabaseMemberHistory('walletRequests',member.userId,{limit:300,offset:0});
+    ok(res,page.items.map(row=>({
+      id:row.wallet_request_id,requestType:row.request_type,amount:Number(row.amount),
+      currency:row.currency,note:null,status:row.status,fundsState:row.funds_state,
+      rejectionReason:null,paymentMethod:row.provider_code?{name:row.provider_code}:null,
+      payoutSnapshot:null,referenceNumber:null,proofImage:null,providerCode:row.provider_code,
+      providerReference:null,providerStatus:null,events:row.events,createdAt:row.created_at,
+      reviewedAt:row.reviewed_at,heldAt:null,settledAt:row.settled_at,
+      releasedAt:row.released_at,reversedAt:row.reversed_at,
+      payoutProcessedBy:null,payoutProcessedAt:null
+    })));
+    return;
+  }
+  ok(res,await listMemberRequests(member.userId));
+});
 add('POST',/^\/api\/member\/qris\/create-order$/,async({req,res,ip})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'member-qris-create',10,60);ok(res,await createQrisDeposit(s,await body(req),ip),201);});
 add('GET',/^\/api\/member\/qris\/(?<id>[0-9a-f-]+)\/status$/,async({req,res,params})=>{const s=await memberSession(req);ok(res,await qrisOrderStatus(s,params.id));});
 // External payment provider webhook (DANA Finish Notify). Signature-verified;
@@ -282,14 +299,64 @@ add('GET',/^\/api\/member\/number-history\/(?<identifier>[^/]+)$/,async({req,res
 add('GET',/^\/api\/member\/betting-markets\/(?<identifier>[^/]+)$/,async({req,res,params})=>{await memberSession(req);ok(res,await bettingConfig(params.identifier));});
 add('POST',/^\/api\/member\/lottery\/quote$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'lottery-quote',60,60);ok(res,await quoteBet(s,await body(req)));});
 add('GET',/^\/api\/member\/lottery\/result-details\/(?<identifier>[^/]+)$/,async({req,res,params,url})=>{await memberSession(req);ok(res,await memberLotteryResultDetails(params.identifier,url.searchParams.get('period')));});
-add('GET',/^\/api\/member\/bets$/,async({req,res,url})=>{const s=await memberSession(req);ok(res,await listMemberBets(s.userId,{status:url.searchParams.get('status'),limit:url.searchParams.get('limit'),offset:url.searchParams.get('offset')}));});
+add('GET',/^\/api\/member\/bets$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  if(isSupabaseMemberHistorySyncEnabled()){
+    const limit=asInt(url.searchParams.get('limit'),100,1,100);
+    const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+    const page=await listSupabaseMemberHistory('betting',member.userId,{
+      limit,offset,sourceType:'LEGACY_BET_ORDER',status:url.searchParams.get('status')
+    });
+    ok(res,page.items.map(row=>{
+      const details=row.details||{};
+      const items=(Array.isArray(row.legs)?row.legs:[]).map(item=>({
+        lineNo:item.lineNo,type:item.betType,gameCode:item.gameCode,number:item.number,
+        selection:item.selection||item.number,amount:Number(item.amount||0),
+        discount:Number(item.discountPercent||0),stake:Number(item.stakeAfterDiscount||0),
+        payoutMultiplier:Number(item.payoutMultiplier||0),payout:Number(item.payoutAmount||0),
+        won:Boolean(item.resultMatch)
+      }));
+      return {
+        id:row.source_id,invoice:row.ticket_reference,memberId:member.userId,
+        marketId:details.marketId,marketSlug:details.marketSlug,marketName:details.marketName,
+        period:details.period,gameName:details.gameName,status:row.status,
+        totalStake:Number(row.stake_amount||0),amount:Number(row.stake_amount||0),
+        totalPayout:Number(row.actual_payout||0),balanceBefore:details.balanceBefore??null,
+        balanceAfter:details.balanceAfter??null,result:details.resultValue,
+        cancellableUntil:details.cancellableUntil,placedAt:row.accepted_at,
+        settledAt:row.settled_at,createdAt:row.accepted_at,updatedAt:row.source_updated_at,
+        itemCount:items.length,selections:items.map(item=>item.selection).filter(Boolean).join(', '),
+        items
+      };
+    }));
+    return;
+  }
+  ok(res,await listMemberBets(member.userId,{
+    status:url.searchParams.get('status'),limit:url.searchParams.get('limit'),offset:url.searchParams.get('offset')
+  }));
+});
 add('POST',/^\/api\/member\/bets$/,async({req,res,ip})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'member-bet',30,60);ok(res,await createBet(s,await body(req),{draft:false,ip}),201);});
 add('POST',/^\/api\/member\/bets\/drafts$/,async({req,res,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await createBet(s,await body(req),{draft:true,ip}),201);});
 add('GET',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)$/,async({req,res,params})=>{const s=await memberSession(req);ok(res,await getMemberBet(s.userId,params.id));});
 add('GET',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/receipt$/,async({req,res,params})=>{const s=await memberSession(req);ok(res,await betReceipt(s.userId,params.id));});
 add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/submit$/,async({req,res,params,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await submitDraft(s,params.id,ip));});
 add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/cancel$/,async({req,res,params,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await cancelBet(s,params.id,ip));});
-add('GET',/^\/api\/member\/wallet-ledger$/,async({req,res,url})=>{const s=await memberSession(req);ok(res,await walletLedger(s.userId,url.searchParams.get('limit')));});
+add('GET',/^\/api\/member\/wallet-ledger$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  if(isSupabaseMemberHistorySyncEnabled()){
+    const limit=asInt(url.searchParams.get('limit'),100,1,100);
+    const page=await listSupabaseMemberHistory('transactions',member.userId,{limit,offset:0});
+    ok(res,page.items.map(row=>({
+      direction:Number(row.member_amount_signed)<0?'DEBIT':'CREDIT',
+      amount:Math.abs(Number(row.member_amount_signed)),
+      balanceBefore:Number(row.balance_before),balanceAfter:Number(row.balance_after),
+      reason:row.transaction_type,referenceType:row.reference_type,
+      referenceId:row.reference_id,createdAt:row.occurred_at
+    })));
+    return;
+  }
+  ok(res,await walletLedger(member.userId,url.searchParams.get('limit')));
+});
 add('GET',/^\/api\/member\/notifications$/,async({req,res,url})=>{const s=await memberSession(req);ok(res,await listMemberNotifications(s.userId,{limit:url.searchParams.get('limit'),unreadOnly:url.searchParams.get('unreadOnly')==='true'}));});
 add('POST',/^\/api\/member\/notifications\/read-all$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await markAllMemberNotificationsRead(s.userId));});
 add('POST',/^\/api\/member\/notifications\/(?<id>[0-9a-f-]+)\/read$/,async({req,res,params})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await markMemberNotificationRead(s.userId,params.id));});
