@@ -121,7 +121,7 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,url})=>{
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
   if(isSupabaseMemberHistorySyncEnabled()){
-    const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset});
+    const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset,sourceType:'SPORTSBOOK_V2'});
     ok(res,{tickets:page.items.map(row=>({
       id:row.source_id,invoice:row.ticket_reference,stake:row.stake_amount,
       total_odds:row.total_odds,potential_payout:row.potential_payout,
