@@ -1,0 +1,52 @@
+# Supabase member history read models
+
+## Authority boundary
+
+Railway PostgreSQL remains the sole source of truth for GASTERUS users, member IDs, wallet balances, double-entry ledger, bet acceptance, sportsbook settlement, deposit/withdrawal state and payout execution. Supabase holds only read projections. No browser or member client receives the Supabase service-role key, and no Supabase table is allowed to write back into Railway.
+
+GASTERUS member authentication remains the existing Railway-backed member session. The API derives `member_id` from the verified session and never accepts a member ID supplied by the caller.
+
+## Read models
+
+| Supabase table | Railway source | Purpose |
+|---|---|---|
+| `member_betting_history` | `sportsbook_v2_tickets`, `sportsbook_v2_ticket_legs`, `sportsbook_v2_events`, `bet_orders`, `bet_items` | Member ticket, selections, accepted odds, result status and potential payout |
+| `member_payout_history` | Positive member-owned `ledger_entries` joined to `ledger_transactions` and `ledger_accounts` | Actual credited payout/refund only |
+| `member_transaction_history` | Member-owned ledger entry joined to its ledger transaction | Signed balance movement and balance before/after |
+| `member_wallet_request_history` | `wallet_requests`, `money_transaction_events` | Deposit/withdraw request lifecycle without raw provider payloads |
+
+The current payout allowlist is deliberately narrow:
+- Sportsbook: `SPORTSBOOK_BET_PAYOUT`, `SPORTSBOOK_BET_VOID_REFUND`, `SPORTSBOOK_BET_PUSH_RETURN`, `SPORTSBOOK_BET_PARTIAL_LOSS_RETURN`, and `SPORTSBOOK_BET_MANUAL_VOID_REFUND`, each with its corresponding sportsbook reference type.
+- Legacy cash betting: `BET_PAYOUT` and `BET_VOID_REFUND` with reference type `BET_ORDER`.
+
+A positive ledger entry must belong to the member's `MEMBER` ledger account. Potential payout, ticket snapshots, settlement revision payout fields and system-account transfers are never treated as money paid to a member.
+
+## Delivery and safety
+
+Railway migration `054_supabase_member_history_outbox.sql` adds a transactional outbox and source triggers. The ledger trigger is deferred until commit so the paired ledger entries already exist. The worker claims rows using `FOR UPDATE SKIP LOCKED`, retries with exponential backoff, reclaims abandoned locks and dead-letters items after 12 attempts. Delivery is at least once; Supabase upserts use source IDs as stable conflict keys.
+
+The worker and Supabase-backed reads are gated by `SUPABASE_MEMBER_HISTORY_SYNC_ENABLED=true`. The default is disabled. When disabled, existing member reads remain on Railway. When enabled, a Supabase read error returns a controlled 503; it does not silently switch sources. The worker also requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+
+The four Supabase tables have RLS enabled. `anon` and `authenticated` have no table privileges; only the backend's service role may access them. Do not loosen these grants or expose the key to Cloudflare Pages/browser JavaScript. Since there is no Supabase Auth mapping for GASTERUS accounts, do not create a policy that assumes `auth.uid() = users.id`.
+
+## Member API
+
+- `GET /api/member/history/betting?limit=20&offset=0`
+- `GET /api/member/history/payouts?limit=20&offset=0`
+- `GET /api/member/history/transactions?limit=20&offset=0`
+- `GET /api/member/history/wallet-requests?limit=20&offset=0`
+- Existing `GET /api/member/sportsbook/v2/tickets` also reads the Supabase betting projection when the feature flag is on.
+
+All routes require `memberSession(req)`; `member.userId` is the only member filter. Limits are capped at 100 rows and offsets at 1,000,000.
+
+## Activation checklist
+
+This branch is not a production activation. Before enabling it:
+1. Review and test Railway migration 054 on an isolated, production-like database copy with the complete migration chain. Confirm outbox trigger cost and backfill size.
+2. Apply the migration through the approved Railway release process only after a supported backup/recovery path is available.
+3. Add the Supabase project URL and service-role key as Railway-only secrets. Keep the feature flag false during initial deployment.
+4. Enable sync on one controlled worker/runtime, then verify pending/completed/dead outbox counts and source-to-projection reconciliation.
+5. Verify member endpoint ownership with two different GASTERUS accounts; confirm no cross-member data, no duplicate payouts, and no secret/provider payload exposure.
+6. Only after successful reconciliation, enable Supabase-backed reads. Keep Railway rollback available by setting the flag false.
+
+No production migration, environment variable, deployment, worker activation or member-data copy was performed by this branch change.
