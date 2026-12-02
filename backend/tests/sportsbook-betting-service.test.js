@@ -139,6 +139,9 @@ test("provider revalidation accepts only the exact active event, market, bookmak
     ...payload, sport_event: { ...payload.sport_event, replaced_by: "sr:sport_event:456" }
   }, leg, stored, now), error => error.code === "SPORTSBOOK_EVENT_REPLACED");
   assert.throws(() => verifyProviderBetPrice({
+    ...payload, sport_event: { ...payload.sport_event, replaced_by: { id: "sr:sport_event:456" } }
+  }, leg, stored, now), error => error.code === "SPORTSBOOK_EVENT_REPLACED");
+  assert.throws(() => verifyProviderBetPrice({
     ...payload, markets: [{ ...payload.markets[0], is_live: true }]
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
   assert.throws(() => verifyProviderBetPrice({
