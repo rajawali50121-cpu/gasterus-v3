@@ -55,7 +55,7 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
         await client.query(`
           INSERT INTO sportsbook_v2_markets(
             provider_event_id,provider_market_key,provider_market_id,market_name,is_live,is_active,snapshot_at,provider_generated_at,provider_payload
-          ) VALUES($1,$2,$3,$4,$5,TRUE,$6,$7,$8::jsonb)
+          ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
           ON CONFLICT(provider_event_id,provider_market_key) DO UPDATE SET
             market_name=excluded.market_name,is_live=excluded.is_live,is_active=TRUE,
             snapshot_at=excluded.snapshot_at,provider_generated_at=excluded.provider_generated_at,
