@@ -1,6 +1,6 @@
 # Railway Architecture
 
-Canonical deployment source: `railway-migration-fix-039`.
+Canonical deployment source: `feat/sportsbook-bet-acceptance-core`.
 
 ## Runtime services
 
