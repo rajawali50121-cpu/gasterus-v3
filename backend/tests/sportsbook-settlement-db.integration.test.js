@@ -178,6 +178,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       SPORTSBOOK_BET_MAX_STAKE_IDR: "10000",
       SPORTSBOOK_BET_MAX_PAYOUT_IDR: "21000"
     };
+    const readiness = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
+    assert.equal(readiness.enabled, true, `Sportsbook readiness failed: ${JSON.stringify(readiness)}`);
+
     const makeProviderPayload = odds => ({
       generated_at: new Date().toISOString(),
       sport_event: {
