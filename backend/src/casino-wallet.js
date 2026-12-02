@@ -46,7 +46,7 @@ export function betnexWalletStatus() {
   return {
     launchMode,
     realMoneyEnabled: launchMode === 'REAL',
-    protocolVerified: Boolean(config.betnexProtocolVerified && (!config.isProduction || config.betnexProductionEncryptionReady)),
+    protocolVerified: Boolean(config.betnexProtocolVerified && (!config.betnexRequiresProductionSecurity || config.betnexProductionEncryptionReady)),
     productionEncryptionReady: Boolean(config.betnexProductionEncryptionReady),
     callbackIpAllowlistConfigured: config.betnexCallbackAllowedIps.length > 0,
     directApiConfigured: Boolean(config.betnexApiKey),
@@ -63,7 +63,7 @@ const normalizeCallbackIp = value => {
 
 export function betnexCallbackSourceIp(request) {
   const peerIp = normalizeCallbackIp(request?.socket?.remoteAddress || request?.connection?.remoteAddress);
-  if (!config.isProduction) return peerIp || 'test';
+  if (!config.betnexRequiresProductionSecurity) return peerIp || 'test';
   if (!peerIp) return null;
 
   let sourceIp = peerIp;
@@ -161,7 +161,7 @@ function normalizeLaunch(payload) {
 }
 
 export async function launchBetnexGame(member, input = {}, fetchImpl = fetch, { transaction = tx } = {}) {
-  if (config.isProduction && !config.betnexProductionEncryptionReady) {
+  if (config.betnexRequiresProductionSecurity && !config.betnexProductionEncryptionReady) {
     throw new AppError(503, 'Enkripsi produksi Betnex belum diimplementasikan dan diverifikasi.', 'BETNEX_ENCRYPTION_NOT_READY');
   }
   if (!config.betnexRealMoneyEnabled) throw new AppError(503, 'Mode saldo nyata casino belum diaktifkan.', 'BETNEX_REAL_MONEY_DISABLED');
@@ -385,7 +385,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
 export async function processBetnexCallback(payload, options = {}) {
   const { callbackLogInsert = insertBetnexCallbackLog, sourceIp, ...coreOptions } = options;
   let result;
-  if (config.isProduction && !config.betnexProductionEncryptionReady) {
+  if (config.betnexRequiresProductionSecurity && !config.betnexProductionEncryptionReady) {
     result = response(400, false, false, 0, 'Enkripsi callback produksi Betnex belum tersedia.');
   } else try {
     result = await processBetnexCallbackCore(payload, coreOptions);
