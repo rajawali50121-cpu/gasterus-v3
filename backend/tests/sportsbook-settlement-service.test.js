@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  areSettlementResultsFresh,
   calculateSportsbookSettlementPayout,
   evaluateSportsbookTicketResults,
   hasResultChangedSinceBaseline,
@@ -28,6 +29,19 @@ const result = overrides => ({
   verified: true,
   provider_payload: { sport_event_status: { status: "closed", match_status: "ended" } },
   ...overrides
+});
+
+test("settlement requires complete, recent local result receipts and a configured age limit", () => {
+  const now = Date.parse("2026-12-01T09:00:00.000Z");
+  const recent = [{ received_at: new Date("2026-12-01T08:59:00.000Z") }];
+  assert.equal(areSettlementResultsFresh(recent, now, 3600), true);
+  assert.equal(areSettlementResultsFresh([{ received_at: new Date("2026-12-01T08:00:00.000Z") }], now, 3600), true);
+  assert.equal(areSettlementResultsFresh([{ received_at: new Date("2026-12-01T07:59:59.999Z") }], now, 3600), false);
+  assert.equal(areSettlementResultsFresh([{ received_at: new Date("2026-12-01T09:00:01.000Z") }], now, 3600), false);
+  assert.equal(areSettlementResultsFresh([{ received_at: null }], now, 3600), false);
+  assert.equal(areSettlementResultsFresh([], now, 3600), false);
+  assert.equal(areSettlementResultsFresh(recent, now, null), false);
+  assert.equal(areSettlementResultsFresh(recent, now, 0), false);
 });
 
 test("only confirmed Soccer closed results settle a mapped 1X2 leg", () => {

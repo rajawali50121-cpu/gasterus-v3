@@ -143,7 +143,7 @@ test("Soccer v4 paginates up to 200 events and does not silently drop later page
 const RESULT_NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const resultEvent = (scheduledAt, result = {}) => ({ providerEventId: "sr:sport_event:" + Date.parse(scheduledAt), scheduledAt, ...result });
 
-test("Soccer result candidates skip a date when every tracked event has verified closed results", () => {
+test("Soccer result candidates keep verified closed results in the correction polling horizon", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00.000Z", {
       resultStatus: "closed", resultVerified: true,
@@ -154,16 +154,17 @@ test("Soccer result candidates skip a date when every tracked event has verified
       providerGeneratedAt: "2026-11-26T11:00:00.000Z"
     })
   ], { now: RESULT_NOW });
-  assert.deepEqual(groups.dates, []);
-  assert.equal(groups.candidateCount, 0);
+  assert.deepEqual(groups.dates, ["2026-11-26"]);
+  assert.equal(groups.candidateCount, 2);
 });
 
-test("Soccer result candidates include pending events on older dates and select the oldest due date", () => {
+test("Soccer result candidates include pending and verified-final events on older dates", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-24T08:00:00.000Z", { resultStatus: "ended", resultVerified: false }),
     resultEvent("2026-11-26T08:00:00.000Z", { resultStatus: "closed", resultVerified: true, providerGeneratedAt: "2026-11-26T10:00:00Z" })
   ], { now: RESULT_NOW });
-  assert.deepEqual(groups.dates, ["2026-11-24"]);
+  assert.deepEqual(groups.dates, ["2026-11-24", "2026-11-26"]);
+  assert.equal(groups.candidateCount, 2);
   assert.equal(selectOldestDueSoccerResultDate(groups.dates, {}, RESULT_NOW), "2026-11-24");
 });
 
@@ -183,7 +184,7 @@ test("Soccer result candidates outside the configured lookback are skipped for m
   assert.deepEqual(groups.manualReviewEventIds, ["sr:sport_event:manual-review"]);
 });
 
-test("Soccer ended remains pending while provider-confirmed closed is final without generated_at", () => {
+test("Soccer ended and verified closed events remain pollable without generated_at", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00.000Z", {
       resultStatus: "ended", resultVerified: true,
@@ -195,7 +196,7 @@ test("Soccer ended remains pending while provider-confirmed closed is final with
     })
   ], { now: RESULT_NOW });
   assert.deepEqual(groups.dates, ["2026-11-26"]);
-  assert.equal(groups.candidateCount, 1);
+  assert.equal(groups.candidateCount, 2);
 });
 
 test("Soccer result date rotation skips a just-polled oldest date until the next interval", () => {
@@ -319,7 +320,8 @@ test("Soccer cancelled is provider-confirmed terminal state and can be voided wi
       providerGeneratedAt: "2026-11-26T12:00:00Z"
     })
   ], { now: RESULT_NOW });
-  assert.deepEqual(groups.dates, []);
+  assert.deepEqual(groups.dates, ["2026-11-26"]);
+  assert.equal(groups.candidateCount, 1);
 });
 
 test("Soccer abandoned is excluded from polling and flagged for manual review", () => {
