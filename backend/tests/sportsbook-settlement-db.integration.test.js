@@ -78,7 +78,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       await postSystemTransfer(client, {
         fromCode: sourceCode,
         toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
-        amount: 20_000,
+        amount: 30_000,
         type: "TEST_SPORTSBOOK_RISK_RESERVE_FUNDING",
         referenceType: "SPORTSBOOK_TEST_FUNDING",
         referenceId: suffix,
@@ -154,8 +154,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
       SPORTRADAR_SOCCER_POLL_MINUTES: "60",
       SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
+      SPORTSBOOK_BET_MIN_STAKE_IDR: "10000",
       SPORTSBOOK_BET_MAX_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000"
+      SPORTSBOOK_BET_MAX_PAYOUT_IDR: "21000"
     };
     const makeProviderPayload = odds => ({
       generated_at: new Date().toISOString(),
@@ -191,7 +192,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       createdAt: new Date(Date.now() - 10_000).toISOString()
     };
     const acceptanceInput = {
-      stake: 1000,
+      stake: 10_000,
       idempotencyKey: `sportsbook-acceptance:${suffix}:one`,
       legs: [{
         providerEventId: acceptanceEventId,
@@ -207,11 +208,11 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     fixtureTickets.push(accepted.id);
     assert.equal(accepted.duplicate, false);
     assert.equal(accepted.status, "OPEN");
-    assert.equal(accepted.stake, 1000);
+    assert.equal(accepted.stake, 10_000);
     assert.equal(accepted.totalOdds, "2.100000");
-    assert.equal(accepted.potentialPayout, 2100);
+    assert.equal(accepted.potentialPayout, 21_000);
     assert.equal(accepted.balanceBefore, 10_000);
-    assert.equal(accepted.balanceAfter, 9_000);
+    assert.equal(accepted.balanceAfter, 0);
     assert.equal(providerCalls, 1);
 
     const duplicate = await createSportsbookTicket(memberSession, acceptanceInput, {
