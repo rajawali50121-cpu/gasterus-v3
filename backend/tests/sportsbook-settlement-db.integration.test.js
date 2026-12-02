@@ -78,7 +78,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       await postSystemTransfer(client, {
         fromCode: sourceCode,
         toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
-        amount: 20_000,
+        amount: 30_000,
         type: "TEST_SPORTSBOOK_RISK_RESERVE_FUNDING",
         referenceType: "SPORTSBOOK_TEST_FUNDING",
         referenceId: suffix,
@@ -87,8 +87,28 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       });
     });
 
+    // Seed the exact verified FT 1X2 mapping used by the domain resolver tests.
+    // This is isolated to the disposable integration database; it does not alter production mappings.
+    await pool.query(
+      `INSERT INTO sportsbook_v2_market_catalog(
+         market_code,sport_id,display_name,settlement_rule,enabled
+       ) VALUES('SOCCER_1X2_3WAY','sr:sport:1','Match Winner','SOCCER_1X2_3WAY',TRUE)
+       ON CONFLICT(market_code) DO UPDATE SET enabled=TRUE`,
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_provider_market_mappings(
+         provider_product,sport_id,provider_market_id,provider_market_name,period_code,
+         market_code,mapping_status,enabled,outcomes
+       ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:1','Match Winner','FT',
+                'SOCCER_1X2_3WAY','VERIFIED',TRUE,
+                '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb)
+       ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
+       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='VERIFIED',enabled=TRUE,
+                     outcomes=EXCLUDED.outcomes`,
+    );
+
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
-    const acceptanceMarketKey = "sr:market:1|1x2";
+    const acceptanceMarketKey = "sr:market:1|Match Winner";
     const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
     eventIds.push(acceptanceEventId);
     marketKeys.push(acceptanceMarketKey);
@@ -103,7 +123,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_markets(
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
-       ) VALUES($1,$2,'sr:market:1','1x2',FALSE,TRUE,now(),$3::jsonb)`,
+       ) VALUES($1,$2,'sr:market:1','Match Winner',FALSE,TRUE,now(),$3::jsonb)`,
       [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "" })]
     );
     await pool.query(
@@ -154,9 +174,15 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
       SPORTRADAR_SOCCER_POLL_MINUTES: "60",
       SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
+      SPORTSBOOK_BET_MIN_STAKE_IDR: "10000",
       SPORTSBOOK_BET_MAX_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000"
+      SPORTSBOOK_BET_MAX_PAYOUT_IDR: "21000"
     };
+    const readiness = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
+    assert.equal(readiness.enabled, true, `Sportsbook readiness failed: ${JSON.stringify(readiness)}`);
+    assert.equal(readiness.requiredRiskReserveBalance, 11_000,
+      "Risk reserve must cover maximum profit after the member stake is separately held.");
+
     const makeProviderPayload = odds => ({
       generated_at: new Date().toISOString(),
       sport_event: {
@@ -170,7 +196,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         ]
       },
       markets: [{
-        id: "sr:market:1", name: "1x2", is_live: false, specifiers: "",
+        id: "sr:market:1", name: "Match Winner", is_live: false, specifiers: "",
         books: [{
           id: "sr:book:10", name: "Integration Book", removed: false,
           outcomes: [{
@@ -191,7 +217,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       createdAt: new Date(Date.now() - 10_000).toISOString()
     };
     const acceptanceInput = {
-      stake: 1000,
+      stake: 10_000,
       idempotencyKey: `sportsbook-acceptance:${suffix}:one`,
       legs: [{
         providerEventId: acceptanceEventId,
@@ -201,21 +227,29 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         expectedOdds: "2.10"
       }]
     };
-    const accepted = await createSportsbookTicket(memberSession, acceptanceInput, {
-      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
-    });
+    const readinessBeforeTicket = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
+    assert.equal(readinessBeforeTicket.enabled, true, `Readiness changed before ticket creation: ${JSON.stringify(readinessBeforeTicket)}`);
+    let accepted;
+    try {
+      accepted = await createSportsbookTicket(memberSession, acceptanceInput, {
+        redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
+      });
+    } catch (error) {
+      assert.fail(`Ticket creation readiness error: ${error.code}; details=${JSON.stringify(error.details || error.readiness || null)}`);
+    }
     fixtureTickets.push(accepted.id);
     assert.equal(accepted.duplicate, false);
     assert.equal(accepted.status, "OPEN");
-    assert.equal(accepted.stake, 1000);
+    assert.equal(accepted.stake, 10_000);
     assert.equal(accepted.totalOdds, "2.100000");
-    assert.equal(accepted.potentialPayout, 2100);
+    assert.equal(accepted.potentialPayout, 21_000);
     assert.equal(accepted.balanceBefore, 10_000);
-    assert.equal(accepted.balanceAfter, 9_000);
+    assert.equal(accepted.balanceAfter, 0);
     assert.equal(providerCalls, 1);
 
+    const replayEnv = { ...acceptanceEnv, SPORTSBOOK_BET_ACCEPTANCE_ENABLED: "false" };
     const duplicate = await createSportsbookTicket(memberSession, acceptanceInput, {
-      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
+      redis: fakeRedis, env: replayEnv, ip: "127.0.0.1", providerClient
     });
     assert.equal(duplicate.duplicate, true);
     assert.equal(duplicate.id, accepted.id);

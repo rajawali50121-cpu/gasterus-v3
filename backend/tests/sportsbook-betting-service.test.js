@@ -31,7 +31,8 @@ const readyEnv = {
   SPORTRADAR_SPORT_IDS: "sr:sport:1",
   SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
   SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS: "300",
-  SPORTSBOOK_BET_MAX_STAKE_IDR: "100000",
+  SPORTSBOOK_BET_MIN_STAKE_IDR: "10000",
+  SPORTSBOOK_BET_MAX_STAKE_IDR: "1000000000",
   SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000000"
 };
 
@@ -225,6 +226,14 @@ test("parlay odds and payout use fixed-point integer arithmetic", () => {
     { totalOdds: "3.780000", potentialPayout: 37_800, oddsMicros: ["2100000", "1800000"] }
   );
   assert.equal(calculateSportsbookBetAmounts(1_000, ["1.91", "1.91"], 10_000).potentialPayout, 3_648);
+});
+
+test("minimum stake Rp10,000 and maximum stake Rp1 billion are enforced", () => {
+  assert.equal(__sportsbookBetting.validateStakeBounds(10_000, 10_000, 1_000_000_000), true);
+  assert.throws(() => __sportsbookBetting.validateStakeBounds(9_999, 10_000, 1_000_000_000),
+    error => error.code === "SPORTSBOOK_STAKE_BELOW_MINIMUM");
+  assert.throws(() => __sportsbookBetting.validateStakeBounds(1_000_000_001, 10_000, 1_000_000_000),
+    error => error.code === "SPORTSBOOK_STAKE_LIMIT");
 });
 
 test("payout ceiling and invalid stake are enforced before ledger debit", () => {
@@ -505,13 +514,13 @@ test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket i
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadRiskReserveBalance: async () => 9_999_999,
+    loadRiskReserveBalance: async () => 9_989_999,
     redis: healthyRedis(now), env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
-  assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PAYOUT"));
-  assert.equal(readiness.riskReserveBalance, 9_999_999);
-  assert.equal(readiness.requiredRiskReserveBalance, 10_000_000);
+  assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"));
+  assert.equal(readiness.riskReserveBalance, 9_989_999);
+  assert.equal(readiness.requiredRiskReserveBalance, 9_990_000);
 });
 
 test("per-ticket provider schedule validation replaces a separate Daily Schedules readiness count", async () => {

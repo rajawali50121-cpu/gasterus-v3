@@ -33,6 +33,20 @@ function safeIntegerEnv(env, name) {
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
+function validateStakeBounds(stake, minStake, maxStake) {
+  assert(Number.isSafeInteger(stake) && stake > 0, 400,
+    "Nominal taruhan tidak valid.", "SPORTSBOOK_STAKE_INVALID");
+  assert(Number.isSafeInteger(minStake) && minStake > 0, 503,
+    "Batas minimum taruhan belum dikonfigurasi.", "SPORTSBOOK_MIN_STAKE_NOT_CONFIGURED");
+  assert(stake >= minStake, 400,
+    "Nominal taruhan di bawah batas minimum Rp10.000.", "SPORTSBOOK_STAKE_BELOW_MINIMUM");
+  assert(Number.isSafeInteger(maxStake) && maxStake >= minStake, 503,
+    "Batas maksimum taruhan belum dikonfigurasi.", "SPORTSBOOK_MAX_STAKE_NOT_CONFIGURED");
+  assert(stake <= maxStake, 400,
+    "Nominal taruhan melebihi batas maksimum.", "SPORTSBOOK_STAKE_LIMIT");
+  return true;
+}
+
 export function decimalOddsToMicros(value) {
   const input = String(value ?? "").trim();
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(input);
@@ -217,16 +231,22 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 
   if (!safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS")) reasons.push("PROVIDER_TIMESTAMP_MAX_AGE_NOT_CONFIGURED");
+  if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR")) reasons.push("MIN_STAKE_NOT_CONFIGURED");
   if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR")) reasons.push("MAX_STAKE_NOT_CONFIGURED");
   if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR")) reasons.push("MAX_PAYOUT_NOT_CONFIGURED");
 
   let riskReserveBalance = null;
-  const requiredRiskReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
+  const minStakeForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
+  const maxPayoutForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
+  // Member stake is separately held in SPORTSBOOK_HOLD. The risk reserve
+  // therefore covers only the maximum profit exposure (payout minus stake).
+  const requiredRiskReserve = minStakeForReserve && maxPayoutForReserve >= minStakeForReserve
+    ? maxPayoutForReserve - minStakeForReserve : null;
   try {
     riskReserveBalance = await loadRiskReserveBalance();
     if (!Number.isSafeInteger(riskReserveBalance) || riskReserveBalance < 0 ||
-        !requiredRiskReserve || riskReserveBalance < requiredRiskReserve) {
-      reasons.push("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PAYOUT");
+        !Number.isSafeInteger(requiredRiskReserve) || riskReserveBalance < requiredRiskReserve) {
+      reasons.push("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT");
     }
   } catch {
     reasons.push("RISK_RESERVE_ACCOUNT_UNAVAILABLE");
@@ -531,16 +551,11 @@ async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, no
 }
 
 export async function createSportsbookTicket(session, input, { redis, env = process.env, ip = "", providerClient = null } = {}) {
-  const readiness = await getSportsbookBetAcceptanceReadiness({ redis, env });
-  if (!readiness.enabled) {
-    throw new AppError(503, "Penerimaan taruhan sportsbook belum siap atau sedang dihentikan demi keamanan.", "SPORTSBOOK_BET_ACCEPTANCE_NOT_READY", readiness);
-  }
-
+  const minStake = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
   const maxStake = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR");
   const maxPayout = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
   const stake = input?.stake;
-  assert(Number.isSafeInteger(stake) && stake > 0, 400, "Nominal taruhan tidak valid.", "SPORTSBOOK_STAKE_INVALID");
-  assert(stake <= maxStake, 400, "Nominal taruhan melebihi batas maksimum.", "SPORTSBOOK_STAKE_LIMIT");
+  validateStakeBounds(stake, minStake, maxStake);
   const idempotencyKey = String(input?.idempotencyKey || "").trim();
   assert(/^[A-Za-z0-9:_-]{8,128}$/.test(idempotencyKey), 400,
     "Idempotency key wajib unik dan valid.", "SPORTSBOOK_IDEMPOTENCY_KEY_INVALID");
@@ -558,6 +573,13 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
     WHERE member_id = $1 AND idempotency_key = $2
   `, [session.userId, idempotencyKey]);
   if (prior.rows[0]) return mapExistingTicket(prior.rows[0], fingerprint);
+
+  // Idempotent replays return the already-committed ticket without requiring
+  // live provider/feed readiness. This path is read-only and cannot debit again.
+  const readiness = await getSportsbookBetAcceptanceReadiness({ redis, env });
+  if (!readiness.enabled) {
+    throw new AppError(503, "Penerimaan taruhan sportsbook belum siap atau sedang dihentikan demi keamanan.", "SPORTSBOOK_BET_ACCEPTANCE_NOT_READY", readiness);
+  }
 
   // Read the exact stored selection, then verify it directly against Sportradar
   // before opening the financial transaction. Provider latency never holds DB locks.
@@ -740,7 +762,7 @@ export const __sportsbookBetting = {
   FEED_STATUS_KEY, SNAPSHOT_KEY,
   SOCCER_STATUS_KEY, SOCCER_HEARTBEAT_KEY,
   SETTLEMENT_STATUS_KEY, SETTLEMENT_HEARTBEAT_KEY,
-  ODDS_SCALE, MAX_LEGS, PROVIDER_PRODUCT, KICKOFF_CUTOFF_MINUTES
+  ODDS_SCALE, MAX_LEGS, PROVIDER_PRODUCT, KICKOFF_CUTOFF_MINUTES, validateStakeBounds, getSportsbookBetAcceptanceReadiness
 };
 
 
