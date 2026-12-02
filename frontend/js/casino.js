@@ -183,9 +183,7 @@ function renderGames() {
     modeNote.className = 'casino-status';
     modeNote.textContent = state.launchMode === 'REAL'
       ? 'SALDO GASTERUS - transaksi diproses melalui callback Betnex.'
-      : state.launchMode !== 'REAL'
-        ? 'Mode saldo nyata GASTERUS belum memenuhi syarat keamanan Betnex; game belum dapat diluncurkan.'
-        : 'SALDO GASTERUS - transaksi diproses melalui callback Betnex.';
+      : 'Mode saldo nyata GASTERUS belum memenuhi syarat keamanan Betnex; game belum dapat diluncurkan.';
     box.appendChild(modeNote);
   }
   const grid = document.createElement('div');
@@ -194,7 +192,7 @@ function renderGames() {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'casino-card';
-    card.disabled = !g.id || state.launchMode === 'REAL_NOT_CONFIGURED';
+    card.disabled = !g.id || state.launchMode !== 'REAL';
     card.title = slotsView ? 'Buka permainan' : (state.launchMode === 'REAL' ? 'Main dengan saldo GASTERUS' : 'Game belum siap dimainkan');
     if (g.img) {
       const img = document.createElement('img');
