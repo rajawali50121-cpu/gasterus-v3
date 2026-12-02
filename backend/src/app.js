@@ -29,7 +29,7 @@ import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, 
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
 import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
-import { isSupabaseMemberHistorySyncEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
+import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
@@ -120,7 +120,7 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,url})=>{
   const member=await memberSession(req);
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset,sourceType:'SPORTSBOOK_V2'});
     ok(res,{tickets:page.items.map(row=>({
       id:row.source_id,invoice:row.ticket_reference,stake:row.stake_amount,
@@ -166,7 +166,7 @@ add('GET',/^\/api\/member\/history\/betting$/,async({req,res,url})=>{
   const member=await memberSession(req);
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset,status:url.searchParams.get('status')});
     ok(res,{items:page.items,limit:page.limit,offset:page.offset,total:page.total});
     return;
@@ -184,7 +184,7 @@ add('GET',/^\/api\/member\/history\/payouts$/,async({req,res,url})=>{
   const member=await memberSession(req);
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     ok(res,await listSupabaseMemberHistory('payouts',member.userId,{limit,offset}));
     return;
   }
@@ -219,7 +219,7 @@ add('GET',/^\/api\/member\/history\/transactions$/,async({req,res,url})=>{
   const member=await memberSession(req);
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     ok(res,await listSupabaseMemberHistory('transactions',member.userId,{limit,offset}));
     return;
   }
@@ -241,7 +241,7 @@ add('GET',/^\/api\/member\/history\/wallet-requests$/,async({req,res,url})=>{
   const member=await memberSession(req);
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
   const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     ok(res,await listSupabaseMemberHistory('walletRequests',member.userId,{limit,offset}));
     return;
   }
@@ -266,7 +266,7 @@ add('GET',/^\/api\/member\/history\/wallet-requests$/,async({req,res,url})=>{
 });
 add('GET',/^\/api\/member\/wallet-requests$/,async({req,res})=>{
   const member=await memberSession(req);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     const page=await listSupabaseMemberHistory('walletRequests',member.userId,{limit:300,offset:0});
     ok(res,page.items.map(row=>({
       id:row.wallet_request_id,requestType:row.request_type,amount:Number(row.amount),
@@ -301,7 +301,7 @@ add('POST',/^\/api\/member\/lottery\/quote$/,async({req,res})=>{const s=await me
 add('GET',/^\/api\/member\/lottery\/result-details\/(?<identifier>[^/]+)$/,async({req,res,params,url})=>{await memberSession(req);ok(res,await memberLotteryResultDetails(params.identifier,url.searchParams.get('period')));});
 add('GET',/^\/api\/member\/bets$/,async({req,res,url})=>{
   const member=await memberSession(req);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     const limit=asInt(url.searchParams.get('limit'),100,1,100);
     const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
     const page=await listSupabaseMemberHistory('betting',member.userId,{
@@ -343,7 +343,7 @@ add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/submit$/,async({req,res,par
 add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/cancel$/,async({req,res,params,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await cancelBet(s,params.id,ip));});
 add('GET',/^\/api\/member\/wallet-ledger$/,async({req,res,url})=>{
   const member=await memberSession(req);
-  if(isSupabaseMemberHistorySyncEnabled()){
+  if(isSupabaseMemberHistoryReadsEnabled()){
     const limit=asInt(url.searchParams.get('limit'),100,1,500);
     const page=await listSupabaseMemberHistory('transactions',member.userId,{limit,offset:0});
     ok(res,page.items.map(row=>({
