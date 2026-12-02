@@ -620,6 +620,49 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       assertCode("SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED")
     );
 
+    // An older provider-generated result may arrive later locally; it must never
+    // replace a newer provider projection merely because its receipt time is later.
+    const orderedResultEvent = await addEvent("provider-revision-order");
+    const newerProviderAt = new Date(Date.now() - 5_000).toISOString();
+    const olderProviderAt = new Date(Date.now() - 60_000).toISOString();
+    await persistSoccerResultRevisions([{
+      eventId: orderedResultEvent.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 3,
+      awayScore: 1,
+      providerGeneratedAt: newerProviderAt,
+      verified: true,
+      reviewRequired: false,
+      payload: {
+        sport_event: { id: orderedResultEvent.eventId },
+        sport_event_status: { status: "closed", match_status: "ended", home_normaltime_score: 3, away_normaltime_score: 1 },
+        soccer_v4: { score_period: "NORMAL_TIME" }
+      }
+    }]);
+    await persistSoccerResultRevisions([{
+      eventId: orderedResultEvent.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 1,
+      awayScore: 0,
+      providerGeneratedAt: olderProviderAt,
+      verified: true,
+      reviewRequired: false,
+      payload: {
+        sport_event: { id: orderedResultEvent.eventId },
+        sport_event_status: { status: "closed", match_status: "ended", home_normaltime_score: 1, away_normaltime_score: 0 },
+        soccer_v4: { score_period: "NORMAL_TIME" }
+      }
+    }]);
+    const orderedProjection = await pool.query(
+      "SELECT home_score,away_score,(EXTRACT(EPOCH FROM source_updated_at)*1000)::bigint AS provider_at FROM sportsbook_v2_event_results WHERE provider_event_id=$1",
+      [orderedResultEvent.eventId]
+    );
+    assert.equal(Number(orderedProjection.rows[0].home_score), 3);
+    assert.equal(Number(orderedProjection.rows[0].away_score), 1);
+    assert.equal(Number(orderedProjection.rows[0].provider_at), Date.parse(newerProviderAt));
+
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
     const loss = await addEvent("loss", { home: 0, away: 2 });
