@@ -498,10 +498,12 @@ test('Betnex callback route is provider-reachable without the member proxy secre
   const callbackRoute = app.slice(routeStart, routeEnd);
   assert.doesNotMatch(callbackRoute, /internal\(req,'member'\)/);
   assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60\)/);
-  assert.match(callbackRoute, /processBetnexCallback\(input\)/);
+  assert.match(callbackRoute, /betnexCallbackSourceIp\(req\)/);
+  assert.match(callbackRoute, /processBetnexCallback\(input,\{sourceIp\}\)/);
+  assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60,sourceIp\)/);
   assert.match(callbackRoute, /json\(res,result.status,result.body\)/);
   assert.match(callbackRoute, /json\(res,400,result.body\)/);
-  assert.match(callbackRoute, /recordBetnexCallbackLog\(input,result\)/);
+  assert.match(callbackRoute, /source_ip/);
 });
 
 test('production config refuses startup when database, redis, or required secrets are absent', () => {
