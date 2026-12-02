@@ -61,6 +61,11 @@ if (betnexTrustedProxyIps.length && !betnexForwardedIpHeader) {
 // parameters. Keep production encryption unavailable in code until those details are implemented.
 const betnexProductionEncryptionReady = false;
 const betnexRequiresProductionSecurity = isProduction || betnexBaseUrl.startsWith('https://');
+const betnexTestMode = !betnexRequiresProductionSecurity;
+const betnexCatalogCurrency = String(process.env.BETNEX_CATALOG_CURRENCY || (betnexTestMode ? 'INR' : 'IDR')).trim().toUpperCase();
+if (!/^[A-Z]{3}$/.test(betnexCatalogCurrency)) throw new Error('BETNEX_CATALOG_CURRENCY must be a 3-letter ISO currency code.');
+const betnexTestLaunchEnabled = bool('BETNEX_TEST_LAUNCH_ENABLED', !isProduction && betnexTestMode);
+const betnexTestBalance = int('BETNEX_TEST_BALANCE', 1000, 0, 1000000000);
 
 
 export const config = Object.freeze({
@@ -180,6 +185,10 @@ export const config = Object.freeze({
   betnexApiKey,
   betnexCallbackKey,
   betnexBaseUrl,
+  betnexTestMode,
+  betnexCatalogCurrency,
+  betnexTestLaunchEnabled,
+  betnexTestBalance,
   betnexProtocolVerified,
   betnexCallbackAllowedIps,
   betnexTrustedProxyIps,
