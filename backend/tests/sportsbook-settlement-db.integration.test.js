@@ -108,7 +108,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
 
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
-    const acceptanceMarketKey = "sr:market:1|1x2";
+    const acceptanceMarketKey = "sr:market:1|Match Winner";
     const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
     eventIds.push(acceptanceEventId);
     marketKeys.push(acceptanceMarketKey);
