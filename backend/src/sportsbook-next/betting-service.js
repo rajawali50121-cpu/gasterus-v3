@@ -507,7 +507,7 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
     "Taruhan ditutup lima menit sebelum kick-off.", "SPORTSBOOK_KICKOFF_CUTOFF");
 
   const market = normalized.markets.find(item => item.key === leg.providerMarketKey);
-  assert(market && market.id === storedRow.provider_market_id && market.live === false, 409,
+  assert(market && market.id === storedRow.provider_market_id && market.live === false && market.removed !== true, 409,
     "Market tidak tersedia atau sudah live menurut Sportradar.", "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
   const storedSpecifiers = String(storedRow.market_payload?.specifiers ?? "");
   const providerSpecifiers = String(market.specifiers ?? "");
