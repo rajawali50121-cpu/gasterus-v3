@@ -218,7 +218,7 @@ test('real-money catalog hides providers and games unsupported for IDR', async (
 
 test('Betnex rejects malformed JSON instead of silently returning an empty lobby', async () => {
   await assert.rejects(
-    wallet.betnexProvidersForCurrency('IDR', async () => new Response('<html>upstream error</html>', { status: 200 })),
+    wallet.betnexProvidersForCurrency('EUR', async () => new Response('<html>upstream error</html>', { status: 200 })),
     /respons non-JSON/
   );
 });
