@@ -7,7 +7,7 @@ import {
   settleReadySportsbookTickets
 } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
+import { listResultCandidateDates, persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
@@ -665,6 +665,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
 
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
+    const winScheduledAt = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+    await pool.query("UPDATE sportsbook_v2_events SET scheduled_at=$2 WHERE provider_event_id=$1",
+      [win.eventId, winScheduledAt]);
     const loss = await addEvent("loss", { home: 0, away: 2 });
     const cancelled = await addEvent("void", { status: "cancelled", home: null, away: null, matchStatus: null });
     const parlayWin = await addEvent("parlay-win");
@@ -682,6 +685,10 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
     assert.equal(first.settled, 4);
+
+    const correctionSweep = await listResultCandidateDates({ bufferMinutes: 150, maxLookbackDays: 2 });
+    assert.ok(correctionSweep.dates.includes(winScheduledAt.slice(0, 10)),
+      "Recently settled events must remain in the Soccer v4 polling set so provider result corrections can be detected.");
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
     assert.equal(first.void, 1);
