@@ -87,6 +87,26 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       });
     });
 
+    // Seed the exact verified FT 1X2 mapping used by the domain resolver tests.
+    // This is isolated to the disposable integration database; it does not alter production mappings.
+    await pool.query(
+      `INSERT INTO sportsbook_v2_market_catalog(
+         market_code,sport_id,display_name,settlement_rule,enabled
+       ) VALUES('SOCCER_1X2_3WAY','sr:sport:1','Match Winner','SOCCER_1X2_3WAY',TRUE)
+       ON CONFLICT(market_code) DO UPDATE SET enabled=TRUE`,
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_provider_market_mappings(
+         provider_product,sport_id,provider_market_id,provider_market_name,period_code,
+         market_code,mapping_status,enabled,outcomes
+       ) VALUES('odds_comparison_v2','sr:sport:1','sr:market:1','Match Winner','FT',
+                'SOCCER_1X2_3WAY','VERIFIED',TRUE,
+                '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb)
+       ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
+       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='VERIFIED',enabled=TRUE,
+                     outcomes=EXCLUDED.outcomes`,
+    );
+
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
     const acceptanceMarketKey = "sr:market:1|1x2";
     const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
@@ -103,7 +123,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_markets(
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
-       ) VALUES($1,$2,'sr:market:1','1x2',FALSE,TRUE,now(),$3::jsonb)`,
+       ) VALUES($1,$2,'sr:market:1','Match Winner',FALSE,TRUE,now(),$3::jsonb)`,
       [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "" })]
     );
     await pool.query(
@@ -171,7 +191,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         ]
       },
       markets: [{
-        id: "sr:market:1", name: "1x2", is_live: false, specifiers: "",
+        id: "sr:market:1", name: "Match Winner", is_live: false, specifiers: "",
         books: [{
           id: "sr:book:10", name: "Integration Book", removed: false,
           outcomes: [{
