@@ -67,7 +67,7 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
     return [{
       id: marketId, key: `${marketId}|${name}`, name,
       specifiers: market.specifiers ?? null,
-      live: market.is_live === true, books, removedBooks
+      live: market.is_live === true, removed: isRemoved(market.removed), books, removedBooks
     }];
   });
   return {
