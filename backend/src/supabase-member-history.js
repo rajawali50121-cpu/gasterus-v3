@@ -253,7 +253,7 @@ async function syncSportsbookTicket(ticketId) {
              LEFT JOIN sportsbook_v2_events e ON e.provider_event_id=l.provider_event_id
              WHERE l.ticket_id=t.id
            ),'[]'::jsonb) AS legs,
-           COALESCE(t.updated_at,t.settled_at,t.accepted_at) AS source_updated_at
+           COALESCE(t.reviewed_at,t.review_detected_at,t.settled_at,t.accepted_at) AS source_updated_at
     FROM sportsbook_v2_tickets t
     WHERE t.id=$1
   `, [ticketId, SPORTSBOOK_PAYOUT_TYPES]);
