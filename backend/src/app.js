@@ -171,7 +171,7 @@ add('GET',/^\/api\/member\/gaming-history$/,async({req,res,url})=>{const s=await
 add('GET',/^\/api\/member\/casino\/providers$/,async({req,res})=>{await optionalMemberSession(req);await rateLimit(req,'casino-providers',60,60);ok(res,await casinoProviders());});
 add('GET',/^\/api\/member\/casino\/games$/,async({req,res,url})=>{await optionalMemberSession(req);await rateLimit(req,'casino-games',60,60);ok(res,await casinoGames(url.searchParams.get('provider')||''));});
 add('POST',/^\/api\/member\/casino\/launch$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'casino-launch',12,60);const member=await userById(s.userId);assert(member.status==='ACTIVE',403,'Akun tidak aktif.','ACCOUNT_INACTIVE');ok(res,await launchCasinoGame(member,await body(req)));});
-add('POST',/^\\/api\\/member\\/casino\\/callback$/,async({req,res})=>{
+add('POST',/^\/api\/member\/casino\/callback$/,async({req,res})=>{
   // Verify the TCP peer (or a configured trusted proxy's overwritten header) before body parsing.
   const sourceIp=betnexCallbackSourceIp(req);
   if(!sourceIp){
