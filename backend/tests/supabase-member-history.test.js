@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import {
   classifyMemberPayout,
   isSupabaseMemberHistorySyncEnabled,
+  isSupabaseMemberHistoryReadsEnabled,
   __supabaseMemberHistory
 } from "../src/supabase-member-history.js";
 
@@ -119,4 +120,29 @@ test("member sportsbook history displays only actual ledger credits, including r
   const payoutCell = page.slice(start, end);
   assert.doesNotMatch(payoutCell, /statusGroup\(bet\?\.status\)\s*!==\s*'WON'/);
   assert.match(payoutCell, /value\s*<=\s*0/);
+});
+
+test("member history reads remain on Railway until the separate read flag is enabled", () => {
+  const previousSync = process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+  const previousReads = process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED;
+  try {
+    process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = "true";
+    delete process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED;
+    assert.equal(isSupabaseMemberHistorySyncEnabled(), true);
+    assert.equal(isSupabaseMemberHistoryReadsEnabled(), false);
+    process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED = "true";
+    assert.equal(isSupabaseMemberHistoryReadsEnabled(), true);
+  } finally {
+    if (previousSync === undefined) delete process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+    else process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = previousSync;
+    if (previousReads === undefined) delete process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED;
+    else process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED = previousReads;
+  }
+});
+
+test("wallet projection excludes raw proof images and masks a member payout account number", async () => {
+  const worker = await readFile(new URL("../src/supabase-member-history.js", import.meta.url), "utf8");
+  assert.match(worker, /payout_snapshot_safe/);
+  assert.match(worker, /repeat\('\*',length\(w\.payout_snapshot->>'accountNumber'\)-4\)/);
+  assert.doesNotMatch(worker, /w\.proof_image/);
 });
