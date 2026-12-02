@@ -59,13 +59,12 @@ function rapidApiKey() {
 }
 
 export function casinoRapidApiStatus() {
-  const key = rapidApiKey();
   return {
-    configured: Boolean(key),
-    enabled: Boolean(config.rapidApiCasinoEnabled) && Boolean(key),
-    host: HOST,
-    allowedPaths: [...ALLOWED_PATHS],
-    cacheTtlSeconds: config.rapidApiCasinoCacheSeconds,
+    provider: 'BETNEX',
+    configured: Boolean(config.betnexApiKey),
+    enabled: Boolean(config.betnexApiKey),
+    currency: 'IDR',
+    catalogCacheSeconds: 86400,
     wallet: betnexWalletStatus(),
   };
 }
@@ -210,9 +209,8 @@ async function rapidFetch(path, params = {}, options = {}) {
 }
 
 export async function casinoProviders() {
-  const payload = config.betnexRealMoneyEnabled
-    ? { data: await betnexProvidersForCurrency('IDR') }
-    : await rapidFetch('/casino/getallproviders');
+  // The member lobby is Betnex-only: never fall back to a different casino source.
+  const payload = { data: await betnexProvidersForCurrency('IDR') };
   const providers = normalizeProviders(payload);
   return {
     providers,
@@ -273,10 +271,11 @@ export async function diagnoseCasinoUpstream(provider) {
 export async function casinoGames(provider) {
   const code = clean(provider, 40).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
-  if (config.betnexRealMoneyEnabled) {
-    const games = normalizeGames({ data: await betnexGamesForCurrency(code, 'IDR') }, code);
-    return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: 'IDR' };
-  }
+  const payload = { data: await betnexGamesForCurrency(code, 'IDR') };
+  const games = normalizeGames(payload, code);
+  return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: 'IDR' };
+
+  /* Legacy RapidAPI catalogue fallback intentionally disabled for the member lobby.
   const payload = await rapidFetch('/casino/getallgamesandprovider', { provider: code });
   const games = normalizeGames(payload, code);
   return {
@@ -285,6 +284,7 @@ export async function casinoGames(provider) {
     games,
     fetchedAt: new Date().toISOString(),
   };
+  */
 }
 
 export function buildCasinoDemoRequest(memberId, input = {}) {
@@ -330,9 +330,8 @@ export async function launchCasinoDemo(memberId, input = {}) {
 }
 
 export async function launchCasinoGame(member, input = {}) {
-  if (config.betnexRealMoneyEnabled) return launchBetnexGame(member, input);
-  const result = await launchCasinoDemo(member?.id, input);
-  return { ...result, mode: 'DEMO' };
+  // Production launch must only use the Betnex seamless-wallet route. No demo or provider fallback.
+  return launchBetnexGame(member, input);
 }
 
 export async function casinoPassthrough(path, params = {}) {
