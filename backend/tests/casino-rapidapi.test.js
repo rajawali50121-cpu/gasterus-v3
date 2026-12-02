@@ -17,6 +17,8 @@ test('normalizeProviders maps games array to coded categories', () => {
 });
 test('casinoRapidApiStatus never leaks key', () => {
   const status = casino.casinoRapidApiStatus();
+  assert.equal(status.currency, 'IDR');
+  assert.equal(status.catalogCurrency, 'INR');
   assert.equal('key' in status, false);
   assert.equal('rapidApiKey' in status, false);
   assert.equal(JSON.stringify(status).toLowerCase().includes('rapidapi-key'), false);
