@@ -64,6 +64,7 @@ export function casinoRapidApiStatus() {
     configured: Boolean(config.betnexApiKey),
     enabled: Boolean(config.betnexApiKey),
     currency: 'IDR',
+    catalogCurrency: config.betnexCatalogCurrency,
     catalogCacheSeconds: 86400,
     wallet: betnexWalletStatus(),
   };
@@ -210,7 +211,7 @@ async function rapidFetch(path, params = {}, options = {}) {
 
 export async function casinoProviders() {
   // The member lobby is Betnex-only: never fall back to a different casino source.
-  const payload = { data: await betnexProvidersForCurrency('IDR') };
+  const payload = { data: await betnexProvidersForCurrency(config.betnexCatalogCurrency) };
   const providers = normalizeProviders(payload);
   return {
     providers,
@@ -271,9 +272,9 @@ export async function diagnoseCasinoUpstream(provider) {
 export async function casinoGames(provider) {
   const code = clean(provider, 40).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
-  const payload = { data: await betnexGamesForCurrency(code, 'IDR') };
+  const payload = { data: await betnexGamesForCurrency(code, config.betnexCatalogCurrency) };
   const games = normalizeGames(payload, code);
-  return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: 'IDR' };
+  return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: config.betnexCatalogCurrency };
 }
 
 export function buildCasinoDemoRequest(memberId, input = {}) {
