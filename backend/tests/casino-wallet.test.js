@@ -566,6 +566,24 @@ test('production Betnex endpoint defaults to HTTPS and rejects the HTTP test end
   assert.match(insecure.stderr, /production must use HTTPS/);
 });
 
+test('Betnex HTTPS production endpoint requires production controls even outside NODE_ENV=production', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    BETNEX_BASE_URL: 'https://livecasinoapi.betnex.co/casino',
+    BETNEX_API_KEY: 'not-a-real-key',
+    BETNEX_CALLBACK_KEY: 'not-a-real-callback-key',
+    BETNEX_REAL_MONEY_ENABLED: 'true',
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
+    BETNEX_CALLBACK_ALLOWED_IPS: '192.0.2.10'
+  };
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRequiresProductionSecurity,config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /true false/);
+});
+
 test('production Betnex gate stays closed when flags and placeholder IP are set but AES is not implemented', () => {
   const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const env = {
