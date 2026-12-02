@@ -96,7 +96,7 @@ async function upsertRows(table, rows, conflict) {
   });
 }
 
-export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, offset = 0 } = {}) {
+export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, offset = 0, sourceType = null } = {}) {
   const table = SUPABASE_TABLES[kind];
   if (!table) throw new AppError(400, "Jenis riwayat tidak valid.", "MEMBER_HISTORY_KIND_INVALID");
   if (!isSupabaseMemberHistorySyncEnabled()) throw new AppError(409, "Riwayat belum dialihkan ke Supabase.", "MEMBER_HISTORY_SYNC_DISABLED");
@@ -110,6 +110,9 @@ export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, of
     limit: String(safeLimit),
     offset: String(safeOffset)
   });
+  if (kind === "betting" && ["SPORTSBOOK_V2", "LEGACY_BET_ORDER"].includes(sourceType)) {
+    params.set("source_type", `eq.${sourceType}`);
+  }
   try {
     const response = await supabaseFetch(`${table.name}?${params.toString()}`, {
       headers: { prefer: "count=exact" }
