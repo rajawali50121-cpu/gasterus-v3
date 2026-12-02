@@ -237,7 +237,17 @@ export async function persistSoccerResultRevisions(results) {
           home_score=excluded.home_score,away_score=excluded.away_score,
           source_updated_at=excluded.source_updated_at,received_at=excluded.received_at,
           verified=excluded.verified,provider_payload=excluded.provider_payload
-        WHERE sportsbook_v2_event_results.received_at <= excluded.received_at
+        WHERE (
+          excluded.source_updated_at IS NOT NULL
+          AND (
+            sportsbook_v2_event_results.source_updated_at IS NULL
+            OR sportsbook_v2_event_results.source_updated_at < excluded.source_updated_at
+          )
+        ) OR (
+          excluded.source_updated_at IS NULL
+          AND sportsbook_v2_event_results.source_updated_at IS NULL
+          AND sportsbook_v2_event_results.received_at < excluded.received_at
+        )
         RETURNING provider_event_id
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) projected += 1;
