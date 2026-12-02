@@ -41,18 +41,21 @@ function memberIdFromBetnexAlias(alias) {
 }
 
 export function betnexWalletStatus() {
-  const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey);
-  const launchMode = config.betnexRealMoneyEnabled && realMoneyReady ? 'REAL' : 'REAL_NOT_CONFIGURED';
+  const testLaunchReady = Boolean(config.betnexTestMode && config.betnexTestLaunchEnabled && config.betnexApiKey);
+  const realMoneyReady = Boolean(config.betnexRealMoneyEnabled && config.betnexApiKey && config.betnexCallbackKey);
+  const launchMode = testLaunchReady ? 'TEST' : (realMoneyReady ? 'REAL' : 'REAL_NOT_CONFIGURED');
   return {
     launchMode,
     realMoneyEnabled: launchMode === 'REAL',
+    testLaunchEnabled: launchMode === 'TEST',
     protocolVerified: Boolean(config.betnexProtocolVerified && (!config.betnexRequiresProductionSecurity || config.betnexProductionEncryptionReady)),
     productionEncryptionReady: Boolean(config.betnexProductionEncryptionReady),
     callbackIpAllowlistConfigured: config.betnexCallbackAllowedIps.length > 0,
     directApiConfigured: Boolean(config.betnexApiKey),
     callbackKeyConfigured: Boolean(config.betnexCallbackKey),
     callbackPath: '/api/member/casino/callback',
-    currency: MONEY_CURRENCY
+    currency: MONEY_CURRENCY,
+    catalogCurrency: config.betnexCatalogCurrency
   };
 }
 
@@ -76,7 +79,7 @@ export function betnexCallbackSourceIp(request) {
   return sourceIp;
 }
 
-export function buildBetnexLaunchRequest(member, input = {}, balance) {
+export function buildBetnexLaunchRequest(member, input = {}, balance, currency = MONEY_CURRENCY) {
   const gameId = clean(input.gameId, 80);
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(gameId)) throw new AppError(400, 'Game tidak valid.', 'CASINO_GAME_INVALID');
   const memberAlias = buildBetnexMemberAlias(member?.id);
@@ -90,7 +93,7 @@ export function buildBetnexLaunchRequest(member, input = {}, balance) {
     lang: 'en',
     home_url: 'https://gasterus.fun',
     platform,
-    currency: MONEY_CURRENCY
+    currency
   };
 }
 
@@ -157,7 +160,7 @@ export async function betnexGamesForCurrency(provider, currency = MONEY_CURRENCY
   return games.filter(item => Number(item?.status) === 1 && clean(item?.game_uid, 80) && clean(item?.game_name, 80));
 }
 
-function normalizeLaunch(payload) {
+function normalizeLaunch(payload, mode = 'REAL') {
   if (payload?.success === false || payload?.code !== 0) {
     throw new AppError(502, clean(payload?.message || payload?.msg, 180) || 'Betnex menolak sesi game.', 'BETNEX_LAUNCH_REJECTED');
   }
@@ -166,21 +169,28 @@ function normalizeLaunch(payload) {
   try { parsed = new URL(gameUrl); } catch {}
   if (!parsed || parsed.protocol !== 'https:') throw new AppError(502, 'Betnex tidak mengembalikan URL game HTTPS yang valid.', 'BETNEX_LAUNCH_URL_INVALID');
   const expiresIn = Number(payload?.payload?.expires_in || payload?.expires_in);
-  return { gameUrl: parsed.toString(), mode: 'REAL', expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 60 };
+  return { gameUrl: parsed.toString(), mode, expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 60 };
 }
 
 export async function launchBetnexGame(member, input = {}, fetchImpl = fetch, { transaction = tx } = {}) {
-  if (config.betnexRequiresProductionSecurity && !config.betnexProductionEncryptionReady) {
+  const testMode = Boolean(config.betnexTestMode && config.betnexTestLaunchEnabled);
+  if (!testMode && config.betnexRequiresProductionSecurity && !config.betnexProductionEncryptionReady) {
     throw new AppError(503, 'Enkripsi produksi Betnex belum diimplementasikan dan diverifikasi.', 'BETNEX_ENCRYPTION_NOT_READY');
   }
-  if (!config.betnexRealMoneyEnabled) throw new AppError(503, 'Mode saldo nyata casino belum diaktifkan.', 'BETNEX_REAL_MONEY_DISABLED');
-  if (!config.betnexApiKey || !config.betnexCallbackKey) throw new AppError(503, 'Kredensial Betnex atau callback belum dikonfigurasi.', 'BETNEX_WALLET_NOT_CONFIGURED');
-  const account = await transaction(client => memberAccount(client, member?.id));
-  if (account.status !== 'ACTIVE') throw new AppError(409, 'Akun saldo tidak aktif.', 'LEDGER_ACCOUNT_INACTIVE');
-  const body = buildBetnexLaunchRequest(member, input, Number(account.current_balance));
+  if (!testMode && !config.betnexRealMoneyEnabled) throw new AppError(503, 'Mode saldo nyata casino belum diaktifkan.', 'BETNEX_REAL_MONEY_DISABLED');
+  if (!config.betnexApiKey || (!testMode && !config.betnexCallbackKey)) throw new AppError(503, 'Kredensial Betnex atau callback belum dikonfigurasi.', 'BETNEX_WALLET_NOT_CONFIGURED');
+  let body;
+  if (testMode) {
+    // Sandbox launches use a fixed test balance; never expose or send the member's IDR ledger balance.
+    body = buildBetnexLaunchRequest(member, input, config.betnexTestBalance, config.betnexCatalogCurrency);
+  } else {
+    const account = await transaction(client => memberAccount(client, member?.id));
+    if (account.status !== 'ACTIVE') throw new AppError(409, 'Akun saldo tidak aktif.', 'LEDGER_ACCOUNT_INACTIVE');
+    body = buildBetnexLaunchRequest(member, input, Number(account.current_balance), MONEY_CURRENCY);
+  }
   try {
     const payload = await betnexDirectRequest('/casino/getgameurl', { body, fetchImpl });
-    return normalizeLaunch(payload);
+    return normalizeLaunch(payload, testMode ? 'TEST' : 'REAL');
   } catch (error) {
     if (error instanceof AppError) throw error;
     logger.error('Betnex direct launch request failed', { error: error?.message || 'fetch-failed' });
