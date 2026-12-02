@@ -26,7 +26,7 @@ import { createRegistrationCaptcha, registrationAccountNumberAvailability, regis
 import { totoMarketsHealth, totoMarketsDetail, simpleHealth } from './health-check.js';
 import { requestMemberPasswordReset, resetMemberPasswordByToken } from './password-reset.js';
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
-import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
+import { betnexCallbackSourceIp, processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
 import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
 import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews } from './sportsbook-next/settlement-service.js';
@@ -37,7 +37,7 @@ const routes=[];
 const add=(method,pattern,handler,options)=>routes.push(route(method,pattern,handler,options));
 const asInt=(v,fallback,min=0,max=1000)=>{const n=Number(v);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback};
 function internal(request,channel){const expected=channel==='member'?config.memberProxySecret:channel==='admin'?config.adminProxySecret:config.opsInternalSecret;assert(request.headers['x-internal-proxy-secret']===expected,404,'Not found','NOT_FOUND');}
-async function rateLimit(request,key,limit,windowSec){const ip=clientIp(request);const redisKey=`rate:${key}:${ip}`;const count=await redis.incr(redisKey);if(count===1)await redis.expire(redisKey,windowSec);if(count>limit){metrics.rateLimited++;throw new AppError(429,'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.','RATE_LIMITED');}}
+async function rateLimit(request,key,limit,windowSec,ipOverride=null){const ip=String(ipOverride||clientIp(request));const redisKey=`rate:${key}:${ip}`;const count=await redis.incr(redisKey);if(count===1)await redis.expire(redisKey,windowSec);if(count>limit){metrics.rateLimited++;throw new AppError(429,'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.','RATE_LIMITED');}}
 async function memberSession(request){internal(request,'member');return session(request,'MEMBER');}
 async function optionalMemberSession(request){internal(request,'member');try{return await session(request,'MEMBER');}catch{return null;}}
 async function ownerSession(request,permission){internal(request,'admin');const s=await session(request,'OWNER');const {rows}=await query(`SELECT username,status,EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role_code='OWNER') AS is_owner FROM users WHERE id=$1`,[s.userId]);assert(rows[0]?.status==='ACTIVE'&&rows[0]?.is_owner,403,'Akses khusus OWNER tidak tersedia.','OWNER_REQUIRED');s.roles=['OWNER'];if(permission)requirePermission(s,permission);return s;}
@@ -171,7 +171,36 @@ add('GET',/^\/api\/member\/gaming-history$/,async({req,res,url})=>{const s=await
 add('GET',/^\/api\/member\/casino\/providers$/,async({req,res})=>{await optionalMemberSession(req);await rateLimit(req,'casino-providers',60,60);ok(res,await casinoProviders());});
 add('GET',/^\/api\/member\/casino\/games$/,async({req,res,url})=>{await optionalMemberSession(req);await rateLimit(req,'casino-games',60,60);ok(res,await casinoGames(url.searchParams.get('provider')||''));});
 add('POST',/^\/api\/member\/casino\/launch$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'casino-launch',12,60);const member=await userById(s.userId);assert(member.status==='ACTIVE',403,'Akun tidak aktif.','ACCOUNT_INACTIVE');ok(res,await launchCasinoGame(member,await body(req)));});
-add('POST',/^\/api\/member\/casino\/callback$/,async({req,res})=>{try{await rateLimit(req,'betnex-callback',120,60);}catch(error){const limited=error?.status===429;const status=limited?400:500;const result={status,body:{success:false,msg:limited?'Callback rate limit exceeded.':'Callback service unavailable.',handle:false,money:0}};recordBetnexCallbackLog(null,result);return json(res,status,result.body);}let input;try{input=await body(req,65536);}catch{const result={status:400,body:{success:false,msg:'Callback payload tidak valid.',handle:false,money:0}};recordBetnexCallbackLog(null,result);return json(res,400,result.body);}try{const result=await processBetnexCallback(input);return json(res,result.status,result.body);}catch(error){logger.error('Betnex callback route failed',{code:error?.code||'CALLBACK_FAILED'});const result={status:500,body:{success:false,msg:'Callback belum dapat diproses.',handle:false,money:0}};recordBetnexCallbackLog(input,result);return json(res,500,result.body);}});
+add('POST',/^\\/api\\/member\\/casino\\/callback$/,async({req,res})=>{
+  // Verify the TCP peer (or a configured trusted proxy's overwritten header) before body parsing.
+  const sourceIp=betnexCallbackSourceIp(req);
+  if(!sourceIp){
+    const result={status:400,body:{success:false,msg:'Sumber callback Betnex tidak diizinkan.',handle:false,money:0}};
+    recordBetnexCallbackLog({source_ip:req.socket?.remoteAddress||'unknown'},result);
+    logger.warn('Betnex callback rejected',{reason:'source-ip-not-allowlisted'});
+    return json(res,400,result.body);
+  }
+  try{await rateLimit(req,'betnex-callback',120,60,sourceIp);}
+  catch(error){
+    const limited=error?.status===429;const status=limited?400:500;
+    const result={status,body:{success:false,msg:limited?'Callback rate limit exceeded.':'Callback service unavailable.',handle:false,money:0}};
+    recordBetnexCallbackLog({source_ip:sourceIp},result);return json(res,status,result.body);
+  }
+  let input;
+  try{input=await body(req,65536);}
+  catch{
+    const result={status:400,body:{success:false,msg:'Callback payload tidak valid.',handle:false,money:0}};
+    recordBetnexCallbackLog({source_ip:sourceIp},result);return json(res,400,result.body);
+  }
+  try{
+    const result=await processBetnexCallback(input,{sourceIp});
+    return json(res,result.status,result.body);
+  }catch(error){
+    logger.error('Betnex callback route failed',{code:error?.code||'CALLBACK_FAILED'});
+    const result={status:500,body:{success:false,msg:'Callback belum dapat diproses.',handle:false,money:0}};
+    recordBetnexCallbackLog({source_ip:sourceIp,body:input},result);return json(res,500,result.body);
+  }
+});
 add('GET',/^\/api\/member\/casino\/status$/,async({req,res})=>{await optionalMemberSession(req);ok(res,casinoRapidApiStatus());});
 add('GET',/^\/member-api\/markets$/,async({req,res,url})=>{internal(req,'member');const limit=asInt(url.searchParams.get('limit'),100,1,100),offset=asInt(url.searchParams.get('offset'),0,0,10000),includeHistorical=url.searchParams.get('includeHistorical')==='1';const result=await listMarkets({category:url.searchParams.get('category'),q:url.searchParams.get('q'),limit:100,offset:0,includeHistorical});const visible=result.items.filter(memberMarketVisible);const page=visible.slice(offset,offset+limit);const items=page.map(x=>({slug:x.slug,code:x.code,name:x.name,result:(x.result&&/^\d{3,6}$/.test(x.result))?x.result:(x.resultTrusted?x.result:null),period:x.period,category:x.category,tags:x.tags,status:x.status,sortOrder:x.sortOrder,updatedAt:x.updatedAt,drawDate:x.drawDate,drawTime:x.drawTime,resultHistorical:Boolean(x.resultHistorical),liveVerificationStatus:x.liveVerificationStatus||null,stale:Boolean(x.stale||false),bettingStatus:x.bettingStatus||'SUSPENDED',bettingPeriod:x.bettingPeriod||null,closeAt:x.closeAt||null,bettingReady:Boolean(x.bettingReady),readinessReason:x.readinessReason||null}));respondEnvelope(res,items,{total:visible.length,limit,offset,updatedAt:items.map(x=>x.updatedAt).filter(Boolean).sort().at(-1)||null});});
 // Public bank status endpoint (no auth required) — homepage bank status from payment_methods (READ-ONLY)
