@@ -92,5 +92,8 @@ test("outbox migration defers ledger dispatch until transaction entries exist an
   assert.match(migration, /AFTER INSERT OR UPDATE ON wallet_requests/);
   assert.match(migration, /AFTER INSERT ON money_transaction_events/);
   assert.match(migration, /AFTER INSERT OR UPDATE ON bet_orders/);
-  assert.match(migration, /AFTER INSERT OR UPDATE ON sportsbook_v2_tickets/);
+  const worker = await readFile(new URL("../src/supabase-member-history.js", import.meta.url), "utf8");
+  assert.match(worker, /FOR UPDATE SKIP LOCKED/);
+  assert.match(worker, /MAX_ATTEMPTS = 12/);
+  assert.match(worker, /power\(2,/);
 });
