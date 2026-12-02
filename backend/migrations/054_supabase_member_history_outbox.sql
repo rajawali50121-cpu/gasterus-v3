@@ -36,7 +36,7 @@ BEGIN
     WHEN 'sportsbook_v2_tickets' THEN
       v_entity_type := 'SPORTSBOOK_TICKET';
       v_entity_id := NEW.id::text;
-      v_source_event_id := COALESCE(NEW.updated_at::text, NEW.accepted_at::text);
+      v_source_event_id := COALESCE(NEW.reviewed_at::text, NEW.review_detected_at::text, NEW.settled_at::text, NEW.accepted_at::text);
     WHEN 'sportsbook_v2_settlement_revisions' THEN
       v_entity_type := 'SPORTSBOOK_SETTLEMENT_REVISION';
       v_entity_id := NEW.ticket_id::text;
