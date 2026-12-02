@@ -27,7 +27,7 @@ Railway migration `054_supabase_member_history_outbox.sql` adds a transactional 
 
 The worker and Supabase-backed reads are gated by `SUPABASE_MEMBER_HISTORY_SYNC_ENABLED=true`. The default is disabled. When disabled, existing member reads remain on Railway. When enabled, a Supabase read error returns a controlled 503; it does not silently switch sources. The worker also requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
-The four Supabase tables have RLS enabled. `anon` and `authenticated` have no table privileges; only the backend's service role may access them. Do not loosen these grants or expose the key to Cloudflare Pages/browser JavaScript. Since there is no Supabase Auth mapping for GASTERUS accounts, do not create a policy that assumes `auth.uid() = users.id`.
+The Supabase schema is versioned under `supabase/migrations/` as `20261202155916_gasterus_member_read_models_v1.sql` and `20261202161132_gasterus_member_betting_details_v1.sql`. The latter adds a safe details object for legacy bet display metadata. The four Supabase tables have RLS enabled. `anon` and `authenticated` have no table privileges; only the backend's service role may access them. Do not loosen these grants or expose the key to Cloudflare Pages/browser JavaScript. Since there is no Supabase Auth mapping for GASTERUS accounts, do not create a policy that assumes `auth.uid() = users.id`.
 
 ## Member API
 
@@ -37,7 +37,7 @@ The four Supabase tables have RLS enabled. `anon` and `authenticated` have no ta
 - `GET /api/member/history/wallet-requests?limit=20&offset=0`
 - Existing `GET /api/member/sportsbook/v2/tickets` also reads the Supabase betting projection when the feature flag is on.
 
-All routes require `memberSession(req)`; `member.userId` is the only member filter. Limits are capped at 100 rows and offsets at 1,000,000.
+All routes require `memberSession(req)`; `member.userId` is the only member filter. Limits are bounded (100 rows for betting/ledger and 300 for wallet requests) and offsets at 1,000,000. Existing `GET /api/member/bets`, `GET /api/member/wallet-requests`, and `GET /api/member/wallet-ledger` also switch to their Supabase read models only when the flag is enabled; otherwise they retain Railway reads. The member sportsbook history page now calls the v2 ticket endpoint.
 
 ## Activation checklist
 
