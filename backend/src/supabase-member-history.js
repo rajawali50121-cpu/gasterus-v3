@@ -96,12 +96,13 @@ async function upsertRows(table, rows, conflict) {
   });
 }
 
-export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, offset = 0, sourceType = null } = {}) {
+export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, offset = 0, sourceType = null, status = null } = {}) {
   const table = SUPABASE_TABLES[kind];
   if (!table) throw new AppError(400, "Jenis riwayat tidak valid.", "MEMBER_HISTORY_KIND_INVALID");
   if (!isSupabaseMemberHistorySyncEnabled()) throw new AppError(409, "Riwayat belum dialihkan ke Supabase.", "MEMBER_HISTORY_SYNC_DISABLED");
   if (!supabaseConfig()) throw new AppError(503, "Layanan riwayat belum siap.", "SUPABASE_HISTORY_NOT_CONFIGURED");
-  const safeLimit = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 20;
+  const maxLimit = kind === "walletRequests" ? 300 : 100;
+  const safeLimit = Number.isInteger(limit) ? Math.min(maxLimit, Math.max(1, limit)) : 20;
   const safeOffset = Number.isInteger(offset) ? Math.min(1000000, Math.max(0, offset)) : 0;
   const params = new URLSearchParams({
     select: "*",
@@ -112,6 +113,10 @@ export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, of
   });
   if (kind === "betting" && ["SPORTSBOOK_V2", "LEGACY_BET_ORDER"].includes(sourceType)) {
     params.set("source_type", `eq.${sourceType}`);
+  }
+  const allowedBetStatuses = ["DRAFT", "ACCEPTED", "SETTLEMENT_PENDING", "SETTLED_WON", "SETTLED_LOST", "WON", "LOST", "VOID", "CANCELLED", "PARTIAL_VOID", "PARTIAL_WIN", "PARTIAL_LOSS", "CASHED_OUT"];
+  if (kind === "betting" && allowedBetStatuses.includes(String(status || "").toUpperCase())) {
+    params.set("status", `eq.${String(status).toUpperCase()}`);
   }
   try {
     const response = await supabaseFetch(`${table.name}?${params.toString()}`, {
