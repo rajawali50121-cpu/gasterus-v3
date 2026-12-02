@@ -307,8 +307,8 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
   let resolvedBalance = 0;
   try {
     return await transaction(async client => {
-      await client.query("SET LOCAL lock_timeout = '300ms'");
-      await client.query("SET LOCAL statement_timeout = '1000ms'");
+      await client.query("SET LOCAL lock_timeout = '200ms'");
+      await client.query("SET LOCAL statement_timeout = '300ms'");
       const callbackKey = `${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [callbackKey]);
       const userResult = await client.query(
