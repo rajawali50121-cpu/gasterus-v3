@@ -514,13 +514,13 @@ test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket i
   const now = 1_800_000_000_000;
   const readiness = await getSportsbookBetAcceptanceReadiness({
     loadMappingCount: async () => 1,
-    loadRiskReserveBalance: async () => 9_999_999,
+    loadRiskReserveBalance: async () => 9_989_999,
     redis: healthyRedis(now), env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
-  assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PAYOUT"));
-  assert.equal(readiness.riskReserveBalance, 9_999_999);
-  assert.equal(readiness.requiredRiskReserveBalance, 10_000_000);
+  assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"));
+  assert.equal(readiness.riskReserveBalance, 9_989_999);
+  assert.equal(readiness.requiredRiskReserveBalance, 9_990_000);
 });
 
 test("per-ticket provider schedule validation replaces a separate Daily Schedules readiness count", async () => {
