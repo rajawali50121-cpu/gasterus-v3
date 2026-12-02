@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS supabase_member_history_outbox (
     'WALLET_REQUEST','LEGACY_BET_ORDER'
   )),
   entity_id TEXT NOT NULL,
-  source_event_id TEXT,
+  source_event_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'PENDING'
     CHECK (status IN ('PENDING','PROCESSING','COMPLETED','DEAD')),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS supabase_member_history_outbox (
   locked_at TIMESTAMPTZ,
   processed_at TIMESTAMPTZ,
   last_error_code TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(entity_type, entity_id, source_event_id)
 );
 CREATE INDEX IF NOT EXISTS supabase_member_history_outbox_pending_idx
   ON supabase_member_history_outbox(status, available_at, created_at)
@@ -36,7 +37,7 @@ BEGIN
     WHEN 'sportsbook_v2_tickets' THEN
       v_entity_type := 'SPORTSBOOK_TICKET';
       v_entity_id := NEW.id::text;
-      v_source_event_id := COALESCE(NEW.reviewed_at::text, NEW.review_detected_at::text, NEW.settled_at::text, NEW.accepted_at::text);
+      v_source_event_id := txid_current()::text;
     WHEN 'sportsbook_v2_settlement_revisions' THEN
       v_entity_type := 'SPORTSBOOK_SETTLEMENT_REVISION';
       v_entity_id := NEW.ticket_id::text;
@@ -44,7 +45,7 @@ BEGIN
     WHEN 'wallet_requests' THEN
       v_entity_type := 'WALLET_REQUEST';
       v_entity_id := NEW.id::text;
-      v_source_event_id := COALESCE(NEW.updated_at::text, NEW.created_at::text);
+      v_source_event_id := txid_current()::text;
     WHEN 'money_transaction_events' THEN
       v_entity_type := 'WALLET_REQUEST';
       v_entity_id := NEW.wallet_request_id::text;
@@ -52,13 +53,14 @@ BEGIN
     WHEN 'bet_orders' THEN
       v_entity_type := 'LEGACY_BET_ORDER';
       v_entity_id := NEW.id::text;
-      v_source_event_id := COALESCE(NEW.updated_at::text, NEW.created_at::text);
+      v_source_event_id := txid_current()::text;
     ELSE
       RAISE EXCEPTION 'Unsupported outbox source table: %', TG_TABLE_NAME;
   END CASE;
 
   INSERT INTO supabase_member_history_outbox(entity_type, entity_id, source_event_id)
-  VALUES (v_entity_type, v_entity_id, v_source_event_id);
+  VALUES (v_entity_type, v_entity_id, v_source_event_id)
+  ON CONFLICT (entity_type, entity_id, source_event_id) DO NOTHING;
 
   RETURN NEW;
 END;
@@ -80,7 +82,8 @@ BEGIN
       AND a.owner_user_id IS NOT NULL
   ) THEN
     INSERT INTO supabase_member_history_outbox(entity_type, entity_id, source_event_id)
-    VALUES ('LEDGER_TRANSACTION', NEW.id::text, NEW.id::text);
+    VALUES ('LEDGER_TRANSACTION', NEW.id::text, NEW.id::text)
+    ON CONFLICT (entity_type, entity_id, source_event_id) DO NOTHING;
   END IF;
   RETURN NEW;
 END;
@@ -121,7 +124,8 @@ FOR EACH ROW EXECUTE FUNCTION enqueue_supabase_member_history();
 -- all reads and idempotent upserts after this transaction has committed.
 INSERT INTO supabase_member_history_outbox(entity_type, entity_id, source_event_id)
 SELECT 'SPORTSBOOK_TICKET', id::text, id::text
-FROM sportsbook_v2_tickets;
+FROM sportsbook_v2_tickets
+ON CONFLICT (entity_type, entity_id, source_event_id) DO NOTHING;
 
 INSERT INTO supabase_member_history_outbox(entity_type, entity_id, source_event_id)
 SELECT 'LEDGER_TRANSACTION', t.id::text, t.id::text
@@ -132,15 +136,18 @@ WHERE EXISTS (
   WHERE e.transaction_id=t.id
     AND a.account_type='MEMBER'
     AND a.owner_user_id IS NOT NULL
-);
+)
+ON CONFLICT (entity_type, entity_id, source_event_id) DO NOTHING;
 
 INSERT INTO supabase_member_history_outbox(entity_type, entity_id, source_event_id)
 SELECT 'WALLET_REQUEST', id::text, id::text
-FROM wallet_requests;
+FROM wallet_requests
+ON CONFLICT (entity_type, entity_id, source_event_id) DO NOTHING;
 
 INSERT INTO supabase_member_history_outbox(entity_type, entity_id, source_event_id)
 SELECT 'LEGACY_BET_ORDER', id::text, id::text
 FROM bet_orders
-WHERE wallet_mode='CASH';
+WHERE wallet_mode='CASH'
+ON CONFLICT (entity_type, entity_id, source_event_id) DO NOTHING;
 
 COMMIT;
