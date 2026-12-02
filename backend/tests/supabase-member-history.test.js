@@ -88,9 +88,9 @@ test("Supabase configuration rejects non-HTTPS public endpoints and missing cred
 test("outbox migration defers ledger dispatch until transaction entries exist and enqueues source changes", async () => {
   const migration = await readFile(new URL("../migrations/054_supabase_member_history_outbox.sql", import.meta.url), "utf8");
   assert.match(migration, /DEFERRABLE INITIALLY DEFERRED/);
-  assert.match(migration, /FOR UPDATE OR UPDATE ON sportsbook_v2_tickets/);
+  assert.match(migration, /AFTER INSERT OR UPDATE ON sportsbook_v2_tickets/);
   assert.match(migration, /AFTER INSERT OR UPDATE ON wallet_requests/);
   assert.match(migration, /AFTER INSERT ON money_transaction_events/);
   assert.match(migration, /AFTER INSERT OR UPDATE ON bet_orders/);
-  assert.match(migration, /FOR UPDATE OR UPDATE ON sportsbook_v2_tickets/);
+  assert.match(migration, /AFTER INSERT OR UPDATE ON sportsbook_v2_tickets/);
 });
