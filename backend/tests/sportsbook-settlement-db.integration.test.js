@@ -99,7 +99,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_provider_market_mappings(
          provider_product,sport_id,provider_market_id,provider_market_name,period_code,
          market_code,mapping_status,enabled,outcomes
-       ) VALUES('odds_comparison_v2','sr:sport:1','sr:market:1','Match Winner','FT',
+       ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:1','Match Winner','FT',
                 'SOCCER_1X2_3WAY','VERIFIED',TRUE,
                 '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb)
        ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
