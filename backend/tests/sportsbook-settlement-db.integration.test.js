@@ -258,6 +258,24 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(duplicate.id, accepted.id);
     assert.equal(providerCalls, 1);
 
+    const balanceBeforeInsufficient = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    await assert.rejects(
+      createSportsbookTicket(memberSession, {
+        ...acceptanceInput, idempotencyKey: `sportsbook-acceptance:${suffix}:insufficient-balance`
+      }, { redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient }),
+      assertCode("INSUFFICIENT_BALANCE")
+    );
+    const balanceAfterInsufficient = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    assert.equal(Number(balanceAfterInsufficient.rows[0].current_balance),
+      Number(balanceBeforeInsufficient.rows[0].current_balance),
+      "A rejected insufficient-balance ticket must not debit or mutate the member ledger.");
+
     const beforeChangedOdds = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
       [memberId]
