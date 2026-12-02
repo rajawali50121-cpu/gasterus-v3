@@ -28,7 +28,7 @@ if (!['test', 'production'].includes(betnexEnvironment)) throw new Error('BETNEX
 // Never send the production API key over that transport.
 const betnexApiKey = optionalSecret(betnexEnvironment === 'test' ? 'BETNEX_TEST_API_KEY' : 'BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || (betnexEnvironment === 'production' ? betnexApiKey : '');
-const betnexBaseUrlInput = String(process.env.BETNEX_BASE_URL || (betnexEnvironment === 'production' ? 'https://livecasinoapi.betnex.co/casino' : 'http://livecasinoapi.betnex.co:8055/casino')).trim().replace(/\\/+$/, '');
+const betnexBaseUrlInput = String(process.env.BETNEX_BASE_URL || (betnexEnvironment === 'production' ? 'https://livecasinoapi.betnex.co/casino' : 'http://livecasinoapi.betnex.co:8055/casino')).trim().replace(/\/+$/, '');
 let betnexBaseUrl;
 try {
   const parsedBetnexBaseUrl = new URL(betnexBaseUrlInput);
