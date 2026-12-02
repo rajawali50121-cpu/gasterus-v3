@@ -180,7 +180,14 @@ export const config = Object.freeze({
   betnexCallbackKey,
   betnexBaseUrl,
   betnexProtocolVerified,
-  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
+  betnexCallbackAllowedIps,
+  betnexTrustedProxyIps,
+  betnexForwardedIpHeader,
+  isProduction,
+  betnexProductionEncryptionReady,
+  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) &&
+    betnexProtocolVerified &&
+    (!isProduction || (betnexProductionEncryptionReady && betnexCallbackAllowedIps.length > 0))
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
