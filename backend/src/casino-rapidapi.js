@@ -274,17 +274,6 @@ export async function casinoGames(provider) {
   const payload = { data: await betnexGamesForCurrency(code, 'IDR') };
   const games = normalizeGames(payload, code);
   return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: 'IDR' };
-
-  /* Legacy RapidAPI catalogue fallback intentionally disabled for the member lobby.
-  const payload = await rapidFetch('/casino/getallgamesandprovider', { provider: code });
-  const games = normalizeGames(payload, code);
-  return {
-    provider: payload?.provider || code,
-    total: Number(payload?.totalGames) || games.length,
-    games,
-    fetchedAt: new Date().toISOString(),
-  };
-  */
 }
 
 export function buildCasinoDemoRequest(memberId, input = {}) {
