@@ -57,11 +57,12 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
             provider_event_id,provider_market_key,provider_market_id,market_name,is_live,is_active,snapshot_at,provider_generated_at,provider_payload
           ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
           ON CONFLICT(provider_event_id,provider_market_key) DO UPDATE SET
-            market_name=excluded.market_name,is_live=excluded.is_live,is_active=TRUE,
+            market_name=excluded.market_name,is_live=excluded.is_live,is_active=excluded.is_active,
             snapshot_at=excluded.snapshot_at,provider_generated_at=excluded.provider_generated_at,
             provider_payload=excluded.provider_payload
-        `,[event.id,market.key||`${market.id}|${market.name||market.id}`,market.id,market.name||null,market.live===true,fetchedAt,event.providerGeneratedAt ? new Date(event.providerGeneratedAt) : null,JSON.stringify(market)]);
+        `,[event.id,market.key||`${market.id}|${market.name||market.id}`,market.id,market.name||null,market.live===true,market.removed !== true,fetchedAt,event.providerGeneratedAt ? new Date(event.providerGeneratedAt) : null,JSON.stringify(market)]);
         marketCount += 1;
+        if (market.removed === true) continue;
 
         for (const book of market.books||[]) {
           for (const outcome of book.outcomes||[]) {
