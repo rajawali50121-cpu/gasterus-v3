@@ -214,6 +214,13 @@ test('real-money catalog hides providers and games unsupported for IDR', async (
   assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
 });
 
+test('Betnex callback source IP ignores forwarded headers when there is no trusted proxy', () => {
+  assert.equal(wallet.betnexCallbackSourceIp({
+    socket: { remoteAddress: '::ffff:192.0.2.7' },
+    headers: { 'x-forwarded-for': '203.0.113.99', 'cf-connecting-ip': '203.0.113.99' }
+  }), '192.0.2.7');
+});
+
 test('Betnex real-money mode requires explicit protocol verification', () => {
   assert.equal(wallet.betnexWalletStatus().launchMode, 'REAL');
   assert.equal(wallet.betnexWalletStatus().protocolVerified, true);
@@ -373,7 +380,7 @@ test('unknown game_uid is processed and the round is explicitly marked UNMAPPED'
 test('Betnex callback rejects insufficient balance without committing callback data', async () => {
   const store = fakeStore(50);
   const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
-  assert.equal(result.status, 400);
+  assert.equal(result.status, 500);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.success, false);
   assert.equal(result.body.money, 50);
@@ -557,7 +564,7 @@ test('production Betnex endpoint defaults to HTTPS and rejects the HTTP test end
   assert.match(insecure.stderr, /production must use HTTPS/);
 });
 
-test('production config keeps Betnex real-money disabled unless its production flags are explicitly set', () => {
+test('production Betnex gate stays closed when flags and placeholder IP are set but AES is not implemented', () => {
   const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const env = {
     PATH: process.env.PATH || '',
@@ -569,11 +576,16 @@ test('production config keeps Betnex real-money disabled unless its production f
     OPS_INTERNAL_SECRET: 'o'.repeat(48),
     SESSION_HMAC_KEY: 's'.repeat(48),
     API_KEY_PEPPER: 'p'.repeat(48),
-    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64')
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_API_KEY: 'not-a-real-key',
+    BETNEX_CALLBACK_KEY: 'not-a-real-callback-key',
+    BETNEX_REAL_MONEY_ENABLED: 'true',
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
+    BETNEX_CALLBACK_ALLOWED_IPS: '192.0.2.10'
   };
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled,config.betnexProductionEncryptionReady)"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /false/);
+  assert.match(result.stdout, /false false/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
