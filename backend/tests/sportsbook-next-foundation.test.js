@@ -556,6 +556,37 @@ test("normalizer preserves scheduled events with no available markets and provid
   assert.equal(rows[0].providerGeneratedAt, "2026-11-25T01:02:03.000Z");
 });
 
+test("removed provider markets remain inactive and cannot persist bettable prices", async () => {
+  const normalized = normalizeEventMarkets({
+    generated_at: "2026-11-25T00:00:00.000Z",
+    sport_event: {
+      id: "sr:sport_event:999", start_time: "2026-11-25T12:00:00.000Z",
+      start_time_confirmed: true, status: "not_started"
+    },
+    markets: [{
+      id: "sr:market:1", name: "Winner", is_live: false, removed: "true",
+      books: [{ id: "sr:book:1", name: "Book", outcomes: [
+        { id: "sr:outcome:1", type: "home", odds_decimal: "2.10" }
+      ] }]
+    }]
+  });
+  assert.equal(normalized.markets[0].removed, true);
+  const statements = [];
+  await persistSportsbookSnapshot([{
+    ...normalized.event, sportId: "sr:sport:1", markets: normalized.markets
+  }], "2026-11-25T00:00:01.000Z", {
+    complete: true,
+    scopes: [{ sportId: "sr:sport:1", date: "2026-11-25", ids: ["sr:sport_event:999"] }],
+    transaction: async callback => callback({
+      query: async (sql, params) => { statements.push({ sql, params }); return { rowCount: 1 }; }
+    })
+  });
+  const marketInsert = statements.find(item => item.sql.includes("INSERT INTO sportsbook_v2_markets"));
+  assert.equal(marketInsert.params[5], false, "A provider-removed market must be persisted as inactive.");
+  assert.equal(statements.some(item => item.sql.includes("INSERT INTO sportsbook_v2_prices")), false,
+    "A provider-removed market must never create active price rows.");
+});
+
 test("normalizer rejects malformed event identity instead of silently dropping the row", () => {
   assert.throws(() => normalizeDailySportEventMarkets({
     sport_schedule_sport_event_markets: [{ sport_event: { id: "not-a-provider-event" }, markets: [] }]
