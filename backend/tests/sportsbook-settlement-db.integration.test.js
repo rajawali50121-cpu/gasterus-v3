@@ -278,6 +278,21 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(providerCalls, 1,
       "An obviously insufficient balance must be rejected before spending a Sportradar revalidation call.");
 
+    // Re-fund the member so the following changed-odds assertion reaches the
+    // provider validation path rather than being short-circuited by balance.
+    await tx(async client => {
+      await postTransfer(client, {
+        memberId,
+        systemCode: sourceCode,
+        memberDelta: 10_000,
+        type: "TEST_SPORTSBOOK_MEMBER_REFUNDING",
+        referenceType: "SPORTSBOOK_TEST_FUNDING",
+        referenceId: suffix,
+        idempotencyKey: `sportsbook-test:${suffix}:member-refund`,
+        actorId
+      });
+    });
+
     const beforeChangedOdds = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
       [memberId]
