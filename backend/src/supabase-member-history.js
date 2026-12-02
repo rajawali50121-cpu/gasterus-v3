@@ -89,9 +89,10 @@ async function supabaseFetch(path, { method = "GET", body, prefer, headers = {} 
 async function upsertRows(table, rows, conflict) {
   if (!rows.length) return;
   const path = `${table}?on_conflict=${encodeURIComponent(conflict)}`;
+  const syncedAt = new Date().toISOString();
   await supabaseFetch(path, {
     method: "POST",
-    body: rows,
+    body: rows.map(row => ({ ...row, synced_at: syncedAt })),
     prefer: "resolution=merge-duplicates,return=minimal"
   });
 }
