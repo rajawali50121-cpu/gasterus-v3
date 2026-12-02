@@ -497,7 +497,7 @@ test('Betnex callback route is provider-reachable without the member proxy secre
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   const callbackRoute = app.slice(routeStart, routeEnd);
   assert.doesNotMatch(callbackRoute, /internal\(req,'member'\)/);
-  assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60\)/);
+  assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60,sourceIp\)/);
   assert.match(callbackRoute, /betnexCallbackSourceIp\(req\)/);
   assert.match(callbackRoute, /processBetnexCallback\(input,\{sourceIp\}\)/);
   assert.match(callbackRoute, /rateLimit\(req,'betnex-callback',120,60,sourceIp\)/);
