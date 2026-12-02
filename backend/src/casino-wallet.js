@@ -383,7 +383,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
 }
 
 export async function processBetnexCallback(payload, options = {}) {
-  const { callbackLogInsert = insertBetnexCallbackLog, ...coreOptions } = options;
+  const { callbackLogInsert = insertBetnexCallbackLog, sourceIp, ...coreOptions } = options;
   let result;
   if (config.isProduction && !config.betnexProductionEncryptionReady) {
     result = response(400, false, false, 0, 'Enkripsi callback produksi Betnex belum tersedia.');
@@ -393,6 +393,7 @@ export async function processBetnexCallback(payload, options = {}) {
     logger.error('Betnex callback processing failed', { code: error?.code || 'CALLBACK_FAILED' });
     result = response(500, false, false, 0, 'Callback belum dapat diproses.');
   }
-  recordBetnexCallbackLog(payload, result, { insert: callbackLogInsert });
+  const auditPayload = sourceIp ? { ...(payload && typeof payload === 'object' ? payload : { body: payload }), _source_ip: sourceIp } : payload;
+  recordBetnexCallbackLog(auditPayload, result, { insert: callbackLogInsert });
   return result;
 }
