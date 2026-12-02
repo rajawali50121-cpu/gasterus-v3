@@ -225,9 +225,16 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         expectedOdds: "2.10"
       }]
     };
-    const accepted = await createSportsbookTicket(memberSession, acceptanceInput, {
-      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
-    });
+    const readinessBeforeTicket = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
+    assert.equal(readinessBeforeTicket.enabled, true, `Readiness changed before ticket creation: ${JSON.stringify(readinessBeforeTicket)}`);
+    let accepted;
+    try {
+      accepted = await createSportsbookTicket(memberSession, acceptanceInput, {
+        redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
+      });
+    } catch (error) {
+      assert.fail(`Ticket creation readiness error: ${error.code}; details=${JSON.stringify(error.details || error.readiness || null)}`);
+    }
     fixtureTickets.push(accepted.id);
     assert.equal(accepted.duplicate, false);
     assert.equal(accepted.status, "OPEN");
