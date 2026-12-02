@@ -73,8 +73,8 @@ function clean(value, max = 120) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function guessCategory(code) {
-  const c = String(code || '').toUpperCase();
+function guessCategory(code, name = '') {
+  const c = `${String(code || '')} ${String(name || '')}`.toUpperCase();
   if (/SPORT|BETBY|PRONET|CMD|SBO|SABA|BTI|IAE|LUCKY|KOOL|TOPBET/.test(c)) return 'SPORTSBOOK';
   if (/LIVE|EVO|EZUGI|VIVO|DREAM|SAGAMING|WM|SEXY|CREED|ATMOS|ASTAR/.test(c)) return 'LIVE_CASINO';
   if (/AVIATOR|AVIATRIX|SMARTSOFT|SPRIBE|TURBO|INOUT|GALAXYS/.test(c)) return 'CRASH_ARCADE';
@@ -97,7 +97,7 @@ export function normalizeProviders(payload) {
     if (!code || seen.has(code)) continue;
     seen.add(code);
     const name = clean(typeof item === 'string' ? item : item?.name || item?.title || code, 120) || code;
-    providers.push({ code, name, category: guessCategory(code) });
+    providers.push({ code, name, category: guessCategory(code, name) });
   }
   providers.sort((a, b) => a.code.localeCompare(b.code));
   return providers;
