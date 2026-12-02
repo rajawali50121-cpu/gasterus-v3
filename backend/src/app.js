@@ -344,7 +344,7 @@ add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/cancel$/,async({req,res,par
 add('GET',/^\/api\/member\/wallet-ledger$/,async({req,res,url})=>{
   const member=await memberSession(req);
   if(isSupabaseMemberHistorySyncEnabled()){
-    const limit=asInt(url.searchParams.get('limit'),100,1,100);
+    const limit=asInt(url.searchParams.get('limit'),100,1,500);
     const page=await listSupabaseMemberHistory('transactions',member.userId,{limit,offset:0});
     ok(res,page.items.map(row=>({
       direction:Number(row.member_amount_signed)<0?'DEBIT':'CREDIT',
