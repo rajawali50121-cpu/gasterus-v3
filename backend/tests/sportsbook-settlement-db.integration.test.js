@@ -275,6 +275,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(Number(balanceAfterInsufficient.rows[0].current_balance),
       Number(balanceBeforeInsufficient.rows[0].current_balance),
       "A rejected insufficient-balance ticket must not debit or mutate the member ledger.");
+    assert.equal(providerCalls, 1,
+      "An obviously insufficient balance must be rejected before spending a Sportradar revalidation call.");
 
     const beforeChangedOdds = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
