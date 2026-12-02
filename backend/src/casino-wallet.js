@@ -113,12 +113,19 @@ async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl =
       ...(body === null ? {} : { body: JSON.stringify(body) }),
       signal: controller.signal
     });
-    const text = await response.text();
-    let payload = {};
-    try { payload = text ? JSON.parse(text) : {}; } catch {}
+    const responseText = await response.text();
+    let payload;
+    try {
+      payload = responseText ? JSON.parse(responseText) : null;
+    } catch {
+      throw new AppError(502, 'Betnex mengembalikan respons non-JSON.', 'BETNEX_RESPONSE_INVALID');
+    }
     if (!response.ok || payload?.success === false) {
       logger.error('Betnex direct API error', { path, status: response.status, code: payload?.code || null });
       throw new AppError(502, clean(payload?.message || payload?.msg, 160) || 'Betnex API gagal.', 'BETNEX_UPSTREAM_ERROR');
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new AppError(502, 'Format respons Betnex tidak valid.', 'BETNEX_RESPONSE_INVALID');
     }
     if (cacheKey) {
       if (betnexCatalogCache.size > 200) betnexCatalogCache.clear();
@@ -136,16 +143,18 @@ async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl =
 
 export async function betnexProvidersForCurrency(currency = MONEY_CURRENCY, fetchImpl = fetch) {
   const payload = await betnexDirectRequest('/casino/filterproviders', { params: { currency }, fetchImpl });
-  const providers = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.providers) ? payload.providers : [];
-  return providers.filter(item => Number(item?.status) === 1);
+  const providers = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.providers) ? payload.providers : null;
+  if (!providers) throw new AppError(502, 'Format katalog provider Betnex tidak valid.', 'BETNEX_RESPONSE_INVALID');
+  return providers.filter(item => Number(item?.status) === 1 && clean(item?.code, 60) && clean(item?.name, 120));
 }
 
 export async function betnexGamesForCurrency(provider, currency = MONEY_CURRENCY, fetchImpl = fetch) {
   const code = clean(provider, 60).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
   const payload = await betnexDirectRequest('/casino/filtergames', { params: { providercode: code, currency }, fetchImpl });
-  const games = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.games) ? payload.games : [];
-  return games.filter(item => Number(item?.status) === 1);
+  const games = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.games) ? payload.games : null;
+  if (!games) throw new AppError(502, 'Format katalog game Betnex tidak valid.', 'BETNEX_RESPONSE_INVALID');
+  return games.filter(item => Number(item?.status) === 1 && clean(item?.game_uid, 80) && clean(item?.game_name, 80));
 }
 
 function normalizeLaunch(payload) {
