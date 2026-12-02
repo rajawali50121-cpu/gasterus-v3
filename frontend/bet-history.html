@@ -435,8 +435,25 @@
       tbody.innerHTML = '<tr><td colspan="8" class="loading-cell"><div class="loading-spinner"></div>Memuat data...</td></tr>';
 
       try {
-        const res = await api.get('/member/sportsbook/bets?limit=50');
-        const bets = Array.isArray(res) ? res : (res.items || res.data || []);
+        const res = await api.get('/member/sportsbook/v2/tickets?limit=50');
+        const tickets = res?.data?.tickets || res?.tickets || [];
+        const bets = tickets.map(ticket => {
+          const legs = Array.isArray(ticket.legs) ? ticket.legs : [];
+          const eventName = legs.map(leg => {
+            const fixture = [leg.home, leg.away].filter(Boolean).join(' vs ');
+            return fixture || leg.selection || leg.market || '';
+          }).filter(Boolean).join(' • ');
+          return {
+            id: ticket.id,
+            createdAt: ticket.accepted_at,
+            eventName,
+            odds: ticket.total_odds,
+            totalStake: ticket.stake,
+            potentialPayout: ticket.potential_payout,
+            totalPayout: ticket.actual_payout,
+            status: ticket.status
+          };
+        });
         const filtered = currentStatus ? bets.filter(b => statusGroup(b.status) === currentStatus) : bets;
 
         if (filtered.length === 0) {
