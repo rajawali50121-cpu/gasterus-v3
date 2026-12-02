@@ -236,12 +236,17 @@ export async function getSportsbookBetAcceptanceReadiness({
   if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR")) reasons.push("MAX_PAYOUT_NOT_CONFIGURED");
 
   let riskReserveBalance = null;
-  const requiredRiskReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
+  const minStakeForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
+  const maxPayoutForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
+  // Member stake is separately held in SPORTSBOOK_HOLD. The risk reserve
+  // therefore covers only the maximum profit exposure (payout minus stake).
+  const requiredRiskReserve = minStakeForReserve && maxPayoutForReserve >= minStakeForReserve
+    ? maxPayoutForReserve - minStakeForReserve : null;
   try {
     riskReserveBalance = await loadRiskReserveBalance();
     if (!Number.isSafeInteger(riskReserveBalance) || riskReserveBalance < 0 ||
-        !requiredRiskReserve || riskReserveBalance < requiredRiskReserve) {
-      reasons.push("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PAYOUT");
+        !Number.isSafeInteger(requiredRiskReserve) || riskReserveBalance < requiredRiskReserve) {
+      reasons.push("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT");
     }
   } catch {
     reasons.push("RISK_RESERVE_ACCOUNT_UNAVAILABLE");
