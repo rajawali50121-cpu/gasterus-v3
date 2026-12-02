@@ -169,7 +169,7 @@ async function loadResultRevisionIds(client, eventIds) {
     SELECT DISTINCT ON (provider_event_id) id
     FROM sportsbook_v2_event_result_revisions
     WHERE provider_event_id = ANY($1::text[])
-    ORDER BY provider_event_id, received_at DESC, id DESC
+    ORDER BY provider_event_id, provider_generated_at DESC NULLS LAST, received_at DESC, id DESC
   `, [eventIds]);
   return result.rows.map(row => String(row.id));
 }
