@@ -97,3 +97,26 @@ test("outbox migration defers ledger dispatch until transaction entries exist an
   assert.match(worker, /MAX_ATTEMPTS = 12/);
   assert.match(worker, /power\(2,/);
 });
+
+test("projection upserts refresh synced_at instead of leaving an old timestamp", async () => {
+  const worker = await readFile(new URL("../src/supabase-member-history.js", import.meta.url), "utf8");
+  assert.match(worker, /body: rows\.map\(row => \(\{ \.\.\.row, synced_at: syncedAt \}\)\)/);
+});
+
+test("member reads are server-scoped to the verified GASTERUS session", async () => {
+  const app = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
+  assert.match(app, /const member=await memberSession\(req\)/);
+  assert.match(app, /listSupabaseMemberHistory\('betting',member\.userId/);
+  assert.match(app, /listSupabaseMemberHistory\('walletRequests',member\.userId/);
+  assert.match(app, /listSupabaseMemberHistory\('transactions',member\.userId/);
+});
+
+test("member sportsbook history displays only actual ledger credits, including refund states", async () => {
+  const page = await readFile(new URL("../../frontend/bet-history.html", import.meta.url), "utf8");
+  const start = page.indexOf("function payoutCell(bet)");
+  const end = page.indexOf("function statusBadge", start);
+  assert.ok(start >= 0 && end > start);
+  const payoutCell = page.slice(start, end);
+  assert.doesNotMatch(payoutCell, /statusGroup\(bet\?\.status\)\s*!==\s*'WON'/);
+  assert.match(payoutCell, /value\s*<=\s*0/);
+});
