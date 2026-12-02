@@ -245,8 +245,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(accepted.balanceAfter, 0);
     assert.equal(providerCalls, 1);
 
+    const replayEnv = { ...acceptanceEnv, SPORTSBOOK_BET_ACCEPTANCE_ENABLED: "false" };
     const duplicate = await createSportsbookTicket(memberSession, acceptanceInput, {
-      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
+      redis: fakeRedis, env: replayEnv, ip: "127.0.0.1", providerClient
     });
     assert.equal(duplicate.duplicate, true);
     assert.equal(duplicate.id, accepted.id);
