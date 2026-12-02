@@ -592,6 +592,14 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
   `, [session.userId, idempotencyKey]);
   if (prior.rows[0]) return mapExistingTicket(prior.rows[0], fingerprint);
 
+  // Reject an obviously unaffordable request before consuming a provider
+  // revalidation call. The financial transaction locks and checks the balance
+  // again, so this read-only preflight does not weaken race-safety.
+  const balancePreflight = await memberAccount({ query }, session.userId, false);
+  const availableBalance = Number(balancePreflight.current_balance);
+  assert(Number.isSafeInteger(availableBalance) && availableBalance >= stake, 409,
+    "Saldo tidak mencukupi.", "INSUFFICIENT_BALANCE");
+
   // Idempotent replays return the already-committed ticket without requiring
   // live provider/feed readiness. This path is read-only and cannot debit again.
   const readiness = await getSportsbookBetAcceptanceReadiness({ redis, env });
