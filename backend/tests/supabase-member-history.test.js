@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  classifyMemberPayout,
+  isSupabaseMemberHistorySyncEnabled,
+  __supabaseMemberHistory
+} from "../src/supabase-member-history.js";
+
+test("member payout projection only accepts positive ledger credits with exact source contracts", () => {
+  assert.deepEqual(classifyMemberPayout({
+    member_amount_signed: 12500,
+    transaction_type: "SPORTSBOOK_BET_PAYOUT",
+    reference_type: "SPORTSBOOK_TICKET_SETTLEMENT"
+  }), { sourceType: "SPORTSBOOK_SETTLEMENT" });
+
+  assert.deepEqual(classifyMemberPayout({
+    member_amount_signed: 10000,
+    transaction_type: "SPORTSBOOK_BET_MANUAL_VOID_REFUND",
+    reference_type: "SPORTSBOOK_TICKET_MANUAL_VOID_REFUND"
+  }), { sourceType: "SPORTSBOOK_MANUAL_REFUND" });
+
+  assert.deepEqual(classifyMemberPayout({
+    member_amount_signed: 50000,
+    transaction_type: "BET_PAYOUT",
+    reference_type: "BET_ORDER"
+  }), { sourceType: "LEGACY_BET_PAYOUT" });
+});
+
+test("potential payout, debits, losses and unverified transaction types are never recorded as paid", () => {
+  for (const row of [
+    { member_amount_signed: 0, transaction_type: "SPORTSBOOK_BET_PAYOUT", reference_type: "SPORTSBOOK_TICKET_SETTLEMENT" },
+    { member_amount_signed: -10000, transaction_type: "SPORTSBOOK_BET_PAYOUT", reference_type: "SPORTSBOOK_TICKET_SETTLEMENT" },
+    { member_amount_signed: 10000, transaction_type: "SPORTSBOOK_BET_LOST", reference_type: "SPORTSBOOK_TICKET_SETTLEMENT" },
+    { member_amount_signed: 10000, transaction_type: "SPORTSBOOK_BET_PAYOUT", reference_type: "OTHER_REFERENCE" },
+    { member_amount_signed: 10000, transaction_type: "POTENTIAL_PAYOUT", reference_type: "SPORTSBOOK_TICKET_SETTLEMENT" }
+  ]) {
+    assert.equal(classifyMemberPayout(row), null);
+  }
+});
+
+test("legacy payout classification is restricted to confirmed ledger source types", () => {
+  assert.equal(classifyMemberPayout({
+    member_amount_signed: 9000,
+    transaction_type: "BET_VOID_REFUND",
+    reference_type: "BET_ORDER"
+  }).sourceType, "LEGACY_BET_PAYOUT");
+  assert.equal(classifyMemberPayout({
+    member_amount_signed: 9000,
+    transaction_type: "BET_STAKE_SETTLED",
+    reference_type: "BET_ORDER"
+  }), null);
+});
+
+test("Supabase history sync is disabled unless the explicit feature flag is true", () => {
+  const previous = process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+  try {
+    delete process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+    assert.equal(isSupabaseMemberHistorySyncEnabled(), false);
+    process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = "false";
+    assert.equal(isSupabaseMemberHistorySyncEnabled(), false);
+    process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = "true";
+    assert.equal(isSupabaseMemberHistorySyncEnabled(), true);
+  } finally {
+    if (previous === undefined) delete process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+    else process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = previous;
+  }
+});
+
+test("Supabase configuration rejects non-HTTPS public endpoints and missing credentials", () => {
+  const previousUrl = process.env.SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    process.env.SUPABASE_URL = "http://supabase.example";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only-placeholder";
+    assert.equal(__supabaseMemberHistory.supabaseConfig(), null);
+    process.env.SUPABASE_URL = "https://gasterus.supabase.co";
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    assert.equal(__supabaseMemberHistory.supabaseConfig(), null);
+  } finally {
+    if (previousUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+  }
+});
+
+test("outbox migration defers ledger dispatch until transaction entries exist and enqueues source changes", async () => {
+  const migration = await readFile(new URL("../migrations/054_supabase_member_history_outbox.sql", import.meta.url), "utf8");
+  assert.match(migration, /DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(migration, /FOR UPDATE OR UPDATE ON sportsbook_v2_tickets/);
+  assert.match(migration, /AFTER INSERT OR UPDATE ON wallet_requests/);
+  assert.match(migration, /AFTER INSERT ON money_transaction_events/);
+  assert.match(migration, /AFTER INSERT OR UPDATE ON bet_orders/);
+  assert.match(migration, /FOR UPDATE OR UPDATE ON sportsbook_v2_tickets/);
+});
