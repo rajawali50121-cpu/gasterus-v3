@@ -16,7 +16,8 @@ Object.assign(process.env, {
   SESSION_HMAC_KEY: 's'.repeat(48),
   API_KEY_PEPPER: 'p'.repeat(48),
 
-  BETNEX_API_KEY: 'test-betnex-direct-key',
+  BETNEX_ENVIRONMENT: 'test',
+  BETNEX_TEST_API_KEY: 'test-betnex-direct-key',
   BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
   BETNEX_CALLBACK_FRACTIONAL_POLICY: 'reject',
   BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
@@ -550,6 +551,28 @@ test('Betnex base URL defaults to the official test endpoint and rejects non-Bet
   });
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /BETNEX_BASE_URL is invalid/);
+});
+
+test('production app can explicitly launch isolated Betnex sandbox with test-only key and no real wallet', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '',
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48),
+    API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_ENVIRONMENT: 'test',
+    BETNEX_TEST_API_KEY: 'sandbox-only-key',
+    BETNEX_TEST_LAUNCH_ENABLED: 'true'
+  };
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.isProduction,config.betnexTestMode,config.betnexTestLaunchEnabled,config.betnexRealMoneyEnabled,config.betnexApiKey==='sandbox-only-key',config.betnexBaseUrl)"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /true true true false true http:\/\/livecasinoapi\.betnex\.co:8055\/casino/);
 });
 
 test('production Betnex endpoint defaults to HTTPS and rejects the HTTP test endpoint', () => {
