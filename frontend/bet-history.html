@@ -289,7 +289,8 @@
     // Kolom "Diterima": jumlah yang benar-benar dibayarkan ke member.
     // Ambil nilai dari server apa adanya, jangan dihitung ulang di klien.
     function payoutCell(bet) {
-      if (statusGroup(bet?.status) !== 'WON') return '<span style="opacity:.55">-</span>';
+      // Only show money actually credited by the ledger. A VOID/PUSH refund is
+      // still an actual member credit; potential payout is never displayed here.
       const value = Number(bet?.totalPayout ?? bet?.payout ?? bet?.total_payout);
       if (!Number.isFinite(value) || value <= 0) return '<span style="opacity:.55">-</span>';
       return formatRupiah(value);
