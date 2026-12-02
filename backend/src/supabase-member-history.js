@@ -298,7 +298,9 @@ async function syncSportsbookTicket(ticketId) {
 
 async function syncLegacyBetOrder(orderId) {
   const result = await query(`
-    SELECT o.id,o.invoice,o.member_id,o.total_stake,o.total_payout,o.status,
+    SELECT o.id,o.invoice,o.member_id,o.market_id,o.market_name,m.slug AS market_slug,
+           o.period,o.game_name,o.result_value,o.balance_before,o.balance_after,o.cancellable_until,
+           o.total_stake,o.status,
            COALESCE(o.placed_at,o.created_at) AS accepted_at,o.settled_at,
            COALESCE((
              SELECT SUM(e.amount_signed)
@@ -312,14 +314,17 @@ async function syncLegacyBetOrder(orderId) {
            ),0)::bigint AS actual_payout,
            COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
-               'lineNo',i.line_no,'betType',i.bet_type,'selection',i.number_value,
-               'amount',i.amount,'stakeAfterDiscount',i.stake_after_discount,
+               'lineNo',i.line_no,'betType',i.bet_type,'gameCode',i.game_code,
+               'selection',COALESCE(i.selection_value,i.number_value),
+               'amount',i.amount,'discountPercent',i.discount_percent,
+               'stakeAfterDiscount',i.stake_after_discount,'payoutMultiplier',i.payout_multiplier,
                'payoutAmount',i.payout_amount,'resultMatch',i.result_match
              ) ORDER BY i.line_no)
              FROM bet_items i WHERE i.order_id=o.id
            ),'[]'::jsonb) AS legs,
            COALESCE(o.updated_at,o.settled_at,o.created_at) AS source_updated_at
     FROM bet_orders o
+    LEFT JOIN markets m ON m.id=o.market_id
     WHERE o.id=$1 AND o.wallet_mode='CASH'
   `, [orderId, LEGACY_PAYOUT_TYPES]);
   if (!result.rows[0]) return;
@@ -331,13 +336,24 @@ async function syncLegacyBetOrder(orderId) {
     ticket_reference: row.invoice,
     stake_amount: row.total_stake,
     total_odds: null,
-    potential_payout: row.total_payout || 0,
+    potential_payout: 0,
     actual_payout: row.actual_payout,
     status: row.status,
     accepted_at: row.accepted_at,
     settled_at: row.settled_at,
     review_required: false,
     legs: row.legs,
+    details: {
+      marketId: row.market_id,
+      marketName: row.market_name,
+      marketSlug: row.market_slug,
+      period: row.period,
+      gameName: row.game_name,
+      resultValue: row.result_value,
+      balanceBefore: row.balance_before,
+      balanceAfter: row.balance_after,
+      cancellableUntil: row.cancellable_until
+    },
     source_updated_at: row.source_updated_at
   }], "source_type,source_id");
 }
