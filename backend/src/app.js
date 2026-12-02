@@ -270,13 +270,14 @@ add('GET',/^\/api\/member\/wallet-requests$/,async({req,res})=>{
     const page=await listSupabaseMemberHistory('walletRequests',member.userId,{limit:300,offset:0});
     ok(res,page.items.map(row=>({
       id:row.wallet_request_id,requestType:row.request_type,amount:Number(row.amount),
-      currency:row.currency,note:null,status:row.status,fundsState:row.funds_state,
-      rejectionReason:null,paymentMethod:row.provider_code?{name:row.provider_code}:null,
-      payoutSnapshot:null,referenceNumber:null,proofImage:null,providerCode:row.provider_code,
-      providerReference:null,providerStatus:null,events:row.events,createdAt:row.created_at,
-      reviewedAt:row.reviewed_at,heldAt:null,settledAt:row.settled_at,
+      currency:row.currency,note:row.note,status:row.status,fundsState:row.funds_state,
+      rejectionReason:row.rejection_reason,paymentMethod:row.payment_method,
+      payoutSnapshot:row.payout_snapshot,referenceNumber:row.reference_number,
+      proofImage:null,providerCode:row.provider_code,providerReference:row.provider_reference,
+      providerStatus:row.provider_status,events:row.events,createdAt:row.created_at,
+      reviewedAt:row.reviewed_at,heldAt:row.held_at,settledAt:row.settled_at,
       releasedAt:row.released_at,reversedAt:row.reversed_at,
-      payoutProcessedBy:null,payoutProcessedAt:null
+      payoutProcessedBy:null,payoutProcessedAt:row.payout_processed_at
     })));
     return;
   }
