@@ -143,7 +143,7 @@ test('Betnex launch binds a stable Gasterus member alias and includes its databa
   assert.equal(request.platform, 2);
 });
 
-test('real Betnex launch reads ledger balance and sends JSON only to the direct API without caching launch URL', async () => {
+test('Betnex test launch uses isolated INR test balance and never reads member ledger', async () => {
   let transactionReads = 0;
   let calls = 0;
   const timeoutDelays = [];
@@ -174,10 +174,11 @@ test('real Betnex launch reads ledger balance and sends JSON only to the direct 
   assert.equal(call.options.headers['x-betnex-key'], 'test-betnex-direct-key');
   assert.equal(call.options.headers['content-type'], 'application/json');
   assert.equal(JSON.parse(call.options.body).username, memberAccountCode);
-  assert.equal(JSON.parse(call.options.body).money, 125000);
-  assert.equal(first.mode, 'REAL');
+  assert.equal(JSON.parse(call.options.body).money, 1000);
+  assert.equal(JSON.parse(call.options.body).currency, 'INR');
+  assert.equal(first.mode, 'TEST');
   assert.equal(second.gameUrl, first.gameUrl);
-  assert.equal(transactionReads, 2);
+  assert.equal(transactionReads, 0);
   assert.equal(calls, 2);
   assert.ok(timeoutDelays.every(delay => delay >= 10000));
 });
@@ -230,8 +231,10 @@ test('Betnex callback source IP ignores forwarded headers when there is no trust
   }), '192.0.2.7');
 });
 
-test('Betnex real-money mode requires explicit protocol verification', () => {
-  assert.equal(wallet.betnexWalletStatus().launchMode, 'REAL');
+test('Betnex test launch is exposed separately from real-money readiness', () => {
+  assert.equal(wallet.betnexWalletStatus().launchMode, 'TEST');
+  assert.equal(wallet.betnexWalletStatus().realMoneyEnabled, false);
+  assert.equal(wallet.betnexWalletStatus().catalogCurrency, 'INR');
   assert.equal(wallet.betnexWalletStatus().protocolVerified, true);
   assert.equal('betnexApiKey' in wallet.betnexWalletStatus(), false);
   assert.equal('callbackKey' in wallet.betnexWalletStatus(), false);
