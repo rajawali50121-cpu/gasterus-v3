@@ -146,3 +146,20 @@ test("wallet projection excludes raw proof images and masks a member payout acco
   assert.match(worker, /repeat\('\*',length\(w\.payout_snapshot->>'accountNumber'\)-4\)/);
   assert.doesNotMatch(worker, /w\.proof_image/);
 });
+
+test("outbox source event identities are unique and every trigger uses conflict-safe enqueue", async () => {
+  const migration = await readFile(new URL("../migrations/054_supabase_member_history_outbox.sql", import.meta.url), "utf8");
+  assert.match(migration, /source_event_id TEXT NOT NULL/);
+  assert.match(migration, /UNIQUE\(entity_type, entity_id, source_event_id\)/);
+  assert.match(migration, /txid_current\(\)::text/);
+  assert.match(migration, /ON CONFLICT \(entity_type, entity_id, source_event_id\) DO NOTHING/);
+});
+
+test("wallet projection preserves member-facing notes and payment details but never raw proof images", async () => {
+  const worker = await readFile(new URL("../src/supabase-member-history.js", import.meta.url), "utf8");
+  assert.match(worker, /w\.payment_snapshot->>'name'/);
+  assert.match(worker, /w\.payout_snapshot->>'bankName'/);
+  assert.match(worker, /provider_reference/);
+  assert.match(worker, /rejection_reason/);
+  assert.doesNotMatch(worker, /w\.proof_image/);
+});
