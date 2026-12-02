@@ -4,7 +4,7 @@
  */
 import { api } from './api.js';
 
-const state = { providers: [], categories: [], filter: 'ALL', q: '', games: [], gamesProvider: '', launchMode: 'DEMO' };
+const state = { providers: [], categories: [], filter: 'ALL', q: '', games: [], gamesProvider: '', launchMode: 'REAL_NOT_CONFIGURED' };
 const slotsView = new URLSearchParams(window.location.search).get('view') === 'slots';
 
 function el(id) { return document.getElementById(id); }
@@ -183,9 +183,9 @@ function renderGames() {
     modeNote.className = 'casino-status';
     modeNote.textContent = state.launchMode === 'REAL'
       ? 'SALDO GASTERUS - transaksi diproses melalui callback Betnex.'
-      : state.launchMode === 'REAL_NOT_CONFIGURED'
-        ? 'Mode saldo Gasterus belum dikonfigurasi; game belum dapat diluncurkan.'
-        : 'MODE DEMO - saldo member tidak digunakan.';
+      : state.launchMode !== 'REAL'
+        ? 'Mode saldo nyata GASTERUS belum memenuhi syarat keamanan Betnex; game belum dapat diluncurkan.'
+        : 'SALDO GASTERUS - transaksi diproses melalui callback Betnex.';
     box.appendChild(modeNote);
   }
   const grid = document.createElement('div');
@@ -195,7 +195,7 @@ function renderGames() {
     card.type = 'button';
     card.className = 'casino-card';
     card.disabled = !g.id || state.launchMode === 'REAL_NOT_CONFIGURED';
-    card.title = slotsView ? 'Buka permainan' : (state.launchMode === 'REAL' ? 'Main dengan saldo Gasterus' : 'Main demo - saldo member tidak digunakan');
+    card.title = slotsView ? 'Buka permainan' : (state.launchMode === 'REAL' ? 'Main dengan saldo GASTERUS' : 'Game belum siap dimainkan');
     if (g.img) {
       const img = document.createElement('img');
       img.src = g.img;
@@ -211,7 +211,7 @@ function renderGames() {
     if (g.type) {
       const typeEl = document.createElement('span');
       typeEl.className = 'casino-cat';
-      typeEl.textContent = (slotsView ? '' : (state.launchMode === 'REAL' ? 'GASTERUS - ' : 'DEMO - ')) + String(g.type).slice(0, 20);
+      typeEl.textContent = (slotsView ? '' : (state.launchMode === 'REAL' ? 'GASTERUS - ' : 'BELUM AKTIF - ')) + String(g.type).slice(0, 20);
       card.appendChild(typeEl);
     }
     if (g.id) card.addEventListener('click', () => launchGame(g, card));
@@ -241,7 +241,7 @@ async function init() {
   try {
     const statusResponse = await api.get('/api/member/casino/status');
     const wallet = (statusResponse?.data ?? statusResponse)?.wallet;
-    if (['DEMO', 'REAL', 'REAL_NOT_CONFIGURED'].includes(wallet?.launchMode)) state.launchMode = wallet.launchMode;
+    if (['REAL', 'REAL_NOT_CONFIGURED'].includes(wallet?.launchMode)) state.launchMode = wallet.launchMode;
   } catch {}
   try {
     const res = await api.get('/api/member/casino/providers');
