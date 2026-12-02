@@ -7,7 +7,7 @@ import {
   settleReadySportsbookTickets
 } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
+import { listResultCandidateDates, persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
@@ -159,6 +159,9 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       SPORTRADAR_ODDS_ENABLED: "true",
       SPORTRADAR_API_KEY: "integration-test-key",
       SPORTRADAR_ACCESS_LEVEL: "trial",
+      SPORTRADAR_BETTING_USE_APPROVED: "true",
+      SPORTRADAR_BETTING_APPROVAL_REFERENCE: "integration-test-written-approval-reference",
+      SPORTRADAR_BETTING_APPROVAL_REVIEWED_AT: new Date(Date.now() - 60_000).toISOString(),
       SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
       SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
       SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
@@ -254,6 +257,41 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(duplicate.duplicate, true);
     assert.equal(duplicate.id, accepted.id);
     assert.equal(providerCalls, 1);
+
+    const balanceBeforeInsufficient = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    await assert.rejects(
+      createSportsbookTicket(memberSession, {
+        ...acceptanceInput, idempotencyKey: `sportsbook-acceptance:${suffix}:insufficient-balance`
+      }, { redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient }),
+      assertCode("INSUFFICIENT_BALANCE")
+    );
+    const balanceAfterInsufficient = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [memberId]
+    );
+    assert.equal(Number(balanceAfterInsufficient.rows[0].current_balance),
+      Number(balanceBeforeInsufficient.rows[0].current_balance),
+      "A rejected insufficient-balance ticket must not debit or mutate the member ledger.");
+    assert.equal(providerCalls, 1,
+      "An obviously insufficient balance must be rejected before spending a Sportradar revalidation call.");
+
+    // Re-fund the member so the following changed-odds assertion reaches the
+    // provider validation path rather than being short-circuited by balance.
+    await tx(async client => {
+      await postTransfer(client, {
+        memberId,
+        systemCode: sourceCode,
+        memberDelta: 10_000,
+        type: "TEST_SPORTSBOOK_MEMBER_REFUNDING",
+        referenceType: "SPORTSBOOK_TEST_FUNDING",
+        referenceId: suffix,
+        idempotencyKey: `sportsbook-test:${suffix}:member-refund`,
+        actorId
+      });
+    });
 
     const beforeChangedOdds = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
@@ -599,8 +637,54 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       assertCode("SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED")
     );
 
+    // An older provider-generated result may arrive later locally; it must never
+    // replace a newer provider projection merely because its receipt time is later.
+    const orderedResultEvent = await addEvent("provider-revision-order");
+    const newerProviderAt = new Date(Date.now() - 5_000).toISOString();
+    const olderProviderAt = new Date(Date.now() - 60_000).toISOString();
+    await persistSoccerResultRevisions([{
+      eventId: orderedResultEvent.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 3,
+      awayScore: 1,
+      providerGeneratedAt: newerProviderAt,
+      verified: true,
+      reviewRequired: false,
+      payload: {
+        sport_event: { id: orderedResultEvent.eventId },
+        sport_event_status: { status: "closed", match_status: "ended", home_normaltime_score: 3, away_normaltime_score: 1 },
+        soccer_v4: { score_period: "NORMAL_TIME" }
+      }
+    }]);
+    await persistSoccerResultRevisions([{
+      eventId: orderedResultEvent.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 1,
+      awayScore: 0,
+      providerGeneratedAt: olderProviderAt,
+      verified: true,
+      reviewRequired: false,
+      payload: {
+        sport_event: { id: orderedResultEvent.eventId },
+        sport_event_status: { status: "closed", match_status: "ended", home_normaltime_score: 1, away_normaltime_score: 0 },
+        soccer_v4: { score_period: "NORMAL_TIME" }
+      }
+    }]);
+    const orderedProjection = await pool.query(
+      "SELECT home_score,away_score,(EXTRACT(EPOCH FROM source_updated_at)*1000)::bigint AS provider_at FROM sportsbook_v2_event_results WHERE provider_event_id=$1",
+      [orderedResultEvent.eventId]
+    );
+    assert.equal(Number(orderedProjection.rows[0].home_score), 3);
+    assert.equal(Number(orderedProjection.rows[0].away_score), 1);
+    assert.equal(Number(orderedProjection.rows[0].provider_at), Date.parse(newerProviderAt));
+
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
+    const winScheduledAt = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+    await pool.query("UPDATE sportsbook_v2_events SET scheduled_at=$2 WHERE provider_event_id=$1",
+      [win.eventId, winScheduledAt]);
     const loss = await addEvent("loss", { home: 0, away: 2 });
     const cancelled = await addEvent("void", { status: "cancelled", home: null, away: null, matchStatus: null });
     const parlayWin = await addEvent("parlay-win");
@@ -618,6 +702,10 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
     assert.equal(first.settled, 4);
+
+    const correctionSweep = await listResultCandidateDates({ bufferMinutes: 150, maxLookbackDays: 2 });
+    assert.ok(correctionSweep.dates.includes(winScheduledAt.slice(0, 10)),
+      "Recently settled events must remain in the Soccer v4 polling set so provider result corrections can be detected.");
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
     assert.equal(first.void, 1);

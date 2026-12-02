@@ -17,6 +17,9 @@ const readyEnv = {
   SPORTRADAR_API_KEY: "test-key-not-used",
   SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120",
   SPORTRADAR_ACCESS_LEVEL: "trial",
+  SPORTRADAR_BETTING_USE_APPROVED: "true",
+  SPORTRADAR_BETTING_APPROVAL_REFERENCE: "test-written-approval-reference",
+  SPORTRADAR_BETTING_APPROVAL_REVIEWED_AT: "2026-01-01T00:00:00.000Z",
   SPORTRADAR_SOCCER_ENABLED: "true",
   SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
   SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true",
@@ -136,7 +139,16 @@ test("provider revalidation accepts only the exact active event, market, bookmak
     ...payload, sport_event: { ...payload.sport_event, replaced_by: "sr:sport_event:456" }
   }, leg, stored, now), error => error.code === "SPORTSBOOK_EVENT_REPLACED");
   assert.throws(() => verifyProviderBetPrice({
+    ...payload, sport_event: { ...payload.sport_event, replaced_by: { id: "sr:sport_event:456" } }
+  }, leg, stored, now), error => error.code === "SPORTSBOOK_EVENT_REPLACED");
+  assert.throws(() => verifyProviderBetPrice({
     ...payload, markets: [{ ...payload.markets[0], is_live: true }]
+  }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+  assert.throws(() => verifyProviderBetPrice({
+    ...payload, markets: [{ ...payload.markets[0], is_live: "true" }]
+  }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+  assert.throws(() => verifyProviderBetPrice({
+    ...payload, markets: [{ ...payload.markets[0], removed: true }]
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
 });
 

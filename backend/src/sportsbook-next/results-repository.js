@@ -80,13 +80,21 @@ export function buildSoccerResultCandidateGroups(events, {
     const providerAt = validDate(event.providerGeneratedAt ?? event.provider_generated_at ?? event.source_updated_at);
     const verified = (event.resultVerified ?? event.result_verified ?? event.verified) === true;
     const isVerifiedFinal = status === "cancelled" || (status === "closed" && verified);
-    if (isVerifiedFinal) continue;
+    const hasSettledTickets = event.hasSettledTickets === true || event.has_settled_tickets === true;
+    if (kickoff < oldestAllowed) {
+      if (!hasSettledTickets) {
+        manualReviewEventIds.push(eventId);
+        manualReviewEvents.push({ eventId, replacedBy: null, reason: "lookback_exceeded" });
+      }
+      continue;
+    }
+    if (isVerifiedFinal && !hasSettledTickets) continue;
 
     const replacedBy = replacedByFrom(event);
     const providerPayload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
     const reviewRequired = event.reviewRequired === true || providerPayload?.soccer_v4?.review_required === true;
     const reviewReason = providerPayload?.soccer_v4?.review_reason;
-    if (reviewRequired || status === "abandoned" || status === "postponed") {
+    if ((reviewRequired || status === "abandoned" || status === "postponed") && !hasSettledTickets) {
       manualReviewEventIds.push(eventId);
       manualReviewEvents.push({
         eventId, replacedBy,
@@ -96,12 +104,9 @@ export function buildSoccerResultCandidateGroups(events, {
       });
       continue;
     }
-    if (kickoff < oldestAllowed) {
-      manualReviewEventIds.push(eventId);
-      manualReviewEvents.push({ eventId, replacedBy: null, reason: "lookback_exceeded" });
-      continue;
-    }
 
+    // Keep polling recently settled events so provider corrections are ingested
+    // and quarantined for owner review instead of being silently missed.
     const date = new Date(kickoff).toISOString().slice(0, 10);
     groups.set(date, (groups.get(date) || 0) + 1);
     candidateCount += 1;
@@ -145,7 +150,16 @@ export async function listResultCandidateDates({
              r.verified AS result_verified,
              r.source_updated_at AS provider_generated_at,
              r.received_at,
-             r.provider_payload
+             r.provider_payload,
+             EXISTS (
+               SELECT 1
+               FROM sportsbook_v2_ticket_legs l
+               JOIN sportsbook_v2_tickets t ON t.id=l.ticket_id
+               WHERE l.provider_event_id=e.provider_event_id
+                 AND t.status <> 'OPEN'
+                 AND t.settled_at IS NOT NULL
+                 AND t.settled_at >= $1::timestamptz - ($3::text || ' days')::interval
+             ) AS has_settled_tickets
       FROM sportsbook_v2_events e
       LEFT JOIN sportsbook_v2_event_results r
         ON regexp_replace(e.provider_event_id, '^sr:match:', 'sr:sport_event:') =
@@ -153,7 +167,7 @@ export async function listResultCandidateDates({
       WHERE e.scheduled_at IS NOT NULL
         AND e.scheduled_at <= $1::timestamptz - ($2::text || ' minutes')::interval
       ORDER BY e.scheduled_at ASC
-    `, [now, bufferMinutes]);
+    `, [now, bufferMinutes, maxLookbackDays]);
     return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays });
   });
 }
@@ -237,7 +251,17 @@ export async function persistSoccerResultRevisions(results) {
           home_score=excluded.home_score,away_score=excluded.away_score,
           source_updated_at=excluded.source_updated_at,received_at=excluded.received_at,
           verified=excluded.verified,provider_payload=excluded.provider_payload
-        WHERE sportsbook_v2_event_results.received_at <= excluded.received_at
+        WHERE (
+          excluded.source_updated_at IS NOT NULL
+          AND (
+            sportsbook_v2_event_results.source_updated_at IS NULL
+            OR sportsbook_v2_event_results.source_updated_at < excluded.source_updated_at
+          )
+        ) OR (
+          excluded.source_updated_at IS NULL
+          AND sportsbook_v2_event_results.source_updated_at IS NULL
+          AND sportsbook_v2_event_results.received_at < excluded.received_at
+        )
         RETURNING provider_event_id
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) projected += 1;
