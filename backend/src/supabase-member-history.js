@@ -43,6 +43,25 @@ function safeErrorCode(error) {
   return /^[A-Z0-9_]{1,48}$/.test(code) ? code : "SYNC_FAILED";
 }
 
+export function classifyMemberPayout(row) {
+  const amount = Number(row?.member_amount_signed);
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+  const transactionType = String(row.transaction_type || "");
+  const referenceType = String(row.reference_type || "");
+  if (referenceType === "SPORTSBOOK_TICKET_MANUAL_VOID_REFUND" &&
+      transactionType === "SPORTSBOOK_BET_MANUAL_VOID_REFUND") {
+    return { sourceType: "SPORTSBOOK_MANUAL_REFUND" };
+  }
+  if (referenceType === "SPORTSBOOK_TICKET_SETTLEMENT" &&
+      SPORTSBOOK_PAYOUT_TYPES.includes(transactionType)) {
+    return { sourceType: "SPORTSBOOK_SETTLEMENT" };
+  }
+  if (referenceType === "BET_ORDER" && LEGACY_PAYOUT_TYPES.includes(transactionType)) {
+    return { sourceType: "LEGACY_BET_PAYOUT" };
+  }
+  return null;
+}
+
 async function supabaseFetch(path, { method = "GET", body, prefer, headers = {} } = {}) {
   const config = supabaseConfig();
   if (!config) throw new AppError(503, "Sinkronisasi riwayat belum dikonfigurasi.", "SUPABASE_HISTORY_NOT_CONFIGURED");
@@ -186,15 +205,12 @@ async function syncLedgerTransaction(transactionId) {
 
   const payoutRows = [];
   for (const row of result.rows) {
-    if (Number(row.member_amount_signed) <= 0) continue;
-    const sportsbookSettlement = row.reference_type === "SPORTSBOOK_TICKET_SETTLEMENT" &&
-      SPORTSBOOK_PAYOUT_TYPES.includes(row.transaction_type);
-    const sportsbookManualRefund = row.reference_type === "SPORTSBOOK_TICKET_MANUAL_VOID_REFUND" &&
-      row.transaction_type === "SPORTSBOOK_BET_MANUAL_VOID_REFUND";
-    const legacyPayout = row.reference_type === "BET_ORDER" && LEGACY_PAYOUT_TYPES.includes(row.transaction_type);
-    if (!sportsbookSettlement && !sportsbookManualRefund && !legacyPayout) continue;
-    const sourceType = sportsbookManualRefund ? "SPORTSBOOK_MANUAL_REFUND"
-      : legacyPayout ? "LEGACY_BET_PAYOUT" : "SPORTSBOOK_SETTLEMENT";
+    const payoutClassification = classifyMemberPayout(row);
+    if (!payoutClassification) continue;
+    const sportsbookSettlement = payoutClassification.sourceType === "SPORTSBOOK_SETTLEMENT";
+    const sportsbookManualRefund = payoutClassification.sourceType === "SPORTSBOOK_MANUAL_REFUND";
+    const legacyPayout = payoutClassification.sourceType === "LEGACY_BET_PAYOUT";
+    const sourceType = payoutClassification.sourceType;
     let ticketReference = null;
     if (sportsbookSettlement || sportsbookManualRefund) {
       const ticket = await query("SELECT invoice FROM sportsbook_v2_tickets WHERE id=$1", [row.reference_id]);
@@ -436,5 +452,6 @@ export const __supabaseMemberHistory = {
   SPORTSBOOK_PAYOUT_TYPES,
   LEGACY_PAYOUT_TYPES,
   safeErrorCode,
+  classifyMemberPayout,
   supabaseConfig
 };
