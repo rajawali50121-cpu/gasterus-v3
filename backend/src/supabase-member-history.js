@@ -24,6 +24,9 @@ const LEGACY_PAYOUT_TYPES = ["BET_PAYOUT", "BET_VOID_REFUND"];
 export const isSupabaseMemberHistorySyncEnabled = () =>
   String(process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED || "").trim().toLowerCase() === "true";
 
+export const isSupabaseMemberHistoryReadsEnabled = () =>
+  String(process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED || "").trim().toLowerCase() === "true";
+
 function supabaseConfig() {
   const rawUrl = String(process.env.SUPABASE_URL || "").trim();
   const serviceRoleKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
@@ -366,8 +369,25 @@ async function syncLegacyBetOrder(orderId) {
 
 async function syncWalletRequest(walletRequestId) {
   const result = await query(`
-    SELECT w.id,w.member_id,w.request_type,w.amount,w.currency,w.status,w.funds_state,
-           w.created_at,w.reviewed_at,w.settled_at,w.released_at,w.reversed_at,w.provider_code,
+    SELECT w.id,w.member_id,w.request_type,w.amount,w.currency,w.note,w.status,w.funds_state,
+           w.rejection_reason,w.reference_number,w.provider_code,w.provider_reference,w.provider_status,
+           w.created_at,w.reviewed_at,w.held_at,w.settled_at,w.released_at,w.reversed_at,w.payout_processed_at,
+           CASE WHEN w.payment_snapshot IS NULL THEN NULL ELSE jsonb_build_object(
+             'id',w.payment_snapshot->>'id','code',w.payment_snapshot->>'code',
+             'methodType',w.payment_snapshot->>'methodType','name',w.payment_snapshot->>'name',
+             'providerName',w.payment_snapshot->>'providerName','accountName',w.payment_snapshot->>'accountName',
+             'accountNumber',w.payment_snapshot->>'accountNumber','currency',w.payment_snapshot->>'currency',
+             'integrationMode',w.payment_snapshot->>'integrationMode','providerCode',w.payment_snapshot->>'providerCode'
+           ) END AS payment_method,
+           CASE WHEN w.payout_snapshot IS NULL THEN NULL ELSE jsonb_build_object(
+             'bankName',w.payout_snapshot->>'bankName',
+             'accountName',w.payout_snapshot->>'accountName',
+             'accountNumber',CASE
+               WHEN NULLIF(w.payout_snapshot->>'accountNumber','') IS NULL THEN NULL
+               WHEN length(w.payout_snapshot->>'accountNumber') <= 4 THEN w.payout_snapshot->>'accountNumber'
+               ELSE repeat('*',length(w.payout_snapshot->>'accountNumber')-4) || right(w.payout_snapshot->>'accountNumber',4)
+             END
+           ) END AS payout_snapshot_safe,
            COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
                'eventType',m.event_type,'amount',m.amount,'currency',m.currency,'createdAt',m.created_at
@@ -387,14 +407,23 @@ async function syncWalletRequest(walletRequestId) {
     request_type: row.request_type,
     amount: row.amount,
     currency: row.currency || "IDR",
+    note: row.note,
     status: row.status,
     funds_state: row.funds_state,
+    rejection_reason: row.rejection_reason,
+    reference_number: row.reference_number,
+    payment_method: row.payment_method,
+    payout_snapshot: row.payout_snapshot_safe,
+    provider_code: row.provider_code,
+    provider_reference: row.provider_reference,
+    provider_status: row.provider_status,
     created_at: row.created_at,
     reviewed_at: row.reviewed_at,
+    held_at: row.held_at,
     settled_at: row.settled_at,
     released_at: row.released_at,
     reversed_at: row.reversed_at,
-    provider_code: row.provider_code,
+    payout_processed_at: row.payout_processed_at,
     events: row.events,
     source_updated_at: row.source_updated_at
   }], "wallet_request_id");
