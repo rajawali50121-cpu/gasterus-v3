@@ -546,11 +546,6 @@ async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, no
 }
 
 export async function createSportsbookTicket(session, input, { redis, env = process.env, ip = "", providerClient = null } = {}) {
-  const readiness = await getSportsbookBetAcceptanceReadiness({ redis, env });
-  if (!readiness.enabled) {
-    throw new AppError(503, "Penerimaan taruhan sportsbook belum siap atau sedang dihentikan demi keamanan.", "SPORTSBOOK_BET_ACCEPTANCE_NOT_READY", readiness);
-  }
-
   const minStake = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
   const maxStake = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR");
   const maxPayout = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
@@ -573,6 +568,13 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
     WHERE member_id = $1 AND idempotency_key = $2
   `, [session.userId, idempotencyKey]);
   if (prior.rows[0]) return mapExistingTicket(prior.rows[0], fingerprint);
+
+  // Idempotent replays return the already-committed ticket without requiring
+  // live provider/feed readiness. This path is read-only and cannot debit again.
+  const readiness = await getSportsbookBetAcceptanceReadiness({ redis, env });
+  if (!readiness.enabled) {
+    throw new AppError(503, "Penerimaan taruhan sportsbook belum siap atau sedang dihentikan demi keamanan.", "SPORTSBOOK_BET_ACCEPTANCE_NOT_READY", readiness);
+  }
 
   // Read the exact stored selection, then verify it directly against Sportradar
   // before opening the financial transaction. Provider latency never holds DB locks.
