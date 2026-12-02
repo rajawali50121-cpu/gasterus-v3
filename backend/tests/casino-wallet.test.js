@@ -198,7 +198,8 @@ test('real-money catalog hides providers and games unsupported for IDR', async (
     assert.equal(options.headers['x-betnex-key'], 'test-betnex-direct-key');
     return new Response(JSON.stringify({ success: true, data: [
       { code: 'PG', name: 'PG Soft', status: 1 },
-      { code: 'UNSUPPORTED', name: 'Unsupported', status: 0 }
+      { code: 'UNSUPPORTED', name: 'Unsupported', status: 0 },
+      { name: 'Provider without code', status: 1 }
     ] }), { status: 200 });
   });
   assert.deepEqual(providers.map(provider => provider.code), ['PG']);
@@ -208,10 +209,18 @@ test('real-money catalog hides providers and games unsupported for IDR', async (
     assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
     return new Response(JSON.stringify({ success: true, data: [
       { game_uid: 'game-supported', game_name: 'Supported', status: 1 },
-      { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 }
+      { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 },
+      { game_name: 'Game without uid', status: 1 }
     ] }), { status: 200 });
   });
   assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
+});
+
+test('Betnex rejects malformed JSON instead of silently returning an empty lobby', async () => {
+  await assert.rejects(
+    wallet.betnexProvidersForCurrency('IDR', async () => new Response('<html>upstream error</html>', { status: 200 })),
+    /respons non-JSON/
+  );
 });
 
 test('Betnex callback source IP ignores forwarded headers when there is no trusted proxy', () => {
