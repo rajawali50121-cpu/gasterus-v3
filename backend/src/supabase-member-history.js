@@ -102,7 +102,7 @@ export async function listSupabaseMemberHistory(kind, memberId, { limit = 20, of
   if (!table) throw new AppError(400, "Jenis riwayat tidak valid.", "MEMBER_HISTORY_KIND_INVALID");
   if (!isSupabaseMemberHistorySyncEnabled()) throw new AppError(409, "Riwayat belum dialihkan ke Supabase.", "MEMBER_HISTORY_SYNC_DISABLED");
   if (!supabaseConfig()) throw new AppError(503, "Layanan riwayat belum siap.", "SUPABASE_HISTORY_NOT_CONFIGURED");
-  const maxLimit = kind === "walletRequests" ? 300 : 100;
+  const maxLimit = kind === "walletRequests" ? 300 : kind === "transactions" ? 500 : 100;
   const safeLimit = Number.isInteger(limit) ? Math.min(maxLimit, Math.max(1, limit)) : 20;
   const safeOffset = Number.isInteger(offset) ? Math.min(1000000, Math.max(0, offset)) : 0;
   const params = new URLSearchParams({
