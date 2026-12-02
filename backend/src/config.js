@@ -202,7 +202,7 @@ export const config = Object.freeze({
   isProduction,
   betnexProductionEncryptionReady,
   betnexRequiresProductionSecurity,
-  betnexRealMoneyEnabled: betnexEnvironment === 'production' && bool('BETNEX_REAL_MONEY_ENABLED', false) &&
+  betnexRealMoneyEnabled: (!isProduction || !betnexTestMode) && bool('BETNEX_REAL_MONEY_ENABLED', false) &&
     betnexProtocolVerified &&
     (!betnexRequiresProductionSecurity || (betnexProductionEncryptionReady && betnexCallbackAllowedIps.length > 0))
 });
