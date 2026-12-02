@@ -180,6 +180,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     };
     const readiness = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
     assert.equal(readiness.enabled, true, `Sportsbook readiness failed: ${JSON.stringify(readiness)}`);
+    assert.equal(readiness.requiredRiskReserveBalance, 11_000,
+      "Risk reserve must cover maximum profit after the member stake is separately held.");
 
     const makeProviderPayload = odds => ({
       generated_at: new Date().toISOString(),
