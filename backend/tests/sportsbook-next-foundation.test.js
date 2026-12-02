@@ -5,6 +5,7 @@ import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
 import { getSportradarQuotaUsage, reserveSportradarCall } from "../src/sportsbook-next/quota.js";
 import { normalizeDailySportEventMarkets, normalizeEventMarkets } from "../src/sportsbook-next/normalize.js";
 import { marketDateCacheKey, isUsableMarketDateCache, selectFutureMarketRefreshCandidate } from "../src/sportsbook-next/market-date-cache.js";
+import { persistSportsbookSnapshot } from "../src/sportsbook-next/repository.js";
 
 const env = {
   SPORTRADAR_API_KEY: "test-key",
