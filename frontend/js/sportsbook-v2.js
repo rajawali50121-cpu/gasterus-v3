@@ -336,8 +336,8 @@ function syncSelectionButtons(){
   });
 }
 function makeLeg(event,market,book,outcome){
-  const line=outcome.line==null?"":String(outcome.line);
-  const lineLabel=outcome.line==null?"":` ${String(outcome.type||"").toLowerCase().includes("handicap")&&Number(line)>0?`(+${line})`:`(${line})`}`;
+  const line=linePresentation(outcome,market);
+  const lineLabel=line?` (${line.text})`:"";
   return {
     providerEventId:event.id,
     providerMarketKey:market.key,
