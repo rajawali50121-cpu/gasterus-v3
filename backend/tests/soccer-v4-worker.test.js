@@ -156,11 +156,11 @@ const resultEvent = (scheduledAt, result = {}) => ({ providerEventId: "sr:sport_
 test("Soccer result candidates poll only ticketed events", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00.000Z", {
-      providerEventId: "sr:sport_event:ticketed",
+      providerEventId: "sr:sport_event:9100001",
       hasOpenTicket: true, resultStatus: "ended", resultVerified: false
     }),
     resultEvent("2026-11-26T09:00:00.000Z", {
-      providerEventId: "sr:sport_event:no-ticket",
+      providerEventId: "sr:sport_event:9100002",
       hasOpenTicket: false, correctionWatch: false, resultStatus: "ended", resultVerified: false
     })
   ], { now: RESULT_NOW });
@@ -171,7 +171,7 @@ test("Soccer result candidates poll only ticketed events", () => {
 test("verified final results stay in daily polling during the settlement correction watch", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-25T08:00:00.000Z", {
-      providerEventId: "sr:sport_event:correction-watch",
+      providerEventId: "sr:sport_event:9100003",
       hasOpenTicket: false, correctionWatch: true,
       resultStatus: "closed", resultVerified: true,
       providerGeneratedAt: "2026-11-25T10:00:00.000Z"
@@ -185,7 +185,7 @@ test("verified final results stay in daily polling during the settlement correct
 test("settled events outside the correction window are not returned as correction-watch candidates", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-18T08:00:00.000Z", {
-      providerEventId: "sr:sport_event:correction-watch-expired",
+      providerEventId: "sr:sport_event:9100004",
       hasOpenTicket: false, correctionWatch: false,
       resultStatus: "closed", resultVerified: true
     })
@@ -197,7 +197,7 @@ test("settled events outside the correction window are not returned as correctio
 test("recently settled old event remains in correction watch beyond pending-result lookback", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-18T08:00:00.000Z", {
-      providerEventId: "sr:sport_event:recently-settled-old-event",
+      providerEventId: "sr:sport_event:9100005",
       hasOpenTicket: false, correctionWatch: true,
       resultStatus: "closed", resultVerified: true
     })
