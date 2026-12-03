@@ -302,6 +302,7 @@ async function load(){
     stakeInput.min=String(bettingLimits.minStakeIdr);
     stakeInput.max=String(bettingLimits.maxStakeIdr);
     if(Number(stakeInput.value)<bettingLimits.minStakeIdr)stakeInput.value=String(bettingLimits.minStakeIdr);
+    if(betLimitsNote)betLimitsNote.textContent=`Min ${money(bettingLimits.minStakeIdr)} · Maks stake ${money(bettingLimits.maxStakeIdr)} · Maks payout ${money(bettingLimits.maxPayoutIdr)}`;
     betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true;
     const events=Array.isArray(snapshot.events)?snapshot.events:[];
     root.replaceChildren();
