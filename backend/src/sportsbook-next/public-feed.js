@@ -116,16 +116,22 @@ export async function readPublicSportsbookSnapshot({
         const contract = candidate ? SUPPORTED_SETTLEMENT_OUTCOMES[candidate.market_code] : null;
         const mapping = contract && contract.rule === candidate.settlement_rule ? candidate : null;
         const outcomeMap = mapping?.outcomes && typeof mapping.outcomes === "object" ? mapping.outcomes : {};
-        const books = market.books.map(book => ({
-          ...book,
-          outcomes: book.outcomes.map(outcome => {
-            const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
-            return {
-              ...outcome,
-              bettable: Boolean(eventBettable && mapping && !market.live && contract.outcomes.includes(outcomeCode))
-            };
-          })
-        }));
+        // Defend against an older or externally seeded snapshot which still
+        // contains removed market children: a removed book/outcome is not selectable.
+        const books = market.books
+          .filter(book => !isRemoved(book?.removed))
+          .map(book => ({
+            ...book,
+            outcomes: book.outcomes
+              .filter(outcome => !isRemoved(outcome?.removed))
+              .map(outcome => {
+                const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
+                return {
+                  ...outcome,
+                  bettable: Boolean(eventBettable && mapping && !market.live && contract.outcomes.includes(outcomeCode))
+                };
+              })
+          }));
         return {
           ...market,
           bettable: eventBettable && !market.live && books.some(book => book.outcomes.some(outcome => outcome.bettable)),
