@@ -20,6 +20,7 @@ const selectedLegs=new Map();
 const pendingTicketKeys=new Map();
 const PENDING_TICKET_KEYS_STORAGE="gasterus_sportsbook_pending_ticket_keys_v1";
 let betAcceptanceEnabled=false;
+let betAcceptanceReasons=[];
 let bettingLimits={minStakeIdr:10000,maxStakeIdr:1000000000,maxPayoutIdr:5000000000};
 
 function getPendingTicketKey(fingerprint){
@@ -127,7 +128,7 @@ function renderBetslip(){
     const price=el("b","",Number(leg.expectedOdds).toFixed(2));
     const remove=el("button","slip-remove","×");
     remove.type="button";remove.setAttribute("aria-label","Hapus pilihan");
-    remove.addEventListener("click",()=>{selectedLegs.delete(leg.providerEventId);renderBetslip();});
+    remove.addEventListener("click",()=>{selectedLegs.delete(leg.providerEventId);renderBetslip();syncSelectionButtons();});
     row.append(price,remove);betslipSelections.append(row);
   }
   const summary=preview();
@@ -137,7 +138,10 @@ function renderBetslip(){
   if(summary&&!summary.withinLimits)betslipSummary.append(el("p","limit-warning",summary.limitMessage));
   const loggedIn=Boolean(localStorage.getItem("gasterus_token"));
   submitBet.disabled=!betAcceptanceEnabled||!legs.length||!summary||!summary.withinLimits;
-  submitBet.textContent=loggedIn?"Pasang taruhan":"Login untuk bertaruh";
+  submitBet.textContent=!betAcceptanceEnabled?"Taruhan belum aktif":loggedIn?"Pasang taruhan":"Login untuk bertaruh";
+  betslipStatus.textContent=!betAcceptanceEnabled
+    ?`Taruhan terkunci. ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`
+    :loggedIn?"Periksa pilihan dan nominal sebelum mengirim tiket.":"Login untuk mengirim tiket.";
 }
 function toggleSelection(event,market,book,outcome){
   if(!betAcceptanceEnabled||outcome.bettable!==true)return;
@@ -305,6 +309,7 @@ async function load(){
     if(Number(stakeInput.value)<bettingLimits.minStakeIdr)stakeInput.value=String(bettingLimits.minStakeIdr);
     if(betLimitsNote)betLimitsNote.textContent=`Min ${money(bettingLimits.minStakeIdr)} · Maks stake ${money(bettingLimits.maxStakeIdr)} · Maks payout ${money(bettingLimits.maxPayoutIdr)}`;
     betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true;
+    betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
     const events=Array.isArray(snapshot.events)?snapshot.events:[];
     root.replaceChildren();
     if(events.length)events.forEach(event=>root.append(renderEvent(event)));
