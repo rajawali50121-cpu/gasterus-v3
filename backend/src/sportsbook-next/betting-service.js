@@ -152,7 +152,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         SELECT (e.scheduled_at AT TIME ZONE 'UTC')::date AS event_date,
                BOOL_OR(
                  t.status='OPEN'
-                 AND r.verified IS DISTINCT FROM TRUE
+                 AND NOT (r.verified=TRUE AND r.event_status IN ('closed','cancelled'))
                  AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
                  AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
                ) AS has_open_ticket,
