@@ -121,9 +121,13 @@ try {
       item.provider_market_name === expected.name &&
       item.market_code === expected.code
     );
+    const actualOutcomes = row?.outcomes && typeof row.outcomes === "object" ? row.outcomes : {};
+    const expectedKeys = Object.keys(expected.outcomes).sort();
+    const actualKeys = Object.keys(actualOutcomes).sort();
     if (!row || row.mapping_status !== "VERIFIED" || row.enabled !== true ||
         row.catalog_enabled !== true ||
-        JSON.stringify(row.outcomes) !== JSON.stringify(expected.outcomes)) {
+        JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys) ||
+        expectedKeys.some(key => actualOutcomes[key] !== expected.outcomes[key])) {
       throw new Error(`Official Soccer FT mapping is missing or invalid: ${expected.code}`);
     }
   }
@@ -160,7 +164,7 @@ try {
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
-    columns: 26,
+    columns: 24,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMapping: "THREE_MARKETS_VERIFIED_ENABLED"
