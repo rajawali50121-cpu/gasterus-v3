@@ -12,6 +12,7 @@ test("Soccer v4 is disabled by default and does not require a key or quota", () 
   assert.equal(config.pollIntervalMs, 60 * 60 * 1000);
   assert.equal(config.resultBufferMinutes, 150);
   assert.equal(config.maxLookbackDays, 2);
+  assert.equal(config.correctionWatchDays, 7);
   assert.equal(config.maxCallsPerCycle, 2);
 });
 
@@ -142,6 +143,47 @@ test("Soccer v4 paginates up to 200 events and does not silently drop later page
 
 const RESULT_NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const resultEvent = (scheduledAt, result = {}) => ({ providerEventId: "sr:sport_event:" + Date.parse(scheduledAt), scheduledAt, ...result });
+
+test("Soccer result candidates poll only ticketed events", () => {
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:ticketed",
+      hasOpenTicket: true, resultStatus: "ended", resultVerified: false
+    }),
+    resultEvent("2026-11-26T09:00:00.000Z", {
+      providerEventId: "sr:sport_event:no-ticket",
+      hasOpenTicket: false, correctionWatch: false, resultStatus: "ended", resultVerified: false
+    })
+  ], { now: RESULT_NOW });
+  assert.deepEqual(groups.dates, ["2026-11-26"]);
+  assert.equal(groups.candidateCount, 1);
+});
+
+test("verified final results stay in daily polling during the settlement correction watch", () => {
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-25T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:correction-watch",
+      hasOpenTicket: false, correctionWatch: true,
+      resultStatus: "closed", resultVerified: true,
+      providerGeneratedAt: "2026-11-25T10:00:00.000Z"
+    })
+  ], { now: RESULT_NOW, maxLookbackDays: 2, correctionWatchDays: 7 });
+  assert.deepEqual(groups.dates, ["2026-11-25"]);
+  assert.equal(groups.candidateCount, 0);
+  assert.equal(groups.correctionWatchCount, 1);
+});
+
+test("correction watch expires after the configured window", () => {
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-18T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:correction-watch-expired",
+      hasOpenTicket: false, correctionWatch: true,
+      resultStatus: "closed", resultVerified: true
+    })
+  ], { now: RESULT_NOW, maxLookbackDays: 2, correctionWatchDays: 7 });
+  assert.deepEqual(groups.dates, []);
+  assert.equal(groups.correctionWatchCount, 0);
+});
 
 test("Soccer result candidates skip a date when every tracked event has verified closed results", () => {
   const groups = buildSoccerResultCandidateGroups([
