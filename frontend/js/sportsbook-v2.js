@@ -352,7 +352,7 @@ function makeLeg(event,market,book,outcome){
 }
 function renderEvent(event){
   const card=el("article","event");
-  const markets=(event.markets||[]).slice().sort((a,b)=>{
+  const markets=(event.markets||[]).filter(market=>marketFilterSelect?.value!=="verified"||marketHasVerifiedOutcome(market)).slice().sort((a,b)=>{
     const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2};
     return (order[String(a.id)]??9)-(order[String(b.id)]??9);
   });
@@ -370,7 +370,7 @@ function renderEvent(event){
   teams.append(el("div","team-name away",event.away||"Away"));
   body.append(teams);
   const meta=el("div","match-meta");
-  meta.append(el("span","",event.status||"Terjadwal"));
+  meta.append(el("span","",isLive?"SEDANG BERLANGSUNG":"SEGERA"));
   meta.append(el("strong","match-time",scheduleLabel(event.scheduled)));
   body.append(meta);card.append(body);
 
