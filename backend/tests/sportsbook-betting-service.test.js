@@ -138,6 +138,15 @@ test("provider revalidation accepts only the exact active event, market, bookmak
   assert.throws(() => verifyProviderBetPrice({
     ...payload, markets: [{ ...payload.markets[0], is_live: true }]
   }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+  assert.throws(() => verifyProviderBetPrice({
+    ...payload, markets: [{ ...payload.markets[0], removed: true }]
+  }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+  assert.throws(() => verifyProviderBetPrice({
+    ...payload, markets: [{
+      ...payload.markets[0],
+      books: [{ ...payload.markets[0].books[0], removed: true }]
+    }]
+  }, leg, stored, now), error => error.code === "SPORTSBOOK_PROVIDER_BOOK_REMOVED");
 });
 
 test("provider revalidation locks the exact Asian Handicap line, not only event and odds", () => {
