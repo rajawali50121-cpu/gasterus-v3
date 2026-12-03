@@ -548,11 +548,11 @@ test("member eligibility response never exposes internal risk-reserve balances o
   const app = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
   const marker = app.indexOf("eligibility$");
   const start = app.lastIndexOf("add('GET',", marker);
-  const end = app.indexOf("\\nadd('GET'", marker);
+  const end = app.indexOf("\nadd('GET'", marker);
   assert.ok(marker >= 0 && start >= 0 && end > start);
   const route = app.slice(start, end);
-  assert.match(route, /enabled:readiness\\.enabled===true/);
-  assert.match(route, /reasons:Array\\.isArray\\(readiness\\.reasons\\)/);
+  assert.ok(route.includes("enabled:readiness.enabled===true"));
+  assert.ok(route.includes("reasons:Array.isArray(readiness.reasons)"));
   assert.doesNotMatch(route, /riskReserveBalance|requiredRiskReserveBalance|verifiedMappingCount|soccerHeartbeatAt|settlementHeartbeatAt/);
-  assert.doesNotMatch(route, /ok\\(res,await getSportsbookBetAcceptanceReadiness/);
+  assert.ok(!route.includes("ok(res,await getSportsbookBetAcceptanceReadiness"));
 });
