@@ -58,7 +58,7 @@ add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
     readPublicSportsbookSnapshot({redis}),
     getSportsbookBetAcceptanceReadiness({redis})
   ]);
-  ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons});
+  ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   await memberSession(req);
@@ -80,7 +80,7 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   const feedDegraded=feedStatus?.complete===false;
   const providerError=feedDegraded?(feedStatus.providerError|| (feedStatus.quotaLimited?'SPORTRADAR_QUOTA_LIMITED':'SPORTRADAR_POLL_FAILED')):null;
   const readiness=await getSportsbookBetAcceptanceReadiness({redis});
-  ok(res,{...snapshot,ageMs,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons});
+  ok(res,{...snapshot,ageMs,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
   await memberSession(req);
