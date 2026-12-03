@@ -6,7 +6,10 @@ const notice=document.querySelector("#notice");
 const countEl=document.querySelector("#event-count");
 const updatedEl=document.querySelector("#updated-at");
 const refreshButton=document.querySelector("#refresh");
-const betslip=document.querySelector("#betslip");
+const betslipSelections=document.querySelector("#betslip-selections");
+const betslipSummary=document.querySelector("#betslip-summary");
+const totalOddsEl=document.querySelector("#slip-total-odds");
+const payoutEl=document.querySelector("#slip-total-payout");
 const stakeInput=document.querySelector("#bet-stake");
 const betLimitsNote=document.querySelector("#bet-limits-note");
 const submitBet=document.querySelector("#submit-bet");
@@ -112,12 +115,10 @@ function preview(){
   return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:payoutIdr,withinLimits:withinStakeLimits&&withinPayoutLimit,limitMessage};
 }
 function renderBetslip(){
-  betslip.replaceChildren();
-  const heading=el("h2","","Slip Taruhan");
-  betslip.append(heading);
+  betslipSelections.replaceChildren();
   const legs=[...selectedLegs.values()];
-  if(!legs.length)betslip.append(el("p","betslip-empty","Pilih outcome yang memiliki tanda dapat dipasang untuk mulai."));
-  for(const [index,leg] of legs.entries()){
+  if(!legs.length)betslipSelections.append(el("p","betslip-empty","Pilih outcome yang memiliki tanda dapat dipasang untuk mulai."));
+  for(const leg of legs){
     const row=el("div","slip-leg");
     const info=el("div","slip-leg-info");
     info.append(el("strong","",leg.eventLabel));
@@ -127,16 +128,13 @@ function renderBetslip(){
     const remove=el("button","slip-remove","×");
     remove.type="button";remove.setAttribute("aria-label","Hapus pilihan");
     remove.addEventListener("click",()=>{selectedLegs.delete(leg.providerEventId);renderBetslip();});
-    row.append(price,remove);betslip.append(row);
+    row.append(price,remove);betslipSelections.append(row);
   }
   const summary=preview();
-  const summaryEl=el("div","slip-summary");
-  summaryEl.append(el("label","","Nominal taruhan (IDR)"));
-  summaryEl.append(stakeInput);
-  summaryEl.append(el("div","slip-total",`Total odds: ${summary?summary.totalOdds.toFixed(4):"—"}`));
-  summaryEl.append(el("div","slip-total",`Potensi payout: ${summary?money(summary.payout):"—"}`));
-  betslip.append(summaryEl);
-  if(summary&&!summary.withinLimits)summaryEl.append(el("p","limit-warning",summary.limitMessage));
+  totalOddsEl.textContent=`Total odds: ${summary?summary.totalOdds.toFixed(4):"—"}`;
+  payoutEl.textContent=`Potensi payout: ${summary?money(summary.payout):"—"}`;
+  betslipSummary.querySelector(".limit-warning")?.remove();
+  if(summary&&!summary.withinLimits)betslipSummary.append(el("p","limit-warning",summary.limitMessage));
   const loggedIn=Boolean(localStorage.getItem("gasterus_token"));
   submitBet.disabled=!betAcceptanceEnabled||!legs.length||!summary||!summary.withinLimits;
   submitBet.textContent=loggedIn?"Pasang taruhan":"Login untuk bertaruh";
