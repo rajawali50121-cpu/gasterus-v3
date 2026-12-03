@@ -7,7 +7,7 @@ import {
   settleReadySportsbookTickets
 } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
+import { listResultCandidateDates, persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
@@ -662,6 +662,23 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
     assert.equal(first.void, 1);
+
+    // A verified final result remains scheduled for daily polling while a recently
+    // settled ticket is inside the configured correction-review window.
+    await pool.query(
+      "UPDATE sportsbook_v2_events SET scheduled_at=now()-interval '3 hours' WHERE provider_event_id=$1",
+      [win.eventId]
+    );
+    const winDateResult = await pool.query(
+      "SELECT to_char(scheduled_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS utc_date FROM sportsbook_v2_events WHERE provider_event_id=$1",
+      [win.eventId]
+    );
+    const correctionCandidates = await listResultCandidateDates({
+      now: new Date(), bufferMinutes: 150, maxLookbackDays: 2
+    });
+    assert.ok(correctionCandidates.dates.includes(winDateResult.rows[0].utc_date),
+      "a recently settled ticket date must remain in the Soccer v4 correction watch");
+    assert.ok(correctionCandidates.candidateCount >= 1);
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
