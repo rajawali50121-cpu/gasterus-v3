@@ -513,6 +513,47 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(postponedNoReplacementRefund.status, "VOID");
     assert.equal(Number(postponedNoReplacementRefund.refundAmount), 1000);
 
+    // An abandoned label from a non-Soccer-v4 source must never authorize a member refund.
+    const untrustedAbandoned = await addEvent("manual-source-abandoned", {
+      status: "abandoned", home: null, away: null, matchStatus: null
+    });
+    const untrustedAbandonedTicket = await addTicket(
+      "manual-source-abandoned", [untrustedAbandoned], { review: true, reviewReason: "PROVIDER_EVENT_ABANDONED" }
+    );
+    await persistSoccerResultRevisions([{
+      eventId: untrustedAbandoned.eventId,
+      source: "manual",
+      status: "abandoned",
+      homeScore: null,
+      awayScore: null,
+      providerGeneratedAt: new Date().toISOString(),
+      verified: false,
+      reviewRequired: true,
+      replacedBy: null,
+      payload: {
+        sport_event: { id: untrustedAbandoned.eventId },
+        sport_event_status: { status: "abandoned" }
+      }
+    }]);
+    await pool.query(
+      "UPDATE sportsbook_v2_tickets SET review_required=TRUE,review_reason='PROVIDER_EVENT_ABANDONED' WHERE id=$1",
+      [untrustedAbandonedTicket]
+    );
+    await assert.rejects(
+      ownerVoidRefundPostponedSportsbookTicket({
+        ticketId: untrustedAbandonedTicket, actorId,
+        reason: "This abandoned status was written by a non-Soccer-v4 source and must be rejected.",
+        evidenceReference: "manual-source:must-not-refund",
+        confirmFullTicketVoid: true
+      }),
+      assertCode("SPORTSBOOK_MANUAL_VOID_PROVIDER_STATUS_NOT_ELIGIBLE")
+    );
+    const untrustedRefunds = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' AND reference_id=$1",
+      [untrustedAbandonedTicket]
+    );
+    assert.equal(untrustedRefunds.rows[0].count, 0);
+
     const ambiguousClosed = await addEvent("closed-missing-match-status");
     const ambiguousTicket = await addTicket("closed-missing-match-status", [ambiguousClosed], { review: false });
     await persistSoccerResultRevisions([{
