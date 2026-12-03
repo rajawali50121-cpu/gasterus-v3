@@ -6,6 +6,7 @@ const notice=document.querySelector("#notice");
 const countEl=document.querySelector("#event-count");
 const updatedEl=document.querySelector("#updated-at");
 const refreshButton=document.querySelector("#refresh");
+const betslip=document.querySelector("#betslip");
 const betslipSelections=document.querySelector("#betslip-selections");
 const betslipSummary=document.querySelector("#betslip-summary");
 const totalOddsEl=document.querySelector("#slip-total-odds");
@@ -160,7 +161,7 @@ function toggleSelection(event,market,book,outcome){
   }
   renderBetslip();
   syncSelectionButtons();
-  if(!hadSelections&&selectedLegs.size>0)betslipSummary.scrollIntoView({behavior:"smooth",block:"nearest"});
+  if(!hadSelections&&selectedLegs.size>0)betslip.scrollIntoView({behavior:"smooth",block:"start"});
 }
 function syncSelectionButtons(){
   document.querySelectorAll(".outcome-select").forEach(button=>{
