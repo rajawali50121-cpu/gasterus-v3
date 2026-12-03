@@ -283,7 +283,7 @@ test("member readiness response never discloses global reserve or provider quota
 test("readiness reserves Soccer quota for current ticket demand instead of assuming 780 calls every month", async () => {
   const now = 1_800_000_000_000;
   const options = {
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     loadResultPollingDemand: async () => ({ openDateCount: 2, correctionDateCount: 1 }),
     redis: healthyRedis(now, { soccerRemaining: 106 }),
@@ -302,7 +302,7 @@ test("readiness reserves Soccer quota for current ticket demand instead of assum
 test("bet acceptance readiness requires explicit synchronous provider revalidation switch", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env: { ...readyEnv, SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED: "false" }, now
   });
@@ -314,7 +314,7 @@ test("bet acceptance readiness requires explicit synchronous provider revalidati
 test("quota readiness budgets a three-day Trial horizon using one daily future-date refresh", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: {
@@ -335,7 +335,7 @@ test("quota readiness budgets a three-day Trial horizon using one daily future-d
 test("readiness fails closed when either provider live quota ledger is unreadable", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { malformedQuotaUsage: true }),
     env: readyEnv, now
@@ -348,7 +348,7 @@ test("readiness fails closed when either provider live quota ledger is unreadabl
 test("readiness fails closed when live Soccer v4 rolling usage cannot fund the result polling cadence", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { soccerRemaining: 32 }),
     env: readyEnv, now
@@ -360,7 +360,7 @@ test("readiness fails closed when live Soccer v4 rolling usage cannot fund the r
 test("readiness fails closed when live Redis quota counters consume worker or ticket reserve", async () => {
   const now = 1_800_000_000_000;
   const workerExhausted = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { workerRemaining: 100, betRevalidationRemaining: 120 }),
     env: readyEnv, now
@@ -369,7 +369,7 @@ test("readiness fails closed when live Redis quota counters consume worker or ti
   assert.ok(workerExhausted.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
 
   const ticketReserveExhausted = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { workerRemaining: 680, betRevalidationRemaining: 0 }),
     env: readyEnv, now
@@ -381,7 +381,7 @@ test("readiness fails closed when live Redis quota counters consume worker or ti
 test("quota readiness accounts for all configured market pages and ticket reserve", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: {
@@ -400,7 +400,7 @@ test("quota readiness accounts for all configured market pages and ticket reserv
 test("missing provider API key blocks acceptance readiness", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_API_KEY: "" },
@@ -413,7 +413,7 @@ test("missing provider API key blocks acceptance readiness", async () => {
 test("missing provider revalidation quota reserve blocks acceptance readiness", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "" },
@@ -426,7 +426,7 @@ test("missing provider revalidation quota reserve blocks acceptance readiness", 
 test("Trial three-day horizon and separate bet reserve fit with a 180-minute refresh cadence", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, {
       maxCalls: 800, betLimit: 90,
@@ -449,7 +449,7 @@ test("Trial three-day horizon and separate bet reserve fit with a 180-minute ref
 test("Trial access supports member betting when its independent quotas and all safety gates pass", async () => {
   const now = 1_800_000_000_000;
   const trial = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: {
@@ -464,7 +464,7 @@ test("Trial access supports member betting when its independent quotas and all s
   assert.deepEqual(trial.reasons, []);
 
   const unsupported = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_ACCESS_LEVEL: "sandbox" },
@@ -474,7 +474,7 @@ test("Trial access supports member betting when its independent quotas and all s
   assert.ok(unsupported.reasons.includes("SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED"));
 
   const pending = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { refreshPending: true }), env: readyEnv, now
   });
@@ -485,12 +485,24 @@ test("Trial access supports member betting when its independent quotas and all s
 test("provider-current validation does not depend on bulk snapshot age", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { lastSuccessAgeMs: 5 * 60 * 1000 + 1 }), env: readyEnv, now
   });
   assert.equal(readiness.enabled, true);
   assert.deepEqual(readiness.reasons, []);
+});
+
+test("readiness fails closed when only a subset of the three supported Soccer FT markets is verified", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 2,
+    loadRiskReserveBalance: async () => 10_000_000,
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_MARKET_MAPPING_INCOMPLETE"));
+  assert.equal(readiness.requiredMappingCount, 3);
 });
 
 test("no approved verified full-time mapping keeps betting disabled", async () => {
@@ -517,7 +529,7 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
     [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()]
   ]);
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: { get: async key => values.get(key) ?? null, eval: async () => [0, 0, 0, 0] },
     env: readyEnv, now
@@ -530,7 +542,7 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
 test("incomplete Soccer v4 result pagination blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now, { soccerPaginationComplete: false }),
     env: readyEnv, now
@@ -545,7 +557,7 @@ test("readiness and worker share the same two-day Soccer lookback quota default"
   delete env.SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS;
   env.SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS = "780";
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env, now
   });
@@ -556,7 +568,7 @@ test("readiness and worker share the same two-day Soccer lookback quota default"
 test("insufficient independent Soccer product quota blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "20" },
@@ -569,7 +581,7 @@ test("insufficient independent Soccer product quota blocks bet acceptance", asyn
 test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket is placed", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 9_989_999,
     redis: healthyRedis(now), env: readyEnv, now
   });
@@ -582,7 +594,7 @@ test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket i
 test("per-ticket provider schedule validation replaces a separate Daily Schedules readiness count", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
-    loadMappingCount: async () => 1,
+    loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
