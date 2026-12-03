@@ -158,6 +158,30 @@ test("Soccer result candidates skip a date when every tracked event has verified
   assert.equal(groups.candidateCount, 0);
 });
 
+test("verified final result stays in the daily correction-watch window after a ticket is settled", () => {
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00.000Z", {
+      resultStatus: "closed", resultVerified: true,
+      providerGeneratedAt: "2026-11-26T10:00:00.000Z",
+      correctionWatch: true
+    })
+  ], { now: RESULT_NOW, maxLookbackDays: 2 });
+  assert.deepEqual(groups.dates, ["2026-11-26"]);
+  assert.equal(groups.candidateCount, 1);
+});
+
+test("verified final result without a settled-ticket correction watch stays excluded", () => {
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00.000Z", {
+      resultStatus: "closed", resultVerified: true,
+      providerGeneratedAt: "2026-11-26T10:00:00.000Z",
+      correctionWatch: false
+    })
+  ], { now: RESULT_NOW, maxLookbackDays: 2 });
+  assert.deepEqual(groups.dates, []);
+  assert.equal(groups.candidateCount, 0);
+});
+
 test("Soccer result candidates include pending events on older dates and select the oldest due date", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-24T08:00:00.000Z", { resultStatus: "ended", resultVerified: false }),
