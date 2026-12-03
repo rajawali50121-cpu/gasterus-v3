@@ -33,17 +33,15 @@ function replacedByFrom(event) {
 }
 
 export function buildSoccerResultCandidateGroups(events, {
-  now = Date.now(), bufferMinutes = 150, maxLookbackDays = 7, correctionWatchDays = 7
+  now = Date.now(), bufferMinutes = 150, maxLookbackDays = 7
 } = {}) {
   const nowMs = validDate(now);
   if (nowMs === null || !Number.isFinite(bufferMinutes) || bufferMinutes < 0 ||
-      !Number.isInteger(maxLookbackDays) || maxLookbackDays < 1 ||
-      !Number.isInteger(correctionWatchDays) || correctionWatchDays < 1 || correctionWatchDays > 30) {
+      !Number.isInteger(maxLookbackDays) || maxLookbackDays < 1) {
     throw new TypeError("SOCCER_V4_RESULT_CANDIDATE_CONFIG_INVALID");
   }
   const cutoff = nowMs - bufferMinutes * 60_000;
   const oldestAllowed = nowMs - maxLookbackDays * DAY_MS;
-  const correctionWatchCutoff = nowMs - correctionWatchDays * DAY_MS;
   const groups = new Map();
   const uniqueEvents = new Map();
   const manualReviewEventIds = [];
@@ -101,11 +99,9 @@ export function buildSoccerResultCandidateGroups(events, {
       continue;
     }
     if (correctionWatch) {
-      if (kickoff >= correctionWatchCutoff) {
-        const date = new Date(kickoff).toISOString().slice(0, 10);
-        groups.set(date, (groups.get(date) || 0) + 1);
-        correctionWatchCount += 1;
-      }
+      const date = new Date(kickoff).toISOString().slice(0, 10);
+      groups.set(date, (groups.get(date) || 0) + 1);
+      correctionWatchCount += 1;
       continue;
     }
     if (isVerifiedFinal) continue;
@@ -183,7 +179,7 @@ export async function listResultCandidateDates({
                r.source_updated_at,r.received_at,r.provider_payload
       ORDER BY e.scheduled_at ASC
     `, [now, bufferMinutes, correctionWatchDays, now]);
-    return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays, correctionWatchDays });
+    return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays });
   });
 }
 
