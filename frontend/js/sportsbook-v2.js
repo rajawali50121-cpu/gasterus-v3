@@ -63,7 +63,7 @@ function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",cur
 function marketDisplayName(market){
   const id=String(market?.id||"");
   const raw=String(market?.name||"");
-  const firstHalf=/first half|1st half|half.?time|\\bfh\\b/i.test(raw);
+  const firstHalf=/first half|1st half|half.?time/i.test(raw)||raw.toLowerCase().startsWith("fh ")||raw.toLowerCase()==="fh";
   const period=firstHalf?"1H":"FT";
   if(id==="sr:market:1")return `${period} 1X2`;
   if(id==="sr:market:11")return `${period} DRAW NO BET · DISPLAY ONLY`;
