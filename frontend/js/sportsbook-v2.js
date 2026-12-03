@@ -8,6 +8,7 @@ const updatedEl=document.querySelector("#updated-at");
 const refreshButton=document.querySelector("#refresh");
 const betslip=document.querySelector("#betslip");
 const stakeInput=document.querySelector("#bet-stake");
+const betLimitsNote=document.querySelector("#bet-limits-note");
 const submitBet=document.querySelector("#submit-bet");
 const betslipStatus=document.querySelector("#betslip-status");
 const ticketHistory=document.querySelector("#ticket-history");
