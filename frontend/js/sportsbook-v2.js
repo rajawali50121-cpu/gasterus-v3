@@ -341,7 +341,7 @@ async function load(){
     renderBetslip();
     betslipStatus.textContent=betAcceptanceEnabled
       ?"Server memvalidasi harga langsung ke Sportradar saat tiket dikirim; hasil dan pembayaran ditangani mesin settlement internal GASTERUS."
-      :"Penerimaan taruhan belum memenuhi seluruh pemeriksaan keamanan.";
+      :`Taruhan terkunci. ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
   }catch(error){
     root.replaceChildren(el("div","empty",error.message));
     countEl.textContent="—";updatedEl.textContent="—";setStatus("error","Feed tidak tersedia");
