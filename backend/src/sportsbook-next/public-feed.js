@@ -1,4 +1,5 @@
 import { query } from "../db.js";
+import { isRemoved } from "./normalize.js";
 import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
@@ -9,11 +10,11 @@ const SUPPORTED_SETTLEMENT_OUTCOMES = Object.freeze({
 });
 
 function hasValidOdds(market) {
-  if (market?.live === true || !Array.isArray(market?.books)) return false;
+  if (isRemoved(market?.removed) || market?.live === true || !Array.isArray(market?.books)) return false;
   return market.books.some(book =>
-    Array.isArray(book?.outcomes) && book.outcomes.some(outcome => {
+    !isRemoved(book?.removed) && Array.isArray(book?.outcomes) && book.outcomes.some(outcome => {
       const odds = Number(outcome?.oddsDecimal);
-      return Number.isFinite(odds) && odds > 1;
+      return !isRemoved(outcome?.removed) && Number.isFinite(odds) && odds > 1;
     })
   );
 }
