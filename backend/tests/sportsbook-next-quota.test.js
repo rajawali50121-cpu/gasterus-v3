@@ -78,3 +78,25 @@ test("hourly quota exhaustion has its own fail-closed signal", async () => {
     error => error.code === "SPORTRADAR_HOURLY_QUOTA_EXHAUSTED"
   );
 });
+
+test("provider Retry-After seconds and HTTP dates are respected without early 15-minute retry", async () => {
+  const writes = [];
+  const redis = {
+    set: async (key, value, options) => { writes.push({ method: "set", key, value, options }); },
+    del: async key => { writes.push({ method: "del", key }); }
+  };
+  const now = Date.parse("2026-12-03T00:00:00.000Z");
+  assert.equal(await applySportradarRateLimitCooldown(redis, "3600", { now }), 3_600_000);
+  assert.equal(await applySportradarRateLimitCooldown(redis, "2026-12-03T00:45:00.000Z", { now }), 2_700_000);
+  assert.equal(writes[0].options.PX, 3_600_000);
+  assert.equal(writes[1].options.PX, 2_700_000);
+});
+
+test("provider Retry-After is capped only by the long safety bound and invalid values use fallback", async () => {
+  const writes = [];
+  const redis = { set: async (_key, _value, options) => { writes.push(options.PX); } };
+  const maxDelayMs = 7 * 24 * 60 * 60 * 1000;
+  assert.equal(await applySportradarRateLimitCooldown(redis, "999999", { maxDelayMs }), maxDelayMs);
+  assert.equal(await applySportradarRateLimitCooldown(redis, "not-a-date", { fallbackMs: 45_000 }), 45_000);
+  assert.deepEqual(writes, [maxDelayMs, 45_000]);
+});
