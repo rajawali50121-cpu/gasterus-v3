@@ -392,6 +392,7 @@ export async function getSportsbookBetAcceptanceReadiness({
     enabled: reasons.length === 0,
     reasons: [...new Set(reasons)],
     verifiedMappingCount,
+    requiredMappingCount: 3,
     soccerQuota: {
       ...(soccerQuotaUsage || {}),
       requiredCalls: Number.isFinite(soccerMinimumCalls) ? soccerMinimumCalls : null,
