@@ -14,7 +14,9 @@ const requiredMigrations = [
   "050_sportsbook_v2_regulation_time_results.sql",
   "051_sportsbook_v2_reviewed_result_snapshot.sql",
   "052_sportsbook_v2_asian_handicap_totals_settlement.sql",
-  "053_sportsbook_v2_asian_handicap_totals_catalog.sql"
+  "053_sportsbook_v2_asian_handicap_totals_catalog.sql",
+  "054_supabase_member_history_outbox.sql",
+  "055_sportsbook_v2_verify_asian_handicap_totals_mappings.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -48,7 +50,10 @@ try {
       ('sportsbook_v2_ticket_legs','settlement_rule'),
       ('sportsbook_v2_ticket_legs','mapping_version'),
       ('sportsbook_v2_ticket_legs','line_value'),
-      ('sportsbook_v2_ticket_legs','period_code')
+      ('sportsbook_v2_ticket_legs','period_code'),
+      ('sportsbook_v2_ticket_legs','provider_event_id'),
+      ('sportsbook_v2_ticket_legs','ticket_id'),
+      ('sportsbook_v2_tickets','settled_at')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
@@ -77,36 +82,61 @@ try {
   if (missingIndexes.length) throw new Error(`Missing sportsbook migration indexes: ${missingIndexes.join(", ")}`);
 
   const mapping = await pool.query(`
-    SELECT pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
-           pm.outcomes,pm.market_code
+    SELECT pm.provider_market_id,pm.provider_market_name,pm.mapping_status,pm.enabled,
+           catalog.enabled AS catalog_enabled,pm.outcomes,pm.market_code
     FROM sportsbook_v2_provider_market_mappings pm
     JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
     WHERE pm.provider_product='oddscomparison-prematch-v2'
       AND pm.sport_id='sr:sport:1'
-      AND pm.provider_market_id='sr:market:1'
-      AND pm.provider_market_name='1x2'
       AND pm.period_code='FT'
-      AND pm.market_code='SOCCER_1X2_3WAY'
-  `);
-  const candidate = mapping.rows[0];
-  if (!candidate || candidate.mapping_status !== "VERIFIED" || candidate.enabled !== true ||
-      candidate.catalog_enabled !== true ||
-      candidate.outcomes?.HOME !== "HOME" ||
-      candidate.outcomes?.DRAW !== "DRAW" ||
-      candidate.outcomes?.AWAY !== "AWAY" ||
-      Object.keys(candidate.outcomes || {}).length !== 3) {
-    throw new Error("Official Soccer FT 1X2 mapping must be VERIFIED/enabled with uppercase canonical outcome keys");
+      AND pm.mapping_status='VERIFIED'
+      AND pm.enabled=TRUE
+      AND catalog.enabled=TRUE
+      AND pm.market_code = ANY($1::text[])
+  `, [[
+    "SOCCER_1X2_3WAY",
+    "SOCCER_ASIAN_HANDICAP_2WAY",
+    "SOCCER_TOTALS_2WAY"
+  ]]);
+  const expectedMappings = [
+    {
+      id: "sr:market:1", name: "1x2", code: "SOCCER_1X2_3WAY",
+      outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" }
+    },
+    {
+      id: "sr:market:16", name: "handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" }
+    },
+    {
+      id: "sr:market:18", name: "total", code: "SOCCER_TOTALS_2WAY",
+      outcomes: { OVER: "OVER", UNDER: "UNDER" }
+    }
+  ];
+  if (mapping.rows.length !== expectedMappings.length) {
+    throw new Error(`Expected exactly three verified Soccer FT mappings; found ${mapping.rows.length}`);
+  }
+  for (const expected of expectedMappings) {
+    const row = mapping.rows.find(item =>
+      item.provider_market_id === expected.id &&
+      item.provider_market_name === expected.name &&
+      item.market_code === expected.code
+    );
+    if (!row || row.mapping_status !== "VERIFIED" || row.enabled !== true ||
+        row.catalog_enabled !== true ||
+        JSON.stringify(row.outcomes) !== JSON.stringify(expected.outcomes)) {
+      throw new Error(`Official Soccer FT mapping is missing or invalid: ${expected.code}`);
+    }
   }
 
   const settlementCatalog = await pool.query(`
-    SELECT market_code,sport_id,settlement_rule
+    SELECT market_code,sport_id,settlement_rule,enabled
     FROM sportsbook_v2_market_catalog
     WHERE market_code = ANY($1::text[])
   `, [["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]]);
   const settlementCatalogByCode = new Map(settlementCatalog.rows.map(row => [row.market_code, row]));
   for (const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]) {
     const row = settlementCatalogByCode.get(marketCode);
-    if (!row || row.sport_id !== "sr:sport:1" || row.settlement_rule !== marketCode) {
+    if (!row || row.sport_id !== "sr:sport:1" || row.settlement_rule !== marketCode || row.enabled !== true) {
       throw new Error(`Missing or invalid Soccer settlement catalog contract: ${marketCode}`);
     }
   }
@@ -130,10 +160,10 @@ try {
   console.log(JSON.stringify({
     status: "verified",
     migrations: requiredMigrations.length,
-    columns: 23,
+    columns: 26,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
-    officialMapping: "VERIFIED_ENABLED"
+    officialMapping: "THREE_MARKETS_VERIFIED_ENABLED"
   }));
 } finally {
   await pool.end();
