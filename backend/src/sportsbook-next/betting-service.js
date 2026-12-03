@@ -124,7 +124,7 @@ export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
   loadMappingCount = async () => {
     const result = await query(`
-      SELECT COUNT(*)::int AS count
+      SELECT COUNT(DISTINCT catalog.market_code)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
@@ -133,6 +133,8 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
+        AND pm.mapping_version >= 2
+        AND pm.provider_definition->>'specifiers'=''
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
         AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
