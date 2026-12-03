@@ -1,39 +1,43 @@
 # Railway Architecture
 
-Canonical deployment source: `railway-migration-fix-039`.
+## Production release topology
 
-## Runtime services
+As recorded on 2026-12-03, the existing Railway production project `unique-possibility` runs the GASTERUS sportsbook release candidate from `feat/sportsbook-bet-acceptance-core` (PR #106, candidate commit `20fdf8e9c9ac671b606bfd4f849abfdde5920f75`). The API and combined sportsbook worker are each configured for one production replica.
 
-| Service | Responsibility |
+| Railway service | Responsibility |
 |---|---|
-| `gasterus-v3` | Public API, authentication, member/admin APIs, TOTO, wallet, ledger and existing application logic |
-| PostgreSQL | Durable application, member, ticket and financial records |
-| Redis | Cache, queues, coordination and worker heartbeats |
-| Dedicated Sportradar v2 worker | Isolated odds ingestion, quota enforcement and snapshot persistence; no TOTO or wallet scheduler coupling |
-| `gasterus-db-migration` | One-shot reviewed database migrations |
+| `gasterus-v3` | Public API, member/admin APIs, authentication, responsible-play, wallet and double-entry ledger |
+| `gasterus-sportradar-free-worker` | One combined supervisor for Odds Comparison discovery, Soccer API v4 results and GASTERUS settlement |
+| `Postgres` | Durable application, sportsbook ticket, result and financial records |
+| `Redis` | Cache, locks, quotas, pacing, worker status and heartbeats |
+| `gasterus-db-migration` | Existing migration service/tooling; migrations run through the reviewed release path |
 
-## Sportradar sportsbook replacement
+The combined worker uses `deploy/Dockerfile.sportsbook-v2-worker`; `worker-supervisor.js` starts the odds, Soccer v4 result and GASTERUS settlement child processes with independent switches and heartbeats. Keep the production worker at one replica. CI may build isolated worker images, but they are not additional Railway production services in this topology.
 
-The old sportsbook feed, provider adapter, render pipeline, bet lifecycle and settlement implementation have been removed from the application runtime. The replacement lives under `backend/src/sportsbook-next/`.
+During the release, Cloudflare Pages and Railway are temporarily pinned to the same feature branch so the deployed frontend and backend stay aligned. Do not switch either production source back to `master` until PR #106 has been synchronized, validated and merged; then restore the Pages production branch to `master`.
 
-The integration follows the official Odds Comparison Prematch v2 contract:
-- Authentication uses the `x-api-key` request header. The key stays server-side.
-- Base URL: `https://api.sportradar.com/oddscomparison-prematch/{trial|production}/v2/en`.
-- Discover entitled coverage in order from `sports.json`, `books.json`, and `sports/{sport_id}/competitions.json`; do not assume sports, competitions, bookmakers or markets. Coverage is cached for 24 hours.
-- The worker uses the documented Prematch Daily Sport Event Markets feed `sports/{sport_id}/schedules/{date}/sport_event_markets.json` (current UTC date only), paginates with `start`/ `limit` (50 rows per page; maximum two pages per cycle), and reads `X-Max-Results`, `X-Offset`, and `X-Result`.
-- The event-level source of truth is `sport_events/{sport_event_id}/sport_event_markets.json`; bookmaker/outcome IDs, `removed` flags, decimal odds, opening odds, handicaps, totals, and external bookmaker IDs are preserved.
-- Market instances are keyed by both provider market ID and market name because one market ID can represent multiple period/inning instances.
-- Free Trial mapping: Odds Comparison Prematch v2 only. Sportradar Live Odds, Player Props, Futures, UOF/AMQP, and OC Core are not assumed or used. The provider Trial allowance verified for this account is 1,000 calls per rolling 30 days and 1 request/second. GASTERUS caps internal usage at 800 calls/30 days, tracks one entitled sport and the current UTC date, and limits discovery to at most two 50-event pages per cycle. Discovery snapshots are cached for 24 hours and refreshed every 150 minutes; this is a selection/mapping cache, not the ticket-time price authority. Change Log polling is intentionally disabled because its five-minute window would require a 1–5 minute polling cadence and exceed the Trial budget. UOF/AMQP is not used. Every submitted ticket instead performs synchronous event-level revalidation against the documented `GET /sport_events/{sport_event_id}/sport_event_markets.json` endpoint. The response must contain a valid, fresh `generated_at` within `SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS`; the selected event, market, outcome, and decimal price must still match and remain available. Each revalidation request reserves from the same Redis rolling 30-day quota ledger and global 1.1-second request pacer, with a dedicated ticket-call reserve protected from discovery usage. Any quota exhaustion, provider error, stale/missing timestamp, changed/removed market, or started event rejects the ticket (fail closed). This supports Trial-based ticket acceptance without continuous Change Log polling.
-- Soccer fixtures/results context uses Soccer API v4 feeds and must not be treated as odds.
-- A Redis-backed rolling 30-day budget and global 1.1-second request pacer reserve every outbound request before it is sent; no hidden retry loop is allowed. The initial provider-usage baseline expires from the budget after 30 days.
-- HTTP 429 stops the current cycle and honors Retry-After. Failed cycles wait at least the configured 150-minute cadence; there is no five-minute retry loop and no provider fallback.
-- Bulk discovery poll interval defaults to 150 minutes. The snapshot age does not by itself invalidate a ticket: the event-level ticket revalidation response must be within the configured freshness threshold, or the ticket is rejected.
+## Sportradar data and betting boundary
 
-Quota limits and access level must be set from the actual Sportradar account/package. A valid API key alone does not prove entitlement to every Sportradar product. UOF/AMQP is a separate product path and must not be assumed enabled by a REST key.
+Sportradar Trial is the source for match, prematch market, odds and Soccer result data. GASTERUS owns member eligibility, bet acceptance, stake debit, payout calculation, grading, wallet posting and settlement. No paid Sportradar upgrade, Change Log polling, UOF/AMQP, Live Odds, player props or external settlement service is assumed.
 
-## Safety boundaries
+- Odds Comparison Prematch v2 is consumed server-side with `x-api-key`; credentials remain in Railway sealed variables.
+- The worker consumes the paginated Daily Sport Event Markets feed and only publishes complete snapshots. It preserves exact `sr:sport_event` identifiers, market/book/outcome identity, line/specifier and source timestamps.
+- Current-day feed polling is controlled by `SPORTSBOOK_POLL_MINUTES` (repository default 180 minutes). The 2026-12-03 production frontend smoke record displayed 150 minutes; the effective Railway value is authoritative. Future-date feeds are cached only after complete pagination and refreshed one due date per cycle.
+- Change Log and separate Daily Schedules polling are disabled. Trial quota usage is capped internally at 800 Odds Comparison calls per rolling 30 days; Soccer v4 has its own separate rolling quota. Every outbound request reserves from its Redis quota ledger and the shared 1.1-second pacer. HTTP 429 stops the cycle and honors `Retry-After`; no hidden retry loop or provider fallback is allowed.
+- Soccer API v4 Daily Summaries supply result data independently of Odds Comparison. Full-time settlement uses normal-time scores; extra-time-inclusive scores are retained only for audit. Results requiring review are quarantined.
+- Before every ticket, the API synchronously revalidates the exact event's Sport Event Markets endpoint and checks a fresh `generated_at`, event status/schedule, market, book, outcome, line and unchanged decimal price. Provider errors, stale/missing timestamps, quota exhaustion or any mismatch reject the ticket.
+- Stored snapshots are selection/mapping references, not the ticket freshness authority. The ingestion age of an otherwise complete snapshot does not replace the synchronous provider check.
 
-- The replacement must integrate with existing member identity, responsible-play checks, wallet and ledger contracts without rewriting those shared systems.
-- Existing sportsbook tables and historical financial records are retained; no migration may drop or rewrite historical bets or ledger entries.
-- New bet acceptance, risk checks, ticket persistence, results authority and settlement must be implemented and tested before real-money routes are exposed.
-- No production deploy or Railway variable/service mutation is part of this source branch.
+## Market and settlement controls
+
+Only verified Soccer FT 1X2, Asian Handicap and Totals contracts are implemented for bet acceptance and grading. Draw No Bet, three-way handicap, half-time, player props and other sports remain display-only. Mapping must match the exact provider product, sport, market ID, market name, FT period, specifiers and provider outcome types; ambiguous or unverified mappings are rejected.
+
+Bet acceptance and settlement use the existing GASTERUS PostgreSQL ledger. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved atomically from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. With the current IDR 10,000 minimum stake and IDR 5,000,000,000 maximum payout, the readiness reserve threshold is IDR 4,999,990,000. Insufficient reserve keeps bet acceptance disabled. Do not bypass this gate or fabricate reserve funds.
+
+Ticket creation revalidates provider prices before the transaction, re-reads the exact selection in the ledger transaction, and commits ticket legs, member debit, profit reservation and audit record atomically. Settlement uses idempotent double-entry transfers, row locking and owner review for post-settlement result corrections. No automatic wallet reversal is performed for changed results.
+
+## Release safety
+
+- Keep `SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED`, `SPORTSBOOK_BET_ACCEPTANCE_ENABLED` and `SPORTSBOOK_SETTLEMENT_ENABLED` off until Trial quota baselines, provider mappings, heartbeats, stake/payout limits and finance-approved risk reserve are verified.
+- Public odds/feed availability does not imply that real-money bet acceptance is enabled.
+- Do not change Railway source branches, environment variables, worker replicas or financial ledger balances outside the reviewed release procedure.

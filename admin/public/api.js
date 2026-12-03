@@ -42,11 +42,33 @@ async function request(url,options={}){
   return p.data;
 }
 
+
+async function upload(url, formData){
+  const sendUpload=csrf=>{
+    const headers={};
+    if(csrf)headers['x-csrf-token']=csrf;
+    return fetch(url,{method:'POST',credentials:'same-origin',headers,body:formData});
+  };
+  let r=await sendUpload(_csrf);
+  let p=await r.json().catch(()=>({}));
+  if(r.status===401){location.href='index.html';throw new Error(p?.error?.message||'Sesi tidak tersedia.');}
+  if(r.status===403&&(p?.error?.code==='CSRF_INVALID'||p?.error==='Token keamanan tidak valid.')){
+    const fresh=await _refreshCsrf();
+    if(!fresh)throw new Error('Tidak dapat memperbarui token keamanan. Silakan login ulang.');
+    r=await sendUpload(fresh);
+    p=await r.json().catch(()=>({}));
+    if(r.status===401){location.href='index.html';throw new Error('Sesi tidak tersedia.');}
+  }
+  if(!r.ok)throw new Error(p?.error?.message||p?.error||'Upload media gagal.');
+  return p.data;
+}
+
 return{
   get csrf(){return _csrf;},
   set csrf(v){_csrf=v;},
   refreshCsrf:_refreshCsrf,
   request,
+  upload,
   money(v){return 'IDR '+Number(v||0).toLocaleString('id-ID');}
 };
 })();

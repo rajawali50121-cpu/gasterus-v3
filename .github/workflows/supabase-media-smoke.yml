@@ -1,0 +1,33 @@
+name: Supabase CMS media smoke test
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "supabase/functions/gasterus-media-upload/**"
+      - "supabase/config.toml"
+      - ".github/workflows/supabase-media-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deployed-edge-function:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm deployed function rejects requests without an OWNER session
+        env:
+          SUPABASE_URL: https://xqfpnchumdazzrrlzbmm.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_gTLOJdevX0aICLExmzs1rw_7oJp_vr0
+        shell: bash
+        run: |
+          set -euo pipefail
+          code="$(curl --silent --show-error --request POST \
+            --header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
+            --output response.json --write-out "%{http_code}" \
+            "${SUPABASE_URL}/functions/v1/gasterus-media-upload")"
+          echo "Supabase media function returned HTTP ${code} without an OWNER session."
+          cat response.json
+          test "${code}" = "401"
+          grep -q '"OWNER_AUTH_REQUIRED"' response.json
