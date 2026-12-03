@@ -508,12 +508,11 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
     409, "Semua leg harus masih pending sebelum owner membatalkan seluruh tiket.",
     "SPORTSBOOK_MANUAL_VOID_RESULT_SNAPSHOT_INCOMPLETE");
 
-    const eligibleEvents = legsResult.rows.filter(row => {
-      if (!row.result_source || !row.received_at) return false;
-      const payload = parseProviderPayload(row.provider_payload);
-      const replacedBy = payload?.soccer_v4?.replaced_by;
-      return row.event_status === "abandoned" || row.event_status === "postponed";
-    });
+    const eligibleEvents = legsResult.rows.filter(row =>
+      row.result_source === "sportradar-soccer-v4" &&
+      row.received_at &&
+      ["abandoned", "postponed"].includes(String(row.event_status || "").toLowerCase())
+    );
     assert(eligibleEvents.length > 0, 409,
       "Tidak ditemukan event abandoned atau postponed yang tercatat oleh provider.",
       "SPORTSBOOK_MANUAL_VOID_PROVIDER_STATUS_NOT_ELIGIBLE");
