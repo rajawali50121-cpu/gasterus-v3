@@ -413,6 +413,7 @@ add('POST',/^\/api\/owner\/members\/(?<id>[0-9a-f-]+)\/revoke-sessions$/,async({
 add('GET',/^\/api\/owner\/payment-methods$/,async({req,res})=>{await ownerSession(req,'wallet:read');ok(res,await listPaymentMethods(true));});
 add('POST',/^\/api\/owner\/payment-methods$/,async({req,res,ip})=>{const st=await ownerSession(req,'payments:write');requireCsrf(req,st);ok(res,await upsertPaymentMethod(st,await body(req,2600000),ip),201);});
 add('POST',/^\/api\/owner\/payment-methods\/(?<id>[0-9a-f-]+)\/status$/,async({req,res,params,ip})=>{const st=await ownerSession(req,'payments:write');requireCsrf(req,st);ok(res,await setPaymentMethodActive(st,params.id,await body(req),ip));});
+add('POST',/^\/api\/owner\/media\/authorize$/,async({req,res})=>{const st=await ownerSession(req,'content:write');requireCsrf(req,st);await rateLimit(req,'owner-media-upload',30,3600);ok(res,{authorized:true});});
 add('GET',/^\/api\/owner\/banners$/,async({req,res,url})=>{await ownerSession(req,'members:read');ok(res,await listBanners(true,url.searchParams.get('placement')||''));});
 add('POST',/^\/api\/owner\/banners$/,async({req,res,ip})=>{const st=await ownerSession(req,'content:write');requireCsrf(req,st);ok(res,await upsertBanner(st,await body(req,2600000),ip),201);});
 add('POST',/^\/api\/owner\/banners\/(?<id>[0-9a-f-]+)\/delete$/,async({req,res,params,ip})=>{const st=await ownerSession(req,'content:write');requireCsrf(req,st);ok(res,await deleteBanner(st,params.id,ip));});

@@ -36,6 +36,15 @@ const PUBLIC_PROTO = readSetting('PUBLIC_PROTO', IS_PRODUCTION ? 'https' : 'http
 if (!['http', 'https'].includes(PUBLIC_PROTO)) throw new Error('PUBLIC_PROTO must be http or https');
 const SECRET = required('ADMIN_PROXY_SECRET');
 if (SECRET.length < 32) throw new Error('ADMIN_PROXY_SECRET must contain at least 32 characters');
+const SUPABASE_URL = readSetting('SUPABASE_URL').replace(/\/+$/, '');
+const SUPABASE_PUBLISHABLE_KEY = readSetting('SUPABASE_PUBLISHABLE_KEY');
+const MAX_MEDIA_REQUEST_BYTES = 1_900_000;
+if (SUPABASE_URL) {
+  const parsed = new URL(SUPABASE_URL);
+  if (parsed.protocol !== 'https:' || !parsed.hostname.endsWith('.supabase.co')) {
+    throw new Error('SUPABASE_URL must be an HTTPS Supabase project URL');
+  }
+}
 
 const contentTypes = Object.freeze({
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -146,6 +155,55 @@ function proxy(request, response, path) {
   upstream.on('error', () => send(response, 502, JSON.stringify({ error: { message: 'Layanan sementara tidak tersedia.' } }), 'application/json; charset=utf-8'));
   request.pipe(upstream);
 }
+async function mediaUploadProxy(request, response) {
+  const contentType = String(request.headers['content-type'] || '');
+  if (!/^multipart\/form-data;\s*boundary=/i.test(contentType)) {
+    return send(response, 415, JSON.stringify({ error: { message: 'Format upload harus multipart/form-data.' } }), 'application/json; charset=utf-8');
+  }
+  if (!request.headers.cookie || !request.headers['x-csrf-token']) {
+    return send(response, 401, JSON.stringify({ error: { message: 'Sesi OWNER atau token CSRF tidak tersedia.' } }), 'application/json; charset=utf-8');
+  }
+  if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
+    return send(response, 503, JSON.stringify({ error: { message: 'Layanan media Supabase belum dikonfigurasi.' } }), 'application/json; charset=utf-8');
+  }
+  const declaredLength = Number(request.headers['content-length'] || 0);
+  if (declaredLength > MAX_MEDIA_REQUEST_BYTES) {
+    request.resume();
+    return send(response, 413, JSON.stringify({ error: { message: 'Ukuran upload melebihi batas 1,8 MB.' } }), 'application/json; charset=utf-8');
+  }
+  const chunks = [];
+  let size = 0;
+  let tooLarge = false;
+  try {
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > MAX_MEDIA_REQUEST_BYTES) { tooLarge = true; break; }
+      chunks.push(chunk);
+    }
+    if (tooLarge) {
+      request.resume();
+      return send(response, 413, JSON.stringify({ error: { message: 'Ukuran upload melebihi batas 1,8 MB.' } }), 'application/json; charset=utf-8');
+    }
+    const endpoint = new URL('/functions/v1/gasterus-media-upload', SUPABASE_URL);
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        'content-type': contentType,
+        cookie: request.headers.cookie,
+        'x-csrf-token': String(request.headers['x-csrf-token'])
+      },
+      body: Buffer.concat(chunks),
+      signal: AbortSignal.timeout(30000)
+    });
+    const payload = await upstream.text();
+    const type = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+    return send(response, upstream.status, payload, type, { 'cache-control': 'no-store' });
+  } catch {
+    return send(response, 502, JSON.stringify({ error: { message: 'Layanan penyimpanan media sementara tidak tersedia.' } }), 'application/json; charset=utf-8');
+  }
+}
+
 function checkCore(response) {
   const upstream = httpRequest({ hostname: CORE_HOST, port: CORE_PORT, path: '/ready', method: 'GET', headers: { 'x-internal-proxy-secret': SECRET }, timeout: 3000 }, result => {
     result.resume();
@@ -163,6 +221,7 @@ const server = createServer((request, response) => {
   if (url.pathname === '/ready') return checkCore(response);
   response.setHeader('x-robots-tag', 'noindex, nofollow, noarchive, nosnippet');
   if (url.pathname === '/member' || url.pathname.startsWith('/member/') || url.pathname.startsWith('/api/member') || url.pathname.startsWith('/member-api')) return send(response, 404, 'Not found');
+  if (url.pathname === '/api/supabase/media-upload' && request.method === 'POST') return mediaUploadProxy(request, response);
   if (url.pathname.startsWith('/api/owner/')) return proxy(request, response, `${url.pathname}${url.search}`);
   if (!['GET', 'HEAD'].includes(request.method ?? 'GET')) return send(response, 405, 'Method not allowed');
   serveStatic(request, response, url.pathname);
