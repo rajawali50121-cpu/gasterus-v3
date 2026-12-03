@@ -28,7 +28,7 @@ import { requestMemberPasswordReset, resetMemberPasswordByToken } from './passwo
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
-import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
+import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets, toMemberSportsbookReadiness } from './sportsbook-next/betting-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 
@@ -84,6 +84,11 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
   await memberSession(req);
+  const readiness=await getSportsbookBetAcceptanceReadiness({redis});
+  ok(res,toMemberSportsbookReadiness(readiness));
+});
+add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
+  await ownerSession(req);
   ok(res,await getSportsbookBetAcceptanceReadiness({redis}));
 });
 add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
