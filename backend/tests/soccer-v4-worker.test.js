@@ -182,16 +182,28 @@ test("verified final results stay in daily polling during the settlement correct
   assert.equal(groups.correctionWatchCount, 1);
 });
 
-test("correction watch expires after the configured window", () => {
+test("settled events outside the correction window are not returned as correction-watch candidates", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-18T08:00:00.000Z", {
       providerEventId: "sr:sport_event:correction-watch-expired",
+      hasOpenTicket: false, correctionWatch: false,
+      resultStatus: "closed", resultVerified: true
+    })
+  ], { now: RESULT_NOW, maxLookbackDays: 2 });
+  assert.deepEqual(groups.dates, []);
+  assert.equal(groups.correctionWatchCount, 0);
+});
+
+test("recently settled old event remains in correction watch beyond pending-result lookback", () => {
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-18T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:recently-settled-old-event",
       hasOpenTicket: false, correctionWatch: true,
       resultStatus: "closed", resultVerified: true
     })
-  ], { now: RESULT_NOW, maxLookbackDays: 2, correctionWatchDays: 7 });
-  assert.deepEqual(groups.dates, []);
-  assert.equal(groups.correctionWatchCount, 0);
+  ], { now: RESULT_NOW, maxLookbackDays: 2 });
+  assert.deepEqual(groups.dates, ["2026-11-18"]);
+  assert.equal(groups.correctionWatchCount, 1);
 });
 
 test("Soccer result candidates skip a date when every tracked event has verified closed results", () => {
