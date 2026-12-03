@@ -29,13 +29,13 @@
     <section id="events" class="events" aria-live="polite"><div class="empty">Menghubungkan ke feed Sportradar…</div></section>
     <aside class="betslip" id="betslip" aria-live="polite">
       <h2>Slip Taruhan</h2>
-      <p class="betslip-empty">Pilih outcome yang memiliki tanda dapat dipasang untuk mulai.</p>
-      <div class="slip-summary">
+      <div id="betslip-selections"><p class="betslip-empty">Pilih outcome yang memiliki tanda dapat dipasang untuk mulai.</p></div>
+      <div class="slip-summary" id="betslip-summary">
         <label for="bet-stake">Nominal taruhan (IDR)</label>
         <input id="bet-stake" type="number" min="10000" max="1000000000" step="1000" value="10000" inputmode="numeric">
         <p id="bet-limits-note" class="bet-limits-note">Min Rp10.000 · Maks stake Rp1.000.000.000 · Maks payout Rp5.000.000.000</p>
-        <div class="slip-total">Total odds: —</div>
-        <div class="slip-total">Potensi payout: —</div>
+        <div id="slip-total-odds" class="slip-total">Total odds: —</div>
+        <div id="slip-total-payout" class="slip-total">Potensi payout: —</div>
       </div>
       <button id="submit-bet" type="button" disabled>Pasang taruhan</button>
       <p id="betslip-status" class="betslip-status">Penerimaan taruhan terkunci sampai seluruh pemeriksaan keamanan lulus.</p>
@@ -47,6 +47,6 @@
   </main>
   <footer>GASTERUS · Sportsbook data powered by Sportradar</footer>
   <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
-  <script type="module" src="/js/sportsbook-v2.js?v=20261203-3"></script>
+  <script type="module" src="/js/sportsbook-v2.js?v=20261203-4"></script>
 </body>
 </html>
