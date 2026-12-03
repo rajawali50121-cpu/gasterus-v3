@@ -80,7 +80,8 @@ export function buildSoccerResultCandidateGroups(events, {
     const providerAt = validDate(event.providerGeneratedAt ?? event.provider_generated_at ?? event.source_updated_at);
     const verified = (event.resultVerified ?? event.result_verified ?? event.verified) === true;
     const isVerifiedFinal = status === "cancelled" || (status === "closed" && verified);
-    if (isVerifiedFinal) continue;
+    const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
+    if (isVerifiedFinal && !correctionWatch) continue;
 
     const replacedBy = replacedByFrom(event);
     const providerPayload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
@@ -145,7 +146,15 @@ export async function listResultCandidateDates({
              r.verified AS result_verified,
              r.source_updated_at AS provider_generated_at,
              r.received_at,
-             r.provider_payload
+             r.provider_payload,
+             EXISTS (
+               SELECT 1
+               FROM sportsbook_v2_ticket_legs l
+               JOIN sportsbook_v2_tickets t ON t.id=l.ticket_id
+               WHERE l.provider_event_id=e.provider_event_id
+                 AND t.settled_at IS NOT NULL
+                 AND t.settled_at >= $1::timestamptz - ($3::text || ' days')::interval
+             ) AS correction_watch
       FROM sportsbook_v2_events e
       LEFT JOIN sportsbook_v2_event_results r
         ON regexp_replace(e.provider_event_id, '^sr:match:', 'sr:sport_event:') =
@@ -153,7 +162,7 @@ export async function listResultCandidateDates({
       WHERE e.scheduled_at IS NOT NULL
         AND e.scheduled_at <= $1::timestamptz - ($2::text || ' minutes')::interval
       ORDER BY e.scheduled_at ASC
-    `, [now, bufferMinutes]);
+    `, [now, bufferMinutes, maxLookbackDays]);
     return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays });
   });
 }
