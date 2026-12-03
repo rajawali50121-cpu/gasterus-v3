@@ -6,6 +6,15 @@ const notice=document.querySelector("#notice");
 const countEl=document.querySelector("#event-count");
 const updatedEl=document.querySelector("#updated-at");
 const refreshButton=document.querySelector("#refresh");
+const slipCountEl=document.querySelector("#betslip-count");
+const mobileSlipCountEl=document.querySelector("#mobile-slip-count");
+const searchInput=document.querySelector("#event-search");
+const marketFilterSelect=document.querySelector("#market-filter");
+const oddsFormatSelect=document.querySelector("#odds-format");
+let allEvents=[];
+let activeTab="early";
+let oddsFormat="decimal";
+
 const betslip=document.querySelector("#betslip");
 const betslipSelections=document.querySelector("#betslip-selections");
 const betslipSummary=document.querySelector("#betslip-summary");
@@ -78,6 +87,154 @@ function outcomeDisplayName(outcome,event){
   const labels={home:event?.home||"Home",draw:"Draw",away:event?.away||"Away",home_handicap:event?.home||"Home",away_handicap:event?.away||"Away",over:"Over",under:"Under",odd:"Odd",even:"Even"};
   return labels[type]||outcome?.name||outcome?.type||outcome?.id||"Selection";
 }
+function dateKey(value){
+  const date=new Date(value);
+  if(!Number.isFinite(date.getTime()))return "";
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date);
+  const part=name=>parts.find(item=>item.type===name)?.value||"";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+function scheduleLabel(value){
+  const date=new Date(value);
+  if(!Number.isFinite(date.getTime()))return "Jadwal belum tersedia";
+  return new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",weekday:"short",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}).format(date);
+}
+function isHandicapMarket(market,outcome){
+  return String(market?.id||"")==="sr:market:16"||/handicap/i.test(`${market?.name||""} ${outcome?.type||""}`);
+}
+function linePresentation(outcome,market){
+  if(outcome?.line==null||String(outcome.line).trim()==="")return null;
+  let text=String(outcome.line).trim();
+  const numeric=Number(text);
+  if(isHandicapMarket(market,outcome)&&Number.isFinite(numeric)){
+    if(numeric>0){if(!text.startsWith("+"))text=`+${text}`;return {text,className:"is-positive"};}
+    if(numeric<0)return {text,className:"is-negative"};
+  }
+  return {text,className:"is-neutral"};
+}
+function formatOdds(value){
+  const decimal=Number(value);
+  if(!Number.isFinite(decimal)||decimal<=1)return "—";
+  if(oddsFormat==="hong-kong")return (decimal-1).toFixed(2);
+  if(oddsFormat==="american"){
+    const american=decimal>=2?Math.round((decimal-1)*100):-Math.round(100/(decimal-1));
+    return `${american>0?"+":""}${american}`;
+  }
+  return decimal.toFixed(2);
+}
+function marketTitle(market){
+  const id=String(market?.id||"");
+  if(id==="sr:market:16")return "VOOR";
+  if(id==="sr:market:18")return "ATAS / BAWAH";
+  if(id==="sr:market:1")return "1X2";
+  return marketDisplayName(market);
+}
+function marketSubtitle(market){
+  const id=String(market?.id||"");
+  if(id==="sr:market:16")return "HANDICAP · FT";
+  if(id==="sr:market:18")return "TOTAL GOL · FT";
+  if(id==="sr:market:1")return "HASIL AKHIR · FT";
+  return market?.live===true?"LIVE":"PASAR TERSEDIA";
+}
+function validOutcomeCount(event){
+  return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>Number(outcome.oddsDecimal)>1).length,0),0);
+}
+function verifiedOutcomeCount(event){
+  return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>outcome.bettable===true).length,0),0);
+}
+function renderMarketPanel(event,market){
+  const panel=el("section","market-card");
+  const header=el("div","market-head");
+  const title=el("div");
+  title.append(el("strong","",marketTitle(market)));
+  title.append(el("small","",marketSubtitle(market)));
+  header.append(title);panel.append(header);
+  const books=Array.isArray(market.books)?market.books:[];
+  if(!books.length){panel.append(el("div","empty","Harga belum tersedia."));return panel;}
+  books.forEach((book,index)=>{
+    const block=el("div","book-block");
+    block.append(el("div","book-label",book.name||book.id||`PASAR ${index+1}`));
+    const outcomes=el("div","outcomes");
+    (book.outcomes||[]).filter(outcome=>Number(outcome.oddsDecimal)>1).forEach(outcome=>{
+      const selectable=outcome.bettable===true;
+      const item=selectable?el("button","outcome outcome-select"):el("span","outcome is-display-only");
+      if(selectable){
+        item.type="button";
+        item.dataset.eventId=event.id;
+        item.dataset.marketKey=market.key;
+        item.dataset.bookId=book.id;
+        item.dataset.selectionKey=outcome.selectionKey;
+        const selected=selectedLegs.get(event.id);
+        item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));
+        if(item.dataset.selected==="true")item.classList.add("selected");
+        item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
+      }
+      const copy=el("span","outcome-copy");
+      copy.append(el("span","outcome-label",outcomeDisplayName(outcome,event)));
+      const line=linePresentation(outcome,market);
+      if(line)copy.append(el("span",`line-value ${line.className}`,line.text));
+      const price=el("b","",formatOdds(outcome.oddsDecimal));
+      item.setAttribute("aria-label",`${outcomeDisplayName(outcome,event)} ${line?.text||""} odds ${Number(outcome.oddsDecimal).toFixed(2)}`.trim());
+      item.append(copy,price);outcomes.append(item);
+    });
+    if(!outcomes.childElementCount)outcomes.append(el("span","book-label","Belum ada outcome berodds"));
+    block.append(outcomes);panel.append(block);
+  });
+  return panel;
+}
+function marketHasVerifiedOutcome(market){
+  return (market?.books||[]).some(book=>(book.outcomes||[]).some(outcome=>outcome.bettable===true));
+}
+function eventMatchesSearch(event,query){
+  if(!query)return true;
+  const haystack=[event.home,event.away,event.competition,event.status,event.id].filter(Boolean).join(" ").toLocaleLowerCase("id-ID");
+  return haystack.includes(query);
+}
+function eventsForTab(tab){
+  if(tab==="live")return allEvents.filter(event=>String(event.status||"").toLowerCase()==="started"||(event.markets||[]).some(market=>market.live===true));
+  if(tab==="today"){
+    const today=dateKey(Date.now());
+    return allEvents.filter(event=>dateKey(event.scheduled)===today);
+  }
+  if(tab==="outright")return [];
+  return allEvents.slice();
+}
+function updateTabCounts(){
+  const counts={
+    live:eventsForTab("live").length,
+    today:eventsForTab("today").length,
+    early:allEvents.length,
+    outright:0
+  };
+  document.querySelectorAll("[data-market-tab]").forEach(button=>{
+    const tab=button.dataset.marketTab;
+    const count=document.querySelector(`#count-${tab}`);
+    if(count)count.textContent=String(counts[tab]??0);
+    const active=tab===activeTab;
+    button.classList.toggle("is-active",active);
+    button.setAttribute("aria-pressed",String(active));
+  });
+}
+function renderEventList(){
+  const query=String(searchInput?.value||"").trim().toLocaleLowerCase("id-ID");
+  let events=eventsForTab(activeTab).filter(event=>eventMatchesSearch(event,query));
+  if(marketFilterSelect?.value==="verified")events=events.filter(event=>(event.markets||[]).some(marketHasVerifiedOutcome));
+  events.sort((a,b)=>new Date(a.scheduled||0)-new Date(b.scheduled||0));
+  root.replaceChildren();
+  if(!events.length){
+    const messages={
+      live:["Pasar langsung belum tersedia","Feed sportsbook yang aktif saat ini menyajikan pasar awal/prematch. Tab LIVE akan menampilkan event hanya saat feed live tersedia."],
+      outright:["Pasar outright belum tersedia","Feed saat ini tidak mengirimkan kategori outright. Tidak ada data contoh yang ditampilkan."],
+      today:["Belum ada pertandingan hari ini","Belum ada pertandingan berodds yang dijadwalkan hari ini menurut waktu Indonesia Barat."],
+      early:["Pertandingan tidak ditemukan","Ubah kata pencarian atau filter market untuk melihat data yang tersedia."]
+    };
+    const [heading,description]=messages[activeTab]||messages.early;
+    const empty=el("div","empty");empty.append(el("strong","",heading),document.createTextNode(description));root.append(empty);return;
+  }
+  events.forEach(event=>root.append(renderEvent(event)));
+  syncSelectionButtons();
+}
+
 function readinessReasonText(reason){
   const messages={
     RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT:"Cadangan risiko belum cukup untuk menjamin potensi profit maksimum satu tiket.",
@@ -123,6 +280,8 @@ function preview(){
 function renderBetslip(){
   betslipSelections.replaceChildren();
   const legs=[...selectedLegs.values()];
+  if(slipCountEl)slipCountEl.textContent=String(legs.length);
+  if(mobileSlipCountEl)mobileSlipCountEl.textContent=String(legs.length);
   if(!legs.length)betslipSelections.append(el("p","betslip-empty","Pilih outcome yang memiliki tanda dapat dipasang untuk mulai."));
   for(const leg of legs){
     const row=el("div","slip-leg");
@@ -193,47 +352,47 @@ function makeLeg(event,market,book,outcome){
 }
 function renderEvent(event){
   const card=el("article","event");
+  const markets=(event.markets||[]).slice().sort((a,b)=>{
+    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2};
+    return (order[String(a.id)]??9)-(order[String(b.id)]??9);
+  });
   const top=el("div","event-top");
-  const left=el("div");
-  const names=[event.home,event.away].filter(Boolean);
-  left.append(el("div","teams",names.length===2?names.join(" vs "):event.id));
-  left.append(el("div","meta",event.competition||event.status||"Pertandingan"));
-  top.append(left,el("div","kickoff",event.scheduled?new Date(event.scheduled).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"}):"Jadwal belum tersedia"));
-  card.append(top);
-  const markets=el("div","markets");
-  for(const market of (event.markets||[]).slice(0,8)){
-    const panel=el("div","market");
-    panel.append(el("div","market-name",marketDisplayName(market)));
-    for(const book of (market.books||[]).slice(0,2)){
-      panel.append(el("div","book",book.name||book.id));
-      const outcomes=el("div","outcomes");
-      for(const outcome of (book.outcomes||[])){
-        const selectable=outcome.bettable===true;
-        const item=selectable?el("button","outcome outcome-select"):el("span","outcome");
-        if(selectable){
-          item.type="button";
-          item.dataset.eventId=event.id;
-          item.dataset.marketKey=market.key;
-          item.dataset.bookId=book.id;
-          item.dataset.selectionKey=outcome.selectionKey;
-          const selected=selectedLegs.get(event.id);
-          item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));
-          if(item.dataset.selected==="true")item.classList.add("selected");
-          item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
-        }
-        const outcomeLabel=outcomeDisplayName(outcome,event);
-        const line=outcome.line==null?"":String(outcome.line);
-        const lineLabel=outcome.line==null?"":` ${String(outcome.type||"").toLowerCase().includes("handicap")&&Number(line)>0?`(+${line})`:`(${line})`}`;
-        item.append(document.createTextNode(`${outcomeLabel}${lineLabel}`));
-        item.append(el("b","",Number(outcome.oddsDecimal).toFixed(2)));
-        outcomes.append(item);
-      }
-      panel.append(outcomes);
-    }
-    markets.append(panel);
+  top.append(el("div","event-competition",event.competition||"SEPAK BOLA"));
+  const tags=el("div","event-tags");
+  const isLive=String(event.status||"").toLowerCase()==="started"||markets.some(market=>market.live===true);
+  tags.append(el("span",`event-tag ${isLive?"":"prematch"}`,isLive?"LIVE":"PASAR AWAL"));
+  top.append(tags);card.append(top);
+
+  const body=el("div","event-body");
+  const teams=el("div","match-row");
+  teams.append(el("div","team-name home",event.home||"Home"));
+  teams.append(el("span","versus","VS"));
+  teams.append(el("div","team-name away",event.away||"Away"));
+  body.append(teams);
+  const meta=el("div","match-meta");
+  meta.append(el("span","",event.status||"Terjadwal"));
+  meta.append(el("strong","match-time",scheduleLabel(event.scheduled)));
+  body.append(meta);card.append(body);
+
+  const preferred=markets.filter(market=>["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)));
+  const primary=preferred.length?preferred:markets.slice(0,3);
+  const extras=markets.filter(market=>!primary.includes(market));
+  const grid=el("div","market-grid");
+  primary.forEach(market=>grid.append(renderMarketPanel(event,market)));
+  if(!grid.childElementCount)grid.append(el("div","empty","Harga pasar belum tersedia."));
+  card.append(grid);
+  if(extras.length){
+    const details=el("details","extra-markets");
+    const summary=el("summary","",`TAMPILKAN ${extras.length} PASAR LAINNYA`);
+    details.append(summary);
+    const extraGrid=el("div","market-grid");
+    extras.forEach(market=>extraGrid.append(renderMarketPanel(event,market)));
+    details.append(extraGrid);card.append(details);
   }
-  if(!markets.childElementCount)markets.append(el("div","empty","Harga pasar belum tersedia."));
-  card.append(markets);
+  const footer=el("div","event-bottom");
+  footer.append(el("span","",`${markets.length} market · ${validOutcomeCount(event)} outcome berodds`));
+  footer.append(el("strong","",`${verifiedOutcomeCount(event)} outcome terverifikasi`));
+  card.append(footer);
   return card;
 }
 function renderTicket(ticket){
@@ -318,41 +477,51 @@ async function load(){
     if(betLimitsNote)betLimitsNote.textContent=`Min ${money(bettingLimits.minStakeIdr)} · Maks stake ${money(bettingLimits.maxStakeIdr)} · Maks payout ${money(bettingLimits.maxPayoutIdr)}`;
     betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true;
     betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
-    const events=Array.isArray(snapshot.events)?snapshot.events:[];
-    root.replaceChildren();
-    if(events.length)events.forEach(event=>root.append(renderEvent(event)));
-    else root.append(el("div","empty","Belum ada pertandingan dengan data odds pada siklus ini."));
-    countEl.textContent=events.length.toLocaleString("id-ID");
-    updatedEl.textContent=snapshot.fetchedAt?new Date(snapshot.fetchedAt).toLocaleString("id-ID"):"—";
+    allEvents=Array.isArray(snapshot.events)?snapshot.events:[];
+    const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>Number(outcome.oddsDecimal)>1))).length,0);
+    const outcomeCount=allEvents.reduce((total,event)=>total+validOutcomeCount(event),0);
+    countEl.textContent=allEvents.length.toLocaleString("id-ID");
+    const marketCountEl=document.querySelector("#market-count");
+    const outcomeCountEl=document.querySelector("#outcome-count");
+    if(marketCountEl)marketCountEl.textContent=marketCount.toLocaleString("id-ID");
+    if(outcomeCountEl)outcomeCountEl.textContent=outcomeCount.toLocaleString("id-ID");
+    updatedEl.textContent=snapshot.fetchedAt?scheduleLabel(snapshot.fetchedAt):"—";
+    updateTabCounts();
+    renderEventList();
+
     const complete=snapshot.complete===true
-      && snapshot.quotaLimited!==true
-      && snapshot.budgetLimited!==true
-      && (!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
+      &&snapshot.quotaLimited!==true
+      &&snapshot.budgetLimited!==true
+      &&(!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
     const pendingDates=Array.isArray(snapshot.pendingMarketDates)?snapshot.pendingMarketDates.length:0;
     const horizonComplete=snapshot.horizonComplete!==false;
-    setStatus(complete?(horizonComplete?"ready":"loading"): "error",
-      complete?(horizonComplete?"Feed tersinkron":"Melengkapi cakupan event"): "Feed belum lengkap");
+    setStatus(complete?(horizonComplete?"ready":"loading"):"error",
+      complete?(horizonComplete?"FEED TERSINKRON":"Melengkapi cakupan event"):"FEED BELUM LENGKAP");
     notice.textContent=complete
       ?(!horizonComplete
-        ?`Ada ${events.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
+        ?`Ada ${allEvents.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
         :betAcceptanceEnabled
-          ?"Feed Trial Sportradar tersinkron. Setiap tiket divalidasi ulang terhadap event, market, bookmaker, outcome dan odds provider; settlement dilakukan oleh mesin internal GASTERUS."
+          ?"Feed Sportradar tersinkron. Harga ditampilkan dari snapshot provider; setiap tiket divalidasi ulang dan settlement ditangani mesin internal GASTERUS."
           :"Odds tersedia. Penerimaan taruhan menunggu seluruh pemeriksaan keamanan dan risiko.")
       :snapshot.quotaLimited
         ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
         :snapshot.budgetLimited
           ?"Feed belum lengkap karena anggaran request siklus tercapai. Snapshot parsial tidak dipublikasikan."
           :"Feed belum lengkap. Snapshot parsial tidak dianggap tersinkron dan taruhan tetap dinonaktifkan.";
-    if(!betAcceptanceEnabled&&Array.isArray(snapshot.betAcceptanceReasons)&&snapshot.betAcceptanceReasons.length){
-      notice.textContent+=` Alasan: ${snapshot.betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
-    }
+    if(!betAcceptanceEnabled&&betAcceptanceReasons.length)notice.textContent+=` Alasan: ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
     renderBetslip();
     betslipStatus.textContent=betAcceptanceEnabled
       ?"Server memvalidasi harga langsung ke Sportradar saat tiket dikirim; hasil dan pembayaran ditangani mesin settlement internal GASTERUS."
       :`Taruhan terkunci. ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
   }catch(error){
-    root.replaceChildren(el("div","empty",error.message));
-    countEl.textContent="—";updatedEl.textContent="—";setStatus("error","Feed tidak tersedia");
+    allEvents=[];
+    countEl.textContent="—";updatedEl.textContent="—";
+    const marketCountEl=document.querySelector("#market-count");
+    const outcomeCountEl=document.querySelector("#outcome-count");
+    if(marketCountEl)marketCountEl.textContent="—";
+    if(outcomeCountEl)outcomeCountEl.textContent="—";
+    updateTabCounts();renderEventList();
+    setStatus("error","FEED TIDAK TERSEDIA");
     notice.textContent="Tidak ada data odds aktif. Sistem tidak menggunakan data contoh atau fallback.";
     betAcceptanceEnabled=false;renderBetslip();
     betslipStatus.textContent="Feed tidak tersedia. Penerimaan taruhan tetap dinonaktifkan.";
@@ -362,6 +531,36 @@ stakeInput.addEventListener("input",renderBetslip);
 submitBet.addEventListener("click",submitTicket);
 refreshButton.addEventListener("click",load);
 refreshTickets.addEventListener("click",loadTicketHistory);
+searchInput?.addEventListener("input",renderEventList);
+marketFilterSelect?.addEventListener("change",renderEventList);
+oddsFormatSelect?.addEventListener("change",()=>{
+  oddsFormat=oddsFormatSelect.value;
+  renderEventList();
+});
+document.querySelectorAll("[data-market-tab]").forEach(button=>button.addEventListener("click",()=>{
+  activeTab=button.dataset.marketTab;
+  renderEventList();
+  updateTabCounts();
+}));
+function setSlipExpanded(expanded){
+  betslip.classList.toggle("is-expanded",expanded);
+  betslip.classList.toggle("is-collapsed",!expanded);
+  document.querySelector("#slip-toggle")?.setAttribute("aria-expanded",String(expanded));
+}
+document.querySelector("#slip-toggle")?.addEventListener("click",()=>{
+  setSlipExpanded(!betslip.classList.contains("is-expanded"));
+});
+document.querySelector("#nav-matches")?.addEventListener("click",()=>{
+  document.querySelector("#board")?.scrollIntoView({behavior:"smooth",block:"start"});
+});
+document.querySelector("#nav-slip")?.addEventListener("click",()=>{
+  setSlipExpanded(true);
+  betslip.scrollIntoView({behavior:"smooth",block:"end"});
+});
+document.querySelector("#nav-history")?.addEventListener("click",()=>{
+  document.querySelector("#ticket-history-section")?.scrollIntoView({behavior:"smooth",block:"start"});
+});
 renderBetslip();
+updateTabCounts();
 load();
 loadTicketHistory();
