@@ -406,6 +406,14 @@ export async function getSportsbookBetAcceptanceReadiness({
   };
 }
 
+export function toMemberSportsbookReadiness(readiness) {
+  return {
+    enabled: readiness?.enabled === true,
+    reasons: Array.isArray(readiness?.reasons) ? readiness.reasons : [],
+    kickoffCutoffMinutes: KICKOFF_CUTOFF_MINUTES
+  };
+}
+
 export function normalizeSportsbookLegInput(leg) {
   assert(leg && typeof leg === "object", 400, "Pilihan taruhan tidak valid.", "SPORTSBOOK_LEG_INVALID");
   const providerEventId = String(leg.providerEventId || "");
