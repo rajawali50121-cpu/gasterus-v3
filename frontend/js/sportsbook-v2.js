@@ -62,17 +62,21 @@ function el(tag,className,text){const node=document.createElement(tag);if(classN
 function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(value);}
 function marketDisplayName(market){
   const id=String(market?.id||"");
-  if(id==="sr:market:1")return "1X2";
-  if(id==="sr:market:11")return "Draw No Bet · belum didukung";
-  if(id==="sr:market:14")return "Handicap 3 Arah · belum didukung";
-  if(id==="sr:market:16")return "Asian Handicap";
-  if(id==="sr:market:18")return "Total Goals";
-  return market?.name||market?.id||"Market";
+  const raw=String(market?.name||"");
+  const firstHalf=/first half|1st half|half.?time|\\bfh\\b/i.test(raw);
+  const period=firstHalf?"1H":"FT";
+  if(id==="sr:market:1")return `${period} 1X2`;
+  if(id==="sr:market:11")return `${period} DRAW NO BET · DISPLAY ONLY`;
+  if(id==="sr:market:14")return `${period} 3-WAY HANDICAP · DISPLAY ONLY`;
+  if(id==="sr:market:16")return `${period} ASIAN HANDICAP`;
+  if(id==="sr:market:18")return `${period} OVER / UNDER`;
+  if(firstHalf)return `1H ${raw||id}`;
+  return raw||id||"Market";
 }
-function outcomeDisplayName(outcome){
+function outcomeDisplayName(outcome,event){
   const type=String(outcome?.type||"").toLowerCase();
-  const labels={home:"Home",draw:"Draw",away:"Away",home_handicap:"Home",away_handicap:"Away",over:"Over",under:"Under",odd:"Odd",even:"Even"};
-  return labels[type]||outcome?.name||outcome?.type||outcome?.id||"Pilihan";
+  const labels={home:event?.home||"Home",draw:"Draw",away:event?.away||"Away",home_handicap:event?.home||"Home",away_handicap:event?.away||"Away",over:"Over",under:"Under",odd:"Odd",even:"Even"};
+  return labels[type]||outcome?.name||outcome?.type||outcome?.id||"Selection";
 }
 function readinessReasonText(reason){
   const messages={
@@ -184,7 +188,7 @@ function makeLeg(event,market,book,outcome){
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:marketDisplayName(market),
     bookLabel:book.name||book.id,
-    selectionLabel:`${outcomeDisplayName(outcome)}${lineLabel}`
+    selectionLabel:`${outcomeDisplayName(outcome,event)}${lineLabel}`
   };
 }
 function renderEvent(event){
