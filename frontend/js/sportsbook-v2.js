@@ -166,6 +166,8 @@ function syncSelectionButtons(){
   });
 }
 function makeLeg(event,market,book,outcome){
+  const line=outcome.line==null?"":String(outcome.line);
+  const lineLabel=outcome.line==null?"":` ${String(outcome.type||"").toLowerCase().includes("handicap")&&Number(line)>0?`(+${line})`:`(${line})`}`;
   return {
     providerEventId:event.id,
     providerMarketKey:market.key,
@@ -175,7 +177,7 @@ function makeLeg(event,market,book,outcome){
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:marketDisplayName(market),
     bookLabel:book.name||book.id,
-    selectionLabel:outcomeDisplayName(outcome)
+    selectionLabel:`${outcomeDisplayName(outcome)}${lineLabel}`
   };
 }
 function renderEvent(event){
