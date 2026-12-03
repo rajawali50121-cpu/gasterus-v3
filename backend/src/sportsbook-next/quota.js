@@ -168,7 +168,7 @@ export async function applySportradarRateLimitCooldown(redis, retryAfter, {
 } = {}) {
   const raw = String(retryAfter ?? "").trim();
   let requestedDelayMs = null;
-  if (/^\\d+(?:\\.\\d+)?$/.test(raw)) {
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
     const seconds = Number(raw);
     if (Number.isFinite(seconds) && seconds >= 0) requestedDelayMs = Math.ceil(seconds * 1000);
   } else if (raw) {
