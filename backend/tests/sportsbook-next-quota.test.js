@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reserveSportradarCall, getSportradarQuotaUsage, __quota } from "../src/sportsbook-next/quota.js";
+import { reserveSportradarCall, getSportradarQuotaUsage, applySportradarRateLimitCooldown, __quota } from "../src/sportsbook-next/quota.js";
 
 test("quota reservation uses a shared rolling 30-day Redis window", async () => {
   let args;
