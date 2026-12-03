@@ -337,6 +337,8 @@ export async function getSportsbookBetAcceptanceReadiness({
     verifiedMappingCount = await loadMappingCount();
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
+    } else if (verifiedMappingCount < 3) {
+      reasons.push("SPORTSBOOK_MARKET_MAPPING_INCOMPLETE");
     }
   } catch {
     reasons.push("MARKET_MAPPING_SCHEMA_UNAVAILABLE");
