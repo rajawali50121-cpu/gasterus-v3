@@ -163,10 +163,26 @@ export async function waitForSportradarRequestSlot(redis, { intervalMs = QPS_INT
   const error = new Error("SPORTRADAR_QPS_WAIT_TIMEOUT"); error.code = error.message; throw error;
 }
 
-export async function applySportradarRateLimitCooldown(redis, retryAfter, { fallbackMs = 30000 } = {}) {
-  const seconds = Number(retryAfter);
-  const delayMs = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, 900000) : fallbackMs;
-  await redis.set(QPS_COOLDOWN_KEY, "1", { PX: delayMs });
+export async function applySportradarRateLimitCooldown(redis, retryAfter, {
+  fallbackMs = 30_000, maxDelayMs = 7 * 24 * 60 * 60 * 1000, now = Date.now()
+} = {}) {
+  const raw = String(retryAfter ?? "").trim();
+  let requestedDelayMs = null;
+  if (/^\\d+(?:\\.\\d+)?$/.test(raw)) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) requestedDelayMs = Math.ceil(seconds * 1000);
+  } else if (raw) {
+    const retryAt = Date.parse(raw);
+    if (Number.isFinite(retryAt)) requestedDelayMs = Math.max(0, retryAt - now);
+  }
+  const candidate = requestedDelayMs === null ? fallbackMs : requestedDelayMs;
+  if (!Number.isSafeInteger(candidate) || candidate < 0 ||
+      !Number.isSafeInteger(maxDelayMs) || maxDelayMs < 1) {
+    throw new TypeError("SPORTRADAR_RETRY_AFTER_INVALID");
+  }
+  const delayMs = Math.min(candidate, maxDelayMs);
+  if (delayMs > 0) await redis.set(QPS_COOLDOWN_KEY, "1", { PX: delayMs });
+  else await redis.del(QPS_COOLDOWN_KEY);
   return delayMs;
 }
 
