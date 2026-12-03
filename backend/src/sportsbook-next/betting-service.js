@@ -33,6 +33,22 @@ function safeIntegerEnv(env, name) {
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
+export function calculateSoccerResultQuotaRequirement({
+  openDateCount = 0, correctionDateCount = 0, maxLookbackDays = 2,
+  correctionWatchDays = 7, reserveNewDate = true
+} = {}) {
+  if (!Number.isSafeInteger(openDateCount) || openDateCount < 0 ||
+      !Number.isSafeInteger(correctionDateCount) || correctionDateCount < 0 ||
+      !Number.isSafeInteger(maxLookbackDays) || maxLookbackDays < 1 || maxLookbackDays > 14 ||
+      !Number.isSafeInteger(correctionWatchDays) || correctionWatchDays < 1 || correctionWatchDays > 30) {
+    throw new TypeError("SOCCER_RESULT_QUOTA_DEMAND_INVALID");
+  }
+  const callsPerOpenDate = 24 + maxLookbackDays + correctionWatchDays;
+  return openDateCount * callsPerOpenDate +
+    correctionDateCount * correctionWatchDays +
+    (reserveNewDate ? callsPerOpenDate : 0);
+}
+
 function validateStakeBounds(stake, minStake, maxStake) {
   assert(Number.isSafeInteger(stake) && stake > 0, 400,
     "Nominal taruhan tidak valid.", "SPORTSBOOK_STAKE_INVALID");
@@ -119,7 +135,6 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.enabled=TRUE
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
         AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
-        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
     return Number(result.rows[0]?.count || 0);
   },
@@ -130,6 +145,49 @@ export async function getSportsbookBetAcceptanceReadiness({
       WHERE account_code = 'SYSTEM:SPORTSBOOK_RISK_RESERVE'
     `);
     return result.rows[0] ? Number(result.rows[0].balance) : null;
+  },
+  loadResultPollingDemand = async ({ now, maxLookbackDays, correctionWatchDays, daysAhead }) => {
+    const result = await query(`
+      WITH date_demand AS (
+        SELECT (e.scheduled_at AT TIME ZONE 'UTC')::date AS event_date,
+               BOOL_OR(
+                 t.status='OPEN'
+                 AND r.verified IS DISTINCT FROM TRUE
+                 AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
+                 AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
+               ) AS has_open_ticket,
+               BOOL_OR(
+                 t.status <> 'OPEN'
+                 AND t.settled_at >= $1::timestamptz - ($3::text || ' days')::interval
+                 AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
+                 AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
+               ) AS correction_watch
+        FROM sportsbook_v2_events e
+        JOIN sportsbook_v2_ticket_legs l
+          ON regexp_replace(l.provider_event_id,'^sr:match:','sr:sport_event:') =
+             regexp_replace(e.provider_event_id,'^sr:match:','sr:sport_event:')
+        JOIN sportsbook_v2_tickets t ON t.id=l.ticket_id
+        LEFT JOIN sportsbook_v2_event_results r
+          ON regexp_replace(e.provider_event_id,'^sr:match:','sr:sport_event:') =
+             regexp_replace(r.provider_event_id,'^sr:match:','sr:sport_event:')
+        WHERE e.scheduled_at IS NOT NULL
+          AND (
+            (t.status='OPEN'
+              AND e.scheduled_at >= $1::timestamptz - ($2::text || ' days')::interval
+              AND e.scheduled_at <= $1::timestamptz + ($4::text || ' days')::interval)
+            OR (t.status <> 'OPEN' AND t.settled_at IS NOT NULL
+              AND t.settled_at >= $1::timestamptz - ($3::text || ' days')::interval)
+          )
+        GROUP BY 1
+      )
+      SELECT COUNT(*) FILTER (WHERE has_open_ticket)::int AS open_date_count,
+             COUNT(*) FILTER (WHERE NOT has_open_ticket AND correction_watch)::int AS correction_date_count
+      FROM date_demand
+    `, [now, maxLookbackDays, correctionWatchDays, daysAhead]);
+    return {
+      openDateCount: Number(result.rows[0]?.open_date_count || 0),
+      correctionDateCount: Number(result.rows[0]?.correction_date_count || 0)
+    };
   }
 }) {
   const reasons = [];
@@ -155,21 +213,43 @@ export async function getSportsbookBetAcceptanceReadiness({
   const soccerInitialUsage = /^\d+$/.test(soccerInitialRaw) ? Number(soccerInitialRaw) : null;
   const soccerPollMinutes = Number(env.SPORTRADAR_SOCCER_POLL_MINUTES ?? 60);
   const soccerLookbackDays = Number(env.SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS ?? 2);
-  const soccerMinimumCalls = Number.isInteger(soccerPollMinutes) && soccerPollMinutes === 60 &&
-    Number.isInteger(soccerLookbackDays) && soccerLookbackDays >= 1 && soccerLookbackDays <= 14
-    ? Math.ceil((30 * 24 * 60) / soccerPollMinutes) + (30 * soccerLookbackDays)
-    : Number.POSITIVE_INFINITY;
-  if (!soccerMaxCalls || !Number.isSafeInteger(soccerInitialUsage) || soccerInitialUsage < 0 ||
-      soccerInitialUsage > soccerMaxCalls || soccerMaxCalls - soccerInitialUsage < soccerMinimumCalls) {
+  const soccerCorrectionWatchDays = Number(env.SPORTRADAR_SOCCER_CORRECTION_WATCH_DAYS ?? 7);
+  const soccerDaysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 3);
+  let soccerDemand = null;
+  let soccerMinimumCalls = Number.POSITIVE_INFINITY;
+  let soccerQuotaUsage = null;
+  const soccerConfigValid = Number.isInteger(soccerPollMinutes) && soccerPollMinutes === 60 &&
+    Number.isInteger(soccerLookbackDays) && soccerLookbackDays >= 1 && soccerLookbackDays <= 14 &&
+    Number.isInteger(soccerCorrectionWatchDays) && soccerCorrectionWatchDays >= 1 && soccerCorrectionWatchDays <= 30 &&
+    Number.isInteger(soccerDaysAhead) && soccerDaysAhead >= 0 && soccerDaysAhead <= 14;
+  if (soccerConfigValid) {
+    try {
+      soccerDemand = await loadResultPollingDemand({
+        now: new Date(now), maxLookbackDays: soccerLookbackDays,
+        correctionWatchDays: soccerCorrectionWatchDays, daysAhead: soccerDaysAhead
+      });
+      soccerMinimumCalls = calculateSoccerResultQuotaRequirement({
+        openDateCount: soccerDemand.openDateCount,
+        correctionDateCount: soccerDemand.correctionDateCount,
+        maxLookbackDays: soccerLookbackDays,
+        correctionWatchDays: soccerCorrectionWatchDays
+      });
+    } catch {
+      reasons.push("SOCCER_RESULT_DEMAND_UNAVAILABLE");
+    }
+  }
+  if (!soccerConfigValid || !soccerMaxCalls || !Number.isSafeInteger(soccerInitialUsage) ||
+      soccerInitialUsage < 0 || soccerInitialUsage > soccerMaxCalls ||
+      soccerMaxCalls - soccerInitialUsage < soccerMinimumCalls) {
     reasons.push("SOCCER_QUOTA_BUDGET_INSUFFICIENT");
   }
   if (soccerMaxCalls && Number.isSafeInteger(soccerInitialUsage) && soccerInitialUsage >= 0) {
     try {
-      const soccerUsage = await getSoccerV4QuotaUsage(redis, {
+      soccerQuotaUsage = await getSoccerV4QuotaUsage(redis, {
         initialCallsUsed30Days: soccerInitialUsage,
         maxCallsPer30Days: soccerMaxCalls
       });
-      if (soccerUsage.remaining < soccerMinimumCalls) {
+      if (soccerQuotaUsage.remaining < soccerMinimumCalls) {
         reasons.push("SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT");
       }
     } catch {
@@ -312,6 +392,12 @@ export async function getSportsbookBetAcceptanceReadiness({
     enabled: reasons.length === 0,
     reasons: [...new Set(reasons)],
     verifiedMappingCount,
+    soccerQuota: {
+      ...(soccerQuotaUsage || {}),
+      requiredCalls: Number.isFinite(soccerMinimumCalls) ? soccerMinimumCalls : null,
+      openTicketDates: soccerDemand?.openDateCount ?? null,
+      correctionWatchDates: soccerDemand?.correctionDateCount ?? null
+    },
     riskReserveBalance,
     requiredRiskReserveBalance: requiredRiskReserve,
     soccerHeartbeatAt: soccerHeartbeatAt ? new Date(soccerHeartbeatAt).toISOString() : null,
