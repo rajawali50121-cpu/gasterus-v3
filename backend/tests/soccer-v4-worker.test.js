@@ -40,6 +40,15 @@ test("enabled Soccer v4 requires an explicit independent quota and usage baselin
   assert.equal(config.maxCallsPer30Days, 800);
   assert.equal(config.initialCallsUsed30Days, 0);
   assert.equal(config.baseUrl, "https://api.sportradar.com/soccer/trial/v4/en");
+  const baselineUsage = loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED: "true",
+    SPORTRADAR_API_KEY: "test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "100",
+    SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
+  });
+  assert.equal(baselineUsage.initialCallsUsed30Days, 100);
+  assert.equal(baselineUsage.correctionWatchDays, 7);
   assert.throws(() => loadSoccerV4Config({
     SPORTRADAR_SOCCER_ENABLED: "true",
     SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
