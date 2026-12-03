@@ -57,7 +57,7 @@ function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",cur
 function marketDisplayName(market){
   const id=String(market?.id||"");
   if(id==="sr:market:1")return "1X2";
-  if(id==="sr:market:2")return "Draw No Bet · belum didukung";
+  if(id==="sr:market:11")return "Draw No Bet · belum didukung";
   if(id==="sr:market:14")return "Handicap 3 Arah · belum didukung";
   if(id==="sr:market:16")return "Asian Handicap";
   if(id==="sr:market:18")return "Total Goals";
@@ -66,10 +66,7 @@ function marketDisplayName(market){
 function outcomeDisplayName(outcome){
   const type=String(outcome?.type||"").toLowerCase();
   const labels={home:"Home",draw:"Draw",away:"Away",home_handicap:"Home",away_handicap:"Away",over:"Over",under:"Under",odd:"Odd",even:"Even"};
-  const base=labels[type]||outcome?.name||outcome?.type||outcome?.id||"Pilihan";
-  if(outcome?.line==null)return base;
-  const line=String(outcome.line);
-  return `${base}${type.includes("handicap")&&Number(line)>0?" +": " "}${line}`;
+  return labels[type]||outcome?.name||outcome?.type||outcome?.id||"Pilihan";
 }
 function readinessReasonText(reason){
   const messages={
@@ -212,7 +209,9 @@ function renderEvent(event){
           item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
         }
         const outcomeLabel=outcomeDisplayName(outcome);
-        item.append(document.createTextNode(`${outcomeLabel}${outcome.line==null?"":` (${outcome.line})`}`));
+        const line=outcome.line==null?"":String(outcome.line);
+        const lineLabel=outcome.line==null?"":` ${String(outcome.type||"").toLowerCase().includes("handicap")&&Number(line)>0?`(+${line})`:`(${line})`}`;
+        item.append(document.createTextNode(`${outcomeLabel}${lineLabel}`));
         item.append(el("b","",Number(outcome.oddsDecimal).toFixed(2)));
         outcomes.append(item);
       }
