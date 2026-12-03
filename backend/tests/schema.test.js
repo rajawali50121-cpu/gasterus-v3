@@ -3,7 +3,21 @@ const schema=await readFile(new URL('../migrations/001_platform.sql',import.meta
 const sportsbookSchema=await readFile(new URL('../migrations/042_sportsbook_v2_core.sql',import.meta.url),'utf8');
 const sportsbookTimestampSchema=await readFile(new URL('../migrations/043_sportsbook_v2_provider_timestamps.sql',import.meta.url),'utf8');
 const sportsbookSettlementSchema=await readFile(new URL('../migrations/044_sportsbook_v2_market_results_settlement.sql',import.meta.url),'utf8');
+const sportsbookResultReceiptSchema=await readFile(new URL('../migrations/045_sportsbook_v2_result_receipt_times.sql',import.meta.url),'utf8');
+const sportsbookBetAcceptanceSchema=await readFile(new URL('../migrations/046_sportsbook_v2_bet_acceptance.sql',import.meta.url),'utf8');
+const sportsbookCorrectionReviewSchema=await readFile(new URL('../migrations/047_sportsbook_v2_result_correction_review.sql',import.meta.url),'utf8');
+const sportsbookOfficialMappingCandidate=await readFile(new URL('../migrations/048_sportsbook_v2_official_1x2_mapping_candidate.sql',import.meta.url),'utf8');
+const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/049_sportsbook_v2_verify_soccer_ft_1x2_mapping.sql',import.meta.url),'utf8');
+const sportsbookRegulationTimeResults=await readFile(new URL('../migrations/050_sportsbook_v2_regulation_time_results.sql',import.meta.url),'utf8');
+const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
+const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
+const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
+const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
+const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
+const sportsbookRepository=await readFile(new URL('../src/sportsbook-next/repository.js',import.meta.url),'utf8');
+const sportsbookWorker=await readFile(new URL('../src/sportsbook-next/worker.js',import.meta.url),'utf8');
+const sportsbookApp=await readFile(new URL('../src/app.js',import.meta.url),'utf8');
 const memberExperienceSchema=await readFile(new URL('../migrations/003_member_experience.sql',import.meta.url),'utf8');
 const lotterySchema=await readFile(new URL('../migrations/004_lottery_enterprise.sql',import.meta.url),'utf8');
 const enterpriseBackofficeSchema=await readFile(new URL('../migrations/005_enterprise_backoffice.sql',import.meta.url),'utf8');
@@ -31,4 +45,129 @@ test('sportsbook source timestamps remain distinct from ingestion time without d
 
 test('sportsbook market mapping, result and settlement revisions are additive and auditable',()=>{for(const token of ['sportsbook_v2_market_catalog','sportsbook_v2_provider_market_mappings','sportsbook_v2_event_result_revisions','sportsbook_v2_settlement_revisions','UNIQUE(ticket_id,revision_no)','ledger_transaction_id'])assert.ok(sportsbookSettlementSchema.includes(token),token);assert.doesNotMatch(sportsbookSettlementSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);});
 
-test('sportsbook result persistence deduplicates provider versions and never stores ingestion time as source time',()=>{assert.ok(sportsbookSettlementSchema.includes('sportsbook_v2_result_revisions_source_version_uq'));assert.ok(sportsbookResultsRepository.includes('ON CONFLICT (provider_event_id,result_source,provider_generated_at)'));assert.ok(sportsbookResultsRepository.includes('if (!result?.providerGeneratedAt) continue;'));});
+test('sportsbook bet acceptance separates receipt time, change-log verification and immutable settlement mapping',()=>{
+  for(const token of ['received_at','change_log_verified_at','provider_market_name','provider_book_name','provider_outcome_name','provider_outcome_type','price_received_at','market_code','outcome_code','settlement_rule','mapping_version','ALTER COLUMN source_updated_at DROP NOT NULL']) assert.ok(sportsbookBetAcceptanceSchema.includes(token),token);
+  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+});
+
+test('sportsbook ticket acceptance supports Sportradar Trial and keeps ledger safeguards without internal schedule or Change Log timestamp gates',()=>{
+  for(const token of ['SPORTRADAR_ACCESS_LEVEL','SPORTRADAR_ACCESS_LEVEL_UNSUPPORTED','SOCCER_ACCESS_LEVEL_UNSUPPORTED','postTransfer','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','enforceResponsiblePlay','requestFingerprint','NO_VERIFIED_MARKET_MAPPINGS','listMemberSportsbookTickets']) assert.ok(sportsbookBettingService.includes(token),token);
+  assert.ok(!sportsbookBettingService.includes('PRODUCTION_ENTITLEMENT_REQUIRED'));
+  for(const token of ['CHANGE_LOG_WINDOW_STALE','change_log_verified_at','NO_FRESH_DAILY_SCHEDULES','SPORTSBOOK_SCHEDULE_NOT_VERIFIED','SCHEDULE_MAX_AGE_MINUTES']) assert.ok(!sportsbookBettingService.includes(token),token);
+  assert.ok(sportsbookBettingService.includes('SUPPORTED_SETTLEMENT_CONTRACTS'));
+  assert.ok(sportsbookBettingService.includes('SPORTSBOOK_SETTLEMENT_RULE_UNSUPPORTED'));
+  assert.ok(sportsbookWorker.includes('getAllDailySportEventMarkets'));
+  assert.ok(!sportsbookWorker.includes('runChangeLogCycle'));
+});
+
+test('sportsbook acceptance cannot start before settlement is explicitly enabled',()=>{
+  assert.ok(sportsbookBettingService.includes('SPORTSBOOK_SETTLEMENT_ENABLED'));
+  assert.ok(sportsbookBettingService.includes('SETTLEMENT_ENGINE_DISABLED'));
+});
+
+test('sportsbook settlement uses confirmed results, SKIP LOCKED and the existing double-entry ledger',()=>{
+  for(const token of ['FOR UPDATE OF t SKIP LOCKED','evaluateSoccerMarketLeg','calculateTicketPayout','SPORTSBOOK_HOLD','SPORTSBOOK_RISK_RESERVE','PAYOUT_RESERVE_RELEASE','postSystemTransfer','postTransfer','SPORTSBOOK_TICKET_SETTLED']) assert.ok(sportsbookSettlementService.includes(token),token);
+  assert.ok(sportsbookBetAcceptanceSchema.includes('settlement_ledger_transaction_id'));
+});
+
+test('sportsbook Odds Comparison ingestion uses one active bulk market pipeline',()=>{
+  assert.ok(sportsbookWorker.includes('client.getAllDailySportEventMarkets'));
+  assert.ok(sportsbookWorker.includes('normalizeDailySportEventMarkets'));
+  assert.ok(sportsbookWorker.includes('persistSportsbookSnapshot'));
+  assert.ok(!sportsbookWorker.includes('client.getDailySchedules'));
+  assert.ok(!sportsbookWorker.includes('normalizeDailySchedule'));
+  assert.ok(!sportsbookWorker.includes('SCHEDULE_CURSOR_PREFIX'));
+  assert.ok(!sportsbookRepository.includes('persistSportsbookSchedules'));
+});
+
+test('sportsbook Asian Handicap and Totals settlement migration stores immutable lines and half results',()=>{
+  for(const token of ['ADD COLUMN IF NOT EXISTS line_value TEXT','ADD COLUMN IF NOT EXISTS period_code TEXT',
+    "'HALF_WON'","'HALF_LOST'","'PUSH'"]) assert.ok(sportsbookLineSettlementSchema.includes(token),token);
+  assert.doesNotMatch(sportsbookLineSettlementSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+  const verifier = readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  return verifier.then(content => {
+    assert.ok(content.includes("052_sportsbook_v2_asian_handicap_totals_settlement.sql"));
+    assert.ok(content.includes("('sportsbook_v2_ticket_legs','line_value')"));
+    assert.ok(content.includes("('sportsbook_v2_ticket_legs','period_code')"));
+  });
+});
+
+test('sportsbook Asian Handicap and Totals settlement catalog is registered but never guessed/enabled',()=>{
+  for(const token of ["'SOCCER_ASIAN_HANDICAP_2WAY'","'SOCCER_TOTALS_2WAY'","'sr:sport:1'","settlement_rule <> market_code","FALSE"]) {
+    assert.ok(sportsbookSettlementCatalogSchema.includes(token),token);
+  }
+  assert.doesNotMatch(sportsbookSettlementCatalogSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+  return readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8').then(content => {
+    assert.ok(content.includes("053_sportsbook_v2_asian_handicap_totals_catalog.sql"));
+    assert.ok(content.includes("SOCCER_ASIAN_HANDICAP_2WAY"));
+    assert.ok(content.includes("SOCCER_TOTALS_2WAY"));
+  });
+});
+
+test('settled result corrections are quarantined for audited owner review',()=>{
+  for(const token of ['schedule_verified_at','review_required','review_reason','review_detected_at','reviewed_at','reviewed_by','review_note']) assert.ok(sportsbookCorrectionReviewSchema.includes(token),token);
+  assert.doesNotMatch(sportsbookCorrectionReviewSchema,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+  for(const token of ['PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT','resultPayloads','financiallyReconciled','SPORTSBOOK_RESULT_CORRECTION_REVIEWED']) assert.ok(sportsbookSettlementService.includes(token),token);
+});
+
+test('owner result review persists provider snapshots and exposes full-ticket void/refund behind CSRF',()=>{
+  for(const token of ['buildSoccerResultReviewSnapshot','hasResultChangedSinceBaseline','reviewed_result_snapshot=$4::jsonb','ownerVoidRefundPostponedSportsbookTicket','SPORTSBOOK_MANUAL_VOID_LEDGER_RECONCILIATION_FAILED','SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED']) assert.ok(sportsbookSettlementService.includes(token),token);
+  assert.ok(sportsbookApp.includes('/void-refund'));
+  assert.ok(sportsbookApp.includes('requireCsrf(req,owner)'));
+});
+
+test('official Soccer FT 1X2 mapping is seeded only as pending and disabled pending live payload review',()=>{
+  for(const token of ['sr:market:1','1x2','SOCCER_1X2_3WAY','PENDING','FALSE','requires_live_payload_review']) assert.ok(sportsbookOfficialMappingCandidate.includes(token),token);
+  assert.ok(sportsbookOfficialMappingCandidate.includes('ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)'));
+  assert.doesNotMatch(sportsbookOfficialMappingCandidate,/mapping_status\\s*,\\s*enabled[\\s\\S]{0,200}'VERIFIED'\\s*,\\s*TRUE/i);
+});
+
+test('official Soccer FT 1X2 mapping promotion uses observed production payload and canonical uppercase outcomes',()=>{
+  for(const token of ['production_trial_payload','sr:sport:1','sr:market:1','1x2','observed_live','observed_outcome_types','VERIFIED','TRUE']) assert.ok(sportsbookOfficialMappingVerified.includes(token),token);
+  assert.ok(sportsbookOfficialMappingVerified.includes('{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'));
+  assert.ok(sportsbookOfficialMappingVerified.includes("mapping_status='PENDING'"));
+  assert.ok(sportsbookOfficialMappingVerified.includes("RAISE EXCEPTION 'Official Soccer FT 1X2 mapping promotion failed validation'"));
+});
+
+test('sportsbook regulation-time migration invalidates legacy total-score-only results',async()=>{
+  assert.ok(sportsbookRegulationTimeResults.includes("verified = FALSE"));
+  assert.ok(sportsbookRegulationTimeResults.includes("score_period_review_required"));
+  assert.ok(sportsbookRegulationTimeResults.includes("review_required"));
+  assert.ok(sportsbookRegulationTimeResults.includes("provider_result_requires_manual_review"));
+  assert.ok(sportsbookRegulationTimeResults.includes("received_at = now()"));
+  const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  assert.ok(verifier.includes("score_period"));
+  assert.ok(verifier.includes("NORMAL_TIME"));
+  assert.ok(verifier.includes("Verified Soccer results must carry the NORMAL_TIME score-period marker"));
+  assert.doesNotMatch(sportsbookRegulationTimeResults,/\bDROP\s+TABLE\b|\bTRUNCATE\b/i);
+});
+
+test('owner-reviewed result snapshot migration is additive and reopens legacy acknowledgements without a baseline',()=>{
+  assert.ok(sportsbookReviewedResultSnapshot.includes("ADD COLUMN IF NOT EXISTS reviewed_result_snapshot"));
+  assert.ok(sportsbookReviewedResultSnapshot.includes("LEGACY_REVIEW_BASELINE_MISSING"));
+  assert.ok(sportsbookReviewedResultSnapshot.includes("review_required=FALSE"));
+  assert.doesNotMatch(sportsbookReviewedResultSnapshot,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+});
+
+test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
+  assert.ok(sportsbookResultReceiptSchema.includes('MAX(revision.received_at)'));
+  assert.ok(sportsbookResultReceiptSchema.includes('source_updated_at is provider time'));
+  assert.doesNotMatch(sportsbookResultReceiptSchema,/SET\s+received_at\s*=\s*source_updated_at/i);
+  assert.ok(sportsbookBetAcceptanceSchema.includes('SET received_at = m.snapshot_at'));
+  assert.ok(sportsbookBetAcceptanceSchema.includes('SET price_received_at = created_at'));
+  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/COALESCE\(p\.source_updated_at/i);
+  assert.doesNotMatch(sportsbookBetAcceptanceSchema,/COALESCE\(source_updated_at,\s*created_at/i);
+});
+
+test('sportsbook result persistence allows optional provider time and records receipt time separately',()=>{
+  assert.ok(sportsbookSettlementSchema.includes('sportsbook_v2_result_revisions_source_version_uq'));
+  assert.ok(sportsbookResultReceiptSchema.includes('ADD COLUMN IF NOT EXISTS received_at'));
+  assert.ok(sportsbookResultReceiptSchema.includes('ALTER COLUMN source_updated_at DROP NOT NULL'));
+  assert.ok(sportsbookResultReceiptSchema.includes('sportsbook_v2_result_revisions_receipt_version_uq'));
+  assert.ok(sportsbookResultsRepository.includes('ON CONFLICT (provider_event_id,result_source,provider_generated_at)'));
+  assert.ok(sportsbookResultsRepository.includes('received_at=excluded.received_at'));
+  assert.ok(sportsbookResultsRepository.includes('SELECT now() AS received_at'));
+  assert.doesNotMatch(sportsbookResultsRepository,/new Date\\(\\)/);
+  assert.ok(sportsbookResultsRepository.includes('ON CONFLICT (provider_event_id,result_source,received_at)'));
+  assert.doesNotMatch(sportsbookResultsRepository,/if \\(!result\\?\\.providerGeneratedAt\\) continue;/);
+});

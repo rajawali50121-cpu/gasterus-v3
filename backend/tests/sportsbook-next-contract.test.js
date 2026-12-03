@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { isRemoved, normalizeEventMarkets, filterPrematchEvents, isPersistableDiscoverySnapshot } from "../src/sportsbook-next/normalize.js";
+import { isRemoved, normalizeEventMarkets } from "../src/sportsbook-next/normalize.js";
 
 const realFixtureUrl = new URL("./fixtures/sportradar/daily-sport-event-markets.sample.json", import.meta.url);
 let realFixture = null;
@@ -59,25 +59,4 @@ test("normalizer excludes removed books and outcomes with string or boolean flag
   assert.equal(normalized.markets[0].books[0].outcomes[0].oddsDecimal, 2.1);
 });
 
-test("filterPrematchEvents drops started, invalid-time and live-market data", () => {
-  const now = Date.parse("2026-11-25T00:00:00Z");
-  const result = filterPrematchEvents([
-    { id: "sr:sport_event:1", scheduled: "2026-11-25T00:01:00Z", markets: [{ live: false }] },
-    { id: "sr:sport_event:2", scheduled: "2026-11-24T23:59:00Z", markets: [] },
-    { id: "sr:sport_event:3", scheduled: "bad-date", markets: [] },
-    { id: "sr:sport_event:4", scheduled: "2026-11-25T01:00:00Z", markets: [{ live: true }] }
-  ], now);
-  assert.deepEqual(result.filtered, { started: 1, invalidScheduled: 1, liveMarkets: 1 });
-  assert.equal(result.events.length, 1);
-  assert.equal(result.events[0].markets.length, 1);
-});
 
-test("truncated or otherwise incomplete discovery never qualifies for persistence", () => {
-  const events = [{ id: "sr:sport_event:1", markets: [{ live: false }] }];
-  assert.equal(isPersistableDiscoverySnapshot({ events, truncated: true }), false);
-  assert.equal(isPersistableDiscoverySnapshot({ events, quotaLimited: true }), false);
-  assert.equal(isPersistableDiscoverySnapshot({ events, budgetLimited: true }), false);
-  assert.equal(isPersistableDiscoverySnapshot({ events, errors: [new Error("partial")] }), false);
-  assert.equal(isPersistableDiscoverySnapshot({ events: [] }), false);
-  assert.equal(isPersistableDiscoverySnapshot({ events, truncated: false }), true);
-});

@@ -34,7 +34,7 @@ RUN node --check deploy/launcher.js \
  && node --check deploy/gateway.js \
  && node --check deploy/predeploy.js \
  && node --check backend/migrations/migrate.js \
- && node --check backend/migrations/schema-ready.js \
+ && node --check backend/migrations/schema-ready.js  && node --check backend/migrations/verify-sportsbook-v2-go-live.js \
  && node --check backend/src/app.js \
  && node --check backend/src/sportsbook-next/index.js \
  && node --check backend/src/auth.js \

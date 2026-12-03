@@ -1,0 +1,52 @@
+import { spawn } from "node:child_process";
+import { logger } from "../logger.js";
+
+const specs = [
+  { name: "odds", path: "backend/src/sportsbook-next/worker.js", enabled: String(process.env.SPORTRADAR_ODDS_ENABLED || "").toLowerCase() === "true" },
+  { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
+  { name: "sportsbook-settlement", path: "backend/src/sportsbook-next/settlement-worker.js", enabled: String(process.env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() === "true" }
+];
+
+const children = new Map();
+const restartTimers = new Set();
+let stopping = false;
+
+function launch(spec) {
+  if (stopping || children.has(spec.name)) return;
+  const child = spawn(process.execPath, [spec.path], { stdio: "inherit", env: process.env });
+  children.set(spec.name, child);
+  child.once("error", error => {
+    logger.error("Sportsbook worker process error", { worker: spec.name, error: error.message });
+  });
+  child.once("exit", (code, signal) => {
+    if (children.get(spec.name) === child) children.delete(spec.name);
+    if (stopping) return;
+    logger.warn("Sportsbook worker process exited; restarting after cooldown", {
+      worker: spec.name, code, signal, restartDelaySeconds: 60
+    });
+    const timer = setTimeout(() => {
+      restartTimers.delete(timer);
+      launch(spec);
+    }, 60_000);
+    restartTimers.add(timer);
+  });
+}
+
+function shutdown(signal) {
+  if (stopping) return;
+  stopping = true;
+  logger.info("Sportsbook worker supervisor shutting down", { signal });
+  for (const timer of restartTimers) clearTimeout(timer);
+  restartTimers.clear();
+  for (const child of children.values()) child.kill(signal);
+}
+
+process.once("SIGTERM", () => shutdown("SIGTERM"));
+process.once("SIGINT", () => shutdown("SIGINT"));
+
+for (const spec of specs) {
+  if (spec.enabled) launch(spec);
+  else logger.info("Sportsbook worker disabled by configuration", { worker: spec.name });
+}
+
+if (children.size === 0) process.exitCode = 0;

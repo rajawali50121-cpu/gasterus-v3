@@ -28,6 +28,9 @@ import { requestMemberPasswordReset, resetMemberPasswordByToken } from './passwo
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
+import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
+import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
+import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
 const route=(method,pattern,handler,options={})=>({method,pattern,handler,...options});
@@ -51,8 +54,11 @@ add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await red
 
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
-  const snapshot=await readPublicSportsbookSnapshot({redis});
-  ok(res,{...snapshot,betAcceptanceEnabled:false});
+  const [snapshot,readiness]=await Promise.all([
+    readPublicSportsbookSnapshot({redis}),
+    getSportsbookBetAcceptanceReadiness({redis})
+  ]);
+  ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   await memberSession(req);
@@ -73,7 +79,72 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   }
   const feedDegraded=feedStatus?.complete===false;
   const providerError=feedDegraded?(feedStatus.providerError|| (feedStatus.quotaLimited?'SPORTRADAR_QUOTA_LIMITED':'SPORTRADAR_POLL_FAILED')):null;
-  ok(res,{...snapshot,ageMs,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:false});
+  const readiness=await getSportsbookBetAcceptanceReadiness({redis});
+  ok(res,{...snapshot,ageMs,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons});
+});
+add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
+  await memberSession(req);
+  const readiness=await getSportsbookBetAcceptanceReadiness({redis});
+  // Member clients receive only the safe gate summary, never internal reserve
+  // balances, mapping inventory, or worker heartbeat timestamps.
+  ok(res,{
+    enabled:readiness.enabled===true,
+    reasons:Array.isArray(readiness.reasons)?readiness.reasons:[],
+    kickoffCutoffMinutes:readiness.kickoffCutoffMinutes
+  });
+});
+add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
+  await ownerSession(req);
+  const limit=asInt(url.searchParams.get('limit'),50,1,100);
+  ok(res,await listSportsbookResultCorrectionReviews({limit}));
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/[^/]+\/acknowledge$/,async({req,res,url})=>{
+  const owner=await ownerSession(req);
+  requireCsrf(req,owner);
+  const segments=url.pathname.split('/');
+  const ticketId=segments[6];
+  const payload=await body(req,8192);
+  const result=await acknowledgeSportsbookResultCorrection({
+    ticketId,actorId:owner.userId,note:payload.note,
+    financiallyReconciled:payload.financiallyReconciled
+  });
+  ok(res,result);
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/[^/]+\/void-refund$/,async({req,res,url})=>{
+  const owner=await ownerSession(req);
+  requireCsrf(req,owner);
+  const segments=url.pathname.split('/');
+  const ticketId=segments[6];
+  const payload=await body(req,8192);
+  const result=await ownerVoidRefundPostponedSportsbookTicket({
+    ticketId,actorId:owner.userId,reason:payload.reason,
+    evidenceReference:payload.evidenceReference,
+    confirmFullTicketVoid:payload.confirmFullTicketVoid
+  });
+  ok(res,result);
+});
+add('GET',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  const limit=asInt(url.searchParams.get('limit'),20,1,100);
+  const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset,sourceType:'SPORTSBOOK_V2'});
+    ok(res,{tickets:page.items.map(row=>({
+      id:row.source_id,invoice:row.ticket_reference,stake:row.stake_amount,
+      total_odds:row.total_odds,potential_payout:row.potential_payout,
+      actual_payout:row.actual_payout,status:row.status,accepted_at:row.accepted_at,
+      settled_at:row.settled_at,review_required:row.review_required,legs:row.legs
+    })),limit:page.limit,offset:page.offset,total:page.total});
+    return;
+  }
+  ok(res,await listMemberSportsbookTickets(member.userId,{limit,offset}));
+});
+add('POST',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,ip})=>{
+  const member=await memberSession(req);
+  requireCsrf(req,member);
+  await rateLimit(req,'sportsbook-v2-bet',12,60);
+  const result=await createSportsbookTicket(member,await body(req,65536),{redis,ip});
+  ok(res,result,201);
 });
 add('GET',/^\/health$/,async({res})=>ok(res,{status:'ok',service:'core',uptimeSeconds:Math.floor((Date.now()-startedAt)/1000)}));
 add('GET',/^\/ready$/,async({res})=>{
@@ -98,7 +169,127 @@ add('GET',/^\/api\/member\/deposit-config$/,async({req,res})=>{await memberSessi
 add('GET',/^\/api\/member\/payment-methods$/,async({req,res})=>{await memberSession(req);ok(res,await listPaymentMethods(false));});
 add('POST',/^\/api\/member\/logout$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);await logout(req,'MEMBER');ok(res,{ok:true},200,{'set-cookie':clearSessionCookie('MEMBER')});});
 add('POST',/^\/api\/member\/rules\/accept$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,{acceptedAt:await acceptRules(s.userId)});});
-add('GET',/^\/api\/member\/wallet-requests$/,async({req,res})=>{const s=await memberSession(req);ok(res,await listMemberRequests(s.userId));});
+add('GET',/^\/api\/member\/history\/betting$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  const limit=asInt(url.searchParams.get('limit'),20,1,100);
+  const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    const page=await listSupabaseMemberHistory('betting',member.userId,{limit,offset,status:url.searchParams.get('status')});
+    ok(res,{items:page.items,limit:page.limit,offset:page.offset,total:page.total});
+    return;
+  }
+  const [sportsbook,legacy]=await Promise.all([
+    listMemberSportsbookTickets(member.userId,{limit,offset}),
+    listMemberBets(member.userId,{limit,offset})
+  ]);
+  ok(res,{items:[
+    ...sportsbook.tickets.map(row=>({source_type:'SPORTSBOOK_V2',...row})),
+    ...legacy.map(row=>({source_type:'LEGACY_BET_ORDER',...row}))
+  ],limit,offset,total:null,source:'railway'});
+});
+add('GET',/^\/api\/member\/history\/payouts$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  const limit=asInt(url.searchParams.get('limit'),20,1,100);
+  const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    ok(res,await listSupabaseMemberHistory('payouts',member.userId,{limit,offset}));
+    return;
+  }
+  const result=await query(`
+    SELECT t.id AS ledger_transaction_id,a.owner_user_id AS member_id,
+           CASE WHEN t.reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' THEN 'SPORTSBOOK_MANUAL_REFUND'
+                WHEN t.reference_type='BET_ORDER' THEN 'LEGACY_BET_PAYOUT'
+                ELSE 'SPORTSBOOK_SETTLEMENT' END AS source_type,
+           t.reference_type,t.reference_id,COALESCE(st.invoice,lo.invoice) AS ticket_reference,
+           t.transaction_type,e.amount_signed AS amount,a.currency,
+           e.balance_before,e.balance_after,t.created_at AS occurred_at,t.created_at AS source_updated_at
+    FROM ledger_transactions t
+    JOIN ledger_entries e ON e.transaction_id=t.id
+    JOIN ledger_accounts a ON a.id=e.account_id
+    LEFT JOIN sportsbook_v2_tickets st ON st.id::text=t.reference_id
+    LEFT JOIN bet_orders lo ON lo.id::text=t.reference_id
+    WHERE a.account_type='MEMBER' AND a.owner_user_id=$1 AND e.amount_signed>0
+      AND (
+        (t.reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND t.transaction_type=ANY($2::text[]))
+        OR (t.reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' AND t.transaction_type='SPORTSBOOK_BET_MANUAL_VOID_REFUND')
+        OR (t.reference_type='BET_ORDER' AND t.transaction_type=ANY($3::text[]))
+      )
+    ORDER BY t.created_at DESC
+    LIMIT $4 OFFSET $5
+  `,[member.userId,[
+    'SPORTSBOOK_BET_PAYOUT','SPORTSBOOK_BET_VOID_REFUND','SPORTSBOOK_BET_PUSH_RETURN',
+    'SPORTSBOOK_BET_PARTIAL_LOSS_RETURN'
+  ],['BET_PAYOUT','BET_VOID_REFUND'],limit,offset]);
+  ok(res,{items:result.rows,limit,offset,total:null,source:'railway'});
+});
+add('GET',/^\/api\/member\/history\/transactions$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  const limit=asInt(url.searchParams.get('limit'),20,1,100);
+  const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    ok(res,await listSupabaseMemberHistory('transactions',member.userId,{limit,offset}));
+    return;
+  }
+  const result=await query(`
+    SELECT t.id AS ledger_transaction_id,a.owner_user_id AS member_id,
+           t.transaction_type,t.reference_type,t.reference_id,
+           e.amount_signed AS member_amount_signed,e.balance_before,e.balance_after,
+           a.currency,t.created_at AS occurred_at,t.created_at AS source_updated_at
+    FROM ledger_transactions t
+    JOIN ledger_entries e ON e.transaction_id=t.id
+    JOIN ledger_accounts a ON a.id=e.account_id
+    WHERE a.account_type='MEMBER' AND a.owner_user_id=$1
+    ORDER BY t.created_at DESC
+    LIMIT $2 OFFSET $3
+  `,[member.userId,limit,offset]);
+  ok(res,{items:result.rows,limit,offset,total:null,source:'railway'});
+});
+add('GET',/^\/api\/member\/history\/wallet-requests$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  const limit=asInt(url.searchParams.get('limit'),20,1,100);
+  const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    ok(res,await listSupabaseMemberHistory('walletRequests',member.userId,{limit,offset}));
+    return;
+  }
+  const result=await query(`
+    SELECT w.id AS wallet_request_id,w.member_id,w.request_type,w.amount,w.currency,
+           w.status,w.funds_state,w.created_at,w.reviewed_at,w.settled_at,w.released_at,
+           w.reversed_at,w.provider_code,
+           COALESCE((
+             SELECT jsonb_agg(jsonb_build_object(
+               'eventType',m.event_type,'amount',m.amount,'currency',m.currency,'createdAt',m.created_at
+             ) ORDER BY m.created_at,m.id)
+             FROM money_transaction_events m
+             WHERE m.wallet_request_id=w.id AND m.member_id=w.member_id
+           ),'[]'::jsonb) AS events,
+           COALESCE(w.updated_at,w.settled_at,w.reviewed_at,w.created_at) AS source_updated_at
+    FROM wallet_requests w
+    WHERE w.member_id=$1
+    ORDER BY w.created_at DESC
+    LIMIT $2 OFFSET $3
+  `,[member.userId,limit,offset]);
+  ok(res,{items:result.rows,limit,offset,total:null,source:'railway'});
+});
+add('GET',/^\/api\/member\/wallet-requests$/,async({req,res})=>{
+  const member=await memberSession(req);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    const page=await listSupabaseMemberHistory('walletRequests',member.userId,{limit:300,offset:0});
+    ok(res,page.items.map(row=>({
+      id:row.wallet_request_id,requestType:row.request_type,amount:Number(row.amount),
+      currency:row.currency,note:row.note,status:row.status,fundsState:row.funds_state,
+      rejectionReason:row.rejection_reason,paymentMethod:row.payment_method,
+      payoutSnapshot:row.payout_snapshot,referenceNumber:row.reference_number,
+      proofImage:null,providerCode:row.provider_code,providerReference:row.provider_reference,
+      providerStatus:row.provider_status,events:row.events,createdAt:row.created_at,
+      reviewedAt:row.reviewed_at,heldAt:row.held_at,settledAt:row.settled_at,
+      releasedAt:row.released_at,reversedAt:row.reversed_at,
+      payoutProcessedBy:null,payoutProcessedAt:row.payout_processed_at
+    })));
+    return;
+  }
+  ok(res,await listMemberRequests(member.userId));
+});
 add('POST',/^\/api\/member\/qris\/create-order$/,async({req,res,ip})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'member-qris-create',10,60);ok(res,await createQrisDeposit(s,await body(req),ip),201);});
 add('GET',/^\/api\/member\/qris\/(?<id>[0-9a-f-]+)\/status$/,async({req,res,params})=>{const s=await memberSession(req);ok(res,await qrisOrderStatus(s,params.id));});
 // External payment provider webhook (DANA Finish Notify). Signature-verified;
@@ -116,14 +307,64 @@ add('GET',/^\/api\/member\/number-history\/(?<identifier>[^/]+)$/,async({req,res
 add('GET',/^\/api\/member\/betting-markets\/(?<identifier>[^/]+)$/,async({req,res,params})=>{await memberSession(req);ok(res,await bettingConfig(params.identifier));});
 add('POST',/^\/api\/member\/lottery\/quote$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'lottery-quote',60,60);ok(res,await quoteBet(s,await body(req)));});
 add('GET',/^\/api\/member\/lottery\/result-details\/(?<identifier>[^/]+)$/,async({req,res,params,url})=>{await memberSession(req);ok(res,await memberLotteryResultDetails(params.identifier,url.searchParams.get('period')));});
-add('GET',/^\/api\/member\/bets$/,async({req,res,url})=>{const s=await memberSession(req);ok(res,await listMemberBets(s.userId,{status:url.searchParams.get('status'),limit:url.searchParams.get('limit'),offset:url.searchParams.get('offset')}));});
+add('GET',/^\/api\/member\/bets$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    const limit=asInt(url.searchParams.get('limit'),100,1,100);
+    const offset=asInt(url.searchParams.get('offset'),0,0,1000000);
+    const page=await listSupabaseMemberHistory('betting',member.userId,{
+      limit,offset,sourceType:'LEGACY_BET_ORDER',status:url.searchParams.get('status')
+    });
+    ok(res,page.items.map(row=>{
+      const details=row.details||{};
+      const items=(Array.isArray(row.legs)?row.legs:[]).map(item=>({
+        lineNo:item.lineNo,type:item.betType,gameCode:item.gameCode,number:item.number,
+        selection:item.selection||item.number,amount:Number(item.amount||0),
+        discount:Number(item.discountPercent||0),stake:Number(item.stakeAfterDiscount||0),
+        payoutMultiplier:Number(item.payoutMultiplier||0),payout:Number(item.payoutAmount||0),
+        won:Boolean(item.resultMatch)
+      }));
+      return {
+        id:row.source_id,invoice:row.ticket_reference,memberId:member.userId,
+        marketId:details.marketId,marketSlug:details.marketSlug,marketName:details.marketName,
+        period:details.period,gameName:details.gameName,status:row.status,
+        totalStake:Number(row.stake_amount||0),amount:Number(row.stake_amount||0),
+        totalPayout:Number(row.actual_payout||0),balanceBefore:details.balanceBefore??null,
+        balanceAfter:details.balanceAfter??null,result:details.resultValue,
+        cancellableUntil:details.cancellableUntil,placedAt:row.accepted_at,
+        settledAt:row.settled_at,createdAt:row.accepted_at,updatedAt:row.source_updated_at,
+        itemCount:items.length,selections:items.map(item=>item.selection).filter(Boolean).join(', '),
+        items
+      };
+    }));
+    return;
+  }
+  ok(res,await listMemberBets(member.userId,{
+    status:url.searchParams.get('status'),limit:url.searchParams.get('limit'),offset:url.searchParams.get('offset')
+  }));
+});
 add('POST',/^\/api\/member\/bets$/,async({req,res,ip})=>{const s=await memberSession(req);requireCsrf(req,s);await rateLimit(req,'member-bet',30,60);ok(res,await createBet(s,await body(req),{draft:false,ip}),201);});
 add('POST',/^\/api\/member\/bets\/drafts$/,async({req,res,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await createBet(s,await body(req),{draft:true,ip}),201);});
 add('GET',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)$/,async({req,res,params})=>{const s=await memberSession(req);ok(res,await getMemberBet(s.userId,params.id));});
 add('GET',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/receipt$/,async({req,res,params})=>{const s=await memberSession(req);ok(res,await betReceipt(s.userId,params.id));});
 add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/submit$/,async({req,res,params,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await submitDraft(s,params.id,ip));});
 add('POST',/^\/api\/member\/bets\/(?<id>[0-9a-f-]+)\/cancel$/,async({req,res,params,ip})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await cancelBet(s,params.id,ip));});
-add('GET',/^\/api\/member\/wallet-ledger$/,async({req,res,url})=>{const s=await memberSession(req);ok(res,await walletLedger(s.userId,url.searchParams.get('limit')));});
+add('GET',/^\/api\/member\/wallet-ledger$/,async({req,res,url})=>{
+  const member=await memberSession(req);
+  if(isSupabaseMemberHistoryReadsEnabled()){
+    const limit=asInt(url.searchParams.get('limit'),100,1,500);
+    const page=await listSupabaseMemberHistory('transactions',member.userId,{limit,offset:0});
+    ok(res,page.items.map(row=>({
+      direction:Number(row.member_amount_signed)<0?'DEBIT':'CREDIT',
+      amount:Math.abs(Number(row.member_amount_signed)),
+      balanceBefore:Number(row.balance_before),balanceAfter:Number(row.balance_after),
+      reason:row.transaction_type,referenceType:row.reference_type,
+      referenceId:row.reference_id,createdAt:row.occurred_at
+    })));
+    return;
+  }
+  ok(res,await walletLedger(member.userId,url.searchParams.get('limit')));
+});
 add('GET',/^\/api\/member\/notifications$/,async({req,res,url})=>{const s=await memberSession(req);ok(res,await listMemberNotifications(s.userId,{limit:url.searchParams.get('limit'),unreadOnly:url.searchParams.get('unreadOnly')==='true'}));});
 add('POST',/^\/api\/member\/notifications\/read-all$/,async({req,res})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await markAllMemberNotificationsRead(s.userId));});
 add('POST',/^\/api\/member\/notifications\/(?<id>[0-9a-f-]+)\/read$/,async({req,res,params})=>{const s=await memberSession(req);requireCsrf(req,s);ok(res,await markMemberNotificationRead(s.userId,params.id));});
@@ -259,7 +500,7 @@ function corsHeaders(req){
   };
 }
 export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){return fail(res,new AppError(404,'Not found','NOT_FOUND'));}try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
-export async function initialize(){await connectRedis();await checkDatabase();}
+export async function initialize(){await connectRedis();await checkDatabase();startSupabaseMemberHistorySyncWorker();}
 
 // Cron-like scheduler: checks every 30 seconds for markets whose closeAt has passed
 // and automatically sets bettingStatus to CLOSED without waiting for iframe
