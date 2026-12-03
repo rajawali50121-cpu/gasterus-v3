@@ -89,5 +89,10 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
           SPORTSBOOK_DB_INTEGRATION: "true"
         run: node --test backend/tests/sportsbook-settlement-db.integration.test.js
+      - name: Run PostgreSQL member-history outbox integration
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
+          SUPABASE_MEMBER_HISTORY_DB_INTEGRATION: "true"
+        run: node --test backend/tests/supabase-member-history-db.integration.test.js
       - name: Run repository static checks
         run: npm run check
