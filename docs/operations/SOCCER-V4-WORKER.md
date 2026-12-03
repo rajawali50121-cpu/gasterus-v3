@@ -22,7 +22,7 @@
 - `postponed` with `replaced_by` stops polling the old event and records the replacement ID plus a manual-review reason. The replacement event is tracked independently under its own event ID.
 - `abandoned` is not treated as final; it is excluded from automatic polling and flagged for manual review.
 - A delay over 48 hours is treated by Sportradar as postponed. A continuation within 48 hours retains the event ID; a restart or continuation after more than 48 hours uses a new event ID and the old event may expose `replaced_by`.
-- Candidate dates are grouped by UTC kickoff date. Only dates with candidates are eligible. The current UTC date is polled hourly; historical candidate dates are polled every 24 hours. An incomplete pagination cursor takes priority and resumes immediately; after the final page, the date returns to its hourly/daily interval.
+- Candidate dates are grouped by UTC kickoff date. Only dates with candidates are eligible. The current UTC date is polled hourly; historical candidate dates are polled every 24 hours. An incomplete pagination cursor takes priority and resumes immediately; after the final page, the date returns to its hourly/daily interval. Dates with recently settled tickets remain candidates during the configured lookback so a later provider correction can be detected and quarantined even after the first final result.
 - `SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS` bounds automatic polling (default 2 for trial). Older unresolved events are excluded from provider requests and surfaced with IDs/reasons for manual review.
 
 ## Quota and isolation
