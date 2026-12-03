@@ -221,7 +221,7 @@ function renderEvent(event){
           if(item.dataset.selected==="true")item.classList.add("selected");
           item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
         }
-        const outcomeLabel=outcomeDisplayName(outcome);
+        const outcomeLabel=outcomeDisplayName(outcome,event);
         const line=outcome.line==null?"":String(outcome.line);
         const lineLabel=outcome.line==null?"":` ${String(outcome.type||"").toLowerCase().includes("handicap")&&Number(line)>0?`(+${line})`:`(${line})`}`;
         item.append(document.createTextNode(`${outcomeLabel}${lineLabel}`));
