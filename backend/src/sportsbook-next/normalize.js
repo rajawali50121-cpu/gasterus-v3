@@ -12,7 +12,8 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
   }
   const markets = arr(payload?.markets).flatMap(market => {
     const marketId = market?.id;
-    if (typeof marketId !== "string" || !/^sr:market:\d+$/.test(marketId)) return [];
+    // Provider removal applies to the whole market, even if stale book/outcome rows remain.
+    if (isRemoved(market?.removed) || typeof marketId !== "string" || !/^sr:market:\d+$/.test(marketId)) return [];
     const normalizeOutcome = outcome => {
       const price = outcome?.odds_decimal == null ? null : Number(outcome.odds_decimal);
       const line = outcome.handicap ?? outcome.total ?? outcome.spread ?? outcome.line ?? null;
