@@ -16,6 +16,7 @@ const selectedLegs=new Map();
 const pendingTicketKeys=new Map();
 const PENDING_TICKET_KEYS_STORAGE="gasterus_sportsbook_pending_ticket_keys_v1";
 let betAcceptanceEnabled=false;
+let bettingLimits={minStakeIdr:10000,maxStakeIdr:1000000000,maxPayoutIdr:5000000000};
 
 function getPendingTicketKey(fingerprint){
   if(pendingTicketKeys.has(fingerprint))return pendingTicketKeys.get(fingerprint);
@@ -65,7 +66,15 @@ function preview(){
   const totalOddsMicros=numerator/(1_000_000n**BigInt(odds.length-1));
   const payout=(BigInt(stake)*totalOddsMicros)/1_000_000n;
   if(payout>BigInt(Number.MAX_SAFE_INTEGER))return null;
-  return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:Number(payout)};
+  const payoutIdr=Number(payout);
+  const withinStakeLimits=stake>=bettingLimits.minStakeIdr&&stake<=bettingLimits.maxStakeIdr;
+  const withinPayoutLimit=payoutIdr<=bettingLimits.maxPayoutIdr;
+  const limitMessage=!withinStakeLimits
+    ?`Nominal taruhan harus antara ${money(bettingLimits.minStakeIdr)} dan ${money(bettingLimits.maxStakeIdr)}.`
+    :!withinPayoutLimit
+      ?`Potensi payout melebihi batas maksimum ${money(bettingLimits.maxPayoutIdr)}.`
+      :null;
+  return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:payoutIdr,withinLimits:withinStakeLimits&&withinPayoutLimit,limitMessage};
 }
 function renderBetslip(){
   betslip.replaceChildren();
@@ -92,10 +101,10 @@ function renderBetslip(){
   summaryEl.append(el("div","slip-total",`Total odds: ${summary?summary.totalOdds.toFixed(4):"—"}`));
   summaryEl.append(el("div","slip-total",`Potensi payout: ${summary?money(summary.payout):"—"}`));
   betslip.append(summaryEl);
+  if(summary&&!summary.withinLimits)summaryEl.append(el("p","limit-warning",summary.limitMessage));
   const loggedIn=Boolean(localStorage.getItem("gasterus_token"));
-  submitBet.disabled=!betAcceptanceEnabled||!loggedIn||!legs.length||!summary;
+  submitBet.disabled=!betAcceptanceEnabled||!legs.length||!summary||!summary.withinLimits;
   submitBet.textContent=loggedIn?"Pasang taruhan":"Login untuk bertaruh";
-  if(!loggedIn)submitBet.onclick=()=>{window.location.href="/index.html";};
 }
 function toggleSelection(event,market,book,outcome){
   if(!betAcceptanceEnabled||outcome.bettable!==true)return;
@@ -216,8 +225,8 @@ async function loadTicketHistory(){
 }
 async function submitTicket(){
   const summary=preview();
-  if(!summary||!selectedLegs.size)return;
-  if(!localStorage.getItem("gasterus_token")){window.location.href="/index.html";return;}
+  if(!summary||!summary.withinLimits||!selectedLegs.size)return;
+  if(!localStorage.getItem("gasterus_token")){window.location.href="/index.html?redirect=%2Fsportsbook";return;}
   submitBet.disabled=true;submitBet.textContent="Memeriksa snapshot odds…";
   betslipStatus.textContent="Memeriksa harga langsung ke Sportradar, status event/market, batas risiko dan saldo.";
   const requestPayload={
@@ -248,6 +257,15 @@ async function load(){
     const payload=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(payload?.error?.message||payload?.message||"Feed belum tersedia.");
     const snapshot=payload.data||payload;
+    const limits=snapshot.bettingLimits||{};
+    bettingLimits={
+      minStakeIdr:Number.isSafeInteger(Number(limits.minStakeIdr))&&Number(limits.minStakeIdr)>0?Number(limits.minStakeIdr):bettingLimits.minStakeIdr,
+      maxStakeIdr:Number.isSafeInteger(Number(limits.maxStakeIdr))&&Number(limits.maxStakeIdr)>0?Number(limits.maxStakeIdr):bettingLimits.maxStakeIdr,
+      maxPayoutIdr:Number.isSafeInteger(Number(limits.maxPayoutIdr))&&Number(limits.maxPayoutIdr)>0?Number(limits.maxPayoutIdr):bettingLimits.maxPayoutIdr
+    };
+    stakeInput.min=String(bettingLimits.minStakeIdr);
+    stakeInput.max=String(bettingLimits.maxStakeIdr);
+    if(Number(stakeInput.value)<bettingLimits.minStakeIdr)stakeInput.value=String(bettingLimits.minStakeIdr);
     betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true;
     const events=Array.isArray(snapshot.events)?snapshot.events:[];
     root.replaceChildren();
