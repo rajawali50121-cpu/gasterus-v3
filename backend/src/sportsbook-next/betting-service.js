@@ -182,7 +182,7 @@ export async function getSportsbookBetAcceptanceReadiness({
   const maxCalls = safeIntegerEnv(env, "SPORTRADAR_MAX_CALLS_PER_30_DAYS");
   const initialRaw = String(env.SPORTRADAR_INITIAL_30_DAY_USAGE ?? "").trim();
   const initialUsage = /^\d+$/.test(initialRaw) ? Number(initialRaw) : null;
-  const marketPollMinutes = Number(env.SPORTSBOOK_POLL_MINUTES ?? 150);
+  const marketPollMinutes = Number(env.SPORTSBOOK_POLL_MINUTES ?? 180);
   const daysAhead = Number(env.SPORTRADAR_DAYS_AHEAD ?? 3);
   const sportCount = String(env.SPORTRADAR_SPORT_IDS || "sr:sport:1").split(",").map(value => value.trim()).filter(Boolean).length;
   const targetEvents = Number(env.SPORTRADAR_TARGET_EVENTS ?? 50);
