@@ -2,34 +2,131 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#081321">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#08234a">
   <title>Sportsbook | GASTERUS</title>
-  <meta name="description" content="Sportsbook GASTERUS dengan data pertandingan dan odds Sportradar.">
-  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=1">
+  <meta name="description" content="Pertandingan sepak bola dan odds aktual GASTERUS.">
+  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261203-refui-1">
   <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/index.html">GASTERUS<span> SPORTS</span></a>
-    <nav><a href="/member.html">Member</a><a href="/bet-history.html">Riwayat</a></nav>
+    <a class="brand" href="/index.html" aria-label="GASTERUS">GASTERUS <span>SPORTS</span></a>
+    <nav aria-label="Navigasi akun">
+      <a href="/member.html">Member</a>
+      <a href="/bet-history.html">Riwayat</a>
+    </nav>
   </header>
+
   <main class="shell">
     <section class="hero">
-      <div><p class="eyebrow">SPORTSRADAR · ODDS COMPARISON</p><h1>Sportsbook</h1><p class="sub">Jadwal dan odds prematch dari Sportradar. Mode tampilan saja; penerimaan taruhan belum diaktifkan.</p></div>
-      <div class="feed-pill" id="feed-status" data-state="loading"><i></i><span>Memuat feed</span></div>
+      <div class="hero-copy">
+        <p class="eyebrow">SPORTSBOOK · ODDS RESMI</p>
+        <h1>Pertandingan &amp; Odds</h1>
+        <p class="sub">Feed pertandingan Sportradar · pemilihan odds, tiket, dan settlement dikelola oleh mesin internal GASTERUS.</p>
+      </div>
+      <div class="feed-pill" id="feed-status" data-state="loading">
+        <i aria-hidden="true"></i>
+        <span>Memeriksa feed</span>
+        <small id="updated-at">—</small>
+      </div>
     </section>
-    <section class="stats">
-      <div><span>Pertandingan</span><strong id="event-count">—</strong></div>
-      <div><span>Terakhir diperbarui</span><strong id="updated-at">—</strong></div>
-      <div><span>Polling</span><strong>150 menit</strong></div>
+
+    <section class="stats" aria-label="Ringkasan feed">
+      <div class="stat-card"><span>Pertandingan</span><strong id="event-count">—</strong><small>event tersedia</small></div>
+      <div class="stat-card"><span>Market berodds</span><strong id="market-count">—</strong><small>market dengan harga valid</small></div>
+      <div class="stat-card"><span>Outcome berodds</span><strong id="outcome-count">—</strong><small>pilihan dengan odds valid</small></div>
     </section>
-    <section class="notice" id="notice" role="status">Mode read-only. Polling discovery 150 menit tidak memenuhi pembaruan odds 5 menit yang disyaratkan provider untuk menerima taruhan.</section>
-    <section class="board-head"><h2>Pertandingan tersedia</h2><button id="refresh" type="button">Periksa feed</button></section>
-    <section id="events" class="events" aria-live="polite"><div class="empty">Menghubungkan ke feed Sportradar…</div></section>
+
+    <section class="notice" id="notice" role="status" aria-live="polite">Memeriksa feed, validitas odds, pemetaan market, dan kesiapan penerimaan taruhan…</section>
+
+    <section class="board" id="board">
+      <div class="board-head">
+        <div class="board-title">
+          <p class="eyebrow">SEPAK BOLA</p>
+          <h2>Daftar pertandingan</h2>
+        </div>
+        <button id="refresh" class="refresh-button" type="button"><span aria-hidden="true">↻</span> Perbarui</button>
+      </div>
+
+      <div class="board-controls">
+        <label class="search-box">
+          <span aria-hidden="true">⌕</span>
+          <span class="sr-only">Cari tim atau liga</span>
+          <input id="event-search" type="search" placeholder="Cari tim atau liga…" autocomplete="off">
+        </label>
+        <label class="control-select">
+          <span class="sr-only">Filter market</span>
+          <select id="market-filter">
+            <option value="all">Semua odds</option>
+            <option value="verified">Market terverifikasi</option>
+          </select>
+        </label>
+        <label class="control-select">
+          <span class="sr-only">Format odds</span>
+          <select id="odds-format">
+            <option value="decimal">Decimal</option>
+            <option value="hong-kong">Hong Kong</option>
+            <option value="american">American</option>
+          </select>
+        </label>
+      </div>
+
+      <nav class="market-tabs" aria-label="Kategori pertandingan">
+        <button class="market-tab" type="button" data-market-tab="live" aria-pressed="false">
+          <span>LANGSUNG</span><b id="count-live">0</b>
+        </button>
+        <button class="market-tab" type="button" data-market-tab="today" aria-pressed="false">
+          <span>HARI INI</span><b id="count-today">0</b>
+        </button>
+        <button class="market-tab is-active" type="button" data-market-tab="early" aria-pressed="true">
+          <span>PASAR AWAL</span><b id="count-early">0</b>
+        </button>
+        <button class="market-tab" type="button" data-market-tab="outright" aria-pressed="false">
+          <span>OUTRIGHT</span><b id="count-outright">0</b>
+        </button>
+      </nav>
+
+      <div class="board-layout">
+        <section id="events" class="events" aria-live="polite">
+          <div class="empty">Menghubungkan ke feed Sportradar…</div>
+        </section>
+
+        <aside class="betslip is-collapsed" id="betslip" aria-live="polite">
+          <button class="betslip-head" id="slip-toggle" type="button" aria-expanded="false" aria-controls="betslip-body">
+            <span class="slip-heading"><small>GASTERUS · SPORTS</small><strong>BET SLIP</strong></span>
+            <span class="slip-head-count"><b id="betslip-count">0</b><span class="slip-caret" aria-hidden="true">⌃</span></span>
+          </button>
+          <div class="betslip-body" id="betslip-body">
+            <div id="betslip-selections"><p class="betslip-empty">Pilih odds aktif untuk menambahkan pilihan ke tiket Anda.</p></div>
+            <div class="slip-summary" id="betslip-summary">
+              <label for="bet-stake">Nominal taruhan (IDR)</label>
+              <input id="bet-stake" type="number" min="10000" max="1000000000" step="1000" value="10000" inputmode="numeric">
+              <p id="bet-limits-note" class="bet-limits-note">Min Rp10.000 · Maks stake Rp1.000.000.000 · Maks payout Rp5.000.000.000</p>
+              <div id="slip-total-odds" class="slip-total">Total odds: —</div>
+              <div id="slip-total-payout" class="slip-total">Potensi payout: —</div>
+            </div>
+            <button id="submit-bet" type="button" disabled>Taruhan belum aktif</button>
+            <p id="betslip-status" class="betslip-status">Penerimaan taruhan terkunci sampai seluruh pemeriksaan keamanan lulus.</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="ticket-history" id="ticket-history-section" aria-live="polite">
+      <div class="history-head"><div><p class="eyebrow">AKUN</p><h2>Tiket terakhir</h2></div><button id="refresh-tickets" type="button">Perbarui</button></div>
+      <div id="ticket-history"><p class="betslip-empty">Login untuk melihat riwayat tiket sportsbook.</p></div>
+    </section>
   </main>
+
+  <nav class="mobile-nav" aria-label="Navigasi sportsbook">
+    <button id="nav-matches" type="button" class="is-active"><span aria-hidden="true">▥</span><small>Pertandingan</small></button>
+    <button id="nav-slip" type="button"><span aria-hidden="true">＋</span><small>Bet Slip <b id="mobile-slip-count">0</b></small></button>
+    <button id="nav-history" type="button"><span aria-hidden="true">▤</span><small>Tiket Saya</small></button>
+  </nav>
+
   <footer>GASTERUS · Sportsbook data powered by Sportradar</footer>
   <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
-  <script type="module" src="/js/sportsbook-v2.js?v=public-feed-1"></script>
+  <script type="module" src="/js/sportsbook-v2.js?v=20261203-refui-1"></script>
 </body>
 </html>

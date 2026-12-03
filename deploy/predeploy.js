@@ -54,4 +54,5 @@ await run('database migration', 'migrations/migrate.js', 3, 3000);
 await run('database seed', 'migrations/seed.js', 3, 3000);
 await run('ensure initial owner', 'migrations/ensure-owner.js', 2, 2000);
 await run('schema readiness', 'migrations/schema-ready.js', 5, 2000);
+await run('sportsbook go-live verification', 'migrations/verify-sportsbook-v2-go-live.js', 2, 2000);
 console.log(JSON.stringify({ service:'gasterus-predeploy', version:'6.9.0', status:'ok' }));
