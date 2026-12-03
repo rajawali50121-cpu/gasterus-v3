@@ -103,7 +103,7 @@ Member endpoints:
 ## Release checklist
 
 - [ ] All three GitHub Actions workflows pass on the exact release commit.
-- [ ] Migrations 045–054 apply cleanly and schema readiness passes.
+- [ ] Migrations 045–055 apply cleanly and schema readiness passes.
 - [ ] Settlement regression verifies regulation-time scores are used for FT markets and total extra-time scores are never used.
 - [ ] Asian Handicap and Totals line tests cover whole, half and quarter lines, including `HALF_WON`, `HALF_LOST`, `PUSH` and parlay payout.
 - [ ] Trial access and rolling usage baselines for both Sportradar products are confirmed separately.
@@ -112,6 +112,7 @@ Member endpoints:
 - [x] Soccer FT 1X2 mapping is verified against the actual production Trial payload and official market catalogue.
 - [ ] Soccer results worker and settlement worker heartbeats are healthy.
 - [ ] Soccer result polling is limited to ticketed event dates; recently settled ticket dates remain in a seven-day correction-watch window.
+- [ ] Full-time market mappings for 1X2 (market 1), Asian Handicap (market 16), and Totals (market 18) are verified/enabled with exact outcome keys and empty specifiers; Draw No Bet (market 2) and three-way handicap (market 14) remain disabled.
 - [ ] Soccer quota readiness reserves calls for active ticket dates plus one new date; it must not assume 780 calls are needed when there are no active tickets.
 - [ ] Risk reserve is funded and reconciled against finance records.
 - [ ] Owner/member session, CSRF, ticket history, responsible-play and audit flows pass staging E2E.
