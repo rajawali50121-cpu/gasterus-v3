@@ -82,9 +82,16 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   const readiness=await getSportsbookBetAcceptanceReadiness({redis});
   ok(res,{...snapshot,ageMs,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons});
 });
-add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
+add('GET',/^\\/api\\/member\\/sportsbook\\/v2\\/eligibility$/,async({req,res})=>{
   await memberSession(req);
-  ok(res,await getSportsbookBetAcceptanceReadiness({redis}));
+  const readiness=await getSportsbookBetAcceptanceReadiness({redis});
+  // Member clients receive only the safe gate summary, never internal reserve
+  // balances, mapping inventory, or worker heartbeat timestamps.
+  ok(res,{
+    enabled:readiness.enabled===true,
+    reasons:Array.isArray(readiness.reasons)?readiness.reasons:[],
+    kickoffCutoffMinutes:readiness.kickoffCutoffMinutes
+  });
 });
 add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
   await ownerSession(req);
