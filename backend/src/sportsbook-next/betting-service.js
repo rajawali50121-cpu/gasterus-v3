@@ -319,6 +319,7 @@ export async function getSportsbookBetAcceptanceReadiness({
 
   let riskReserveBalance = null;
   const minStakeForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
+  const maxStakeForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR");
   const maxPayoutForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
   // Member stake is separately held in SPORTSBOOK_HOLD. The risk reserve
   // therefore covers only the maximum profit exposure (payout minus stake).
@@ -397,6 +398,11 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons: [...new Set(reasons)],
     verifiedMappingCount,
     requiredMappingCount: 3,
+    bettingLimits: {
+      minStakeIdr: minStakeForReserve,
+      maxStakeIdr: maxStakeForReserve,
+      maxPayoutIdr: maxPayoutForReserve
+    },
     soccerQuota: {
       ...(soccerQuotaUsage || {}),
       requiredCalls: Number.isFinite(soccerMinimumCalls) ? soccerMinimumCalls : null,
@@ -415,7 +421,8 @@ export function toMemberSportsbookReadiness(readiness) {
   return {
     enabled: readiness?.enabled === true,
     reasons: Array.isArray(readiness?.reasons) ? readiness.reasons : [],
-    kickoffCutoffMinutes: KICKOFF_CUTOFF_MINUTES
+    kickoffCutoffMinutes: KICKOFF_CUTOFF_MINUTES,
+    bettingLimits: readiness?.bettingLimits || null
   };
 }
 
