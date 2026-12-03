@@ -146,6 +146,7 @@ function renderBetslip(){
 function toggleSelection(event,market,book,outcome){
   // Selection and payout preview remain available while real-money acceptance is gated.
   if(outcome.bettable!==true)return;
+  const hadSelections=selectedLegs.size>0;
   if(selectedLegs.has(event.id)){
     const old=selectedLegs.get(event.id);
     if(old.providerSelectionKey===outcome.selectionKey&&old.providerMarketKey===market.key&&old.providerBookId===book.id){
@@ -159,6 +160,7 @@ function toggleSelection(event,market,book,outcome){
   }
   renderBetslip();
   syncSelectionButtons();
+  if(!hadSelections&&selectedLegs.size>0)betslipSummary.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function syncSelectionButtons(){
   document.querySelectorAll(".outcome-select").forEach(button=>{
