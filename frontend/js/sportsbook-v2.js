@@ -54,6 +54,43 @@ function clearPendingTicketKey(fingerprint){
 function setStatus(state,label){statusEl.dataset.state=state;statusEl.querySelector("span").textContent=label;}
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;}
 function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(value);}
+function marketDisplayName(market){
+  const id=String(market?.id||"");
+  if(id==="sr:market:1")return "1X2";
+  if(id==="sr:market:2")return "Draw No Bet · belum didukung";
+  if(id==="sr:market:14")return "Handicap 3 Arah · belum didukung";
+  if(id==="sr:market:16")return "Asian Handicap";
+  if(id==="sr:market:18")return "Total Goals";
+  return market?.name||market?.id||"Market";
+}
+function outcomeDisplayName(outcome){
+  const type=String(outcome?.type||"").toLowerCase();
+  const labels={home:"Home",draw:"Draw",away:"Away",home_handicap:"Home",away_handicap:"Away",over:"Over",under:"Under",odd:"Odd",even:"Even"};
+  const base=labels[type]||outcome?.name||outcome?.type||outcome?.id||"Pilihan";
+  if(outcome?.line==null)return base;
+  const line=String(outcome.line);
+  return `${base}${type.includes("handicap")&&Number(line)>0?" +": " "}${line}`;
+}
+function readinessReasonText(reason){
+  const messages={
+    RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT:"Cadangan risiko belum cukup untuk menjamin potensi profit maksimum satu tiket.",
+    RISK_RESERVE_ACCOUNT_UNAVAILABLE:"Akun cadangan risiko tidak tersedia.",
+    SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT:"Sisa kuota Soccer Trial belum cukup untuk tiket aktif.",
+    ODDS_COMPARISON_QUOTA_BUDGET_INSUFFICIENT:"Sisa kuota Odds Comparison belum cukup.",
+    PROVIDER_REVALIDATION_QUOTA_BUDGET_INSUFFICIENT:"Anggaran revalidasi harga provider belum cukup.",
+    PROVIDER_REVALIDATION_LIVE_BUDGET_EXHAUSTED:"Anggaran revalidasi harga provider telah habis.",
+    NO_VERIFIED_MARKET_MAPPINGS:"Belum ada mapping market resmi yang terverifikasi.",
+    SPORTSBOOK_MARKET_MAPPING_INCOMPLETE:"Mapping 1X2, Asian Handicap dan Totals belum lengkap.",
+    SETTLEMENT_WORKER_HEARTBEAT_STALE:"Worker settlement belum memberikan heartbeat terbaru.",
+    SOCCER_RESULTS_HEARTBEAT_STALE:"Worker hasil pertandingan belum memberikan heartbeat terbaru.",
+    SOCCER_RESULTS_WORKER_UNHEALTHY:"Worker hasil pertandingan melaporkan gangguan.",
+    PROVIDER_REVALIDATION_DISABLED:"Revalidasi harga langsung ke provider belum aktif.",
+    MIN_STAKE_NOT_CONFIGURED:"Batas minimum taruhan belum dikonfigurasi.",
+    MAX_STAKE_NOT_CONFIGURED:"Batas maksimum taruhan belum dikonfigurasi.",
+    MAX_PAYOUT_NOT_CONFIGURED:"Batas maksimum payout belum dikonfigurasi."
+  };
+  return messages[reason]||String(reason||"").replaceAll("_"," ").toLowerCase();
+}
 function preview(){
   const stake=Number(stakeInput.value);
   const odds=[...selectedLegs.values()].map(leg=>{
@@ -139,9 +176,9 @@ function makeLeg(event,market,book,outcome){
     providerSelectionKey:outcome.selectionKey,
     expectedOdds:String(outcome.oddsDecimal),
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
-    marketLabel:market.name||market.id,
+    marketLabel:marketDisplayName(market),
     bookLabel:book.name||book.id,
-    selectionLabel:`${outcome.name||outcome.type||outcome.id}${outcome.line==null?"":` (${outcome.line})`}`
+    selectionLabel:outcomeDisplayName(outcome)
   };
 }
 function renderEvent(event){
@@ -156,7 +193,7 @@ function renderEvent(event){
   const markets=el("div","markets");
   for(const market of (event.markets||[]).slice(0,8)){
     const panel=el("div","market");
-    panel.append(el("div","market-name",market.name||market.id));
+    panel.append(el("div","market-name",marketDisplayName(market)));
     for(const book of (market.books||[]).slice(0,2)){
       panel.append(el("div","book",book.name||book.id));
       const outcomes=el("div","outcomes");
@@ -174,7 +211,7 @@ function renderEvent(event){
           if(item.dataset.selected==="true")item.classList.add("selected");
           item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
         }
-        const outcomeLabel=outcome.name||outcome.type||outcome.id||"Pilihan";
+        const outcomeLabel=outcomeDisplayName(outcome);
         item.append(document.createTextNode(`${outcomeLabel}${outcome.line==null?"":` (${outcome.line})`}`));
         item.append(el("b","",Number(outcome.oddsDecimal).toFixed(2)));
         outcomes.append(item);
@@ -286,14 +323,14 @@ async function load(){
         ?`Ada ${events.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
         :betAcceptanceEnabled
           ?"Feed Trial Sportradar tersinkron. Setiap tiket divalidasi ulang terhadap event, market, bookmaker, outcome dan odds provider; settlement dilakukan oleh mesin internal GASTERUS."
-          :"Odds tersedia untuk dilihat. Penerimaan taruhan terkunci sampai akses Trial, kuota revalidasi, settlement internal, mapping, batas stake/payout dan risk reserve siap.")
+          :"Odds tersedia. Penerimaan taruhan menunggu seluruh pemeriksaan keamanan dan risiko.")
       :snapshot.quotaLimited
         ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
         :snapshot.budgetLimited
           ?"Feed belum lengkap karena anggaran request siklus tercapai. Snapshot parsial tidak dipublikasikan."
           :"Feed belum lengkap. Snapshot parsial tidak dianggap tersinkron dan taruhan tetap dinonaktifkan.";
     if(!betAcceptanceEnabled&&Array.isArray(snapshot.betAcceptanceReasons)&&snapshot.betAcceptanceReasons.length){
-      notice.textContent+=` Alasan: ${snapshot.betAcceptanceReasons.join(", ")}.`;
+      notice.textContent+=` Alasan: ${snapshot.betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
     }
     renderBetslip();
     betslipStatus.textContent=betAcceptanceEnabled
