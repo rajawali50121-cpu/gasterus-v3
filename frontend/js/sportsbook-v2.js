@@ -144,7 +144,8 @@ function renderBetslip(){
     :loggedIn?"Periksa pilihan dan nominal sebelum mengirim tiket.":"Login untuk mengirim tiket.";
 }
 function toggleSelection(event,market,book,outcome){
-  if(!betAcceptanceEnabled||outcome.bettable!==true)return;
+  // Selection and payout preview remain available while real-money acceptance is gated.
+  if(outcome.bettable!==true)return;
   if(selectedLegs.has(event.id)){
     const old=selectedLegs.get(event.id);
     if(old.providerSelectionKey===outcome.selectionKey&&old.providerMarketKey===market.key&&old.providerBookId===book.id){
@@ -200,7 +201,7 @@ function renderEvent(event){
       panel.append(el("div","book",book.name||book.id));
       const outcomes=el("div","outcomes");
       for(const outcome of (book.outcomes||[])){
-        const selectable=betAcceptanceEnabled&&outcome.bettable===true;
+        const selectable=outcome.bettable===true;
         const item=selectable?el("button","outcome outcome-select"):el("span","outcome");
         if(selectable){
           item.type="button";
