@@ -28,7 +28,8 @@ async function runCycle(config, client) {
   try {
     const candidateResult = await listResultCandidateDates({
       bufferMinutes: config.resultBufferMinutes,
-      maxLookbackDays: config.maxLookbackDays
+      maxLookbackDays: config.maxLookbackDays,
+      correctionWatchDays: config.correctionWatchDays
     });
     const lastPolls = {}, cursors = {};
     for (const candidateDate of candidateResult.dates) {
@@ -72,6 +73,7 @@ async function runCycle(config, client) {
     const completedAt = new Date().toISOString();
     const status = { attemptedAt: completedAt, cycleComplete: true, dates: cycleResults.length,
       date: cycleResults[0]?.date || null, candidates: candidateResult.candidateCount,
+      correctionWatchRequired: candidateResult.correctionWatchCount,
       manualReviewRequired: candidateResult.manualReviewCount, manualReviewEventIds: candidateResult.manualReviewEventIds,
       manualReviewEvents: candidateResult.manualReviewEvents, cycleResults,
       pagination: { complete: cycleResults.every(item => item.pagination.complete) },
@@ -119,6 +121,7 @@ async function main() {
   logger.info("Sportradar Soccer v4 results worker started", {
     pollMinutes: config.pollIntervalMs / 60_000,
     maxCallsPerCycle: config.maxCallsPerCycle,
+    correctionWatchDays: config.correctionWatchDays,
     quotaLimit30Days: config.maxCallsPer30Days
   });
   while (!stopping) {
