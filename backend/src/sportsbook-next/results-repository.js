@@ -78,6 +78,7 @@ export function buildSoccerResultCandidateGroups(events, {
 
   for (const event of uniqueEvents.values()) {
     const eventId = event.providerEventId;
+    const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
     const kickoff = validDate(event.scheduledAt ?? event.scheduled_at);
     if (kickoff === null || kickoff > cutoff) continue;
     const status = String(event.resultStatus ?? event.result_status ?? event.event_status ?? "").toLowerCase();
