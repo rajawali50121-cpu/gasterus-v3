@@ -33,22 +33,28 @@ function replacedByFrom(event) {
 }
 
 export function buildSoccerResultCandidateGroups(events, {
-  now = Date.now(), bufferMinutes = 150, maxLookbackDays = 7
+  now = Date.now(), bufferMinutes = 150, maxLookbackDays = 7, correctionWatchDays = 7
 } = {}) {
   const nowMs = validDate(now);
   if (nowMs === null || !Number.isFinite(bufferMinutes) || bufferMinutes < 0 ||
-      !Number.isInteger(maxLookbackDays) || maxLookbackDays < 1) {
+      !Number.isInteger(maxLookbackDays) || maxLookbackDays < 1 ||
+      !Number.isInteger(correctionWatchDays) || correctionWatchDays < 1 || correctionWatchDays > 30) {
     throw new TypeError("SOCCER_V4_RESULT_CANDIDATE_CONFIG_INVALID");
   }
   const cutoff = nowMs - bufferMinutes * 60_000;
   const oldestAllowed = nowMs - maxLookbackDays * DAY_MS;
+  const correctionWatchCutoff = nowMs - correctionWatchDays * DAY_MS;
   const groups = new Map();
   const uniqueEvents = new Map();
   const manualReviewEventIds = [];
   const manualReviewEvents = [];
   let candidateCount = 0;
+  let correctionWatchCount = 0;
 
   for (const event of Array.isArray(events) ? events : []) {
+    const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket;
+    const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
+    if (hasOpenTicket === false && !correctionWatch) continue;
     const eventId = providerEventIdFrom(event);
     if (!eventId) {
       const rawId = event.providerEventId ?? event.provider_event_id;
@@ -80,8 +86,6 @@ export function buildSoccerResultCandidateGroups(events, {
     const providerAt = validDate(event.providerGeneratedAt ?? event.provider_generated_at ?? event.source_updated_at);
     const verified = (event.resultVerified ?? event.result_verified ?? event.verified) === true;
     const isVerifiedFinal = status === "cancelled" || (status === "closed" && verified);
-    if (isVerifiedFinal) continue;
-
     const replacedBy = replacedByFrom(event);
     const providerPayload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
     const reviewRequired = event.reviewRequired === true || providerPayload?.soccer_v4?.review_required === true;
@@ -96,6 +100,15 @@ export function buildSoccerResultCandidateGroups(events, {
       });
       continue;
     }
+    if (correctionWatch) {
+      if (kickoff >= correctionWatchCutoff) {
+        const date = new Date(kickoff).toISOString().slice(0, 10);
+        groups.set(date, (groups.get(date) || 0) + 1);
+        correctionWatchCount += 1;
+      }
+      continue;
+    }
+    if (isVerifiedFinal) continue;
     if (kickoff < oldestAllowed) {
       manualReviewEventIds.push(eventId);
       manualReviewEvents.push({ eventId, replacedBy: null, reason: "lookback_exceeded" });
@@ -110,6 +123,7 @@ export function buildSoccerResultCandidateGroups(events, {
   return {
     dates: [...groups.keys()].sort(),
     candidateCount,
+    correctionWatchCount,
     manualReviewCount: manualReviewEvents.length,
     manualReviewEventIds,
     manualReviewEvents
@@ -131,10 +145,12 @@ export function selectOldestDueSoccerResultDate(dates, lastPolls = {}, now = Dat
 export async function listResultCandidateDates({
   bufferMinutes = Number(process.env.SOCCER_V4_RESULT_BUFFER_MINUTES ?? 150),
   maxLookbackDays = Number(process.env.SOCCER_V4_MAX_LOOKBACK_DAYS ?? 7),
+  correctionWatchDays = Number(process.env.SPORTRADAR_SOCCER_CORRECTION_WATCH_DAYS ?? 7),
   now = new Date()
 } = {}) {
   if (!Number.isFinite(bufferMinutes) || bufferMinutes < 0 ||
-      !Number.isInteger(maxLookbackDays) || maxLookbackDays < 1) {
+      !Number.isInteger(maxLookbackDays) || maxLookbackDays < 1 ||
+      !Number.isInteger(correctionWatchDays) || correctionWatchDays < 1 || correctionWatchDays > 30) {
     throw new TypeError("SOCCER_V4_RESULT_CANDIDATE_CONFIG_INVALID");
   }
   const { tx } = await import("./db.js");
@@ -145,16 +161,29 @@ export async function listResultCandidateDates({
              r.verified AS result_verified,
              r.source_updated_at AS provider_generated_at,
              r.received_at,
-             r.provider_payload
+             r.provider_payload,
+             BOOL_OR(t.status='OPEN') AS has_open_ticket,
+             BOOL_OR(t.status <> 'OPEN' AND t.settled_at >= $4::timestamptz - ($3::text || ' days')::interval) AS correction_watch
       FROM sportsbook_v2_events e
+      JOIN sportsbook_v2_ticket_legs l
+        ON regexp_replace(l.provider_event_id, '^sr:match:', 'sr:sport_event:') =
+           regexp_replace(e.provider_event_id, '^sr:match:', 'sr:sport_event:')
+      JOIN sportsbook_v2_tickets t ON t.id=l.ticket_id
       LEFT JOIN sportsbook_v2_event_results r
         ON regexp_replace(e.provider_event_id, '^sr:match:', 'sr:sport_event:') =
            regexp_replace(r.provider_event_id, '^sr:match:', 'sr:sport_event:')
       WHERE e.scheduled_at IS NOT NULL
         AND e.scheduled_at <= $1::timestamptz - ($2::text || ' minutes')::interval
+        AND (
+          t.status='OPEN'
+          OR (t.status <> 'OPEN' AND t.settled_at IS NOT NULL
+              AND t.settled_at >= $4::timestamptz - ($3::text || ' days')::interval)
+        )
+      GROUP BY e.provider_event_id,e.scheduled_at,r.event_status,r.verified,
+               r.source_updated_at,r.received_at,r.provider_payload
       ORDER BY e.scheduled_at ASC
-    `, [now, bufferMinutes]);
-    return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays });
+    `, [now, bufferMinutes, correctionWatchDays, now]);
+    return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays, correctionWatchDays });
   });
 }
 
