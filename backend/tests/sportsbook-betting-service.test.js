@@ -271,12 +271,14 @@ test("member readiness response never discloses global reserve or provider quota
     soccerQuota: { used: 700, limit: 800, remaining: 100, requiredCalls: 33 },
     soccerHeartbeatAt: "2026-12-03T00:00:00.000Z",
     settlementHeartbeatAt: "2026-12-03T00:00:00.000Z",
-    kickoffCutoffMinutes: 5
+    kickoffCutoffMinutes: 5,
+    bettingLimits: { minStakeIdr: 10000, maxStakeIdr: 1000000000, maxPayoutIdr: 5000000000 }
   });
   assert.deepEqual(response, {
     enabled: false,
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
-    kickoffCutoffMinutes: 5
+    kickoffCutoffMinutes: 5,
+    bettingLimits: { minStakeIdr: 10000, maxStakeIdr: 1000000000, maxPayoutIdr: 5000000000 }
   });
 });
 
