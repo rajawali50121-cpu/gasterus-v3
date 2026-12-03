@@ -29,6 +29,14 @@ The sync worker is gated by `SUPABASE_MEMBER_HISTORY_SYNC_ENABLED=true`; Supabas
 
 The Supabase schema is versioned under `supabase/migrations/` as `20261202155916_gasterus_member_read_models_v1.sql`, `20261202161132_gasterus_member_betting_details_v1.sql`, and `20261202235739_gasterus_wallet_history_display_fields_v1.sql`. The latter adds a safe details object for legacy bet display metadata. Wallet history keeps the display fields used by the member pages (method name, note, rejection reason, reference and lifecycle timestamps). The payout account number in the read model is masked to its last four digits; raw proof-image payloads and raw money-event metadata are not copied. The four Supabase tables have RLS enabled. `anon` and `authenticated` have no table privileges; only the backend's service role may access them. Do not loosen these grants or expose the key to Cloudflare Pages/browser JavaScript. Since there is no Supabase Auth mapping for GASTERUS accounts, do not create a policy that assumes `auth.uid() = users.id`.
 
+### Transactional-outbox failure semantics
+
+The source triggers perform a small synchronous insert into the Railway outbox inside the originating source transaction. This preserves atomic enqueueing, but it is not an asynchronous/non-blocking trigger: if the outbox insert or trigger function fails (for example, due to a schema, permission, or storage error), PostgreSQL aborts the originating transaction too. Treat this as an intentional consistency trade-off and monitor trigger/outbox health. Supabase network failures do not directly block source writes because the trigger makes no Supabase network call; the worker's Supabase HTTP failures occur after commit and are retried independently.
+
+### Production deployment guard
+
+The Railway production API and sportsbook worker currently deploy from feat/sportsbook-bet-acceptance-core. Railway GitHub autodeploys run on commits pushed to the linked branch, and the API predeploy runs the complete Railway migration runner before startup. Therefore merging this PR into its current base branch can trigger a production deploy and apply migration 054 automatically; do not merge this PR into that branch until a supported database backup/recovery path and a production-like clone test exist. Current production has only the production Railway environment, no Postgres volume backups/schedule, and no staging environment. Keep the PR separate and its feature flags disabled until the deployment path is made safe.
+
 ## Member API
 
 - `GET /api/member/history/betting?limit=20&offset=0`
