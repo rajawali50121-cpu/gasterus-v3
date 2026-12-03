@@ -559,7 +559,7 @@ test("insufficient independent Soccer product quota blocks bet acceptance", asyn
     loadMappingCount: async () => 1,
     loadRiskReserveBalance: async () => 10_000_000,
     redis: healthyRedis(now),
-    env: { ...readyEnv, SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "300" },
+    env: { ...readyEnv, SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "20" },
     now
   });
   assert.equal(readiness.enabled, false);
