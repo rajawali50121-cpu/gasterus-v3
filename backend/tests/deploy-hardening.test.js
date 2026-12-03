@@ -15,7 +15,7 @@ test('stale non-executable Railway snapshot is removed and the canonical deploym
   const workflow=read('.github/workflows/backend-tests.yml');
   const architecture=read('docs/operations/RAILWAY-ARCHITECTURE.md');
   assert.match(workflow,/railway-migration-fix-039/);
-  assert.match(architecture,/Canonical deployment source: `railway-migration-fix-039`/);
+  assert.match(architecture,/release candidate from `feat\/sportsbook-bet-acceptance-core` \(PR #106/);
   assert.match(architecture,/Odds Comparison Prematch v2/);
 });
 
