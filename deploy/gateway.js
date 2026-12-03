@@ -150,7 +150,12 @@ const server = createServer(async (req,res) => {
   // must remain reachable so the back-office is not locked out entirely.
   if (MEMBER_HOST && host === MEMBER_HOST) {
     const prefixRe = new RegExp(`^${ADMIN_PATH_PREFIX.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(?:/|$)`,'i');
-    // Raw admin API routes are always blocked on the member host.
+    // Admin UI login compatibility: older cached login.js builds still call these two endpoints.
+    // Keep the compatibility surface minimal; all other raw OWNER API routes remain blocked.
+    if (/^\/api\/owner\/(?:login|me)$/i.test(url.pathname)) {
+      return proxy(req,res,ADMIN_PORT,`${url.pathname}${url.search}`);
+    }
+    // Raw admin API routes are always blocked on the member host, except the two auth endpoints above.
     if (/^\/(?:admin-api(?:\/|$)|api\/owner(?:\/|$))/i.test(url.pathname)) return text(res,404,'Not found');
     // /admin → redirect to obfuscated prefix (only when sharing domain with member)
     if (/^\/admin(?:\/|$)/i.test(url.pathname)) {

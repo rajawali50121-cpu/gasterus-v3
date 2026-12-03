@@ -15,7 +15,7 @@ test('stale non-executable Railway snapshot is removed and the canonical deploym
   const workflow=read('.github/workflows/backend-tests.yml');
   const architecture=read('docs/operations/RAILWAY-ARCHITECTURE.md');
   assert.match(workflow,/railway-migration-fix-039/);
-  assert.match(architecture,/Canonical deployment source: `railway-migration-fix-039`/);
+  assert.match(architecture,/release candidate from `feat\/sportsbook-bet-acceptance-core` \(PR #106/);
   assert.match(architecture,/Odds Comparison Prematch v2/);
 });
 
@@ -90,11 +90,16 @@ test('predeploy guarantees a usable owner exists without rotating an existing ow
   assert.match(pre,/ensure initial owner/);
   assert.match(ensure,/role_code='OWNER'/);
   assert.match(ensure,/OWNER_PASSWORD/);
-  assert.match(ensure,/OWNER_TOTP_SECRET/);
-  assert.match(ensure,/encryptSecret/);
-  assert.match(ensure,/mfa_enabled.*true/);
-  assert.match(ensure,/Owner already exists; bootstrap skipped/);
+  assert.doesNotMatch(ensure,/OWNER_TOTP_SECRET|encryptSecret|generateTotpSecret/);
+  assert.match(ensure,/mfa_enabled,mfa_secret_encrypted,rules_accepted_at\) VALUES\(\$1,\$2,\$3,'ACTIVE',false,NULL,now\(\)\)/);
+  assert.match(ensure,/Owner bootstrap skipped: \$\{result\.username\}/);
   assert.doesNotMatch(ensure,/UPDATE users SET password_hash/);
+  const manualBootstrap=read('backend/migrations/bootstrap-owner.js');
+  assert.doesNotMatch(manualBootstrap,/OWNER_TOTP_SECRET|encryptSecret|generateTotpSecret|TOTP_SECRET/);
+  assert.match(manualBootstrap,/mfa_enabled,mfa_secret_encrypted,rules_accepted_at\) VALUES\(\$1,\$2,\$3,'ACTIVE',false,NULL,now\(\)\)/);
+  assert.match(manualBootstrap,/refusing privilege escalation/);
+  const auth=read('backend/src/auth.js');
+  assert.match(auth,/OWNER login uses username and password only/);
 });
 
 
