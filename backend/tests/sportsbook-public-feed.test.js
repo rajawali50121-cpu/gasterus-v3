@@ -247,3 +247,44 @@ test("ambiguous or absent mapping leaves all odds display-only", async () => {
   assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
   assert.equal(result.betAcceptanceEnabled, false);
 });
+
+test("public projection never exposes removed books or removed outcomes from a stale snapshot", async () => {
+  const snapshot = {
+    ...validSnapshot,
+    events: [{
+      ...validSnapshot.events[0],
+      sportId: "sr:sport:1",
+      markets: [{
+        ...validSnapshot.events[0].markets[0],
+        key: "sr:market:1|1X2",
+        name: "1X2",
+        specifiers: "",
+        books: [
+          { id: "removed-book", removed: true, outcomes: [{ id: "rb", type: "HOME", oddsDecimal: 2.1 }] },
+          { id: "active-book", outcomes: [
+            { id: "removed-outcome", type: "HOME", removed: true, oddsDecimal: 2.1 },
+            { id: "active-outcome", type: "HOME", oddsDecimal: 1.95 }
+          ] }
+        ]
+      }]
+    }]
+  };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith(snapshot),
+    now,
+    loadMappings: async () => ({ rows: [{
+      sport_id: "sr:sport:1",
+      provider_market_id: "sr:market:1",
+      provider_market_name: "1X2",
+      period_code: "FT",
+      specifiers: "",
+      outcomes: { HOME: "HOME" },
+      market_code: "SOCCER_1X2_3WAY",
+      settlement_rule: "SOCCER_1X2_3WAY"
+    }] })
+  });
+  const market = result.events[0].markets[0];
+  assert.deepEqual(market.books.map(book => book.id), ["active-book"]);
+  assert.deepEqual(market.books[0].outcomes.map(outcome => outcome.id), ["active-outcome"]);
+  assert.equal(market.books[0].outcomes[0].bettable, true);
+});
