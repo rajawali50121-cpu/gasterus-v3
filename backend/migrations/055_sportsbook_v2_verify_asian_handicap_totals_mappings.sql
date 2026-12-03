@@ -138,11 +138,17 @@ BEGIN
         (mapping.provider_market_id='sr:market:16'
           AND mapping.provider_market_name='handicap'
           AND mapping.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+          AND mapping.mapping_version=2
+          AND mapping.provider_definition->>'specifiers'=''
+          AND mapping.provider_definition->>'verification_source'='production_trial_payload'
           AND mapping.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb)
         OR
         (mapping.provider_market_id='sr:market:18'
           AND mapping.provider_market_name='total'
           AND mapping.market_code='SOCCER_TOTALS_2WAY'
+          AND mapping.mapping_version=2
+          AND mapping.provider_definition->>'specifiers'=''
+          AND mapping.provider_definition->>'verification_source'='production_trial_payload'
           AND mapping.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
       )
   ) <> 2 THEN
