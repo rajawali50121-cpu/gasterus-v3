@@ -83,7 +83,8 @@ try {
 
   const mapping = await pool.query(`
     SELECT pm.provider_market_id,pm.provider_market_name,pm.mapping_status,pm.enabled,
-           catalog.enabled AS catalog_enabled,pm.outcomes,pm.market_code
+           catalog.enabled AS catalog_enabled,pm.outcomes,pm.market_code,
+           pm.mapping_version,pm.provider_definition->>'specifiers' AS specifiers
     FROM sportsbook_v2_provider_market_mappings pm
     JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
     WHERE pm.provider_product='oddscomparison-prematch-v2'
@@ -92,6 +93,8 @@ try {
       AND pm.mapping_status='VERIFIED'
       AND pm.enabled=TRUE
       AND catalog.enabled=TRUE
+      AND pm.mapping_version >= 2
+      AND pm.provider_definition->>'specifiers'=''
       AND pm.market_code = ANY($1::text[])
   `, [[
     "SOCCER_1X2_3WAY",
@@ -125,7 +128,7 @@ try {
     const expectedKeys = Object.keys(expected.outcomes).sort();
     const actualKeys = Object.keys(actualOutcomes).sort();
     if (!row || row.mapping_status !== "VERIFIED" || row.enabled !== true ||
-        row.catalog_enabled !== true ||
+        row.catalog_enabled !== true || row.mapping_version < 2 || row.specifiers !== "" ||
         JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys) ||
         expectedKeys.some(key => actualOutcomes[key] !== expected.outcomes[key])) {
       throw new Error(`Official Soccer FT mapping is missing or invalid: ${expected.code}`);
