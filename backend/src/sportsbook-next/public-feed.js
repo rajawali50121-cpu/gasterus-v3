@@ -48,20 +48,19 @@ function eventFeedFor(snapshot, event) {
   ) || null;
 }
 
-function projectMarket(market, event, eventProviderAge, now, maxOddsAgeMs) {
-  // Only the provider's explicit Boolean false is proof of a prematch market.
-  if (!market || market.live !== false || isRemoved(market.removed) ||
+function projectMarket(market, event, now, maxOddsAgeMs) {
+  // Keep last-known-good odds visible, but never make stale or ambiguous prices bettable.
+  if (!market || market.live === true || isRemoved(market.removed) ||
       !Array.isArray(market.books)) return null;
 
   const marketTimestamp = market.marketSnapshotAt ?? event.marketSnapshotAt;
-  if (!parseFreshTimestamp(marketTimestamp, now, maxOddsAgeMs)) return null;
-  if (market.providerGeneratedAtInvalid === true) return null;
-
+  const marketFresh = Boolean(parseFreshTimestamp(marketTimestamp, now, maxOddsAgeMs));
   const marketProviderTimestamp = market.providerGeneratedAt ?? event.providerGeneratedAt;
-  const providerAge = marketProviderTimestamp == null
-    ? eventProviderAge
-    : parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs);
-  if (marketProviderTimestamp != null && !providerAge) return null;
+  const providerFresh = marketProviderTimestamp == null
+    ? true : Boolean(parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs));
+  const freshForBetting = marketFresh && providerFresh &&
+    market.providerGeneratedAtInvalid !== true && event.providerGeneratedAtInvalid !== true &&
+    market.live === false;
 
   const books = market.books.flatMap(book => {
     if (!book || isRemoved(book.removed) || !Array.isArray(book.outcomes)) return [];
@@ -74,7 +73,7 @@ function projectMarket(market, event, eventProviderAge, now, maxOddsAgeMs) {
   });
   if (!books.length) return null;
   const { removedBooks, ...visibleMarket } = market;
-  return { ...visibleMarket, books };
+  return { ...visibleMarket, books, freshForBetting };
 }
 
 /**
@@ -121,19 +120,14 @@ export async function readPublicSportsbookSnapshot({
 
     const feed = eventFeedFor(snapshot, event);
     if (!feed) return [];
-    const eventTimestamp = parseFreshTimestamp(event.marketSnapshotAt, now, maxOddsAgeMs);
-    const feedTimestamp = parseFreshTimestamp(feed.fetchedAt, now, maxOddsAgeMs);
-    if (!eventTimestamp || !feedTimestamp ||
-        eventTimestamp.timestamp !== feedTimestamp.timestamp) return [];
-
-    if (event.providerGeneratedAtInvalid === true) return [];
-    const providerAge = event.providerGeneratedAt == null
-      ? null : parseFreshTimestamp(event.providerGeneratedAt, now, maxOddsAgeMs);
-    if (event.providerGeneratedAt != null && !providerAge) return [];
+    const eventTimestamp = Date.parse(String(event.marketSnapshotAt ?? ""));
+    const feedTimestamp = Date.parse(String(feed.fetchedAt ?? ""));
+    if (!Number.isFinite(eventTimestamp) || !Number.isFinite(feedTimestamp) ||
+        eventTimestamp !== feedTimestamp) return [];
 
     const markets = Array.isArray(event.markets)
       ? event.markets.flatMap(market => {
-          const projected = projectMarket(market, event, providerAge, now, maxOddsAgeMs);
+          const projected = projectMarket(market, event, now, maxOddsAgeMs);
           return projected ? [projected] : [];
         })
       : [];
@@ -194,15 +188,17 @@ export async function readPublicSportsbookSnapshot({
             const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
             return {
               ...outcome,
-              bettable: Boolean(eventBettable && mapping && contract.outcomes.includes(outcomeCode))
+              bettable: Boolean(eventBettable && market.freshForBetting === true &&
+                mapping && market.live === false && contract.outcomes.includes(outcomeCode))
             };
           })
         }));
         return {
           ...market,
-          bettable: eventBettable && books.some(book =>
-            book.outcomes.some(outcome => outcome.bettable === true)
-          ),
+          bettable: eventBettable && market.freshForBetting === true &&
+            market.live === false && books.some(book =>
+              book.outcomes.some(outcome => outcome.bettable === true)
+            ),
           books
         };
       })
