@@ -31,7 +31,34 @@ const pendingTicketKeys=new Map();
 const PENDING_TICKET_KEYS_STORAGE="gasterus_sportsbook_pending_ticket_keys_v1";
 let betAcceptanceEnabled=false;
 let betAcceptanceReasons=[];
-let bettingLimits={minStakeIdr:10000,maxStakeIdr:1000000000,maxPayoutIdr:5000000000};
+let bettingLimits={
+  single:{minStakeIdr:10000,maxStakeIdr:10000000,maxPayoutIdr:100000000},
+  parlay:{minStakeIdr:10000,maxStakeIdr:2000000,maxPayoutIdr:500000000}
+};
+function getCurrentBetLimits(){
+  const type=selectedLegs.size>1?"parlay":"single";
+  return {...bettingLimits[type],type};
+}
+function updateStakeInputLimits(){
+  const limits=getCurrentBetLimits();
+  stakeInput.min=String(limits.minStakeIdr);
+  stakeInput.max=String(limits.maxStakeIdr);
+  if(betLimitsNote){
+    const label=limits.type==="parlay"?"Mix parlay":"Tunggal";
+    betLimitsNote.textContent=`${label}: min ${money(limits.minStakeIdr)} · maks stake ${money(limits.maxStakeIdr)} · maks payout ${money(limits.maxPayoutIdr)}`;
+  }
+}
+function normalizeLimitSet(value,fallback){
+  if(!value||typeof value!=="object")return fallback;
+  const parsed={
+    minStakeIdr:Number(value.minStakeIdr),
+    maxStakeIdr:Number(value.maxStakeIdr),
+    maxPayoutIdr:Number(value.maxPayoutIdr)
+  };
+  return Object.values(parsed).every(number=>Number.isSafeInteger(number)&&number>0)&&
+    parsed.maxStakeIdr>=parsed.minStakeIdr&&parsed.maxPayoutIdr>=parsed.minStakeIdr
+    ?parsed:fallback;
+}
 
 function getPendingTicketKey(fingerprint){
   if(pendingTicketKeys.has(fingerprint))return pendingTicketKeys.get(fingerprint);
@@ -268,12 +295,14 @@ function preview(){
   const payout=(BigInt(stake)*totalOddsMicros)/1_000_000n;
   if(payout>BigInt(Number.MAX_SAFE_INTEGER))return null;
   const payoutIdr=Number(payout);
-  const withinStakeLimits=stake>=bettingLimits.minStakeIdr&&stake<=bettingLimits.maxStakeIdr;
-  const withinPayoutLimit=payoutIdr<=bettingLimits.maxPayoutIdr;
+  const limits=getCurrentBetLimits();
+  const typeLabel=limits.type==="parlay"?"Mix parlay":"Tunggal";
+  const withinStakeLimits=stake>=limits.minStakeIdr&&stake<=limits.maxStakeIdr;
+  const withinPayoutLimit=payoutIdr<=limits.maxPayoutIdr;
   const limitMessage=!withinStakeLimits
-    ?`Nominal taruhan harus antara ${money(bettingLimits.minStakeIdr)} dan ${money(bettingLimits.maxStakeIdr)}.`
+    ?`Nominal taruhan ${typeLabel} harus antara ${money(limits.minStakeIdr)} dan ${money(limits.maxStakeIdr)}.`
     :!withinPayoutLimit
-      ?`Potensi payout melebihi batas maksimum ${money(bettingLimits.maxPayoutIdr)}.`
+      ?`Potensi payout ${typeLabel} melebihi batas maksimum ${money(limits.maxPayoutIdr)}.`
       :null;
   return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:payoutIdr,withinLimits:withinStakeLimits&&withinPayoutLimit,limitMessage};
 }
@@ -282,6 +311,7 @@ function renderBetslip(){
   const legs=[...selectedLegs.values()];
   if(slipCountEl)slipCountEl.textContent=String(legs.length);
   if(mobileSlipCountEl)mobileSlipCountEl.textContent=String(legs.length);
+  updateStakeInputLimits();
   if(!legs.length)betslipSelections.append(el("p","betslip-empty","Pilih outcome yang memiliki tanda dapat dipasang untuk mulai."));
   for(const leg of legs){
     const row=el("div","slip-leg");
@@ -467,14 +497,11 @@ async function load(){
     const snapshot=payload.data||payload;
     const limits=snapshot.bettingLimits||{};
     bettingLimits={
-      minStakeIdr:Number.isSafeInteger(Number(limits.minStakeIdr))&&Number(limits.minStakeIdr)>0?Number(limits.minStakeIdr):bettingLimits.minStakeIdr,
-      maxStakeIdr:Number.isSafeInteger(Number(limits.maxStakeIdr))&&Number(limits.maxStakeIdr)>0?Number(limits.maxStakeIdr):bettingLimits.maxStakeIdr,
-      maxPayoutIdr:Number.isSafeInteger(Number(limits.maxPayoutIdr))&&Number(limits.maxPayoutIdr)>0?Number(limits.maxPayoutIdr):bettingLimits.maxPayoutIdr
+      single:normalizeLimitSet(limits.single,bettingLimits.single),
+      parlay:normalizeLimitSet(limits.parlay,bettingLimits.parlay)
     };
-    stakeInput.min=String(bettingLimits.minStakeIdr);
-    stakeInput.max=String(bettingLimits.maxStakeIdr);
-    if(Number(stakeInput.value)<bettingLimits.minStakeIdr)stakeInput.value=String(bettingLimits.minStakeIdr);
-    if(betLimitsNote)betLimitsNote.textContent=`Min ${money(bettingLimits.minStakeIdr)} · Maks stake ${money(bettingLimits.maxStakeIdr)} · Maks payout ${money(bettingLimits.maxPayoutIdr)}`;
+    updateStakeInputLimits();
+    if(Number(stakeInput.value)<getCurrentBetLimits().minStakeIdr)stakeInput.value=String(getCurrentBetLimits().minStakeIdr);
     betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true;
     betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
     allEvents=Array.isArray(snapshot.events)?snapshot.events:[];
