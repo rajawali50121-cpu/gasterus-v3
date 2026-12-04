@@ -135,7 +135,7 @@ function microsToDecimal(value) {
   return `${whole}.${fraction}`;
 }
 
-export function calculateSportsbookBetAmounts(stake, odds, maxPayout) {
+export function calculateSportsbookBetAmounts(stake, odds, maxPayout, betType = "tiket") {
   if (!Number.isSafeInteger(stake) || stake <= 0) {
     throw new AppError(400, "Nominal taruhan harus bilangan bulat positif.", "SPORTSBOOK_STAKE_INVALID");
   }
@@ -155,7 +155,7 @@ export function calculateSportsbookBetAmounts(stake, odds, maxPayout) {
   }
   const potentialPayout = Number(payout);
   if (potentialPayout > maxPayout) {
-    throw new AppError(400, "Potensi payout melebihi batas tiket yang diizinkan.", "SPORTSBOOK_PAYOUT_LIMIT");
+    throw new AppError(400, `Potensi payout ${betType} melebihi batas maksimum yang diizinkan.`, "SPORTSBOOK_PAYOUT_LIMIT");
   }
   return {
     totalOdds: microsToDecimal(totalOddsMicros),
@@ -797,7 +797,7 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
       resolved.push(current);
     }
 
-    const amounts = calculateSportsbookBetAmounts(stake, resolved.map(item => item.odds), maxPayout);
+    const amounts = calculateSportsbookBetAmounts(stake, resolved.map(item => item.odds), maxPayout, ticketLimits.label);
     const metadata = {
       requestFingerprint: fingerprint,
       provider: PROVIDER_PRODUCT,
