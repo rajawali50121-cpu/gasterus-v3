@@ -6,6 +6,7 @@ import { Script } from 'node:vm';
 const ownerJs = readFileSync(new URL('../../admin/public/owner-v2.js', import.meta.url), 'utf8');
 const loginJs = readFileSync(new URL('../../admin/public/login.js', import.meta.url), 'utf8');
 const ownerHtml = readFileSync(new URL('../../admin/public/owner-v2.html', import.meta.url), 'utf8');
+const loginHtml = readFileSync(new URL('../../admin/public/index.html', import.meta.url), 'utf8');
 
 test('OWNER login and panel use the same protected API prefix', () => {
   assert.match(loginJs, /const OWNER_API=['"]\/admin-api\/owner['"]/);
@@ -14,24 +15,26 @@ test('OWNER login and panel use the same protected API prefix', () => {
   assert.doesNotMatch(ownerJs, /fetch\(['"]\/api\/owner/);
 });
 
-test('expired OWNER sessions return to admin login, not the public homepage', () => {
-  assert.match(ownerJs, /function bootstrapFailure\(e\)/);
-  assert.match(ownerJs, /location\.replace\(['"]\/admin\/['"]\)/);
-  assert.match(ownerJs, /catch\(bootstrapFailure\)/);
-  assert.doesNotMatch(ownerJs, /catch\(\(\)=>location\.href=['"]\/['"]\)/);
+test('login never auto-redirects to dashboard merely because /me returns 200', () => {
+  assert.match(loginJs, /readOwnerSession\(\)\.then\(session=>\{/);
+  assert.match(loginJs, /existingSession\.hidden=!session/);
+  assert.doesNotMatch(loginJs, /readOwnerSession\(\)\.then\(session=>\{if\(session\)openPanel\(\)/);
+  assert.match(loginHtml, /id="existingSession"/);
 });
 
-test('login only opens the panel after a verified OWNER session round trip', () => {
-  assert.match(loginJs, /async function readOwnerSession\(\)/);
-  assert.match(loginJs, /data\?\.user\?\.roles\?\.includes\('OWNER'\)/);
-  assert.match(loginJs, /const session=await readOwnerSession\(\)/);
-  assert.doesNotMatch(loginJs, /then\(r=>\{if\(r\.ok\)location\.replace/);
+test('dashboard never auto-redirects on session or data API 401', () => {
+  assert.match(ownerJs, /function bootstrapFailure\(e\)\{errorPanel/);
+  assert.match(ownerJs, /function fail\(e\)\{errorPanel/);
+  assert.doesNotMatch(ownerJs, /redirectToLogin/);
+  assert.doesNotMatch(ownerJs, /location\.replace\(['"]\/admin\//);
+  assert.match(ownerJs, /e\.path=path/);
+  assert.match(ownerJs, /Endpoint: /);
 });
 
-test('OWNER panel validates the role and bounds API requests', () => {
+test('dashboard validates OWNER session and API requests remain bounded', () => {
   assert.match(ownerJs, /AbortSignal\.timeout\(12000\)/);
   assert.match(ownerJs, /x\?\.user\?\.roles\?\.includes\('OWNER'\)/);
-  assert.match(ownerJs, /function redirectToLogin\(\)/);
+  assert.match(ownerJs, /OWNER SESSION VERIFIED · MEMUAT DATA/);
   assert.match(ownerHtml, /id="sessionStatus"/);
 });
 
