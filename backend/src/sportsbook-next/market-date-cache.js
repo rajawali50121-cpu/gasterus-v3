@@ -2,6 +2,7 @@ export const FUTURE_MARKET_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const MARKET_DATE_CACHE_TTL_SECONDS = 8 * 24 * 60 * 60;
 
 const CACHE_PREFIX = "sportsbook:next:market-date:v1:";
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function marketDateCacheKey(sportId, date) {
   if (typeof sportId !== "string" || !/^sr:sport:\d+$/.test(sportId) ||
@@ -12,16 +13,36 @@ export function marketDateCacheKey(sportId, date) {
 }
 
 export function isUsableMarketDateCache(cache) {
-  return Boolean(cache && typeof cache === "object" &&
-    typeof cache.fetchedAt === "string" && Number.isFinite(Date.parse(cache.fetchedAt)) &&
-    Array.isArray(cache.events) && cache.pagination?.complete === true);
+  if (!cache || typeof cache !== "object" ||
+      typeof cache.sportId !== "string" || !/^sr:sport:\d+$/.test(cache.sportId) ||
+      typeof cache.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(cache.date) ||
+      typeof cache.fetchedAt !== "string" || !ISO_TIMESTAMP.test(cache.fetchedAt) ||
+      !Number.isFinite(Date.parse(cache.fetchedAt)) || !Array.isArray(cache.events)) return false;
+
+  const pagination = cache.pagination;
+  if (!pagination || pagination.complete !== true ||
+      !Number.isSafeInteger(pagination.pages) || pagination.pages < 1 ||
+      !Number.isSafeInteger(pagination.received) || pagination.received < 0 ||
+      pagination.received !== cache.events.length ||
+      (pagination.total != null &&
+        (!Number.isSafeInteger(pagination.total) || pagination.total < 0 ||
+         pagination.total !== pagination.received))) return false;
+
+  const fetchedAt = Date.parse(cache.fetchedAt);
+  return cache.events.every(event =>
+    event && typeof event === "object" &&
+    event.sportId === cache.sportId &&
+    event.marketFeedDate === cache.date &&
+    typeof event.marketSnapshotAt === "string" &&
+    ISO_TIMESTAMP.test(event.marketSnapshotAt) &&
+    Date.parse(event.marketSnapshotAt) === fetchedAt
+  );
 }
 
 /**
- * A single future date is refreshed per poll cycle. This keeps the current-day
- * feed cadence intact while spreading future-date calls across the rolling
- * quota. Missing dates are filled first; existing dates are refreshed oldest
- * first. A stale cache remains usable until a complete replacement is fetched.
+ * A single future date is refreshed per poll cycle. Missing dates are filled
+ * first; existing dates are refreshed oldest first. A stale but internally
+ * consistent cache remains available for display filtering until replaced.
  */
 export function selectFutureMarketRefreshCandidate(
   candidates,

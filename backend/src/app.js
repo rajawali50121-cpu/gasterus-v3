@@ -68,19 +68,13 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   if(feedStatusRaw){
     try{feedStatus=JSON.parse(feedStatusRaw);}catch{throw new AppError(503,'Status feed Sportradar tidak valid.','SPORTSBOOK_STATUS_INVALID');}
   }
-  const raw=await redis.get('sportsbook:next:snapshot:v1');
-  if(!raw) throw new AppError(503,'Feed Sportradar belum tersedia.','SPORTSBOOK_FEED_UNAVAILABLE');
-  let snapshot;
-  try { snapshot=JSON.parse(raw); } catch { throw new AppError(503,'Snapshot Sportradar tidak valid.','SPORTSBOOK_SNAPSHOT_INVALID'); }
-  const ageMs=Math.max(0,Date.now()-Date.parse(snapshot.fetchedAt||''));
-  if(!Number.isFinite(ageMs)||ageMs>5*60*60*1000) throw new AppError(503,'Feed Sportradar sudah kedaluwarsa.','SPORTSBOOK_FEED_STALE');
-  if(snapshot.complete!==true||snapshot.quotaLimited===true||snapshot.budgetLimited===true||(Array.isArray(snapshot.errors)&&snapshot.errors.length>0)){
-    throw new AppError(503,'Snapshot terakhir tidak lengkap dan tidak aman ditampilkan.','SPORTSBOOK_FEED_INCOMPLETE');
-  }
+  const [snapshot,readiness]=await Promise.all([
+    readPublicSportsbookSnapshot({redis}),
+    getSportsbookBetAcceptanceReadiness({redis})
+  ]);
   const feedDegraded=feedStatus?.complete===false;
   const providerError=feedDegraded?(feedStatus.providerError|| (feedStatus.quotaLimited?'SPORTRADAR_QUOTA_LIMITED':'SPORTRADAR_POLL_FAILED')):null;
-  const readiness=await getSportsbookBetAcceptanceReadiness({redis});
-  ok(res,{...snapshot,ageMs,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
+  ok(res,{...snapshot,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
   await memberSession(req);

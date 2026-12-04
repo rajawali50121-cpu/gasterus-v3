@@ -2,29 +2,89 @@ import { query } from "../db.js";
 import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
+const MAX_PREMATCH_ODDS_AGE_MS = 60 * 60 * 1000;
+const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const SUPPORTED_SETTLEMENT_OUTCOMES = Object.freeze({
   SOCCER_1X2_3WAY: { rule: "SOCCER_1X2_3WAY", outcomes: ["HOME", "DRAW", "AWAY"] },
   SOCCER_ASIAN_HANDICAP_2WAY: { rule: "SOCCER_ASIAN_HANDICAP_2WAY", outcomes: ["HOME_HANDICAP", "AWAY_HANDICAP"] },
   SOCCER_TOTALS_2WAY: { rule: "SOCCER_TOTALS_2WAY", outcomes: ["OVER", "UNDER"] }
 });
 
-function hasValidOdds(market) {
-  if (market?.live === true || !Array.isArray(market?.books)) return false;
-  return market.books.some(book =>
-    Array.isArray(book?.outcomes) && book.outcomes.some(outcome => {
-      const odds = Number(outcome?.oddsDecimal);
-      return Number.isFinite(odds) && odds > 1;
-    })
-  );
+function isRemoved(value) {
+  return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
+}
+
+function isValidOdds(value) {
+  const odds = Number(value);
+  return Number.isFinite(odds) && odds > 1;
+}
+
+function parseFreshTimestamp(value, now, maxAgeMs = MAX_PREMATCH_ODDS_AGE_MS) {
+  if (typeof value !== "string" || !ISO_TIMESTAMP.test(value)) return null;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return null;
+  const ageMs = now - timestamp;
+  if (ageMs > maxAgeMs || ageMs < -MAX_FUTURE_TIMESTAMP_SKEW_MS) return null;
+  return { timestamp, ageMs: Math.max(0, ageMs) };
+}
+
+function isCompleteMarketFeed(feed) {
+  return Boolean(feed && typeof feed.sportId === "string" &&
+    typeof feed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(feed.date) &&
+    feed.complete === true && Number.isSafeInteger(feed.pages) && feed.pages >= 1 &&
+    Number.isSafeInteger(feed.returned) && feed.returned >= 0 &&
+    (feed.maxResults == null ||
+      (Number.isSafeInteger(feed.maxResults) && feed.maxResults >= 0 &&
+       feed.maxResults === feed.returned)) &&
+    typeof feed.fetchedAt === "string" && ISO_TIMESTAMP.test(feed.fetchedAt) &&
+    Number.isFinite(Date.parse(feed.fetchedAt)));
+}
+
+function eventFeedFor(snapshot, event) {
+  if (typeof event?.sportId !== "string" || typeof event?.marketFeedDate !== "string") return null;
+  return snapshot.marketFeeds.find(feed =>
+    feed.sportId === event.sportId && feed.date === event.marketFeedDate
+  ) || null;
+}
+
+function projectMarket(market, event, eventProviderAge, now, maxOddsAgeMs) {
+  // Only the provider's explicit Boolean false is proof of a prematch market.
+  if (!market || market.live !== false || isRemoved(market.removed) ||
+      !Array.isArray(market.books)) return null;
+
+  const marketTimestamp = market.marketSnapshotAt ?? event.marketSnapshotAt;
+  if (!parseFreshTimestamp(marketTimestamp, now, maxOddsAgeMs)) return null;
+  if (market.providerGeneratedAtInvalid === true) return null;
+
+  const marketProviderTimestamp = market.providerGeneratedAt ?? event.providerGeneratedAt;
+  const providerAge = marketProviderTimestamp == null
+    ? eventProviderAge
+    : parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs);
+  if (marketProviderTimestamp != null && !providerAge) return null;
+
+  const books = market.books.flatMap(book => {
+    if (!book || isRemoved(book.removed) || !Array.isArray(book.outcomes)) return [];
+    const outcomes = book.outcomes.filter(outcome =>
+      outcome && !isRemoved(outcome.removed) && isValidOdds(outcome.oddsDecimal)
+    );
+    if (!outcomes.length) return [];
+    const { removedOutcomes, ...visibleBook } = book;
+    return [{ ...visibleBook, outcomes }];
+  });
+  if (!books.length) return null;
+  const { removedBooks, ...visibleMarket } = market;
+  return { ...visibleMarket, books };
 }
 
 /**
- * Read-only public projection of the worker-owned Redis snapshot.
- * This function never calls the Sportradar provider or writes to Redis.
+ * Shared, read-only public/member projection of the worker-owned Redis snapshot.
+ * It never calls Sportradar or writes Redis. Stale, removed, suspended, and
+ * unknown-live-state prices are excluded fail-closed.
  */
 export async function readPublicSportsbookSnapshot({
   redis, now = Date.now(), maxAgeMs = MAX_SNAPSHOT_AGE_MS,
-  loadMappings = query
+  maxOddsAgeMs = MAX_PREMATCH_ODDS_AGE_MS, loadMappings = query
 }) {
   let raw;
   try {
@@ -41,20 +101,16 @@ export async function readPublicSportsbookSnapshot({
     throw new AppError(503, "Snapshot sportsbook tidak valid.", "SPORTSBOOK_SNAPSHOT_INVALID");
   }
 
-  const fetchedAt = Date.parse(snapshot?.fetchedAt || "");
-  const ageMs = Number.isFinite(fetchedAt) ? Math.max(0, now - fetchedAt) : NaN;
-  if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) {
-    throw new AppError(503, "Snapshot sportsbook sudah kedaluwarsa.", "SPORTSBOOK_FEED_STALE");
+  const snapshotAge = parseFreshTimestamp(snapshot?.fetchedAt, now, maxAgeMs);
+  if (!snapshotAge) {
+    throw new AppError(503, "Snapshot sportsbook sudah kedaluwarsa atau timestamp tidak valid.", "SPORTSBOOK_FEED_STALE");
   }
-  if (
-    snapshot?.complete !== true ||
-    snapshot?.quotaLimited === true ||
-    snapshot?.budgetLimited === true ||
-    snapshot?.truncated === true ||
-    (Array.isArray(snapshot?.errors) && snapshot.errors.length > 0) ||
-    !Array.isArray(snapshot?.events)
-  ) {
-    throw new AppError(503, "Snapshot sportsbook tidak lengkap.", "SPORTSBOOK_FEED_INCOMPLETE");
+  if (snapshot?.complete !== true || snapshot?.quotaLimited === true ||
+      snapshot?.budgetLimited === true || snapshot?.truncated === true ||
+      (Array.isArray(snapshot?.errors) && snapshot.errors.length > 0) ||
+      !Array.isArray(snapshot?.events) || !Array.isArray(snapshot?.marketFeeds) ||
+      snapshot.marketFeeds.length === 0 || !snapshot.marketFeeds.every(isCompleteMarketFeed)) {
+    throw new AppError(503, "Snapshot sportsbook tidak lengkap atau metadata pagination tidak valid.", "SPORTSBOOK_FEED_INCOMPLETE");
   }
 
   const events = snapshot.events.flatMap(event => {
@@ -62,16 +118,34 @@ export async function readPublicSportsbookSnapshot({
     const eventStatus = String(event?.status ?? "").toLowerCase();
     if (!Number.isFinite(scheduledAt) || scheduledAt <= now ||
         !["not_started", "scheduled"].includes(eventStatus)) return [];
-    const markets = Array.isArray(event?.markets) ? event.markets.filter(hasValidOdds) : [];
+
+    const feed = eventFeedFor(snapshot, event);
+    if (!feed) return [];
+    const eventTimestamp = parseFreshTimestamp(event.marketSnapshotAt, now, maxOddsAgeMs);
+    const feedTimestamp = parseFreshTimestamp(feed.fetchedAt, now, maxOddsAgeMs);
+    if (!eventTimestamp || !feedTimestamp ||
+        eventTimestamp.timestamp !== feedTimestamp.timestamp) return [];
+
+    if (event.providerGeneratedAtInvalid === true) return [];
+    const providerAge = event.providerGeneratedAt == null
+      ? null : parseFreshTimestamp(event.providerGeneratedAt, now, maxOddsAgeMs);
+    if (event.providerGeneratedAt != null && !providerAge) return [];
+
+    const markets = Array.isArray(event.markets)
+      ? event.markets.flatMap(market => {
+          const projected = projectMarket(market, event, providerAge, now, maxOddsAgeMs);
+          return projected ? [projected] : [];
+        })
+      : [];
     return markets.length ? [{ ...event, markets }] : [];
   });
+
   if (!events.length) {
-    throw new AppError(503, "Belum ada pertandingan dengan market berodds pada snapshot terakhir.", "SPORTSBOOK_ODDS_UNAVAILABLE");
+    throw new AppError(503, "Belum ada pertandingan dengan odds prematch yang masih segar.", "SPORTSBOOK_ODDS_UNAVAILABLE");
   }
 
-  // Selectability depends on an exact, operator-approved settlement mapping
-  // and a prematch market. Daily Schedules timestamps are not a bet gate:
-  // this worker's active feed is Daily Sport Event Markets.
+  // A fresh display price is not automatically selectable: settlement mapping
+  // must be an exact, operator-approved mapping.
   let mappingRows = [];
   let bettingMappingsAvailable = false;
   try {
@@ -88,7 +162,6 @@ export async function readPublicSportsbookSnapshot({
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
-        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
         AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
     `);
     mappingRows = mapped.rows;
@@ -121,27 +194,40 @@ export async function readPublicSportsbookSnapshot({
             const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
             return {
               ...outcome,
-              bettable: Boolean(eventBettable && mapping && !market.live && contract.outcomes.includes(outcomeCode))
+              bettable: Boolean(eventBettable && mapping && contract.outcomes.includes(outcomeCode))
             };
           })
         }));
         return {
           ...market,
-          bettable: eventBettable && !market.live && books.some(book => book.outcomes.some(outcome => outcome.bettable)),
+          bettable: eventBettable && books.some(book =>
+            book.outcomes.some(outcome => outcome.bettable === true)
+          ),
           books
         };
       })
     };
   });
 
+  const eventCount = projectedEvents.length;
+  const marketCount = projectedEvents.reduce((sum, event) => sum + event.markets.length, 0);
+  const outcomeCount = projectedEvents.reduce((sum, event) =>
+    sum + event.markets.reduce((marketSum, market) =>
+      marketSum + market.books.reduce((bookSum, book) => bookSum + book.outcomes.length, 0), 0), 0);
   const hasBettableSelection = projectedEvents.some(event =>
     event.markets.some(market => market.books.some(book =>
       book.outcomes.some(outcome => outcome.bettable === true)
     ))
   );
+
   return {
-    ...snapshot, events: projectedEvents, ageMs, bettingMappingsAvailable,
-    betAcceptanceEnabled: snapshot.complete === true && bettingMappingsAvailable &&
-      hasBettableSelection
+    ...snapshot,
+    events: projectedEvents,
+    ageMs: snapshotAge.ageMs,
+    eventCount,
+    marketCount,
+    outcomeCount,
+    bettingMappingsAvailable,
+    betAcceptanceEnabled: snapshot.complete === true && bettingMappingsAvailable && hasBettableSelection
   };
 }
