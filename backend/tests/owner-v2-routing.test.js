@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
 
 const ownerJs = readFileSync(new URL('../../admin/public/owner-v2.js', import.meta.url), 'utf8');
 const loginJs = readFileSync(new URL('../../admin/public/login.js', import.meta.url), 'utf8');
@@ -32,4 +33,9 @@ test('OWNER panel validates the role and bounds API requests', () => {
   assert.match(ownerJs, /x\?\.user\?\.roles\?\.includes\('OWNER'\)/);
   assert.match(ownerJs, /function redirectToLogin\(\)/);
   assert.match(ownerHtml, /id="sessionStatus"/);
+});
+
+test('admin login and dashboard scripts remain valid JavaScript', () => {
+  assert.doesNotThrow(() => new Script(loginJs));
+  assert.doesNotThrow(() => new Script(ownerJs));
 });
