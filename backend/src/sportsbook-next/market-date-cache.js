@@ -2,11 +2,11 @@ export const FUTURE_MARKET_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const MARKET_DATE_CACHE_TTL_SECONDS = 8 * 24 * 60 * 60;
 
 const CACHE_PREFIX = "sportsbook:next:market-date:v1:";
-const ISO_TIMESTAMP = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function marketDateCacheKey(sportId, date) {
-  if (typeof sportId !== "string" || !/^sr:sport:\\d+$/.test(sportId) ||
-      typeof date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) {
+  if (typeof sportId !== "string" || !/^sr:sport:\d+$/.test(sportId) ||
+      typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new TypeError("SPORTRADAR_MARKET_DATE_CACHE_KEY_INVALID");
   }
   return `${CACHE_PREFIX}${sportId}:${date}`;
@@ -14,8 +14,8 @@ export function marketDateCacheKey(sportId, date) {
 
 export function isUsableMarketDateCache(cache) {
   if (!cache || typeof cache !== "object" ||
-      typeof cache.sportId !== "string" || !/^sr:sport:\\d+$/.test(cache.sportId) ||
-      typeof cache.date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(cache.date) ||
+      typeof cache.sportId !== "string" || !/^sr:sport:\d+$/.test(cache.sportId) ||
+      typeof cache.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(cache.date) ||
       typeof cache.fetchedAt !== "string" || !ISO_TIMESTAMP.test(cache.fetchedAt) ||
       !Number.isFinite(Date.parse(cache.fetchedAt)) || !Array.isArray(cache.events)) return false;
 
@@ -55,7 +55,7 @@ export function selectFutureMarketRefreshCandidate(
   }
   const due = candidates.filter(candidate => {
     if (!candidate || typeof candidate.sportId !== "string" ||
-        typeof candidate.date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(candidate.date)) return false;
+        typeof candidate.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(candidate.date)) return false;
     if (!isUsableMarketDateCache(candidate.cache)) return true;
     return nowMs - Date.parse(candidate.cache.fetchedAt) >= refreshIntervalMs;
   });

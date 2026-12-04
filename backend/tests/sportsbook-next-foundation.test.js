@@ -63,7 +63,7 @@ test("future market cache selects missing dates first and then the stalest compl
   const now = Date.parse("2026-11-30T12:00:00.000Z");
   const fresh = {
     fetchedAt: "2026-11-30T10:00:00.000Z",
-    sportId: "sr:sport:1", date: "2026-12-01",
+    sportId: "sr:sport:1", date: "2026-12-02",
     pagination: { complete: true, total: 0, received: 0, pages: 1 },
     events: []
   };

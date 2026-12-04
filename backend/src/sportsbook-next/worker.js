@@ -353,7 +353,7 @@ export async function runCycle(config, client, { redisClient = redis, persistSna
     }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) }).catch(() => {});
     throw error;
   } finally {
-    await redisClient.eval("if redisClient.call('GET',KEYS[1])==ARGV[1] then return redisClient.call('DEL',KEYS[1]) else return 0 end", {
+    await redisClient.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
       keys: [LOCK_KEY], arguments: [token]
     });
   }

@@ -4,7 +4,7 @@ import { AppError } from "../errors.js";
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
 const MAX_PREMATCH_ODDS_AGE_MS = 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
-const ISO_TIMESTAMP = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const SUPPORTED_SETTLEMENT_OUTCOMES = Object.freeze({
   SOCCER_1X2_3WAY: { rule: "SOCCER_1X2_3WAY", outcomes: ["HOME", "DRAW", "AWAY"] },
   SOCCER_ASIAN_HANDICAP_2WAY: { rule: "SOCCER_ASIAN_HANDICAP_2WAY", outcomes: ["HOME_HANDICAP", "AWAY_HANDICAP"] },
@@ -31,7 +31,7 @@ function parseFreshTimestamp(value, now, maxAgeMs = MAX_PREMATCH_ODDS_AGE_MS) {
 
 function isCompleteMarketFeed(feed) {
   return Boolean(feed && typeof feed.sportId === "string" &&
-    typeof feed.date === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(feed.date) &&
+    typeof feed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(feed.date) &&
     feed.complete === true && Number.isSafeInteger(feed.pages) && feed.pages >= 1 &&
     Number.isSafeInteger(feed.returned) && feed.returned >= 0 &&
     (feed.maxResults == null ||
