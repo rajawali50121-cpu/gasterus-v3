@@ -174,9 +174,12 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
       SPORTRADAR_SOCCER_POLL_MINUTES: "60",
       SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
-      SPORTSBOOK_BET_MIN_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_MAX_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_MAX_PAYOUT_IDR: "21000"
+      SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR: "10000",
+      SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR: "10000",
+      SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR: "21000",
+      SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR: "10000",
+      SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR: "10000",
+      SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: "21000"
     };
     const readiness = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
     assert.equal(readiness.enabled, true, `Sportsbook readiness failed: ${JSON.stringify(readiness)}`);
