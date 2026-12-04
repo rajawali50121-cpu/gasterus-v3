@@ -18,3 +18,17 @@ test('expired OWNER sessions return to admin login, not the public homepage', ()
   assert.match(ownerJs, /catch\(bootstrapFailure\)/);
   assert.doesNotMatch(ownerJs, /catch\(\(\)=>location\.href=['"]\/['"]\)/);
 });
+
+test('login only opens the panel after a verified OWNER session round trip', () => {
+  assert.match(loginJs, /async function readOwnerSession\(\)/);
+  assert.match(loginJs, /data\?\.user\?\.roles\?\.includes\('OWNER'\)/);
+  assert.match(loginJs, /const session=await readOwnerSession\(\)/);
+  assert.doesNotMatch(loginJs, /then\(r=>\{if\(r\.ok\)location\.replace/);
+});
+
+test('OWNER panel validates the role and bounds API requests', () => {
+  assert.match(ownerJs, /AbortSignal\.timeout\(12000\)/);
+  assert.match(ownerJs, /x\?\.user\?\.roles\?\.includes\('OWNER'\)/);
+  assert.match(ownerJs, /function redirectToLogin\(\)/);
+  assert.match(ownerJs, /id="sessionStatus"/);
+});
