@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { decimalOddsToMicros } from "./sportsbook-odds.js";
 
 const root=document.querySelector("#events");
 const statusEl=document.querySelector("#feed-status");
@@ -293,11 +294,7 @@ function readinessReasonText(reason){
 }
 function preview(){
   const stake=Number(stakeInput.value);
-  const odds=[...selectedLegs.values()].map(leg=>{
-    const match=/^(\\d+)(?:\\.(\\d{1,6}))?$/.exec(String(leg.expectedOdds));
-    if(!match)return null;
-    return BigInt(match[1])*1_000_000n+BigInt((match[2]||"").padEnd(6,"0")||"0");
-  });
+  const odds=[...selectedLegs.values()].map(leg=>decimalOddsToMicros(leg.expectedOdds));
   if(!Number.isSafeInteger(stake)||stake<=0||!odds.length||odds.some(value=>value===null||value<=1_000_000n))return null;
   const numerator=odds.reduce((total,value)=>total*value,1n);
   const totalOddsMicros=numerator/(1_000_000n**BigInt(odds.length-1));
