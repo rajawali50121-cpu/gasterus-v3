@@ -31,33 +31,40 @@ const pendingTicketKeys=new Map();
 const PENDING_TICKET_KEYS_STORAGE="gasterus_sportsbook_pending_ticket_keys_v1";
 let betAcceptanceEnabled=false;
 let betAcceptanceReasons=[];
-let bettingLimits={
-  single:{minStakeIdr:10000,maxStakeIdr:10000000,maxPayoutIdr:100000000},
-  parlay:{minStakeIdr:10000,maxStakeIdr:2000000,maxPayoutIdr:500000000}
-};
+let bettingLimits={single:null,parlay:null};
 function getCurrentBetLimits(){
   const type=selectedLegs.size>1?"parlay":"single";
-  return {...bettingLimits[type],type};
+  return {...(bettingLimits[type]||{}),type};
+}
+function isValidLimitSet(value){
+  return Boolean(value&&Number.isSafeInteger(value.minStakeIdr)&&value.minStakeIdr>0&&
+    Number.isSafeInteger(value.maxStakeIdr)&&value.maxStakeIdr>=value.minStakeIdr&&
+    Number.isSafeInteger(value.maxPayoutIdr)&&value.maxPayoutIdr>=value.minStakeIdr);
 }
 function updateStakeInputLimits(){
   const limits=getCurrentBetLimits();
+  const label=limits.type==="parlay"?"Mix parlay":"Tunggal";
+  if(!isValidLimitSet(limits)){
+    stakeInput.removeAttribute("min");
+    stakeInput.removeAttribute("max");
+    if(betLimitsNote)betLimitsNote.textContent=label+": batas taruhan belum tersedia dari konfigurasi server.";
+    return;
+  }
   stakeInput.min=String(limits.minStakeIdr);
   stakeInput.max=String(limits.maxStakeIdr);
   if(betLimitsNote){
-    const label=limits.type==="parlay"?"Mix parlay":"Tunggal";
-    betLimitsNote.textContent=`${label}: min ${money(limits.minStakeIdr)} · maks stake ${money(limits.maxStakeIdr)} · maks payout ${money(limits.maxPayoutIdr)}`;
+    betLimitsNote.textContent=label+": min "+money(limits.minStakeIdr)+" · maks stake "+
+      money(limits.maxStakeIdr)+" · maks payout "+money(limits.maxPayoutIdr);
   }
 }
-function normalizeLimitSet(value,fallback){
-  if(!value||typeof value!=="object")return fallback;
+function normalizeLimitSet(value){
+  if(!value||typeof value!=="object")return null;
   const parsed={
     minStakeIdr:Number(value.minStakeIdr),
     maxStakeIdr:Number(value.maxStakeIdr),
     maxPayoutIdr:Number(value.maxPayoutIdr)
   };
-  return Object.values(parsed).every(number=>Number.isSafeInteger(number)&&number>0)&&
-    parsed.maxStakeIdr>=parsed.minStakeIdr&&parsed.maxPayoutIdr>=parsed.minStakeIdr
-    ?parsed:fallback;
+  return isValidLimitSet(parsed)?parsed:null;
 }
 
 function getPendingTicketKey(fingerprint){
@@ -287,7 +294,7 @@ function readinessReasonText(reason){
 function preview(){
   const stake=Number(stakeInput.value);
   const odds=[...selectedLegs.values()].map(leg=>{
-    const match=/^(\d+)(?:\.(\d{1,6}))?$/.exec(String(leg.expectedOdds));
+    const match=/^(\\d+)(?:\\.(\\d{1,6}))?$/.exec(String(leg.expectedOdds));
     if(!match)return null;
     return BigInt(match[1])*1_000_000n+BigInt((match[2]||"").padEnd(6,"0")||"0");
   });
@@ -299,6 +306,10 @@ function preview(){
   const payoutIdr=Number(payout);
   const limits=getCurrentBetLimits();
   const typeLabel=limits.type==="parlay"?"Mix parlay":"Tunggal";
+  if(!isValidLimitSet(limits)){
+    return {stake,totalOdds:Number(totalOddsMicros)/1_000_000,payout:payoutIdr,
+      withinLimits:false,limitMessage:"Konfigurasi batas taruhan "+typeLabel+" belum tersedia dari server."};
+  }
   const withinStakeLimits=stake>=limits.minStakeIdr&&stake<=limits.maxStakeIdr;
   const withinPayoutLimit=payoutIdr<=limits.maxPayoutIdr;
   const limitMessage=!withinStakeLimits
@@ -499,13 +510,20 @@ async function load(){
     const snapshot=payload.data||payload;
     const limits=snapshot.bettingLimits||{};
     bettingLimits={
-      single:normalizeLimitSet(limits.single,bettingLimits.single),
-      parlay:normalizeLimitSet(limits.parlay,bettingLimits.parlay)
+      single:normalizeLimitSet(limits.single),
+      parlay:normalizeLimitSet(limits.parlay)
     };
     updateStakeInputLimits();
-    if(Number(stakeInput.value)<getCurrentBetLimits().minStakeIdr)stakeInput.value=String(getCurrentBetLimits().minStakeIdr);
-    betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true;
+    const currentLimits=getCurrentBetLimits();
+    if(isValidLimitSet(currentLimits)&&Number(stakeInput.value)<currentLimits.minStakeIdr){
+      stakeInput.value=String(currentLimits.minStakeIdr);
+    }
     betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
+    if(!bettingLimits.single)betAcceptanceReasons.push("SINGLE_BET_LIMITS_NOT_CONFIGURED");
+    if(!bettingLimits.parlay)betAcceptanceReasons.push("PARLAY_BET_LIMITS_NOT_CONFIGURED");
+    // An older or incomplete API response must never enable betting from client-side defaults.
+    betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true&&
+      Boolean(bettingLimits.single&&bettingLimits.parlay);
     allEvents=Array.isArray(snapshot.events)?snapshot.events:[];
     const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>Number(outcome.oddsDecimal)>1))).length,0);
     const outcomeCount=allEvents.reduce((total,event)=>total+validOutcomeCount(event),0);
