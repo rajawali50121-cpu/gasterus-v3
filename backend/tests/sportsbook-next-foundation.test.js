@@ -693,10 +693,16 @@ test("worker cache round-trip keeps future odds receipt timestamps and filters s
     now,
     loadMappings: async () => ({ rows: [] })
   });
-  assert.deepEqual(projection.events.map(event => event.id), ["sr:sport_event:today"]);
-  assert.equal(projection.eventCount, 1);
-  assert.equal(projection.marketCount, 1);
-  assert.equal(projection.outcomeCount, 1);
+  assert.deepEqual(projection.events.map(event => event.id), [
+    "sr:sport_event:today", "sr:sport_event:future"
+  ]);
+  assert.equal(projection.eventCount, 2);
+  assert.equal(projection.marketCount, 2);
+  assert.equal(projection.outcomeCount, 2);
+  const cachedProjection = projection.events.find(event => event.id === "sr:sport_event:future");
+  assert.equal(cachedProjection.markets[0].freshForBetting, false);
+  assert.equal(cachedProjection.markets[0].bettable, false);
+  assert.equal(cachedProjection.markets[0].books[0].outcomes[0].bettable, false);
 });
 
 test("normalizer preserves unknown is_live values instead of silently treating them as prematch", () => {
