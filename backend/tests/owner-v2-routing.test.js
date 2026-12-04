@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const ownerJs = readFileSync(new URL('../../admin/public/owner-v2.js', import.meta.url), 'utf8');
 const loginJs = readFileSync(new URL('../../admin/public/login.js', import.meta.url), 'utf8');
+const ownerHtml = readFileSync(new URL('../../admin/public/owner-v2.html', import.meta.url), 'utf8');
 
 test('OWNER login and panel use the same protected API prefix', () => {
   assert.match(loginJs, /const OWNER_API=['"]\/admin-api\/owner['"]/);
@@ -30,5 +31,5 @@ test('OWNER panel validates the role and bounds API requests', () => {
   assert.match(ownerJs, /AbortSignal\.timeout\(12000\)/);
   assert.match(ownerJs, /x\?\.user\?\.roles\?\.includes\('OWNER'\)/);
   assert.match(ownerJs, /function redirectToLogin\(\)/);
-  assert.match(ownerJs, /id="sessionStatus"/);
+  assert.match(ownerHtml, /id="sessionStatus"/);
 });
