@@ -275,6 +275,42 @@ test("risk reserve requirement uses the largest profit exposure across single an
   }), null);
 });
 
+test("single and mix parlay payout ceilings are independently enforced", () => {
+  const single = getSportsbookTicketLimits(readyEnv, 1);
+  const parlay = getSportsbookTicketLimits(readyEnv, 3);
+  assert.equal(
+    calculateSportsbookBetAmounts(100_000, ["1000"], single.maxPayoutIdr).potentialPayout,
+    100_000_000
+  );
+  assert.throws(
+    () => calculateSportsbookBetAmounts(100_001, ["1000"], single.maxPayoutIdr),
+    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT"
+  );
+  assert.equal(
+    calculateSportsbookBetAmounts(1_000_000, ["25", "20"], parlay.maxPayoutIdr).potentialPayout,
+    500_000_000
+  );
+  assert.throws(
+    () => calculateSportsbookBetAmounts(1_000_002, ["25", "20"], parlay.maxPayoutIdr),
+    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT"
+  );
+});
+
+test("missing per-type limits fail readiness closed", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now),
+    env: { ...readyEnv, SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: "" },
+    now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("PARLAY_BET_LIMITS_NOT_CONFIGURED"));
+  assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"));
+  assert.equal(readiness.requiredRiskReserveBalance, null);
+});
+
 test("payout ceiling and invalid stake are enforced before ledger debit", () => {
   assert.throws(() => calculateSportsbookBetAmounts(10_000, ["2.10"], 20_000),
     error => error.code === "SPORTSBOOK_PAYOUT_LIMIT");
