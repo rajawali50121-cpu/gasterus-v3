@@ -3,7 +3,7 @@
    Untuk PWA: Offline caching dasar
    ========================================================================== */
 
-const CACHE_NAME = 'gasterus-v3-cache-v15-sportsbook-v2';
+const CACHE_NAME = 'gasterus-v3-cache-v16-admin-auth-no-cache';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -30,6 +30,16 @@ const STATIC_ASSETS = [
   '/assets/qris-barcode.png',
 ];
 
+
+ // Owner/admin pages and APIs are always network-only. In particular, never cache
+ // /admin-api/owner/me: a cached HTTP 200 can outlive the HttpOnly session cookie
+ // and create a login <-> dashboard redirect loop after the real session expires.
+ function isPrivateAdminPath(pathname) {
+   return pathname === '/admin' || pathname.startsWith('/admin/') ||
+     pathname === '/admin-api' || pathname.startsWith('/admin-api/') ||
+     pathname.startsWith('/cc-');
+ }
+
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
@@ -49,6 +59,16 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(request.url);
 
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  // Admin UI, its authentication endpoints, and the obfuscated admin route must
+  // bypass both Cache First and Network First. These responses are session-specific.
+  if (isPrivateAdminPath(url.pathname)) {
+    e.respondWith(fetch(request).catch(() => new Response('Admin service unavailable', {
+      status: 503,
+      headers: { 'cache-control': 'no-store' }
+    })));
+    return;
+  }
 
   // Never cache real-time sportsbook, application code, or the service worker itself
   if (url.pathname.includes('sportsbook') || url.pathname.startsWith('/api/') || url.pathname.startsWith('/member/') || url.pathname.startsWith('/js/') || url.pathname.startsWith('/css/') || url.pathname === '/sw.js') {
