@@ -49,17 +49,70 @@ export function calculateSoccerResultQuotaRequirement({
     (reserveNewDate ? callsPerOpenDate : 0);
 }
 
-function validateStakeBounds(stake, minStake, maxStake) {
+const BETTING_LIMIT_ENV = Object.freeze({
+  single: Object.freeze({
+    label: "tunggal",
+    minStake: "SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR",
+    maxStake: "SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR",
+    maxPayout: "SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR"
+  }),
+  parlay: Object.freeze({
+    label: "mix parlay",
+    minStake: "SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR",
+    maxStake: "SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR",
+    maxPayout: "SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR"
+  })
+});
+
+function formatIdr(value) {
+  return Number(value).toLocaleString("id-ID");
+}
+
+export function getSportsbookBetLimits(env = process.env) {
+  return Object.fromEntries(Object.entries(BETTING_LIMIT_ENV).map(([kind, config]) => {
+    const minStakeIdr = safeIntegerEnv(env, config.minStake);
+    const maxStakeIdr = safeIntegerEnv(env, config.maxStake);
+    const maxPayoutIdr = safeIntegerEnv(env, config.maxPayout);
+    const configured = minStakeIdr !== null && maxStakeIdr !== null &&
+      maxPayoutIdr !== null && maxStakeIdr >= minStakeIdr &&
+      maxPayoutIdr >= minStakeIdr;
+    return [kind, { minStakeIdr, maxStakeIdr, maxPayoutIdr, configured }];
+  }));
+}
+
+export function getSportsbookTicketLimits(env = process.env, legCount) {
+  assert(Number.isSafeInteger(legCount) && legCount >= 1 && legCount <= MAX_LEGS,
+    400, "Jumlah pilihan taruhan tidak valid.", "SPORTSBOOK_LEGS_INVALID");
+  const kind = legCount === 1 ? "single" : "parlay";
+  const limits = getSportsbookBetLimits(env)[kind];
+  const config = BETTING_LIMIT_ENV[kind];
+  assert(limits.configured, 503,
+    `Konfigurasi batas taruhan ${config.label} belum lengkap atau tidak valid.`,
+    `SPORTSBOOK_${kind.toUpperCase()}_LIMITS_NOT_CONFIGURED`);
+  return { ...limits, kind, label: config.label };
+}
+
+export function calculateRequiredSportsbookRiskReserve(limits) {
+  const single = limits?.single;
+  const parlay = limits?.parlay;
+  if (![single, parlay].every(item => item?.configured === true)) return null;
+  return Math.max(
+    single.maxPayoutIdr - single.minStakeIdr,
+    parlay.maxPayoutIdr - parlay.minStakeIdr
+  );
+}
+
+function validateStakeBounds(stake, minStake, maxStake, betType = "taruhan") {
   assert(Number.isSafeInteger(stake) && stake > 0, 400,
     "Nominal taruhan tidak valid.", "SPORTSBOOK_STAKE_INVALID");
   assert(Number.isSafeInteger(minStake) && minStake > 0, 503,
     "Batas minimum taruhan belum dikonfigurasi.", "SPORTSBOOK_MIN_STAKE_NOT_CONFIGURED");
   assert(stake >= minStake, 400,
-    "Nominal taruhan di bawah batas minimum Rp10.000.", "SPORTSBOOK_STAKE_BELOW_MINIMUM");
+    `Nominal taruhan ${betType} di bawah batas minimum Rp${formatIdr(minStake)}.`, "SPORTSBOOK_STAKE_BELOW_MINIMUM");
   assert(Number.isSafeInteger(maxStake) && maxStake >= minStake, 503,
     "Batas maksimum taruhan belum dikonfigurasi.", "SPORTSBOOK_MAX_STAKE_NOT_CONFIGURED");
   assert(stake <= maxStake, 400,
-    "Nominal taruhan melebihi batas maksimum.", "SPORTSBOOK_STAKE_LIMIT");
+    `Nominal taruhan ${betType} melebihi batas maksimum Rp${formatIdr(maxStake)}.`, "SPORTSBOOK_STAKE_LIMIT");
   return true;
 }
 
@@ -313,18 +366,14 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 
   if (!safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS")) reasons.push("PROVIDER_TIMESTAMP_MAX_AGE_NOT_CONFIGURED");
-  if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR")) reasons.push("MIN_STAKE_NOT_CONFIGURED");
-  if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR")) reasons.push("MAX_STAKE_NOT_CONFIGURED");
-  if (!safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR")) reasons.push("MAX_PAYOUT_NOT_CONFIGURED");
+  const bettingLimits = getSportsbookBetLimits(env);
+  if (!bettingLimits.single.configured) reasons.push("SINGLE_BET_LIMITS_NOT_CONFIGURED");
+  if (!bettingLimits.parlay.configured) reasons.push("PARLAY_BET_LIMITS_NOT_CONFIGURED");
 
   let riskReserveBalance = null;
-  const minStakeForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
-  const maxStakeForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR");
-  const maxPayoutForReserve = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
-  // Member stake is separately held in SPORTSBOOK_HOLD. The risk reserve
-  // therefore covers only the maximum profit exposure (payout minus stake).
-  const requiredRiskReserve = minStakeForReserve && maxPayoutForReserve >= minStakeForReserve
-    ? maxPayoutForReserve - minStakeForReserve : null;
+  // Member stake is held separately in SPORTSBOOK_HOLD. The reserve must
+  // cover the greatest maximum-profit exposure across single and mix parlay.
+  const requiredRiskReserve = calculateRequiredSportsbookRiskReserve(bettingLimits);
   try {
     riskReserveBalance = await loadRiskReserveBalance();
     if (!Number.isSafeInteger(riskReserveBalance) || riskReserveBalance < 0 ||
@@ -399,9 +448,16 @@ export async function getSportsbookBetAcceptanceReadiness({
     verifiedMappingCount,
     requiredMappingCount: 3,
     bettingLimits: {
-      minStakeIdr: minStakeForReserve,
-      maxStakeIdr: maxStakeForReserve,
-      maxPayoutIdr: maxPayoutForReserve
+      single: {
+        minStakeIdr: bettingLimits.single.minStakeIdr,
+        maxStakeIdr: bettingLimits.single.maxStakeIdr,
+        maxPayoutIdr: bettingLimits.single.maxPayoutIdr
+      },
+      parlay: {
+        minStakeIdr: bettingLimits.parlay.minStakeIdr,
+        maxStakeIdr: bettingLimits.parlay.maxStakeIdr,
+        maxPayoutIdr: bettingLimits.parlay.maxPayoutIdr
+      }
     },
     soccerQuota: {
       ...(soccerQuotaUsage || {}),
@@ -657,16 +713,15 @@ async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, no
 }
 
 export async function createSportsbookTicket(session, input, { redis, env = process.env, ip = "", providerClient = null } = {}) {
-  const minStake = safeIntegerEnv(env, "SPORTSBOOK_BET_MIN_STAKE_IDR");
-  const maxStake = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_STAKE_IDR");
-  const maxPayout = safeIntegerEnv(env, "SPORTSBOOK_BET_MAX_PAYOUT_IDR");
   const stake = input?.stake;
-  validateStakeBounds(stake, minStake, maxStake);
+  assert(Array.isArray(input?.legs) && input.legs.length >= 1 && input.legs.length <= MAX_LEGS,
+    400, "Jumlah pilihan taruhan tidak valid.", "SPORTSBOOK_LEGS_INVALID");
+  const ticketLimits = getSportsbookTicketLimits(env, input.legs.length);
+  validateStakeBounds(stake, ticketLimits.minStakeIdr, ticketLimits.maxStakeIdr, ticketLimits.label);
+  const maxPayout = ticketLimits.maxPayoutIdr;
   const idempotencyKey = String(input?.idempotencyKey || "").trim();
   assert(/^[A-Za-z0-9:_-]{8,128}$/.test(idempotencyKey), 400,
     "Idempotency key wajib unik dan valid.", "SPORTSBOOK_IDEMPOTENCY_KEY_INVALID");
-  assert(Array.isArray(input?.legs) && input.legs.length >= 1 && input.legs.length <= MAX_LEGS,
-    400, "Jumlah pilihan taruhan tidak valid.", "SPORTSBOOK_LEGS_INVALID");
   const legs = input.legs.map(normalizeSportsbookLegInput);
   const eventIds = legs.map(leg => leg.providerEventId);
   assert(new Set(eventIds).size === eventIds.length, 400,
@@ -868,7 +923,7 @@ export const __sportsbookBetting = {
   FEED_STATUS_KEY, SNAPSHOT_KEY,
   SOCCER_STATUS_KEY, SOCCER_HEARTBEAT_KEY,
   SETTLEMENT_STATUS_KEY, SETTLEMENT_HEARTBEAT_KEY,
-  ODDS_SCALE, MAX_LEGS, PROVIDER_PRODUCT, KICKOFF_CUTOFF_MINUTES, validateStakeBounds, getSportsbookBetAcceptanceReadiness
+  ODDS_SCALE, MAX_LEGS, PROVIDER_PRODUCT, KICKOFF_CUTOFF_MINUTES, validateStakeBounds, getSportsbookBetAcceptanceReadiness, getSportsbookTicketLimits
 };
 
 
