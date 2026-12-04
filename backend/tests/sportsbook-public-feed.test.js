@@ -252,19 +252,27 @@ test("ambiguous or absent mapping leaves all odds display-only", async () => {
   assert.equal(result.betAcceptanceEnabled, false);
 });
 
-test("public feed accepts only explicit Boolean false for prematch market status", async () => {
-  for (const live of [undefined, null, "false", "true", true, 0]) {
+test("public feed keeps ambiguous prematch status display-only and excludes confirmed live markets", async () => {
+  for (const live of [undefined, null, "false", "true", 0]) {
     const market = { ...validSnapshot.events[0].markets[0] };
     if (live === undefined) delete market.live;
     else market.live = live;
-    await assert.rejects(
-      readPublicSportsbookSnapshot({
-        redis: redisWith({ ...validSnapshot, events: [{ ...validSnapshot.events[0], markets: [market] }] }),
-        now, loadMappings: async () => ({ rows: [] })
-      }),
-      error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE"
-    );
+    const result = await readPublicSportsbookSnapshot({
+      redis: redisWith({ ...validSnapshot, events: [{ ...validSnapshot.events[0], markets: [market] }] }),
+      now, loadMappings: async () => ({ rows: [] })
+    });
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].markets[0].bettable, false);
+    assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
   }
+  const liveSnapshot = {
+    ...validSnapshot,
+    events: [{ ...validSnapshot.events[0], markets: [{ ...validSnapshot.events[0].markets[0], live: true }] }]
+  };
+  await assert.rejects(
+    readPublicSportsbookSnapshot({ redis: redisWith(liveSnapshot), now, loadMappings: async () => ({ rows: [] }) }),
+    error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE"
+  );
 });
 
 test("public feed excludes removed bookmakers and outcomes and recomputes active counts", async () => {
@@ -288,17 +296,29 @@ test("public feed excludes removed bookmakers and outcomes and recomputes active
   assert.equal("removedOutcomes" in result.events[0].markets[0].books[1], false);
 });
 
-test("public feed excludes cached odds older than one hour even when global snapshot is fresh", async () => {
-  const staleAt = new Date(now - 60 * 60 * 1000 - 1).toISOString();
+test("public feed displays last-known-good cached odds older than one hour as non-bettable", async () => {
+  const staleAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
   const staleEvent = { ...validSnapshot.events[0], marketSnapshotAt: staleAt,
     markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: staleAt }] };
-  await assert.rejects(
-    readPublicSportsbookSnapshot({
-      redis: redisWith({ ...validSnapshot, events: [staleEvent] }),
-      now, loadMappings: async () => ({ rows: [] })
-    }),
-    error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE"
-  );
+  const staleSnapshot = {
+    ...validSnapshot,
+    marketFeeds: [{ ...validSnapshot.marketFeeds[0], fetchedAt: staleAt }],
+    events: [staleEvent]
+  };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith(staleSnapshot),
+    now, loadMappings: async () => ({ rows: [{
+      sport_id: "sr:sport:1", provider_market_id: "sr:market:1",
+      provider_market_name: "1X2", period_code: "FT", specifiers: "",
+      outcomes: { HOME: "HOME" }, market_code: "SOCCER_1X2_3WAY",
+      settlement_rule: "SOCCER_1X2_3WAY"
+    }] })
+  });
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].oddsDecimal, 1.95);
+  assert.equal(result.events[0].markets[0].bettable, false);
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
+  assert.equal(result.betAcceptanceEnabled, false);
 });
 
 test("public feed rejects malformed feed pagination metadata", async () => {
