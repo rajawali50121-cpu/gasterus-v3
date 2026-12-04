@@ -6,6 +6,9 @@ import {
   normalizeSportsbookLegInput,
   getSportsbookBetAcceptanceReadiness,
   calculateSoccerResultQuotaRequirement,
+  calculateRequiredSportsbookRiskReserve,
+  getSportsbookBetLimits,
+  getSportsbookTicketLimits,
   toMemberSportsbookReadiness,
   __sportsbookBetting,
   verifyProviderBetPrice
@@ -38,9 +41,12 @@ const readyEnv = {
   SPORTRADAR_SPORT_IDS: "sr:sport:1",
   SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
   SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS: "300",
-  SPORTSBOOK_BET_MIN_STAKE_IDR: "10000",
-  SPORTSBOOK_BET_MAX_STAKE_IDR: "1000000000",
-  SPORTSBOOK_BET_MAX_PAYOUT_IDR: "10000000"
+  SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR: "10000",
+  SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR: "10000000",
+  SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR: "100000000",
+  SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR: "10000",
+  SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR: "2000000",
+  SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: "500000000"
 };
 
 function healthyRedis(now, {
@@ -235,12 +241,74 @@ test("parlay odds and payout use fixed-point integer arithmetic", () => {
   assert.equal(calculateSportsbookBetAmounts(1_000, ["1.91", "1.91"], 10_000).potentialPayout, 3_648);
 });
 
-test("minimum stake Rp10,000 and maximum stake Rp1 billion are enforced", () => {
-  assert.equal(__sportsbookBetting.validateStakeBounds(10_000, 10_000, 1_000_000_000), true);
-  assert.throws(() => __sportsbookBetting.validateStakeBounds(9_999, 10_000, 1_000_000_000),
-    error => error.code === "SPORTSBOOK_STAKE_BELOW_MINIMUM");
-  assert.throws(() => __sportsbookBetting.validateStakeBounds(1_000_000_001, 10_000, 1_000_000_000),
-    error => error.code === "SPORTSBOOK_STAKE_LIMIT");
+test("single and mix parlay use distinct configured stake and payout limits", () => {
+  const single = getSportsbookTicketLimits(readyEnv, 1);
+  const parlay = getSportsbookTicketLimits(readyEnv, 2);
+  assert.deepEqual(
+    { min: single.minStakeIdr, maxStake: single.maxStakeIdr, maxPayout: single.maxPayoutIdr },
+    { min: 10_000, maxStake: 10_000_000, maxPayout: 100_000_000 }
+  );
+  assert.deepEqual(
+    { min: parlay.minStakeIdr, maxStake: parlay.maxStakeIdr, maxPayout: parlay.maxPayoutIdr },
+    { min: 10_000, maxStake: 2_000_000, maxPayout: 500_000_000 }
+  );
+  assert.equal(__sportsbookBetting.validateStakeBounds(10_000, single.minStakeIdr, single.maxStakeIdr, "tunggal"), true);
+  assert.equal(__sportsbookBetting.validateStakeBounds(2_000_000, parlay.minStakeIdr, parlay.maxStakeIdr, "mix parlay"), true);
+  assert.throws(() => __sportsbookBetting.validateStakeBounds(9_999, single.minStakeIdr, single.maxStakeIdr, "tunggal"),
+    error => error.code === "SPORTSBOOK_STAKE_BELOW_MINIMUM" && /tunggal/.test(error.message));
+  assert.throws(() => __sportsbookBetting.validateStakeBounds(10_000_001, single.minStakeIdr, single.maxStakeIdr, "tunggal"),
+    error => error.code === "SPORTSBOOK_STAKE_LIMIT" && /10\.000\.000/.test(error.message));
+  assert.throws(() => __sportsbookBetting.validateStakeBounds(2_000_001, parlay.minStakeIdr, parlay.maxStakeIdr, "mix parlay"),
+    error => error.code === "SPORTSBOOK_STAKE_LIMIT" && /mix parlay/.test(error.message));
+  assert.throws(() => getSportsbookTicketLimits(readyEnv, 0), error => error.code === "SPORTSBOOK_LEGS_INVALID");
+});
+
+test("risk reserve requirement uses the largest profit exposure across single and mix parlay", () => {
+  const limits = getSportsbookBetLimits(readyEnv);
+  assert.equal(calculateRequiredSportsbookRiskReserve(limits), 499_990_000);
+  assert.equal(calculateRequiredSportsbookRiskReserve({
+    single: { ...limits.single, configured: true },
+    parlay: { ...limits.parlay, maxPayoutIdr: 500_000_000, configured: true }
+  }), 499_990_000);
+  assert.equal(calculateRequiredSportsbookRiskReserve({
+    ...limits, parlay: { ...limits.parlay, configured: false }
+  }), null);
+});
+
+test("single and mix parlay payout ceilings are independently enforced", () => {
+  const single = getSportsbookTicketLimits(readyEnv, 1);
+  const parlay = getSportsbookTicketLimits(readyEnv, 3);
+  assert.equal(
+    calculateSportsbookBetAmounts(100_000, ["1000"], single.maxPayoutIdr).potentialPayout,
+    100_000_000
+  );
+  assert.throws(
+    () => calculateSportsbookBetAmounts(100_001, ["1000"], single.maxPayoutIdr, "tunggal"),
+    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT" && /tunggal/.test(error.message)
+  );
+  assert.equal(
+    calculateSportsbookBetAmounts(1_000_000, ["25", "20"], parlay.maxPayoutIdr).potentialPayout,
+    500_000_000
+  );
+  assert.throws(
+    () => calculateSportsbookBetAmounts(1_000_002, ["25", "20"], parlay.maxPayoutIdr, "mix parlay"),
+    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT" && /mix parlay/.test(error.message)
+  );
+});
+
+test("missing per-type limits fail readiness closed", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now),
+    env: { ...readyEnv, SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: "" },
+    now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("PARLAY_BET_LIMITS_NOT_CONFIGURED"));
+  assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"));
+  assert.equal(readiness.requiredRiskReserveBalance, null);
 });
 
 test("payout ceiling and invalid stake are enforced before ledger debit", () => {
@@ -272,13 +340,19 @@ test("member readiness response never discloses global reserve or provider quota
     soccerHeartbeatAt: "2026-12-03T00:00:00.000Z",
     settlementHeartbeatAt: "2026-12-03T00:00:00.000Z",
     kickoffCutoffMinutes: 5,
-    bettingLimits: { minStakeIdr: 10000, maxStakeIdr: 1000000000, maxPayoutIdr: 5000000000 }
+    bettingLimits: {
+      single: { minStakeIdr: 10000, maxStakeIdr: 10000000, maxPayoutIdr: 100000000 },
+      parlay: { minStakeIdr: 10000, maxStakeIdr: 2000000, maxPayoutIdr: 500000000 }
+    }
   });
   assert.deepEqual(response, {
     enabled: false,
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
     kickoffCutoffMinutes: 5,
-    bettingLimits: { minStakeIdr: 10000, maxStakeIdr: 1000000000, maxPayoutIdr: 5000000000 }
+    bettingLimits: {
+      single: { minStakeIdr: 10000, maxStakeIdr: 10000000, maxPayoutIdr: 100000000 },
+      parlay: { minStakeIdr: 10000, maxStakeIdr: 2000000, maxPayoutIdr: 500000000 }
+    }
   });
 });
 
@@ -286,7 +360,7 @@ test("readiness reserves Soccer quota for current ticket demand instead of assum
   const now = 1_800_000_000_000;
   const options = {
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     loadResultPollingDemand: async () => ({ openDateCount: 2, correctionDateCount: 1 }),
     redis: healthyRedis(now, { soccerRemaining: 106 }),
     env: readyEnv, now
@@ -305,7 +379,7 @@ test("bet acceptance readiness requires explicit synchronous provider revalidati
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env: { ...readyEnv, SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED: "false" }, now
   });
   assert.equal(readiness.enabled, false);
@@ -317,7 +391,7 @@ test("quota readiness budgets a three-day Trial horizon using one daily future-d
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: {
       ...readyEnv,
@@ -338,7 +412,7 @@ test("readiness fails closed when either provider live quota ledger is unreadabl
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { malformedQuotaUsage: true }),
     env: readyEnv, now
   });
@@ -351,7 +425,7 @@ test("readiness fails closed when live Soccer v4 rolling usage cannot fund the r
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { soccerRemaining: 32 }),
     env: readyEnv, now
   });
@@ -363,7 +437,7 @@ test("readiness fails closed when live Redis quota counters consume worker or ti
   const now = 1_800_000_000_000;
   const workerExhausted = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { workerRemaining: 100, betRevalidationRemaining: 120 }),
     env: readyEnv, now
   });
@@ -372,7 +446,7 @@ test("readiness fails closed when live Redis quota counters consume worker or ti
 
   const ticketReserveExhausted = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { workerRemaining: 680, betRevalidationRemaining: 0 }),
     env: readyEnv, now
   });
@@ -384,7 +458,7 @@ test("quota readiness accounts for all configured market pages and ticket reserv
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: {
       ...readyEnv,
@@ -403,7 +477,7 @@ test("missing provider API key blocks acceptance readiness", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_API_KEY: "" },
     now
@@ -416,7 +490,7 @@ test("missing provider revalidation quota reserve blocks acceptance readiness", 
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "" },
     now
@@ -429,7 +503,7 @@ test("Trial three-day horizon and separate bet reserve fit with a 180-minute ref
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, {
       maxCalls: 800, betLimit: 90,
       monthlyUsed: 252, workerRemaining: 458, betRevalidationRemaining: 90
@@ -452,7 +526,7 @@ test("Trial access supports member betting when its independent quotas and all s
   const now = 1_800_000_000_000;
   const trial = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: {
       ...readyEnv,
@@ -467,7 +541,7 @@ test("Trial access supports member betting when its independent quotas and all s
 
   const unsupported = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_ACCESS_LEVEL: "sandbox" },
     now
@@ -477,7 +551,7 @@ test("Trial access supports member betting when its independent quotas and all s
 
   const pending = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { refreshPending: true }), env: readyEnv, now
   });
   assert.equal(pending.enabled, true);
@@ -488,7 +562,7 @@ test("provider-current validation does not depend on bulk snapshot age", async (
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { lastSuccessAgeMs: 5 * 60 * 1000 + 1 }), env: readyEnv, now
   });
   assert.equal(readiness.enabled, true);
@@ -499,7 +573,7 @@ test("readiness fails closed when only a subset of the three supported Soccer FT
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 2,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
@@ -511,7 +585,7 @@ test("no approved verified full-time mapping keeps betting disabled", async () =
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 0,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
@@ -532,7 +606,7 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
   ]);
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: { get: async key => values.get(key) ?? null, eval: async () => [0, 0, 0, 0] },
     env: readyEnv, now
   });
@@ -545,7 +619,7 @@ test("incomplete Soccer v4 result pagination blocks bet acceptance", async () =>
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { soccerPaginationComplete: false }),
     env: readyEnv, now
   });
@@ -560,7 +634,7 @@ test("readiness and worker share the same two-day Soccer lookback quota default"
   env.SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS = "780";
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env, now
   });
   assert.equal(readiness.enabled, true);
@@ -571,7 +645,7 @@ test("insufficient independent Soccer product quota blocks bet acceptance", asyn
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now),
     env: { ...readyEnv, SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "20" },
     now
@@ -584,20 +658,20 @@ test("unfunded sportsbook risk reserve blocks bet acceptance before any ticket i
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 9_989_999,
+    loadRiskReserveBalance: async () => 499_989_999,
     redis: healthyRedis(now), env: readyEnv, now
   });
   assert.equal(readiness.enabled, false);
   assert.ok(readiness.reasons.includes("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"));
-  assert.equal(readiness.riskReserveBalance, 9_989_999);
-  assert.equal(readiness.requiredRiskReserveBalance, 9_990_000);
+  assert.equal(readiness.riskReserveBalance, 499_989_999);
+  assert.equal(readiness.requiredRiskReserveBalance, 499_990_000);
 });
 
 test("per-ticket provider schedule validation replaces a separate Daily Schedules readiness count", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 10_000_000,
+    loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
   assert.equal(readiness.enabled, true);
