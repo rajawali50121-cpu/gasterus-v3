@@ -283,16 +283,16 @@ test("single and mix parlay payout ceilings are independently enforced", () => {
     100_000_000
   );
   assert.throws(
-    () => calculateSportsbookBetAmounts(100_001, ["1000"], single.maxPayoutIdr),
-    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT"
+    () => calculateSportsbookBetAmounts(100_001, ["1000"], single.maxPayoutIdr, "tunggal"),
+    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT" && /tunggal/.test(error.message)
   );
   assert.equal(
     calculateSportsbookBetAmounts(1_000_000, ["25", "20"], parlay.maxPayoutIdr).potentialPayout,
     500_000_000
   );
   assert.throws(
-    () => calculateSportsbookBetAmounts(1_000_002, ["25", "20"], parlay.maxPayoutIdr),
-    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT"
+    () => calculateSportsbookBetAmounts(1_000_002, ["25", "20"], parlay.maxPayoutIdr, "mix parlay"),
+    error => error.code === "SPORTSBOOK_PAYOUT_LIMIT" && /mix parlay/.test(error.message)
   );
 });
 
