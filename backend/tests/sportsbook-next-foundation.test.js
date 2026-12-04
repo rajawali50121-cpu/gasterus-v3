@@ -698,3 +698,29 @@ test("worker cache round-trip keeps future odds receipt timestamps and filters s
   assert.equal(projection.marketCount, 1);
   assert.equal(projection.outcomeCount, 1);
 });
+
+test("normalizer preserves unknown is_live values instead of silently treating them as prematch", () => {
+  const liveValues = [
+    { present: false },
+    { present: true, value: null },
+    { present: true, value: "false" },
+    { present: true, value: "true" },
+    { present: true, value: false },
+    { present: true, value: true }
+  ];
+  const markets = liveValues.map((item, index) => ({
+    id: `sr:market:${index + 1}`,
+    name: `Market ${index + 1}`,
+    ...(item.present ? { is_live: item.value } : {}),
+    books: []
+  }));
+  const normalized = normalizeEventMarkets({
+    sport_event: { id: "sr:sport_event:unknown-live" },
+    generated_at: "not-a-valid-timestamp",
+    markets
+  });
+  assert.deepEqual(normalized.markets.map(market => market.live),
+    [null, null, null, null, false, true]);
+  assert.equal(normalized.providerGeneratedAt, null);
+  assert.equal(normalized.providerGeneratedAtInvalid, true);
+});
