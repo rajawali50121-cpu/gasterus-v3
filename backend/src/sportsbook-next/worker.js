@@ -34,16 +34,16 @@ export function assertSportradarCycleBudget(client, config) {
   }
 }
 
-function utcDate(offset) {
-  return new Date(Date.now() + offset * DAY_MS).toISOString().slice(0, 10);
+function utcDate(offset, nowMs = Date.now()) {
+  return new Date(nowMs + offset * DAY_MS).toISOString().slice(0, 10);
 }
 
-async function refreshCoverage(config, client, { allowFetch = true } = {}) {
-  const cached = await redis.get(COVERAGE_KEY);
+async function refreshCoverage(config, client, { allowFetch = true, redisClient = redis, now = Date.now } = {}) {
+  const cached = await redisClient.get(COVERAGE_KEY);
   if (cached) {
     try {
       const value = JSON.parse(cached);
-      if (value?.checkedAt && Date.now() - Date.parse(value.checkedAt) < COVERAGE_TTL_SECONDS * 1000) return value;
+      if (value?.checkedAt && now() - Date.parse(value.checkedAt) < COVERAGE_TTL_SECONDS * 1000) return value;
     } catch { /* refresh malformed cache below */ }
   }
 
@@ -83,20 +83,20 @@ async function refreshCoverage(config, client, { allowFetch = true } = {}) {
   }
 
   const coverage = {
-    checkedAt: new Date().toISOString(),
+    checkedAt: new Date(now()).toISOString(),
     sport: { id: selectedSport.id, name: selectedSport.name, type: selectedSport.type || null },
     books: books.map(book => ({ id: book.id, name: book.name })),
     competitions: competitions
       .filter(item => item?.markets === true)
       .map(item => ({ id: item.id, name: item.name, markets: item.markets === true }))
   };
-  await redis.set(COVERAGE_KEY, JSON.stringify(coverage), { EX: COVERAGE_TTL_SECONDS });
+  await redisClient.set(COVERAGE_KEY, JSON.stringify(coverage), { EX: COVERAGE_TTL_SECONDS });
   return coverage;
 }
 
-async function runCycle(config, client) {
+export async function runCycle(config, client, { redisClient = redis, persistSnapshot = persistSportsbookSnapshot, now = Date.now } = {}) {
   const token = randomUUID();
-  const lock = await redis.set(LOCK_KEY, token, { NX: true, PX: 30 * 60 * 1000 });
+  const lock = await redisClient.set(LOCK_KEY, token, { NX: true, PX: 30 * 60 * 1000 });
   if (!lock) return { skipped: "another worker owns the poll lock" };
 
   client.cycleCalls = 0;
@@ -111,7 +111,7 @@ async function runCycle(config, client) {
   let budgetLimited = false;
   let futureRefreshDeferred = false;
   let coverage = null;
-  const today = utcDate(0);
+  const today = utcDate(0, now());
   const futureCandidates = [];
 
   try {
@@ -119,9 +119,9 @@ async function runCycle(config, client) {
     // last-known-good cache visible while refreshing one overdue date/cycle.
     for (const sportId of config.sportIds) {
       for (let day = 1; day <= config.daysAhead; day += 1) {
-        const date = utcDate(day);
+        const date = utcDate(day, now());
         const key = marketDateCacheKey(sportId, date);
-        const raw = await redis.get(key);
+        const raw = await redisClient.get(key);
         let cache = null;
         if (raw) {
           try {
@@ -137,20 +137,20 @@ async function runCycle(config, client) {
     // If daily coverage discovery is due, reserve its three requests and
     // defer future refresh until a later cycle.
     let coverageCacheFresh = false;
-    const coverageRaw = await redis.get(COVERAGE_KEY);
+    const coverageRaw = await redisClient.get(COVERAGE_KEY);
     if (coverageRaw) {
       try {
         const cached = JSON.parse(coverageRaw);
         const checkedAt = Date.parse(cached?.checkedAt || "");
         coverageCacheFresh = Number.isFinite(checkedAt) &&
-          Date.now() - checkedAt >= 0 &&
-          Date.now() - checkedAt < COVERAGE_TTL_SECONDS * 1000;
+          now() - checkedAt >= 0 &&
+          now() - checkedAt < COVERAGE_TTL_SECONDS * 1000;
       } catch { /* refresh malformed coverage cache below */ }
     }
     const futureCandidate = coverageCacheFresh
       ? selectFutureMarketRefreshCandidate(
           futureCandidates.map(({ sportId, date, cache }) => ({ sportId, date, cache })),
-          Date.now(),
+          now(),
           config.futureMarketRefreshIntervalMs
         )
       : null;
@@ -166,9 +166,9 @@ async function runCycle(config, client) {
         error.pagination = result.pagination;
         throw error;
       }
-      const fetchedAt = new Date().toISOString();
+      const fetchedAt = new Date(now()).toISOString();
       const rows = normalizeDailySportEventMarkets(result.body, sportId, fetchedAt)
-        .map(event => ({ ...event, marketSnapshotAt: fetchedAt }));
+        .map(event => ({ ...event, marketSnapshotAt: fetchedAt, marketFeedDate: date }));
       marketFeeds.push({
         sportId, date, maxResults: result.pagination?.total ?? null,
         pages: result.pagination?.pages ?? 0, returned: result.pagination?.received ?? 0,
@@ -180,7 +180,7 @@ async function runCycle(config, client) {
         freshEvents.set(event.id, event);
       }
       if (future) {
-        await redis.set(marketDateCacheKey(sportId, date), JSON.stringify({
+        await redisClient.set(marketDateCacheKey(sportId, date), JSON.stringify({
           version: 1, sportId, date, fetchedAt,
           pagination: result.pagination, events: rows
         }), { EX: config.marketDateCacheTtlSeconds });
@@ -266,11 +266,11 @@ async function runCycle(config, client) {
     const discoveryCalls = 3;
     const canRefreshCoverage = !quotaLimited && !budgetLimited &&
       client.cycleCalls + discoveryCalls <= config.maxCallsPerCycle;
-    coverage = await refreshCoverage(config, client, { allowFetch: canRefreshCoverage });
+    coverage = await refreshCoverage(config, client, { allowFetch: canRefreshCoverage, redisClient, now });
 
     const pricedEvents = [...events.values()];
     const freshSnapshotEvents = [...freshEvents.values()];
-    const receivedAt = new Date().toISOString();
+    const receivedAt = new Date(now()).toISOString();
     const sourceTimes = pricedEvents.map(event =>
       Date.parse(event.providerGeneratedAt || "")
     ).filter(Number.isFinite);
@@ -287,7 +287,7 @@ async function runCycle(config, client) {
     // Persist only feeds fetched in this cycle. Re-stamping cached future
     // prices would otherwise make old provider odds appear fresh.
     const persisted = snapshotComplete
-      ? await persistSportsbookSnapshot(freshSnapshotEvents, receivedAt, {
+      ? await persistSnapshot(freshSnapshotEvents, receivedAt, {
           complete: true, scopes: freshScopes
         })
       : {
@@ -319,17 +319,17 @@ async function runCycle(config, client) {
     };
 
     if (snapshot.complete) {
-      await redis.set(SNAPSHOT_KEY, JSON.stringify(snapshot), {
+      await redisClient.set(SNAPSHOT_KEY, JSON.stringify(snapshot), {
         EX: Math.ceil(config.maxSnapshotAgeMs / 1000)
       });
     }
-    await redis.set(FEED_STATUS_KEY, JSON.stringify({
+    await redisClient.set(FEED_STATUS_KEY, JSON.stringify({
       attemptedAt: receivedAt, complete: snapshot.complete,
       horizonComplete, pendingMarketDates, quotaLimited, quotaReason,
       quotaDetails, budgetLimited, futureRefreshDeferred,
       scheduleSync: [], errorCount: errors.length
     }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) });
-    await redis.set(HEARTBEAT_KEY, receivedAt, { EX: 600 });
+    await redisClient.set(HEARTBEAT_KEY, receivedAt, { EX: 600 });
 
     return {
       events: pricedEvents.length, scheduled: pricedEvents.length,
@@ -346,14 +346,14 @@ async function runCycle(config, client) {
       } : null
     };
   } catch (error) {
-    await redis.set(FEED_STATUS_KEY, JSON.stringify({
-      attemptedAt: new Date().toISOString(), complete: false,
+    await redisClient.set(FEED_STATUS_KEY, JSON.stringify({
+      attemptedAt: new Date(now()).toISOString(), complete: false,
       providerError: error?.code || "SPORTRADAR_POLL_FAILED",
       httpStatus: error?.httpStatus || null, retryAfter: error?.retryAfter || null
     }), { EX: Math.ceil(config.maxSnapshotAgeMs / 1000) }).catch(() => {});
     throw error;
   } finally {
-    await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
+    await redisClient.eval("if redisClient.call('GET',KEYS[1])==ARGV[1] then return redisClient.call('DEL',KEYS[1]) else return 0 end", {
       keys: [LOCK_KEY], arguments: [token]
     });
   }

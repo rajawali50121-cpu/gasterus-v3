@@ -11,8 +11,12 @@ const validSnapshot = {
   budgetLimited: false,
   truncated: false,
   errors: [],
+  marketFeeds: [{ sportId: "sr:sport:1", date: "2026-11-25", maxResults: 1, pages: 1, returned: 1, complete: true, cached: false, fetchedAt: new Date(now - 60_000).toISOString() }],
   events: [{
     id: "sr:sport_event:123",
+    sportId: "sr:sport:1",
+    marketFeedDate: "2026-11-25",
+    marketSnapshotAt: new Date(now - 60_000).toISOString(),
     scheduled: "2026-11-25T10:00:00.000Z",
     status: "not_started",
     startTimeConfirmed: true,
@@ -246,4 +250,63 @@ test("ambiguous or absent mapping leaves all odds display-only", async () => {
   assert.equal(result.events[0].markets[0].bettable, false);
   assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
   assert.equal(result.betAcceptanceEnabled, false);
+});
+
+test("public feed accepts only explicit Boolean false for prematch market status", async () => {
+  for (const live of [undefined, null, "false", "true", true, 0]) {
+    const market = { ...validSnapshot.events[0].markets[0] };
+    if (live === undefined) delete market.live;
+    else market.live = live;
+    await assert.rejects(
+      readPublicSportsbookSnapshot({
+        redis: redisWith({ ...validSnapshot, events: [{ ...validSnapshot.events[0], markets: [market] }] }),
+        now, loadMappings: async () => ({ rows: [] })
+      }),
+      error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE"
+    );
+  }
+});
+
+test("public feed excludes removed bookmakers and outcomes and recomputes active counts", async () => {
+  const market = { ...validSnapshot.events[0].markets[0], books: [
+    { id: "active", removed: false, outcomes: [{ type: "home", oddsDecimal: 2.1 }] },
+    { id: "removed-bool", removed: true, outcomes: [{ type: "home", oddsDecimal: 3.1 }] },
+    { id: "removed-string", removed: "true", outcomes: [{ type: "home", oddsDecimal: 4.1 }] },
+    { id: "active-with-removed-outcome", removed: false, outcomes: [
+      { type: "home", oddsDecimal: 1.9, removed: false },
+      { type: "away", oddsDecimal: 2.4, removed: true }
+    ]}
+  ] };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith({ ...validSnapshot, events: [{ ...validSnapshot.events[0], markets: [market] }] }),
+    now, loadMappings: async () => ({ rows: [] })
+  });
+  assert.deepEqual(result.events[0].markets[0].books.map(book => book.id), ["active", "active-with-removed-outcome"]);
+  assert.equal(result.outcomeCount, 2);
+  assert.equal(result.marketCount, 1);
+  assert.equal(result.eventCount, 1);
+  assert.equal("removedOutcomes" in result.events[0].markets[0].books[1], false);
+});
+
+test("public feed excludes cached odds older than one hour even when global snapshot is fresh", async () => {
+  const staleAt = new Date(now - 60 * 60 * 1000 - 1).toISOString();
+  const staleEvent = { ...validSnapshot.events[0], marketSnapshotAt: staleAt,
+    markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: staleAt }] };
+  await assert.rejects(
+    readPublicSportsbookSnapshot({
+      redis: redisWith({ ...validSnapshot, events: [staleEvent] }),
+      now, loadMappings: async () => ({ rows: [] })
+    }),
+    error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE"
+  );
+});
+
+test("public feed rejects malformed feed pagination metadata", async () => {
+  await assert.rejects(
+    readPublicSportsbookSnapshot({
+      redis: redisWith({ ...validSnapshot, marketFeeds: [{ ...validSnapshot.marketFeeds[0], pages: 0 }] }),
+      now
+    }),
+    error => error.code === "SPORTSBOOK_FEED_INCOMPLETE"
+  );
 });

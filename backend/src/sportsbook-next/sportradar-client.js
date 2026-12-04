@@ -132,21 +132,56 @@ export class SportradarClient {
       if (!Array.isArray(rows)) {
         throw providerError("SPORTRADAR_BULK_MARKETS_SHAPE_INVALID", "Sportradar Prematch Daily Sport Event Markets response is missing a documented event array");
       }
+
+      const offsetHeader = result.headers.get("x-offset");
+      const offset = offsetHeader === null ? start : Number(offsetHeader);
+      if (!Number.isSafeInteger(offset) || offset !== start) {
+        throw providerError("SPORTRADAR_MARKET_PAGINATION_OFFSET_MISMATCH", "X-Offset does not match the requested page offset");
+      }
+
+      const totalHeader = result.headers.get("x-max-results");
+      const resultHeader = result.headers.get("x-result");
+      const total = totalHeader === null ? null : Number(totalHeader);
+      const returned = resultHeader === null ? rows.length : Number(resultHeader);
+      if ((totalHeader !== null && (!Number.isSafeInteger(total) || total < 0)) ||
+          (resultHeader !== null && (!Number.isSafeInteger(returned) || returned < 0))) {
+        throw providerError("SPORTRADAR_MARKET_PAGINATION_HEADER_INVALID", "Invalid Odds Comparison pagination header");
+      }
+      if (returned !== rows.length || returned > pageSize) {
+        throw providerError("SPORTRADAR_MARKET_PAGINATION_COUNT_MISMATCH", "X-Result does not match the requested page size or returned event array");
+      }
+      if (total !== null) {
+        if (reportedTotal !== null && reportedTotal !== total) {
+          throw providerError("SPORTRADAR_MARKET_PAGINATION_TOTAL_CHANGED", "X-Max-Results changed during pagination");
+        }
+        reportedTotal = total;
+      }
+
+      const nextStart = start + returned;
+      if (reportedTotal !== null && (nextStart > reportedTotal || items.length + returned > reportedTotal)) {
+        throw providerError("SPORTRADAR_MARKET_PAGINATION_TOTAL_MISMATCH", "Returned event count exceeds X-Max-Results");
+      }
       items.push(...rows);
-      const reportedHeader = result.headers.get("x-max-results"), receivedHeader = result.headers.get("x-result");
-      const reported = reportedHeader === null ? null : Number(reportedHeader), received = receivedHeader === null ? null : Number(receivedHeader);
-      if (reportedHeader !== null && (!Number.isSafeInteger(reported) || reported < 0)) throw providerError("SPORTRADAR_MARKET_PAGINATION_HEADER_INVALID", "Invalid X-Max-Results header");
-      if (receivedHeader !== null && (!Number.isSafeInteger(received) || received < 0)) throw providerError("SPORTRADAR_MARKET_PAGINATION_HEADER_INVALID", "Invalid X-Result header");
-      const returnedCount = receivedHeader === null ? rows.length : received;
-      if (receivedHeader !== null && returnedCount !== rows.length) throw providerError("SPORTRADAR_MARKET_PAGINATION_COUNT_MISMATCH", "X-Result does not match returned event array");
-      if (reported !== null) reportedTotal = reported;
-      const nextStart = start + returnedCount;
-      const hasMore = reportedTotal !== null ? nextStart < reportedTotal : receivedHeader !== null ? returnedCount >= pageSize : rows.length >= pageSize;
-      if (hasMore && returnedCount === 0) throw providerError("SPORTRADAR_MARKET_PAGINATION_STALLED", "Empty page before X-Max-Results");
-      if (!hasMore) { complete = true; break; }
+
+      const hasMore = reportedTotal !== null
+        ? nextStart < reportedTotal
+        : returned >= pageSize;
+      if (reportedTotal !== null && hasMore && returned < pageSize) {
+        throw providerError("SPORTRADAR_MARKET_PAGINATION_SHORT_PAGE", "X-Result ended a page before X-Max-Results was reached");
+      }
+      if (hasMore && returned === 0) {
+        throw providerError("SPORTRADAR_MARKET_PAGINATION_STALLED", "Empty page before X-Max-Results");
+      }
+      if (!hasMore) {
+        complete = true;
+        break;
+      }
       start = nextStart;
     }
-    if (reportedTotal !== null && items.length >= reportedTotal) complete = true;
+
+    if (reportedTotal !== null && complete && items.length !== reportedTotal) {
+      throw providerError("SPORTRADAR_MARKET_PAGINATION_TOTAL_MISMATCH", "Completed page count does not equal X-Max-Results");
+    }
     if (!complete && pages >= maxPages) {
       throw providerError("SPORTRADAR_MARKET_PAGINATION_GUARD_REACHED", "Daily Sport Event Markets pagination exceeded the safety guard before completion");
     }

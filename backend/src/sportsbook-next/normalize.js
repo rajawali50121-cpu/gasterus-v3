@@ -10,6 +10,12 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
   if (typeof eventId !== "string" || !eventId.startsWith("sr:sport_event:")) {
     throw new Error("SPORTRADAR_EVENT_ID_INVALID");
   }
+  const providerGeneratedAtRaw = payload?.generated_at;
+  const providerGeneratedAtValid = typeof providerGeneratedAtRaw === "string" &&
+    Number.isFinite(Date.parse(providerGeneratedAtRaw));
+  const providerGeneratedAt = providerGeneratedAtValid
+    ? new Date(providerGeneratedAtRaw).toISOString() : null;
+  const providerGeneratedAtInvalid = providerGeneratedAtRaw != null && !providerGeneratedAtValid;
   const markets = arr(payload?.markets).flatMap(market => {
     const marketId = market?.id;
     if (typeof marketId !== "string" || !/^sr:market:\d+$/.test(marketId)) return [];
@@ -67,14 +73,15 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
     return [{
       id: marketId, key: `${marketId}|${name}`, name,
       specifiers: market.specifiers ?? null,
-      live: market.is_live === true, books, removedBooks
+      live: typeof market.is_live === "boolean" ? market.is_live : null, books, removedBooks
     }];
   });
   return {
     schemaVersion: 1,
     provider: "sportradar-odds-comparison-prematch-v2",
     fetchedAt,
-    providerGeneratedAt: typeof payload?.generated_at === "string" && Number.isFinite(Date.parse(payload.generated_at)) ? new Date(payload.generated_at).toISOString() : null,
+    providerGeneratedAt,
+    providerGeneratedAtInvalid,
     event: {
       id: eventId,
       scheduled: event.start_time ?? null,
@@ -100,6 +107,7 @@ export function normalizeDailySportEventMarkets(payload, sportId, fetchedAt = ne
     return [{
       ...normalized.event,
       providerGeneratedAt: normalized.providerGeneratedAt,
+      providerGeneratedAtInvalid: normalized.providerGeneratedAtInvalid,
       sportId,
       competition: item?.sport_event_context?.competition?.name ?? item?.competition?.name ?? null,
       competitionId: item?.sport_event_context?.competition?.id ?? item?.competition?.id ?? null,

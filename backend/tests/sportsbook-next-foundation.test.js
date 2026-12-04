@@ -5,6 +5,8 @@ import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
 import { getSportradarQuotaUsage, reserveSportradarCall } from "../src/sportsbook-next/quota.js";
 import { normalizeDailySportEventMarkets, normalizeEventMarkets } from "../src/sportsbook-next/normalize.js";
 import { marketDateCacheKey, isUsableMarketDateCache, selectFutureMarketRefreshCandidate } from "../src/sportsbook-next/market-date-cache.js";
+import { runCycle } from "../src/sportsbook-next/worker.js";
+import { readPublicSportsbookSnapshot } from "../src/sportsbook-next/public-feed.js";
 
 const env = {
   SPORTRADAR_API_KEY: "test-key",
@@ -61,12 +63,14 @@ test("future market cache selects missing dates first and then the stalest compl
   const now = Date.parse("2026-11-30T12:00:00.000Z");
   const fresh = {
     fetchedAt: "2026-11-30T10:00:00.000Z",
-    pagination: { complete: true, total: 50, pages: 1 },
+    sportId: "sr:sport:1", date: "2026-12-01",
+    pagination: { complete: true, total: 0, received: 0, pages: 1 },
     events: []
   };
   const stale = {
     fetchedAt: "2026-11-29T10:00:00.000Z",
-    pagination: { complete: true, total: 50, pages: 1 },
+    sportId: "sr:sport:1", date: "2026-12-03",
+    pagination: { complete: true, total: 0, received: 0, pages: 1 },
     events: []
   };
   assert.equal(marketDateCacheKey("sr:sport:1", "2026-12-01"),
@@ -75,6 +79,9 @@ test("future market cache selects missing dates first and then the stalest compl
     /SPORTRADAR_MARKET_DATE_CACHE_KEY_INVALID/);
   assert.equal(isUsableMarketDateCache(fresh), true);
   assert.equal(isUsableMarketDateCache({ ...fresh, pagination: { complete: false } }), false);
+  assert.equal(isUsableMarketDateCache({ ...fresh, pagination: { complete: true, pages: 0, received: 0, total: 0 } }), false);
+  assert.equal(isUsableMarketDateCache({ ...fresh, pagination: { complete: true, pages: 1, received: 1, total: 1 } }), false);
+  assert.equal(isUsableMarketDateCache({ ...fresh, pagination: { complete: true, pages: 1, received: 0, total: 1 } }), false);
 
   const candidates = [
     { sportId: "sr:sport:1", date: "2026-12-02", cache: fresh },
@@ -312,17 +319,48 @@ test("bulk pagination continues on a full page when provider pagination headers 
 });
 
 
-test("bulk market pagination advances by X-Result for a short page", async () => {
+test("bulk market pagination validates documented offsets and consistent totals", async () => {
   const config = loadSportsbookConfig(env), offsets = [];
   const client = new SportradarClient(config, { fetchImpl: async url => {
     const parsed = new URL(url), start = Number(parsed.searchParams.get("start")); offsets.push(start);
-    const count = start === 0 ? 20 : 50;
-    return { ok: true, status: 200, headers: { get: name => name === "x-max-results" ? "70" : name === "x-result" ? String(count) : null },
+    const count = start === 0 ? 50 : 20;
+    return { ok: true, status: 200, headers: { get: name => ({
+      "x-max-results": "70", "x-offset": String(start), "x-result": String(count)
+    }[name] ?? null) },
       json: async () => ({ sport_schedule_sport_event_markets: Array.from({ length: count }, (_, i) => ({ sport_event: { id: `sr:sport_event:${start+i}` }, markets: [] })) }) };
   }});
   const result = await client.getAllDailySportEventMarkets("sr:sport:1", "2026-11-24");
   assert.equal(result.pagination.pages, 2); assert.equal(result.pagination.received, 70);
-  assert.equal(result.pagination.total, 70); assert.deepEqual(offsets, [0, 20]);
+  assert.equal(result.pagination.total, 70); assert.deepEqual(offsets, [0, 50]);
+});
+
+test("bulk pagination rejects short pages before the declared total", async () => {
+  const config = loadSportsbookConfig(env);
+  const client = new SportradarClient(config, { fetchImpl: async url => {
+    const start = Number(new URL(url).searchParams.get("start"));
+    return { ok: true, status: 200, headers: { get: name => ({
+      "x-max-results": "70", "x-offset": String(start), "x-result": "20"
+    }[name] ?? null) },
+      json: async () => ({ sport_schedule_sport_event_markets: Array.from({ length: 20 }, (_, i) => ({ sport_event: { id: `sr:sport_event:${start+i}` }, markets: [] })) }) };
+  }});
+  await assert.rejects(client.getAllDailySportEventMarkets("sr:sport:1", "2026-11-24"),
+    error => error.code === "SPORTRADAR_MARKET_PAGINATION_SHORT_PAGE");
+});
+
+test("bulk pagination rejects incorrect X-Offset and contradictory totals", async () => {
+  const config = loadSportsbookConfig(env);
+  const badOffset = new SportradarClient(config, { fetchImpl: async () => ({
+    ok: true, status: 200, headers: { get: name => name === "x-offset" ? "5" : null },
+    json: async () => ({ sport_schedule_sport_event_markets: [] })
+  }) });
+  await assert.rejects(badOffset.getAllDailySportEventMarkets("sr:sport:1", "2026-11-24"),
+    error => error.code === "SPORTRADAR_MARKET_PAGINATION_OFFSET_MISMATCH");
+  const badTotal = new SportradarClient(config, { fetchImpl: async () => ({
+    ok: true, status: 200, headers: { get: name => name === "x-max-results" ? "0" : null },
+    json: async () => ({ sport_schedule_sport_event_markets: [{ sport_event: { id: "sr:sport_event:1" } }] })
+  }) });
+  await assert.rejects(badTotal.getAllDailySportEventMarkets("sr:sport:1", "2026-11-24"),
+    error => error.code === "SPORTRADAR_MARKET_PAGINATION_TOTAL_MISMATCH");
 });
 
 test("bulk daily markets reads the official Prematch root key and logs safe response metadata", async () => {
@@ -559,4 +597,104 @@ test("normalizer rejects malformed event identity instead of silently dropping t
   assert.throws(() => normalizeDailySportEventMarkets({
     sport_schedule_sport_event_markets: [{ sport_event: { id: "not-a-provider-event" }, markets: [] }]
   }, "sr:sport:1"), /SPORTRADAR_EVENT_ID_INVALID/);
+});
+
+test("worker cache round-trip keeps future odds receipt timestamps and filters stale cached prices", async () => {
+  const now = Date.parse("2026-12-04T09:00:00.000Z");
+  const today = new Date(now).toISOString().slice(0, 10);
+  const futureDate = new Date(now + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const oldFetchedAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+  const futureEvent = {
+    id: "sr:sport_event:future",
+    sportId: "sr:sport:1",
+    marketFeedDate: futureDate,
+    marketSnapshotAt: oldFetchedAt,
+    scheduled: `${futureDate}T18:00:00.000Z`,
+    status: "not_started",
+    startTimeConfirmed: true,
+    replacedBy: null,
+    providerGeneratedAt: null,
+    providerGeneratedAtInvalid: false,
+    home: "Future Home",
+    away: "Future Away",
+    markets: [{ id: "sr:market:1", name: "1X2", live: false, books: [
+      { id: "sr:book:1", name: "Book", outcomes: [
+        { id: "sr:outcome:1", type: "home", oddsDecimal: 2.1, removed: false }
+      ] }
+    ] }]
+  };
+  const cache = {
+    version: 1, sportId: "sr:sport:1", date: futureDate, fetchedAt: oldFetchedAt,
+    pagination: { complete: true, pages: 1, received: 1, total: 1 },
+    events: [futureEvent]
+  };
+  const values = new Map([
+    ["sportsbook:next:coverage:v1", JSON.stringify({
+      checkedAt: new Date(now - 60 * 60 * 1000).toISOString(),
+      sport: { id: "sr:sport:1", name: "Soccer" }, books: [], competitions: []
+    })],
+    [marketDateCacheKey("sr:sport:1", futureDate), JSON.stringify(cache)]
+  ]);
+  const fakeRedis = {
+    get: async key => values.get(key) ?? null,
+    set: async (key, value) => { values.set(key, value); return "OK"; },
+    eval: async () => 1
+  };
+  const fakeClient = {
+    cycleCalls: 0,
+    getAllDailySportEventMarkets: async (sportId, date) => {
+      assert.equal(sportId, "sr:sport:1");
+      assert.equal(date, today);
+      return {
+        body: { generated_at: new Date(now).toISOString(), sport_events: [{
+          sport_event: {
+            id: "sr:sport_event:today",
+            start_time: `${today}T20:00:00.000Z`,
+            start_time_confirmed: true,
+            status: "not_started",
+            competitors: [{ qualifier: "home", name: "Today Home" }, { qualifier: "away", name: "Today Away" }]
+          },
+          markets: [{ id: "sr:market:1", name: "1X2", is_live: false, books: [
+            { id: "sr:book:1", name: "Book", removed: false, outcomes: [
+              { id: "sr:outcome:1", type: "home", odds_decimal: "1.95", removed: false }
+            ] }
+          ] }]
+        }] },
+        pagination: { complete: true, pages: 1, received: 1, total: 1 }
+      };
+    }
+  };
+  const config = {
+    sportIds: ["sr:sport:1"],
+    daysAhead: 1,
+    marketPageSize: 50,
+    futureMarketRefreshIntervalMs: 24 * 60 * 60 * 1000,
+    marketDateCacheTtlSeconds: 8 * 24 * 60 * 60,
+    maxCallsPerCycle: 4,
+    maxSnapshotAgeMs: 5 * 60 * 60 * 1000
+  };
+  const result = await runCycle(config, fakeClient, {
+    redisClient: fakeRedis,
+    persistSnapshot: async () => ({ persisted: true }),
+    now: () => now
+  });
+  assert.equal(result.complete, true);
+  const snapshot = JSON.parse(values.get("sportsbook:next:snapshot:v1"));
+  assert.equal(snapshot.fetchedAt, new Date(now).toISOString());
+  const cachedEvent = snapshot.events.find(event => event.id === "sr:sport_event:future");
+  assert.equal(cachedEvent.marketSnapshotAt, oldFetchedAt);
+  assert.equal(cachedEvent.marketFeedDate, futureDate);
+  const cachedFeed = snapshot.marketFeeds.find(feed => feed.date === futureDate);
+  assert.equal(cachedFeed.fetchedAt, oldFetchedAt);
+  assert.equal(cachedFeed.cached, true);
+
+  const projection = await readPublicSportsbookSnapshot({
+    redis: { get: async () => values.get("sportsbook:next:snapshot:v1") },
+    now,
+    loadMappings: async () => ({ rows: [] })
+  });
+  assert.deepEqual(projection.events.map(event => event.id), ["sr:sport_event:today"]);
+  assert.equal(projection.eventCount, 1);
+  assert.equal(projection.marketCount, 1);
+  assert.equal(projection.outcomeCount, 1);
 });
