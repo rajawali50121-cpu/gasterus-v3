@@ -1,5 +1,5 @@
 'use strict';
-const form=document.getElementById('loginForm'),username=document.getElementById('username'),password=document.getElementById('password'),button=document.getElementById('loginButton'),message=document.getElementById('loginMessage');
+const form=document.getElementById('loginForm'),username=document.getElementById('username'),password=document.getElementById('password'),button=document.getElementById('loginButton'),message=document.getElementById('loginMessage'),existingSession=document.getElementById('existingSession');
 const OWNER_API='/admin-api/owner';
 let navigating=false;
 
@@ -19,7 +19,7 @@ async function readOwnerSession(){
 function openPanel(){
   if(navigating)return;
   navigating=true;
-  location.replace('owner-v2.html');
+  location.assign('owner-v2.html');
 }
 
 form.addEventListener('submit',async event=>{
@@ -41,11 +41,8 @@ form.addEventListener('submit',async event=>{
     if(!response.ok)throw new Error(payload?.error?.message||'Login gagal.');
     if(!payload?.data?.user?.roles?.includes('OWNER'))throw new Error('Akun tidak memiliki akses OWNER.');
 
-    // Do not send the browser to the panel until the HttpOnly session cookie
-    // has actually completed a same-origin round trip.
     const session=await readOwnerSession();
-    if(!session)throw new Error('Login diterima, tetapi sesi OWNER tidak terbaca kembali. Panel tidak dibuka agar tidak terjadi redirect berulang. Muat ulang halaman lalu coba login sekali lagi.');
-
+    if(!session)throw new Error('Login diterima, tetapi sesi OWNER tidak terbaca. Status HTTP /me tidak mengonfirmasi sesi. Periksa kembali koneksi admin.');
     password.value='';
     openPanel();
   }catch(error){
@@ -59,5 +56,8 @@ form.addEventListener('submit',async event=>{
   }
 });
 
-// A cached or non-JSON HTTP 200 is not proof of an authenticated OWNER session.
-readOwnerSession().then(session=>{if(session)openPanel()}).catch(()=>{});
+// A valid existing session is offered as a manual action. Never auto-navigate
+// from this page: /me may be healthy while a dashboard data endpoint is not.
+readOwnerSession().then(session=>{
+  if(existingSession)existingSession.hidden=!session;
+}).catch(()=>{if(existingSession)existingSession.hidden=true});
