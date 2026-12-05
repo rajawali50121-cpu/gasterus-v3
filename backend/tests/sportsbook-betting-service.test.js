@@ -5,6 +5,7 @@ import {
   decimalOddsToMicros,
   normalizeSportsbookLegInput,
   getSportsbookBetAcceptanceReadiness,
+  combineSportsbookReadinessWithFeed,
   calculateSoccerResultQuotaRequirement,
   calculateRequiredSportsbookRiskReserve,
   getSportsbookBetLimits,
@@ -676,4 +677,43 @@ test("per-ticket provider schedule validation replaces a separate Daily Schedule
   });
   assert.equal(readiness.enabled, true);
   assert.deepEqual(readiness.reasons, []);
+});
+
+
+test("effective bet acceptance requires fresh bettable feed selections", () => {
+  const globalReadiness = {
+    enabled: true,
+    reasons: [],
+    bettingLimits: { single: { configured: true } }
+  };
+  const staleFeed = { betAcceptanceEnabled: false };
+  const result = combineSportsbookReadinessWithFeed(globalReadiness, staleFeed);
+
+  assert.equal(result.enabled, false);
+  assert.equal(result.hasFreshBettableSelection, false);
+  assert.ok(result.reasons.includes("NO_FRESH_BETTABLE_SELECTIONS"));
+  assert.deepEqual(result.bettingLimits, globalReadiness.bettingLimits);
+});
+
+test("effective bet acceptance remains enabled only when global readiness and fresh feed both pass", () => {
+  const globalReadiness = { enabled: true, reasons: [] };
+  const freshFeed = { betAcceptanceEnabled: true };
+  const result = combineSportsbookReadinessWithFeed(globalReadiness, freshFeed);
+
+  assert.equal(result.enabled, true);
+  assert.equal(result.hasFreshBettableSelection, true);
+  assert.deepEqual(result.reasons, []);
+});
+
+test("fresh feed selections cannot override a failed global readiness gate", () => {
+  const globalReadiness = {
+    enabled: false,
+    reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"]
+  };
+  const freshFeed = { betAcceptanceEnabled: true };
+  const result = combineSportsbookReadinessWithFeed(globalReadiness, freshFeed);
+
+  assert.equal(result.enabled, false);
+  assert.equal(result.hasFreshBettableSelection, true);
+  assert.deepEqual(result.reasons, ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"]);
 });
