@@ -28,7 +28,7 @@ import { requestMemberPasswordReset, resetMemberPasswordByToken } from './passwo
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
-import { createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets, toMemberSportsbookReadiness } from './sportsbook-next/betting-service.js';
+import { combineSportsbookReadinessWithFeed, createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets, toMemberSportsbookReadiness } from './sportsbook-next/betting-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 
@@ -43,6 +43,17 @@ async function memberSession(request){internal(request,'member');return session(
 async function optionalMemberSession(request){internal(request,'member');try{return await session(request,'MEMBER');}catch{return null;}}
 async function ownerSession(request,permission){internal(request,'admin');const s=await session(request,'OWNER');const {rows}=await query(`SELECT username,status,EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role_code='OWNER') AS is_owner FROM users WHERE id=$1`,[s.userId]);assert(rows[0]?.status==='ACTIVE'&&rows[0]?.is_owner,403,'Akses khusus OWNER tidak tersedia.','OWNER_REQUIRED');s.roles=['OWNER'];if(permission)requirePermission(s,permission);return s;}
 
+async function getSportsbookReadinessWithSnapshot() {
+  const [snapshot, readiness] = await Promise.all([
+    readPublicSportsbookSnapshot({ redis }),
+    getSportsbookBetAcceptanceReadiness({ redis })
+  ]);
+  return {
+    snapshot,
+    readiness: combineSportsbookReadinessWithFeed(readiness, snapshot)
+  };
+}
+
 
 // ============================================================================
 // PHASE 1 CRITICAL: Health Check Endpoints for Toto Markets
@@ -54,10 +65,7 @@ add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await red
 
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
-  const [snapshot,readiness]=await Promise.all([
-    readPublicSportsbookSnapshot({redis}),
-    getSportsbookBetAcceptanceReadiness({redis})
-  ]);
+  const {snapshot,readiness}=await getSportsbookReadinessWithSnapshot();
   ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
@@ -68,22 +76,20 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   if(feedStatusRaw){
     try{feedStatus=JSON.parse(feedStatusRaw);}catch{throw new AppError(503,'Status feed Sportradar tidak valid.','SPORTSBOOK_STATUS_INVALID');}
   }
-  const [snapshot,readiness]=await Promise.all([
-    readPublicSportsbookSnapshot({redis}),
-    getSportsbookBetAcceptanceReadiness({redis})
-  ]);
+  const {snapshot,readiness}=await getSportsbookReadinessWithSnapshot();
   const feedDegraded=feedStatus?.complete===false;
   const providerError=feedDegraded?(feedStatus.providerError|| (feedStatus.quotaLimited?'SPORTRADAR_QUOTA_LIMITED':'SPORTRADAR_POLL_FAILED')):null;
   ok(res,{...snapshot,feedDegraded,feedWarning:feedDegraded?'Pembaruan odds Sportradar gagal; menampilkan snapshot terakhir yang berhasil.':null,providerError,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
   await memberSession(req);
-  const readiness=await getSportsbookBetAcceptanceReadiness({redis});
+  const {readiness}=await getSportsbookReadinessWithSnapshot();
   ok(res,toMemberSportsbookReadiness(readiness));
 });
 add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   await ownerSession(req);
-  ok(res,await getSportsbookBetAcceptanceReadiness({redis}));
+  const {readiness}=await getSportsbookReadinessWithSnapshot();
+  ok(res,readiness);
 });
 add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
   await ownerSession(req);
