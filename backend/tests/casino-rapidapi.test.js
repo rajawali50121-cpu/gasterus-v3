@@ -11,9 +11,14 @@ test('normalizeProviders maps games array to coded categories', () => {
   assert.equal(out.find((p) => p.code === 'EVOLUTIONLIVE').category, 'LIVE_CASINO');
   assert.equal(out.find((p) => p.code === 'CMDSPORTS').category, 'SPORTSBOOK');
   assert.equal(out.find((p) => p.code === 'AVIATOR').category, 'CRASH_ARCADE');
+  const betnex = casino.normalizeProviders({ success: true, data: [{ code: 'PG', name: 'PGSoft', status: 1 }] });
+  assert.equal(betnex[0].code, 'PG');
+  assert.equal(betnex[0].category, 'SLOTS');
 });
 test('casinoRapidApiStatus never leaks key', () => {
   const status = casino.casinoRapidApiStatus();
+  assert.equal(status.currency, 'IDR');
+  assert.equal(status.catalogCurrency, 'INR');
   assert.equal('key' in status, false);
   assert.equal('rapidApiKey' in status, false);
   assert.equal(JSON.stringify(status).toLowerCase().includes('rapidapi-key'), false);
@@ -69,7 +74,7 @@ test('demo launch POST is not cached and sends money=0', async () => {
   };
   try {
     const result = await casino.launchCasinoDemo('550e8400-e29b-41d4-a716-446655440000', { gameId: '1189baca' });
-    assert.equal(call.url, `https://${casino.casinoRapidApiStatus().host}/casino/getgameurl`);
+    assert.equal(call.url, 'https://live-casino-slots-evolution-jili-and-50-plus-provider.p.rapidapi.com/casino/getgameurl');
     assert.equal(call.options.method, 'POST');
     assert.equal(JSON.parse(call.options.body).money, 0);
     assert.equal(call.options.headers['x-rapidapi-key'], 'test-rapidapi-key');
