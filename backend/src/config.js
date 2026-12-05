@@ -142,6 +142,7 @@ export const config = Object.freeze({
 
   betnexApiKey,
   betnexCallbackKey,
+  betnexBaseUrl: text('BETNEX_BASE_URL', 'http://livecasinoapi.betnex.co:8055/casino'),
   betnexProtocolVerified,
   betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
 });

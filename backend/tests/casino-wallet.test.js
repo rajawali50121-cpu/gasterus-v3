@@ -168,7 +168,7 @@ test('real Betnex launch reads ledger balance and sends JSON only to the direct 
   } finally {
     globalThis.setTimeout = originalSetTimeout;
   }
-  assert.equal(call.url, 'https://livecasinoapi.betnex.co/casino/getgameurl');
+  assert.equal(call.url, 'http://livecasinoapi.betnex.co:8055/casino/getgameurl');
   assert.equal(call.options.headers['x-betnex-key'], 'test-betnex-direct-key');
   assert.equal(call.options.headers['content-type'], 'application/json');
   assert.equal(JSON.parse(call.options.body).username, memberAccountCode);
@@ -292,7 +292,7 @@ test('Betnex callback with zero net records its serial without calling postTrans
   assert.equal(store.state.events.size, 1);
 });
 
-test('Betnex callback duplicate serial returns the current ledger balance without changing it', async () => {
+test('Betnex callback duplicate serial returns the original processed balance without changing it', async () => {
   const store = fakeStore(2000);
   const first = await wallet.processBetnexCallback(callback({ bet_amount: 600 }), store);
   assert.equal(first.body.handle, true);
@@ -304,7 +304,7 @@ test('Betnex callback duplicate serial returns the current ledger balance withou
   assert.deepEqual(round.processedSerials, ['serial-001', 'serial-002']);
   const duplicate = await wallet.processBetnexCallback(callback({ bet_amount: 600 }), store);
   assert.equal(duplicate.body.handle, true);
-  assert.equal(duplicate.body.money, 1500);
+  assert.equal(duplicate.body.money, 1400);
   assert.equal(store.state.transfers.length, 2);
   assert.equal(Object.hasOwn([...store.state.events.values()][0].payload, 'api_key'), false);
 });
@@ -479,15 +479,16 @@ test('callback audit insert failure is fire-and-forget and cannot change the cal
   assert.ok(loggedRecord.retainUntil.getTime() - loggedRecord.receivedAt.getTime() >= 90 * 24 * 60 * 60 * 1000);
 });
 
-test('callback route catches wrong or missing internal proxy secrets and responds HTTP 200 handle false', () => {
+test('Betnex callback route is externally reachable and delegates authentication to the callback api_key', () => {
   const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/app.js');
   const app = readFileSync(appPath, 'utf8');
   const routeStart = app.indexOf("add('POST',/^\\/api\\/member\\/casino\\/callback$/");
   const routeEnd = app.indexOf("add('GET',/^\\/api\\/member\\/casino\\/status$/", routeStart);
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   const callbackRoute = app.slice(routeStart, routeEnd);
-  assert.match(callbackRoute, /try\{internal\(req,'member'\);\}catch\{const result=.*recordBetnexCallbackLog\(null,result\);return json\(res,200,/);
-  assert.match(callbackRoute, /handle:false,money:0/);
+  assert.doesNotMatch(callbackRoute, /internal\(req,'member'\)/);
+  assert.match(callbackRoute, /processBetnexCallback\(input\)/);
+  assert.match(callbackRoute, /recordBetnexCallbackLog\(input,result\)/);
 });
 
 test('production config refuses startup when database, redis, or required secrets are absent', () => {
