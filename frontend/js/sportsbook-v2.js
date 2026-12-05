@@ -284,6 +284,7 @@ function readinessReasonText(reason){
     SOCCER_RESULTS_HEARTBEAT_STALE:"Worker hasil pertandingan belum memberikan heartbeat terbaru.",
     SOCCER_RESULTS_WORKER_UNHEALTHY:"Worker hasil pertandingan melaporkan gangguan.",
     PROVIDER_REVALIDATION_DISABLED:"Revalidasi harga langsung ke provider belum aktif.",
+    NO_FRESH_BETTABLE_SELECTIONS:"Belum ada pilihan odds yang masih segar dan dapat dipertaruhkan.",
     SINGLE_BET_LIMITS_NOT_CONFIGURED:"Konfigurasi batas taruhan tunggal belum lengkap atau tidak valid.",
     PARLAY_BET_LIMITS_NOT_CONFIGURED:"Konfigurasi batas mix parlay belum lengkap atau tidak valid.",
     MIN_STAKE_NOT_CONFIGURED:"Batas minimum taruhan belum dikonfigurasi.",
