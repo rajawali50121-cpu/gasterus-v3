@@ -93,8 +93,8 @@ function readinessPanel(r){
   const required=Number.isSafeInteger(r?.requiredRiskReserveBalance)?r.requiredRiskReserveBalance:null;
   const gap=balance!==null&&required!==null?Math.max(0,required-balance):null;
   const quota=r?.soccerQuota||{};
-  const quotaRemaining=Number.isFinite(Number(quota.remaining))?Number(quota.remaining):null;
-  const quotaRequired=Number.isFinite(Number(quota.requiredCalls))?Number(quota.requiredCalls):null;
+  const quotaRemaining=quota.remaining!==null&&quota.remaining!==undefined&&Number.isFinite(Number(quota.remaining))?Number(quota.remaining):null;
+  const quotaRequired=quota.requiredCalls!==null&&quota.requiredCalls!==undefined&&Number.isFinite(Number(quota.requiredCalls))?Number(quota.requiredCalls):null;
   const limits=r?.bettingLimits||{};
   const rows=[
     ['Cadangan risiko aktual',balance===null?'Tidak tersedia':money(balance)],
@@ -107,7 +107,7 @@ function readinessPanel(r){
     ['Heartbeat settlement',r?.settlementHeartbeatAt?dt(r.settlementHeartbeatAt):'Tidak tersedia']
   ];
   const reasonHtml=reasons.length?'<ul class="muted">'+reasons.map(code=>'<li>'+esc(readinessLabels[code]||code.replaceAll('_',' ').toLowerCase())+'</li>').join('')+'</ul>':'<p class="muted">Seluruh pemeriksaan readiness yang tercatat telah lulus.</p>';
-  const limitHtml='<div class="member-detail"><div><small>Taruhan tunggal · maksimum payout</small><b>'+esc(money(limits.single?.maxPayoutIdr))+'</b></div><div><small>Parlay · maksimum payout</small><b>'+esc(money(limits.parlay?.maxPayoutIdr))+'</b></div></div>';
+  const limitHtml='<div class="member-detail"><div><small>Taruhan tunggal · maksimum payout</small><b>'+esc(limits.single?.maxPayoutIdr==null?'Belum dikonfigurasi':money(limits.single.maxPayoutIdr))+'</b></div><div><small>Parlay · maksimum payout</small><b>'+esc(limits.parlay?.maxPayoutIdr==null?'Belum dikonfigurasi':money(limits.parlay.maxPayoutIdr))+'</b></div></div>';
   return '<section class="panel"><div class="toolbar"><h2>Sportsbook Readiness</h2><strong class="pill '+(enabled?'APPROVED':'PENDING')+'">'+(enabled?'SIAP':'TERKUNCI')+'</strong></div><p class="muted">Pemeriksaan read-only dari backend. Panel ini tidak mengubah saldo, kuota, atau status penerimaan taruhan.</p><div class="member-detail">'+rows.map(([a,b])=>'<div><small>'+esc(a)+'</small><b>'+esc(b)+'</b></div>').join('')+'</div>'+limitHtml+'<h3>Alasan / pemeriksaan yang belum lulus</h3>'+reasonHtml+'<button class="btn" id="retryReadiness">↻ Periksa ulang</button></section>';
 }
 async function loadDashboard(){
