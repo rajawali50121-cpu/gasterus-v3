@@ -262,10 +262,10 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       resolvedMemberId = user.id;
       const account = await memberAccount(client, user.id, true);
       resolvedBalance = Number(account.current_balance);
-      if (user.status !== 'ACTIVE') return response(400, false, false, 0, 'Akun member tidak ditemukan atau tidak aktif.');
+      if (user.status !== 'ACTIVE') return response(200, false, false, 0, 'Akun member tidak ditemukan atau tidak aktif.');
       if (account.status !== 'ACTIVE') return response(200, false, false, 0, 'Akun saldo tidak aktif.');
       if (!Number.isSafeInteger(resolvedBalance + netAmount)) {
-        return response(400, false, false, 0, 'Nominal callback tidak valid.');
+        return response(200, false, false, 0, 'Nominal callback tidak valid.');
       }
 
       await client.query(
