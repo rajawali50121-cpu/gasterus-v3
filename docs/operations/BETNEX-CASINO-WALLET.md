@@ -8,7 +8,6 @@ Casino game launches and all balance changes are handled server-side. The GASTER
 - Win: credit the member balance.
 - Refund or correction: apply the signed callback amount.
 - Duplicate serial: return the current balance without a second ledger transfer.
-- Insufficient balance: persist a `REJECTED` callback outcome so a provider retry cannot become an accepted bet after a later top-up.
 - Duplicate callback: return HTTP 200 with `success: true`, `handle: true`, and the current balance without another ledger transfer.
 - Invalid source IP, API key, member identity, currency, or malformed payload/amount: return HTTP 400 without wallet mutation.
 - Internal/database failure: return HTTP 500 so Betnex can retry.
@@ -23,7 +22,7 @@ Configure only in an isolated Railway staging environment first. Never place sec
 - `BETNEX_CALLBACK_KEY`: callback key supplied by Betnex (may be the same key only where Betnex confirms it).
 - `BETNEX_USERNAME_PREFIX`: stable 2–3 character lowercase alphanumeric account prefix; default `gtr`. Do not change after member aliases have been registered.
 - `BETNEX_CALLBACK_ALLOWED_IPS`: comma-separated exact Betnex callback source IPs supplied by Betnex. Configure the same allowlist at the edge.
-- `BETNEX_CALLBACK_TESTING_ENABLED=true`: enables the plaintext Callback Tester path only when the Test API URL is selected and real-money mode is off. It must use a dedicated isolated staging database, never the member production ledger.
+- `BETNEX_CALLBACK_TESTING_ENABLED=true`: enables the plaintext Callback Tester path only when the Test API URL is selected and real-money mode is off. It must use a dedicated isolated staging database, never the member production ledger. The code also requires `RAILWAY_ENVIRONMENT_NAME` to be a non-`production` environment when running on Railway; it refuses this flag in Railway `production`.
 - `BETNEX_REAL_MONEY_ENABLED=true` and `BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED=true`: enable only after the account's exact callback version, encryption requirements, source IPs and currency support have been verified with Betnex.
 
 The code accepts only the official Betnex test and production base URLs. It rejects arbitrary URLs. If real money was requested but any readiness condition is missing, Casino provider/game listing and launch endpoints fail closed; they never fall back to the RapidAPI demo path. Production real-money mode is deliberately hard-disabled in this branch because the account-specific AES request-encryption and callback-decryption contract has not been supplied and no production cipher adapter exists. A configuration flag alone cannot override this code-level gate.
