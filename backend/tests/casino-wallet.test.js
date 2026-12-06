@@ -505,13 +505,14 @@ test('callback audit insert failure is fire-and-forget and cannot change the cal
 test('Betnex callback route accepts provider callbacks without member proxy credentials', () => {
   const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/app.js');
   const app = readFileSync(appPath, 'utf8');
-  const routeStart = app.indexOf("add('POST',/^\\\\/api\\\\/member\\\\/casino\\\\/callback$/");
-  const routeEnd = app.indexOf("add('GET',/^\\\\/api\\\\/member\\\\/casino\\\\/status$/", routeStart);
-  assert.ok(routeStart >= 0 && routeEnd > routeStart);
+  const callbackIndex = app.indexOf('processBetnexCallback(input,{sourceIp:ip})');
+  const routeStart = app.lastIndexOf("add('POST',", callbackIndex);
+  const routeEnd = app.indexOf("add('GET',", callbackIndex);
+  assert.ok(callbackIndex >= 0 && routeStart >= 0 && routeEnd > routeStart);
   const callbackRoute = app.slice(routeStart, routeEnd);
-  assert.doesNotMatch(callbackRoute, /internal\\(req,'member'\\)/);
-  assert.match(callbackRoute, /processBetnexCallback\\(input,\\{sourceIp:ip\\}\\)/);
-  assert.match(callbackRoute, /json\\(res,result\\.status,result\\.body\\)/);
+  assert.equal(callbackRoute.includes("internal(req,'member')"), false);
+  assert.equal(callbackRoute.includes('processBetnexCallback(input,{sourceIp:ip})'), true);
+  assert.equal(callbackRoute.includes('json(res,result.status,result.body)'), true);
 });
 
 test('production config refuses startup when database, redis, or required secrets are absent', () => {
