@@ -82,8 +82,17 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
           return { rows: [] };
         }
         if (sql.includes('UPDATE casino_callback_events')) {
-          const event = [...workingState.events.values()].find(item => item.id === values[1]);
-          if (event) {\n            if (sql.includes(\"outcome='REJECTED'\")) { event.outcome = 'REJECTED'; event.resultMessage = values[0]; event.balanceAfter = values[1]; }\n            else event.balanceAfter = values[0];\n          }
+          if (sql.includes("outcome='REJECTED'")) {
+            const event = [...workingState.events.values()].find(item => item.id === values[2]);
+            if (event) {
+              event.outcome = 'REJECTED';
+              event.resultMessage = values[0];
+              event.balanceAfter = values[1];
+            }
+          } else {
+            const event = [...workingState.events.values()].find(item => item.id === values[1]);
+            if (event) event.balanceAfter = values[0];
+          }
           return { rows: [] };
         }
         throw new Error(`Unhandled fake query: ${sql}`);
