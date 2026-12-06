@@ -7,7 +7,7 @@ import { MONEY_CURRENCY } from './money.js';
 import { logger } from './logger.js';
 
 const PROVIDER_CODE = 'BETNEX';
-const BETNEX_DIRECT_PATHS = new Set(['/casino/getgameurl', '/casino/filterproviders', '/casino/filtergames']);
+const BETNEX_DIRECT_PATHS = new Set(['/casino/getgameurl', '/casino/filterproviders', '/casino/filtergames', '/casino/getallgamesandprovider']);
 const betnexCatalogCache = new Map();
 const FRACTIONAL_CALLBACK_POLICY = String(process.env.BETNEX_CALLBACK_FRACTIONAL_POLICY || 'reject').trim().toLowerCase();
 const clean = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -129,9 +129,31 @@ export async function betnexProvidersForCurrency(currency = MONEY_CURRENCY, fetc
 export async function betnexGamesForCurrency(provider, currency = MONEY_CURRENCY, fetchImpl = fetch, retryOptions = {}) {
   const code = clean(provider, 60).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
-  const payload = await betnexDirectRequest('/casino/filtergames', { params: { providercode: code, currency }, fetchImpl, ...retryOptions });
-  const games = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.games) ? payload.games : [];
-  return games.filter(item => Number(item?.status) === 1);
+  const [filteredPayload, cataloguePayload] = await Promise.all([
+    betnexDirectRequest('/casino/filtergames', { params: { providercode: code, currency }, fetchImpl, ...retryOptions }),
+    betnexDirectRequest('/casino/getallgamesandprovider', { params: { provider: code }, fetchImpl, ...retryOptions })
+  ]);
+  const filteredGames = Array.isArray(filteredPayload?.data) ? filteredPayload.data : Array.isArray(filteredPayload?.games) ? filteredPayload.games : [];
+  const catalogueGames = Array.isArray(cataloguePayload?.games) ? cataloguePayload.games : Array.isArray(cataloguePayload?.data) ? cataloguePayload.data : [];
+  const assetsById = new Map();
+  for (const item of catalogueGames) {
+    const id = clean(item?.id || item?.game_uid || item?.uid, 100);
+    if (id) assetsById.set(id, item);
+  }
+  return filteredGames.filter(item => Number(item?.status) === 1).map(item => {
+    const gameUid = clean(item?.game_uid || item?.id, 100);
+    const assets = assetsById.get(gameUid) || {};
+    return {
+      ...assets,
+      ...item,
+      id: gameUid,
+      game_uid: gameUid,
+      name: clean(item?.game_name || item?.name || assets?.name || assets?.game_name, 120),
+      img: clean(item?.img || item?.image || assets?.img || assets?.image, 1000) || null,
+      type: clean(item?.game_type || item?.type || assets?.type || assets?.game_type, 60) || null,
+      provider: clean(item?.provider || assets?.provider || code, 60)
+    };
+  });
 }
 
 function normalizeLaunch(payload) {
