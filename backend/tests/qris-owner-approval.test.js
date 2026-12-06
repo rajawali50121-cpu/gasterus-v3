@@ -89,7 +89,7 @@ function qrisWebhookHarness(order) {
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes('SELECT o.* FROM qris_deposit_orders')) {
+      if (sql.includes('FROM qris_deposit_orders o JOIN wallet_requests w')) {
         return { rowCount: 1, rows: order ? [{ ...order }] : [] };
       }
       return { rowCount: 1, rows: [] };
