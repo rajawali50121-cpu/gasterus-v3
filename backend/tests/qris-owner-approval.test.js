@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -13,7 +14,7 @@ Object.assign(process.env, {
   MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64')
 });
 
-const { __qris } = await import('../src/qris.js');
+const { __qris, handleQrisNotify } = await import('../src/qris.js');
 
 test('QRIS provider-paid status waits for Owner approval before showing credited balance', () => {
   assert.deepEqual(__qris.qrisMemberStatus('PAID', 'PENDING'), {
@@ -69,4 +70,132 @@ test('QRIS provider notification records confirmation but never posts a ledger c
     JSON.stringify(payload)
   ]);
   assert.ok(calls.every(call => !/ledger_transactions|ledger_entries|ledger_accounts/i.test(call.sql)));
+});
+
+
+const webhookSecret = 'unit-test-qris-webhook-secret';
+
+function signedQrisPayload(payload, secret = webhookSecret) {
+  const raw = Buffer.from(JSON.stringify(payload));
+  return {
+    raw,
+    signature: createHmac('sha256', secret).update(raw).digest('hex')
+  };
+}
+
+function qrisWebhookHarness(order) {
+  const calls = [];
+  const effects = { money: [], notifications: [], audits: [], transactions: 0 };
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes('SELECT o.* FROM qris_deposit_orders')) {
+        return { rowCount: 1, rows: order ? [{ ...order }] : [] };
+      }
+      return { rowCount: 1, rows: [] };
+    }
+  };
+  const dependencies = {
+    secret: webhookSecret,
+    transaction: async callback => {
+      effects.transactions += 1;
+      return callback(client);
+    },
+    recordMoneyEvent: async (_client, event) => effects.money.push(event),
+    createMemberNotification: async (_client, notification) => effects.notifications.push(notification),
+    audit: async entry => effects.audits.push(entry)
+  };
+  return { calls, effects, dependencies };
+}
+
+const pendingQrisOrder = {
+  id: 'qris-order-id',
+  wallet_request_id: 'wallet-request-id',
+  member_id: 'member-id',
+  provider_code: 'DANA',
+  provider_ref: 'GSTR-qris-order-id',
+  currency: 'IDR',
+  amount: 25000,
+  status: 'WAITING',
+  w_status: 'PENDING'
+};
+
+const successfulQrisPayload = {
+  partnerReferenceNo: 'GSTR-qris-order-id',
+  amount: { value: '25000' },
+  status: 'SUCCESS'
+};
+
+test('valid QRIS webhook records payment and waits for Owner approval without crediting ledger', async () => {
+  const harness = qrisWebhookHarness(pendingQrisOrder);
+  const signed = signedQrisPayload(successfulQrisPayload);
+
+  const result = await handleQrisNotify(signed.raw, { 'x-signature': signed.signature }, harness.dependencies);
+
+  assert.deepEqual(result, { ok: true, awaitingOwnerApproval: true, balanceCredited: false });
+  assert.equal(harness.effects.transactions, 1);
+  assert.equal(harness.calls.filter(call => /UPDATE wallet_requests|UPDATE qris_deposit_orders/.test(call.sql)).length, 2);
+  assert.ok(harness.calls.every(call => !/ledger_transactions|ledger_entries|ledger_accounts/i.test(call.sql)));
+  assert.equal(harness.effects.money.length, 1);
+  assert.equal(harness.effects.money[0].eventType, 'DEPOSIT_PAYMENT_CONFIRMED');
+  assert.equal(harness.effects.money[0].metadata.providerRef, pendingQrisOrder.provider_ref);
+  assert.equal(harness.effects.notifications.length, 1);
+  assert.match(harness.effects.notifications[0].message, /menunggu persetujuan Owner/);
+  assert.equal(harness.effects.notifications[0].metadata.balanceCredited, false);
+  assert.equal(harness.effects.audits.length, 1);
+  assert.equal(harness.effects.audits[0].details.providerRef, pendingQrisOrder.provider_ref);
+  assert.equal(harness.effects.audits[0].details.balanceCredited, false);
+});
+
+test('QRIS webhook rejects an invalid signature before opening a transaction', async () => {
+  const harness = qrisWebhookHarness(pendingQrisOrder);
+  const signed = signedQrisPayload(successfulQrisPayload);
+
+  await assert.rejects(
+    handleQrisNotify(signed.raw, { 'x-signature': 'invalid-signature' }, harness.dependencies),
+    error => error.status === 401 && error.code === 'QRIS_SIGNATURE_INVALID'
+  );
+  assert.equal(harness.effects.transactions, 0);
+  assert.equal(harness.calls.length, 0);
+});
+
+test('QRIS webhook rejects an amount mismatch without recording payment or crediting balance', async () => {
+  const harness = qrisWebhookHarness(pendingQrisOrder);
+  const signed = signedQrisPayload({ ...successfulQrisPayload, amount: { value: '26000' } });
+
+  await assert.rejects(
+    handleQrisNotify(signed.raw, { 'x-signature': signed.signature }, harness.dependencies),
+    error => error.status === 409 && error.code === 'PAYMENT_EVENT_AMOUNT_MISMATCH'
+  );
+  assert.equal(harness.calls.length, 1);
+  assert.equal(harness.effects.money.length, 0);
+  assert.equal(harness.effects.notifications.length, 0);
+  assert.equal(harness.effects.audits.length, 0);
+});
+
+test('duplicate QRIS webhook is idempotent and creates no second money event', async () => {
+  const harness = qrisWebhookHarness({ ...pendingQrisOrder, status: 'PAID' });
+  const signed = signedQrisPayload(successfulQrisPayload);
+
+  const result = await handleQrisNotify(signed.raw, { 'x-signature': signed.signature }, harness.dependencies);
+
+  assert.deepEqual(result, { ok: true, duplicate: true });
+  assert.equal(harness.calls.length, 1);
+  assert.equal(harness.effects.money.length, 0);
+  assert.equal(harness.effects.notifications.length, 0);
+  assert.equal(harness.effects.audits.length, 0);
+});
+
+test('QRIS webhook cannot revive or credit a rejected wallet request', async () => {
+  const harness = qrisWebhookHarness({ ...pendingQrisOrder, w_status: 'REJECTED' });
+  const signed = signedQrisPayload(successfulQrisPayload);
+
+  await assert.rejects(
+    handleQrisNotify(signed.raw, { 'x-signature': signed.signature }, harness.dependencies),
+    error => error.status === 409 && error.code === 'QRIS_WALLET_REQUEST_NOT_PENDING'
+  );
+  assert.equal(harness.calls.length, 1);
+  assert.equal(harness.effects.money.length, 0);
+  assert.equal(harness.effects.notifications.length, 0);
+  assert.equal(harness.effects.audits.length, 0);
 });
