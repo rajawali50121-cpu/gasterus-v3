@@ -24,6 +24,8 @@ Configure only in an isolated Railway staging environment first. Never place sec
 - `BETNEX_CALLBACK_ALLOWED_IPS`: comma-separated exact Betnex callback source IPs supplied by Betnex. Configure the same allowlist at the edge.
 - `BETNEX_CALLBACK_TESTING_ENABLED=true`: enables the plaintext Callback Tester path only when the Test API URL is selected and real-money mode is off. It must use a dedicated isolated staging database, never the member production ledger. The code also requires `RAILWAY_ENVIRONMENT_NAME` to be a non-`production` environment when running on Railway; it refuses this flag in Railway `production`.
 - `BETNEX_REAL_MONEY_ENABLED=true` and `BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED=true`: enable only after the account's exact callback version, encryption requirements, source IPs and currency support have been verified with Betnex.
+- BetNex API calls use a minimum 10-second request timeout; 5xx/network failures retry with jittered 1s, 2s, 4s and 8s backoff. 4xx responses are not retried.
+- The member lobby uses the IDR-filtered game list for eligibility and joins it with `/getallgamesandprovider` for provider image assets; inactive or unsupported IDR games remain hidden.
 
 The code accepts only the official Betnex test and production base URLs. It rejects arbitrary URLs. If real money was requested but any readiness condition is missing, Casino provider/game listing and launch endpoints fail closed; they never fall back to the RapidAPI demo path. Production real-money mode is deliberately hard-disabled in this branch because the account-specific AES request-encryption and callback-decryption contract has not been supplied and no production cipher adapter exists. A configuration flag alone cannot override this code-level gate.
 
