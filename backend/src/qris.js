@@ -3,7 +3,6 @@ import { query, tx } from './db.js';
 import { AppError, assert } from './errors.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
-import { postTransfer, SYSTEM_ACCOUNTS } from './ledger.js';
 import { audit } from './audit.js';
 import { createMemberNotification } from './notifications.js';
 import { fingerprintWalletRequest, MONEY_CURRENCY, recordMoneyEvent } from './money.js';
@@ -134,6 +133,14 @@ export async function createQrisDeposit(session,input,ip=''){
   },{isolation:'SERIALIZABLE'});
 }
 
+export function qrisMemberStatus(orderStatus,walletStatus){
+  const balanceCredited=String(walletStatus||'').toUpperCase()==='APPROVED';
+  return{
+    status:balanceCredited?'PAID':(orderStatus==='PAID'?'AWAITING_OWNER_APPROVAL':orderStatus),
+    balanceCredited
+  };
+}
+
 export async function qrisOrderStatus(session,orderId){
   const {rows}=await query(`SELECT o.*,w.status AS w_status FROM qris_deposit_orders o JOIN wallet_requests w ON w.id=o.wallet_request_id WHERE o.id=$1 AND o.member_id=$2`,[orderId,session.userId]);
   const r=rows[0];
@@ -142,13 +149,11 @@ export async function qrisOrderStatus(session,orderId){
     await query(`UPDATE qris_deposit_orders SET status='EXPIRED',updated_at=now() WHERE id=$1 AND status='WAITING'`,[orderId]);
     r.status='EXPIRED';
   }
-  const credited=r.w_status==='APPROVED';
   return{
     orderId:r.id,
-    status:credited?'PAID':r.status,
+    ...qrisMemberStatus(r.status,r.w_status),
     settleMode:r.settle_mode,
     amount:Number(r.amount),
-    balanceCredited:credited,
     paidAt:r.paid_at||null
   };
 }
@@ -159,6 +164,19 @@ export async function rawBody(request,limit=65_536){
   for await(const chunk of request){size+=chunk.length;if(size>limit)throw new AppError(413,'Ukuran permintaan terlalu besar.','PAYLOAD_TOO_LARGE');chunks.push(chunk);}
   return Buffer.concat(chunks);
 }
+
+async function recordQrisProviderPayment(client,order,partnerRef,payload){
+  // Provider confirmation records payment receipt only. The wallet remains PENDING
+  // and the member balance is credited exclusively by the Owner approval flow.
+  await client.query(`UPDATE wallet_requests
+    SET provider_code=$1,provider_reference=$2,provider_status='CONFIRMED',updated_at=now()
+    WHERE id=$3`,[order.provider_code,partnerRef,order.wallet_request_id]);
+  await client.query(`UPDATE qris_deposit_orders
+    SET status='PAID',paid_at=COALESCE(paid_at,now()),raw_notify=$2::jsonb,updated_at=now()
+    WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
+}
+
+export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment});
 
 const PAID_STATUSES=new Set(['PAID','SUCCESS','SETTLED','PAY_SUCCESS','FINISH','00']);
 
@@ -181,14 +199,13 @@ export async function handleQrisNotify(rawBodyBuffer,headers){
     const order=(await client.query(`SELECT o.*,w.status AS w_status FROM qris_deposit_orders o JOIN wallet_requests w ON w.id=o.wallet_request_id WHERE o.provider_ref=$1 FOR UPDATE`,[partnerRef])).rows[0];
     if(!order)return{ok:true,unknown:true};
     if(order.status==='PAID'||order.w_status==='APPROVED')return{ok:true,duplicate:true};
+    assert(order.w_status==='PENDING',409,'Pengajuan deposit tidak lagi menunggu persetujuan.','QRIS_WALLET_REQUEST_NOT_PENDING');
     assert(Number(order.amount)===amount,409,'Nominal webhook tidak sesuai dengan transaksi.','PAYMENT_EVENT_AMOUNT_MISMATCH');
     const walletId=order.wallet_request_id;
-    const ledger=await postTransfer(client,{memberId:order.member_id,systemCode:SYSTEM_ACCOUNTS.CLEARING,memberDelta:amount,type:'WALLET_DEPOSIT_SETTLED',referenceType:'WALLET_REQUEST',referenceId:walletId,idempotencyKey:`wallet-settle:${walletId}`,metadata:{qrisOrderId:order.id,providerRef,providerCode:order.provider_code},actorId:null});
-    await client.query(`UPDATE wallet_requests SET status='APPROVED',funds_state='SETTLED',provider_code=$1,provider_reference=$2,provider_status='CONFIRMED',reviewed_at=COALESCE(reviewed_at,now()),settled_at=now(),updated_at=now() WHERE id=$3`,[order.provider_code,partnerRef,walletId]);
-    await client.query(`UPDATE qris_deposit_orders SET status='PAID',paid_at=now(),settled_at=now(),raw_notify=$2::jsonb,updated_at=now() WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
-    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:order.member_id,eventType:'DEPOSIT_SETTLED',amount,currency:order.currency||MONEY_CURRENCY,actorId:null,metadata:{balanceAfter:ledger.after,providerRef,autoQris:true}});
-    await createMemberNotification(client,{memberId:order.member_id,type:'DEPOSIT_APPROVED',title:'Deposit QRIS Berhasil',message:`Saldo sebesar IDR ${amount.toLocaleString('id-ID')} telah masuk ke saldo Anda.`,amount,referenceType:'WALLET_REQUEST',referenceId:walletId,actionUrl:'history.html',priority:'HIGH',metadata:{balanceAfter:ledger.after,autoQris:true}});
-    await audit({actorRole:'SYSTEM',action:'QRIS_DEPOSIT_AUTO_SETTLED',targetType:'QRIS_ORDER',targetId:order.id,details:{walletRequestId:walletId,amount,providerRef,balanceAfter:ledger.after}});
-    return{ok:true,balanceAfter:ledger.after};
+    await recordQrisProviderPayment(client,order,partnerRef,payload);
+    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:order.member_id,eventType:'DEPOSIT_PAYMENT_CONFIRMED',amount,currency:order.currency||MONEY_CURRENCY,actorId:null,metadata:{providerRef,providerCode:order.provider_code,awaitingOwnerApproval:true}});
+    await createMemberNotification(client,{memberId:order.member_id,type:'SYSTEM',title:'Pembayaran QRIS Diterima',message:`Pembayaran sebesar IDR ${amount.toLocaleString('id-ID')} telah diterima dan sedang menunggu persetujuan Owner. Saldo belum bertambah.`,amount,referenceType:'WALLET_REQUEST',referenceId:walletId,actionUrl:'history.html',priority:'HIGH',metadata:{providerRef,awaitingOwnerApproval:true,balanceCredited:false}});
+    await audit({actorRole:'SYSTEM',action:'QRIS_PAYMENT_CONFIRMED_AWAITING_OWNER_APPROVAL',targetType:'QRIS_ORDER',targetId:order.id,details:{walletRequestId:walletId,amount,providerRef,balanceCredited:false}});
+    return{ok:true,awaitingOwnerApproval:true,balanceCredited:false};
   },{isolation:'SERIALIZABLE'});
 }
