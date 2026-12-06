@@ -9,7 +9,7 @@ Casino game launches and all balance changes are handled server-side. The GASTER
 - Refund or correction: apply the signed callback amount.
 - Duplicate serial: return the current balance without a second ledger transfer.
 - Insufficient balance: reject the bet without committing the callback event.
-- Database failure: return HTTP 500 so Betnex can retry.
+- Callback rejection or processing failure: return HTTP 200 with `handle: false` so Betnex can apply its documented retry handling.
 
 ## Betnex configuration
 
@@ -22,7 +22,7 @@ Configure only in an isolated Railway staging environment first. Never place sec
 - `BETNEX_CALLBACK_ALLOWED_IPS`: comma-separated exact Betnex callback source IPs supplied by Betnex. Configure the same allowlist at the edge.
 - `BETNEX_REAL_MONEY_ENABLED=true` and `BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED=true`: enable only after the account's exact callback version, encryption requirements, source IPs and currency support have been verified with Betnex.
 
-The code accepts only the official Betnex test and production base URLs. It rejects arbitrary URLs.
+The code accepts only the official Betnex test and production base URLs. It rejects arbitrary URLs. The lobby reports `REAL_NOT_CONFIGURED` whenever real money was requested but protocol verification or the production callback IP allowlist is missing.
 
 ## Test and production limitations
 
@@ -32,7 +32,7 @@ Betnex documentation distinguishes demo/fun launches from seamless-wallet launch
 
 ## Remaining provider-specific go-live inputs
 
-- Confirm V1 callback (or separately implement V2 balance/betwin/rollback/finish if the Betnex account uses V2).
+- Confirm the account's assigned API version. This branch implements the V1 single callback; V2 balance/betwin/rollback/finish and newer HMAC/timestamp signing are not implemented in this branch.
 - Confirm whether the account requires AES encryption and obtain its exact key/format before enabling traffic.
 - Obtain Betnex's callback source IP list and configure it in the backend and Cloudflare edge firewall.
 - Complete Betnex Callback Tester cases, currency/game availability checks, and balance/round reconciliation.
