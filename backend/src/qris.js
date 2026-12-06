@@ -180,8 +180,12 @@ export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment});
 
 const PAID_STATUSES=new Set(['PAID','SUCCESS','SETTLED','PAY_SUCCESS','FINISH','00']);
 
-export async function handleQrisNotify(rawBodyBuffer,headers){
-  const secret=config.danaWebhookSecret;
+export async function handleQrisNotify(rawBodyBuffer,headers,dependencies={}){
+  const secret=dependencies.secret??config.danaWebhookSecret;
+  const transaction=dependencies.transaction??tx;
+  const writeMoneyEvent=dependencies.recordMoneyEvent??recordMoneyEvent;
+  const notifyMember=dependencies.createMemberNotification??createMemberNotification;
+  const writeAudit=dependencies.audit??audit;
   assert(secret,503,'Webhook QRIS belum dikonfigurasi.','QRIS_WEBHOOK_NOT_CONFIGURED');
   const provided=String(headers['x-signature']||'');
   assert(provided,401,'Signature webhook wajib disertakan.','QRIS_SIGNATURE_MISSING');
@@ -195,7 +199,7 @@ export async function handleQrisNotify(rawBodyBuffer,headers){
   const status=String(payload.status||payload.resultStatus||payload.transactionStatus||'').toUpperCase();
   assert(partnerRef&&Number.isSafeInteger(amount)&&amount>0,400,'Payload webhook tidak valid.','QRIS_NOTIFY_INVALID');
   if(!PAID_STATUSES.has(status))return{ok:true,ignored:status||'UNKNOWN'};
-  return tx(async client=>{
+  return transaction(async client=>{
     const order=(await client.query(`SELECT o.*,w.status AS w_status FROM qris_deposit_orders o JOIN wallet_requests w ON w.id=o.wallet_request_id WHERE o.provider_ref=$1 FOR UPDATE`,[partnerRef])).rows[0];
     if(!order)return{ok:true,unknown:true};
     if(order.status==='PAID'||order.w_status==='APPROVED')return{ok:true,duplicate:true};
@@ -203,9 +207,9 @@ export async function handleQrisNotify(rawBodyBuffer,headers){
     assert(Number(order.amount)===amount,409,'Nominal webhook tidak sesuai dengan transaksi.','PAYMENT_EVENT_AMOUNT_MISMATCH');
     const walletId=order.wallet_request_id;
     await recordQrisProviderPayment(client,order,partnerRef,payload);
-    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:order.member_id,eventType:'DEPOSIT_PAYMENT_CONFIRMED',amount,currency:order.currency||MONEY_CURRENCY,actorId:null,metadata:{providerRef,providerCode:order.provider_code,awaitingOwnerApproval:true}});
-    await createMemberNotification(client,{memberId:order.member_id,type:'SYSTEM',title:'Pembayaran QRIS Diterima',message:`Pembayaran sebesar IDR ${amount.toLocaleString('id-ID')} telah diterima dan sedang menunggu persetujuan Owner. Saldo belum bertambah.`,amount,referenceType:'WALLET_REQUEST',referenceId:walletId,actionUrl:'history.html',priority:'HIGH',metadata:{providerRef,awaitingOwnerApproval:true,balanceCredited:false}});
-    await audit({actorRole:'SYSTEM',action:'QRIS_PAYMENT_CONFIRMED_AWAITING_OWNER_APPROVAL',targetType:'QRIS_ORDER',targetId:order.id,details:{walletRequestId:walletId,amount,providerRef,balanceCredited:false}});
+    await writeMoneyEvent(client,{walletRequestId:walletId,memberId:order.member_id,eventType:'DEPOSIT_PAYMENT_CONFIRMED',amount,currency:order.currency||MONEY_CURRENCY,actorId:null,metadata:{providerRef:partnerRef,providerCode:order.provider_code,awaitingOwnerApproval:true}});
+    await notifyMember(client,{memberId:order.member_id,type:'SYSTEM',title:'Pembayaran QRIS Diterima',message:`Pembayaran sebesar IDR ${amount.toLocaleString('id-ID')} telah diterima dan sedang menunggu persetujuan Owner. Saldo belum bertambah.`,amount,referenceType:'WALLET_REQUEST',referenceId:walletId,actionUrl:'history.html',priority:'HIGH',metadata:{providerRef:partnerRef,awaitingOwnerApproval:true,balanceCredited:false}});
+    await writeAudit({actorRole:'SYSTEM',action:'QRIS_PAYMENT_CONFIRMED_AWAITING_OWNER_APPROVAL',targetType:'QRIS_ORDER',targetId:order.id,details:{walletRequestId:walletId,amount,providerRef:partnerRef,balanceCredited:false}});
     return{ok:true,awaitingOwnerApproval:true,balanceCredited:false};
   },{isolation:'SERIALIZABLE'});
 }
