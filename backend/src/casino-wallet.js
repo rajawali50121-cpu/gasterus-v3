@@ -13,7 +13,8 @@ const FRACTIONAL_CALLBACK_POLICY = String(process.env.BETNEX_CALLBACK_FRACTIONAL
 const clean = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 export function betnexWalletStatus() {
-  const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey);
+  const callbackNetworkReady = config.nodeEnv !== 'production' || config.betnexCallbackAllowedIps.length > 0;
+  const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey && callbackNetworkReady);
   const launchMode = config.betnexRealMoneyEnabled
     ? (realMoneyReady ? 'REAL' : 'REAL_NOT_CONFIGURED')
     : 'DEMO';
@@ -23,6 +24,8 @@ export function betnexWalletStatus() {
     protocolVerified: config.betnexProtocolVerified,
     directApiConfigured: Boolean(config.betnexApiKey),
     callbackKeyConfigured: Boolean(config.betnexCallbackKey),
+    callbackIpAllowlistConfigured: config.betnexCallbackAllowedIps.length > 0,
+    endpointEnvironment: config.betnexBaseUrl.startsWith('http://') ? 'TEST' : 'PRODUCTION',
     callbackPath: '/api/member/casino/callback',
     currency: MONEY_CURRENCY
   };
@@ -219,7 +222,8 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
     logger.warn('Betnex callback rejected', { reason: 'invalid-key' });
     return response(400, false, false, 0, 'Callback key tidak valid.');
   }
-  const memberAccountCode = memberIdFromBetnexAccount(payload?.member_account);
+  const betnexUsername = clean(payload?.member_account, 40).toLowerCase();
+  const memberAccountCode = memberIdFromBetnexAccount(betnexUsername);
 
   const serialNumber = clean(payload?.serial_number, 160);
   const gameUid = clean(payload?.game_uid, 100);
@@ -283,7 +287,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       );
       if (duplicate.rows[0]) return duplicateCallbackResponse(Number(account.current_balance));
 
-      const sanitizedPayload = { member_account: memberAccountCode, game_uid: gameUid, game_round: gameRound, currency_code: currency, serial_number: serialNumber, bet_amount: betAmount, win_amount: winAmount };
+      const sanitizedPayload = { member_account: betnexUsername, game_uid: gameUid, game_round: gameRound, currency_code: currency, serial_number: serialNumber, bet_amount: betAmount, win_amount: winAmount };
       const eventInsert = await client.query(
         `INSERT INTO casino_callback_events(id,provider_code,serial_number,member_id,game_round_id,game_uid,game_round,bet_amount,win_amount,currency_code,payload)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
