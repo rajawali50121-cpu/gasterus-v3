@@ -235,6 +235,37 @@ test('real-money catalog hides unsupported IDR items and uses at least 10-second
   assert.ok(timeoutDelays.every(delay => delay >= 10000));
 });
 
+test('Betnex retries transient 5xx responses with exponential jitter and does not retry 4xx', async () => {
+  let calls = 0;
+  const delays = [];
+  const result = await wallet.betnexProvidersForCurrency('IDR_RETRY_5XX', async () => {
+    calls += 1;
+    if (calls < 3) return new Response(JSON.stringify({ message: 'temporary upstream error' }), { status: 503 });
+    return new Response(JSON.stringify({ success: true, data: [{ code: 'PG', name: 'PG Soft', status: 1 }] }), { status: 200 });
+  }, {
+    sleepImpl: async milliseconds => delays.push(milliseconds),
+    randomImpl: () => 0.5
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(delays, [1000, 2000]);
+  assert.deepEqual(result.map(provider => provider.code), ['PG']);
+
+  let clientErrorCalls = 0;
+  const clientErrorDelays = [];
+  await assert.rejects(
+    wallet.betnexProvidersForCurrency('IDR_NO_RETRY_4XX', async () => {
+      clientErrorCalls += 1;
+      return new Response(JSON.stringify({ message: 'invalid request' }), { status: 400 });
+    }, {
+      sleepImpl: async milliseconds => clientErrorDelays.push(milliseconds),
+      randomImpl: () => 0.5
+    }),
+    /Betnex API gagal/
+  );
+  assert.equal(clientErrorCalls, 1);
+  assert.deepEqual(clientErrorDelays, []);
+});
+
 test('Betnex real-money mode requires explicit protocol verification', () => {
   assert.equal(wallet.betnexWalletStatus().launchMode, 'REAL');
   assert.equal(wallet.betnexWalletStatus().protocolVerified, true);
