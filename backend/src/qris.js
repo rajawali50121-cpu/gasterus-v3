@@ -63,6 +63,17 @@ function calculateCrc16Ccitt(data) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+function manualQrImageForDeposit(amount,method,fallbackImage){
+  if(method){
+    assert(amount>=Number(method.min_amount)&&amount<=Number(method.max_amount),400,
+      `Nominal QRIS manual harus antara Rp ${Number(method.min_amount).toLocaleString('id-ID')} dan Rp ${Number(method.max_amount).toLocaleString('id-ID')}.`,
+      'QRIS_MANUAL_AMOUNT_OUT_OF_RANGE');
+  }
+  const image=method?.qr_image||fallbackImage||null;
+  assert(image,503,'QRIS manual belum dikonfigurasi. Pembayaran tidak dapat dilanjutkan.','QRIS_MANUAL_NOT_CONFIGURED');
+  return image;
+}
+
 function qrisImageForMode(mode,providerQrImage,manualQrImage){
   if(mode==='AUTO'&&typeof providerQrImage==='string')return providerQrImage.trim()||null;
   if(mode==='MANUAL'&&typeof manualQrImage==='string')return manualQrImage.trim()||null;
@@ -126,13 +137,7 @@ export async function createQrisDeposit(session,input,ip=''){
     let manualQrImage=null;
     if(mode==='MANUAL'){
       const pm=(await client.query(`SELECT qr_image,min_amount,max_amount FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE ORDER BY sort_order LIMIT 1`)).rows[0];
-      if(pm){
-        assert(amount>=Number(pm.min_amount)&&amount<=Number(pm.max_amount),400,
-          `Nominal QRIS manual harus antara Rp ${Number(pm.min_amount).toLocaleString('id-ID')} dan Rp ${Number(pm.max_amount).toLocaleString('id-ID')}.`,
-          'QRIS_MANUAL_AMOUNT_OUT_OF_RANGE');
-      }
-      manualQrImage=pm?.qr_image||config.qrisStaticImageUrl||null;
-      assert(manualQrImage,503,'QRIS manual belum dikonfigurasi. Pembayaran tidak dapat dilanjutkan.','QRIS_MANUAL_NOT_CONFIGURED');
+      manualQrImage=manualQrImageForDeposit(amount,pm,config.qrisStaticImageUrl);
     }
     const finalizedPaymentSnapshot={
       methodType:'QRIS',
@@ -202,7 +207,7 @@ async function recordQrisProviderPayment(client,order,partnerRef,payload){
     WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
 }
 
-export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment,qrisImageForMode});
+export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment,qrisImageForMode,manualQrImageForDeposit});
 
 const PAID_STATUSES=new Set(['PAID','SUCCESS','SETTLED','PAY_SUCCESS','FINISH','00']);
 
