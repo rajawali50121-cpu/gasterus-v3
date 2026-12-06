@@ -63,6 +63,12 @@ function calculateCrc16Ccitt(data) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+function orderSpecificQrImage(mode,providerQrImage){
+  if(mode!=='AUTO'||typeof providerQrImage!=='string')return null;
+  const image=providerQrImage.trim();
+  return image||null;
+}
+
 function qrisOutput(r,extra={}){
   return{
     orderId:r.id,
@@ -96,7 +102,7 @@ export async function createQrisDeposit(session,input,ip=''){
     // Linked wallet request keeps riwayat + admin dashboard consistent. In AUTO
     // mode the webhook settles this row; in MANUAL mode admins approve it as usual.
     const walletId=randomUUID();
-    const paymentSnapshot={methodType:'QRIS',name:'QRIS (Otomatis)',integrationMode:'PROVIDER',providerCode:'DANA',currency:MONEY_CURRENCY};
+    const paymentSnapshot={methodType:'QRIS',name:'QRIS',integrationMode:'MANUAL',currency:MONEY_CURRENCY};
     const fingerprint=fingerprintWalletRequest({requestType:'DEPOSIT',amount,paymentMethodId:null,referenceNumber:null,payoutSnapshot:null});
     await client.query(`INSERT INTO wallet_requests(id,member_id,request_type,amount,currency,payment_snapshot,request_key,request_fingerprint,funds_state)
       VALUES($1,$2,'DEPOSIT',$3,$4,$5::jsonb,$6,$7,'NONE')`,[walletId,session.userId,amount,MONEY_CURRENCY,JSON.stringify(paymentSnapshot),requestKey,fingerprint]);
@@ -113,10 +119,17 @@ export async function createQrisDeposit(session,input,ip=''){
         logger.error('QRIS provider generate failed, degrading to MANUAL mode',{error:error.message,orderId});
       }
     }
-    if(!qrImage){
-      const pm=(await client.query(`SELECT qr_image FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE AND qr_image IS NOT NULL ORDER BY sort_order LIMIT 1`)).rows[0];
-      qrImage=pm?.qr_image||config.qrisStaticImageUrl||null;
-    }
+    // Never attach a shared/static merchant QR to an order-specific deposit.
+    // MANUAL orders must show the manual-payment instruction instead.
+    const finalizedPaymentSnapshot={
+      methodType:'QRIS',
+      name:mode==='AUTO'?'QRIS (Otomatis)':'QRIS (Manual - menunggu verifikasi Owner)',
+      integrationMode:mode==='AUTO'?'PROVIDER':'MANUAL',
+      ...(mode==='AUTO'?{providerCode:'DANA'}:{}),
+      currency:MONEY_CURRENCY
+    };
+    await client.query('UPDATE wallet_requests SET payment_snapshot=$1::jsonb WHERE id=$2',
+      [JSON.stringify(finalizedPaymentSnapshot),walletId]);
     if(!qrPayload){
       // Generate QRIS EMVCo payload for MANUAL mode (no DANA API needed)
       qrPayload = generateQrisEmvcoPayload({ amount, orderId, providerRef, memberUsername: member.username });
@@ -124,7 +137,7 @@ export async function createQrisDeposit(session,input,ip=''){
 
     await client.query(`INSERT INTO qris_deposit_orders(id,member_id,wallet_request_id,amount,currency,request_key,provider_code,provider_ref,merchant_trans_id,qr_payload,qr_image,status,settle_mode,expires_at)
       VALUES($1,$2,$3,$4,$5,$6,'DANA',$7,$8,$9,$10,'WAITING',$11,$12)`,
-      [orderId,session.userId,walletId,amount,MONEY_CURRENCY,requestKey,providerRef,merchantTransId,qrPayload,qrImage,mode,expiresAt]);
+      [orderId,session.userId,walletId,amount,MONEY_CURRENCY,requestKey,providerRef,merchantTransId,qrPayload,orderSpecificQrImage(mode,qrImage),mode,expiresAt]);
     await audit({actorId:session.userId,actorRole:'MEMBER',action:'QRIS_DEPOSIT_ORDER_CREATED',targetType:'QRIS_ORDER',targetId:orderId,details:{walletRequestId:walletId,amount,mode,providerRef},ip,client});
     const row=(await client.query('SELECT * FROM qris_deposit_orders WHERE id=$1',[orderId])).rows[0];
     return qrisOutput(row,{duplicate:false});
@@ -176,7 +189,7 @@ async function recordQrisProviderPayment(client,order,partnerRef,payload){
     WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
 }
 
-export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment});
+export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment,orderSpecificQrImage});
 
 const PAID_STATUSES=new Set(['PAID','SUCCESS','SETTLED','PAY_SUCCESS','FINISH','00']);
 
@@ -203,6 +216,7 @@ export async function handleQrisNotify(rawBodyBuffer,headers,dependencies={}){
     const order=(await client.query(`SELECT o.*,w.status AS w_status FROM qris_deposit_orders o JOIN wallet_requests w ON w.id=o.wallet_request_id WHERE o.provider_ref=$1 FOR UPDATE`,[partnerRef])).rows[0];
     if(!order)return{ok:true,unknown:true};
     if(order.status==='PAID'||order.w_status==='APPROVED')return{ok:true,duplicate:true};
+    assert(order.settle_mode==='AUTO',409,'Order QRIS ini bukan transaksi provider otomatis.','QRIS_ORDER_NOT_PROVIDER_MANAGED');
     assert(order.w_status==='PENDING',409,'Pengajuan deposit tidak lagi menunggu persetujuan.','QRIS_WALLET_REQUEST_NOT_PENDING');
     assert(Number(order.amount)===amount,409,'Nominal webhook tidak sesuai dengan transaksi.','PAYMENT_EVENT_AMOUNT_MISMATCH');
     const walletId=order.wallet_request_id;
