@@ -8,7 +8,7 @@ Casino game launches and all balance changes are handled server-side. The GASTER
 - Win: credit the member balance.
 - Refund or correction: apply the signed callback amount.
 - Duplicate serial: return the current balance without a second ledger transfer.
-- Insufficient balance: reject the bet without committing the callback event.
+- Insufficient balance: persist a `REJECTED` callback outcome so a provider retry cannot become an accepted bet after a later top-up.
 - Callback rejection or processing failure: return HTTP 200 with `handle: false` so Betnex can apply its documented retry handling.
 
 ## Betnex configuration
