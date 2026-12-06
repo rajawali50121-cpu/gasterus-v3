@@ -33,6 +33,11 @@ const betnexBaseUrl = text(
     : 'http://livecasinoapi.betnex.co:8055/casino'
 ).replace(/\/+$/, '');
 const betnexUsernamePrefix = text('BETNEX_USERNAME_PREFIX', 'gtr').toLowerCase();
+const betnexCallbackTestEnabled = bool('BETNEX_CALLBACK_TESTING_ENABLED', false) &&
+  betnexBaseUrl === 'http://livecasinoapi.betnex.co:8055/casino' && !betnexRealMoneyRequested;
+// Betnex production encryption is account-specific and is not implemented until
+// Betnex supplies the exact AES contract and test vectors. Keep live mode fail-closed.
+const betnexProductionEncryptionReady = false;
 const betnexCallbackAllowedIps = text('BETNEX_CALLBACK_ALLOWED_IPS', '')
   .split(',')
   .map(value => value.trim().toLowerCase().replace(/^::ffff:/, ''))
@@ -168,8 +173,10 @@ export const config = Object.freeze({
   betnexBaseUrl,
   betnexUsernamePrefix,
   betnexCallbackAllowedIps,
+  betnexCallbackTestEnabled,
+  betnexProductionEncryptionReady,
   betnexRealMoneyRequested,
-  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (!isProduction || betnexCallbackAllowedIps.length > 0)
+  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (!isProduction || betnexCallbackAllowedIps.length > 0) && (!isProduction || betnexProductionEncryptionReady)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
