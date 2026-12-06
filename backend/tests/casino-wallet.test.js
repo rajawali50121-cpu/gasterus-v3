@@ -19,13 +19,15 @@ Object.assign(process.env, {
   BETNEX_API_KEY: 'test-betnex-direct-key',
   BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
   BETNEX_CALLBACK_FRACTIONAL_POLICY: 'reject',
+  BETNEX_BASE_URL: 'https://livecasinoapi.betnex.co/casino',
+  BETNEX_USERNAME_PREFIX: 'gtr',
   BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
   BETNEX_REAL_MONEY_ENABLED: 'true'
 });
 
 const wallet = await import('../src/casino-wallet.js');
 const memberId = '550e8400-e29b-41d4-a716-446655440000';
-const memberAccountCode = memberId.replace(/-/g, '');
+const memberAccountCode = `gtr${memberId.replace(/-/g, '')}`;
 
 function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStatus = 'ACTIVE' } = {}) {
   const state = {
@@ -227,10 +229,10 @@ test('Betnex callback rejects invalid API key and returns the known member ledge
     transaction: async fn => { transactions += 1; return store.transaction(fn); },
     callbackLogInsert: async () => {}
   });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
-  assert.equal(transactions, 1);
+  assert.equal(result.body.money, 0);
+  assert.equal(transactions, 0);
   assert.equal(store.state.transfers.length, 0);
 });
 
@@ -344,17 +346,17 @@ test('fractional Betnex callback amount 45.21 is rejected with a hard log and no
   } finally {
     process.stdout.write = originalWrite;
   }
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.match(output, /"level":"error"/);
   assert.equal(store.state.account.current_balance, 2000);
 });
 
-test('unknown callback provider fails with HTTP 200 and does not change wallet balance', async () => {
+test('unknown callback provider fails with HTTP 400 and does not change wallet balance', async () => {
   const store = fakeStore(500);
   const result = await wallet.processBetnexCallback(callback(), { ...store, providerCode: 'UNKNOWN' });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(store.state.account.current_balance, 500);
 });
@@ -382,7 +384,7 @@ test('Betnex callback rejects insufficient balance without committing callback d
 test('Betnex callback database failure rolls back ledger and callback changes', async () => {
   const store = fakeStore(1000, { failOnRoundUpdate: true });
   const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 500);
   assert.equal(result.body.handle, false);
   assert.equal(result.body.money, 1000);
   assert.equal(store.state.account.current_balance, 1000);
@@ -408,29 +410,29 @@ test('concurrent callbacks with the same scoped serial modify the balance once',
 test('Betnex callback rejects non-IDR transactions before ledger writes', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ currency_code: 'INR' }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.transfers.length, 0);
 });
 
-test('inactive member callback fails with HTTP 200 and no wallet mutation', async () => {
+test('inactive member callback fails with HTTP 400 and no wallet mutation', async () => {
   const store = fakeStore(2000, { userStatus: 'SUSPENDED' });
   const result = await wallet.processBetnexCallback(callback(), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.account.current_balance, 2000);
   assert.equal(store.state.transfers.length, 0);
 });
 
-test('invalid API key responds HTTP 200 handle false with the current ledger balance', async () => {
+test('invalid API key responds HTTP 400 without disclosing the ledger balance', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ api_key: 'wrong' }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.success, false);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.account.current_balance, 2000);
 });
 
@@ -479,15 +481,16 @@ test('callback audit insert failure is fire-and-forget and cannot change the cal
   assert.ok(loggedRecord.retainUntil.getTime() - loggedRecord.receivedAt.getTime() >= 90 * 24 * 60 * 60 * 1000);
 });
 
-test('callback route catches wrong or missing internal proxy secrets and responds HTTP 200 handle false', () => {
+test('callback route preserves internal proxy guard and passes source IP plus provider status', () => {
   const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/app.js');
   const app = readFileSync(appPath, 'utf8');
   const routeStart = app.indexOf("add('POST',/^\\/api\\/member\\/casino\\/callback$/");
   const routeEnd = app.indexOf("add('GET',/^\\/api\\/member\\/casino\\/status$/", routeStart);
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   const callbackRoute = app.slice(routeStart, routeEnd);
-  assert.match(callbackRoute, /try\{internal\(req,'member'\);\}catch\{const result=.*recordBetnexCallbackLog\(null,result\);return json\(res,200,/);
-  assert.match(callbackRoute, /handle:false,money:0/);
+  assert.match(callbackRoute, /try\{internal\(req,'member'\);\}catch\{const result=.*recordBetnexCallbackLog\(null,result\);return json\(res,result\.status,result\.body\)/);
+  assert.match(callbackRoute, /processBetnexCallback\(input,\{sourceIp:ip\}\)/);
+  assert.match(callbackRoute, /json\(res,result\.status,result\.body\)/);
 });
 
 test('production config refuses startup when database, redis, or required secrets are absent', () => {
