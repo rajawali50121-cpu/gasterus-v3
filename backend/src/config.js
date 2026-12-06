@@ -169,7 +169,7 @@ export const config = Object.freeze({
   betnexUsernamePrefix,
   betnexCallbackAllowedIps,
   betnexRealMoneyRequested,
-  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && (!isProduction || betnexCallbackAllowedIps.length > 0)
+  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (!isProduction || betnexCallbackAllowedIps.length > 0)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
