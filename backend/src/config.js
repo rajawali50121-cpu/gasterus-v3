@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bool, boundedInt, int, naturalInt, optionalSecret, requiredSecret, text, unboundedInt } from './env.js';
@@ -40,6 +41,9 @@ if (!['https://livecasinoapi.betnex.co/casino', 'http://livecasinoapi.betnex.co:
 }
 if (!/^[a-z0-9]{2,3}$/.test(betnexUsernamePrefix)) {
   throw new Error('BETNEX_USERNAME_PREFIX must be 2 or 3 alphanumeric characters');
+}
+for (const ip of betnexCallbackAllowedIps) {
+  if (!isIP(ip)) throw new Error('BETNEX_CALLBACK_ALLOWED_IPS must contain exact IP addresses');
 }
 
 
@@ -163,7 +167,7 @@ export const config = Object.freeze({
   betnexBaseUrl,
   betnexUsernamePrefix,
   betnexCallbackAllowedIps,
-  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
+  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified && (!isProduction || betnexCallbackAllowedIps.length > 0)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
