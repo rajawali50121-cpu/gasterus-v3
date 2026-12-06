@@ -334,7 +334,7 @@ function setupQrisDepositForm() {
           note: 'QRIS (manual)'
         };
         await api.post('/member/wallet-requests', payload);
-        showToast('Mode QRIS otomatis tidak tersedia, permintaan dikirim manual. Admin akan memproses segera.', 'warning');
+        showToast('Mode QRIS otomatis tidak tersedia, permintaan dikirim manual. Owner akan memeriksa pembayaran Anda.', 'warning');
         form.reset();
         await loadTransactionHistory('DEPOSIT');
       } catch (err) {
@@ -511,7 +511,7 @@ function openQrisModal(order, form) {
       <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#clock"></use></svg> Menunggu pembayaran…</div>
       <div id="qris-timer" style="margin-top:4px;font-size:.75rem;color:#92a2b6;"></div>
       <button id="qris-close-btn" type="button" style="margin-top:16px;padding:9px 22px;border-radius:8px;border:1px solid #405570;background:#12243a;color:#fff;cursor:pointer;font-weight:700;">Tutup</button>
-      ${auto ? '' : '<div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">Saldo akan masuk setelah admin mengonfirmasi pembayaran Anda.</div>'}
+      ${auto ? '' : '<div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">Saldo baru bertambah setelah Owner menyetujui pembayaran Anda.</div>'}
     </div>`;
   document.body.appendChild(overlay);
   document.getElementById('qris-close-btn').addEventListener('click', closeQrisModal);
@@ -536,7 +536,7 @@ function openQrisModal(order, form) {
       const st = (res && res.data) ? res.data : res;
       const statusEl = document.getElementById('qris-status');
       if (!statusEl) return;
-      if (st.balanceCredited || st.status === 'PAID') {
+      if (st.balanceCredited === true) {
         statusEl.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#check-circle"></use></svg> Pembayaran diterima! Saldo telah masuk.';
         statusEl.style.color = '#29b56d';
         if (overlay._countdown) clearInterval(overlay._countdown);
@@ -547,6 +547,9 @@ function openQrisModal(order, form) {
           await loadTransactionHistory('DEPOSIT');
           showToast('Deposit berhasil! Saldo telah ditambahkan.', 'success');
         }, 1800);
+      } else if (st.status === 'AWAITING_OWNER_APPROVAL') {
+        statusEl.textContent = 'Pembayaran diterima. Menunggu persetujuan Owner; saldo belum bertambah.';
+        statusEl.style.color = '#facc15';
       } else if (st.status === 'EXPIRED') {
         statusEl.textContent = '⚠️ Transaksi kedaluwarsa. Silakan buat deposit baru.';
         statusEl.style.color = '#df5a62';
