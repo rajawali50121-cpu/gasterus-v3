@@ -13,8 +13,11 @@ if (existsSync(localEnvFile)) {
 }
 
 const isRailwayRuntime = Boolean(process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_DEPLOYMENT_ID);
+const railwayEnvironmentName = String(process.env.RAILWAY_ENVIRONMENT_NAME || '').trim().toLowerCase();
+const isNonProductionRailwayEnvironment = isRailwayRuntime && Boolean(railwayEnvironmentName) && railwayEnvironmentName !== 'production';
 const isProduction = process.env.NODE_ENV === 'production' || isRailwayRuntime;
 const isTestRuntime = process.env.NODE_ENV === 'test' || (!process.env.NODE_ENV && !isRailwayRuntime);
+const isUnitTestRuntime = process.env.NODE_ENV === 'test';
 const testSecret = (name, min, fallback) => {
   if (!isTestRuntime) return requiredSecret(name, min);
   const value = String(process.env[name] ?? fallback).trim();
@@ -34,7 +37,8 @@ const betnexBaseUrl = text(
 ).replace(/\/+$/, '');
 const betnexUsernamePrefix = text('BETNEX_USERNAME_PREFIX', 'gtr').toLowerCase();
 const betnexCallbackTestEnabled = bool('BETNEX_CALLBACK_TESTING_ENABLED', false) &&
-  betnexBaseUrl === 'http://livecasinoapi.betnex.co:8055/casino' && !betnexRealMoneyRequested;
+  betnexBaseUrl === 'http://livecasinoapi.betnex.co:8055/casino' && !betnexRealMoneyRequested &&
+  (!isProduction || isNonProductionRailwayEnvironment);
 // Betnex production encryption is account-specific and is not implemented until
 // Betnex supplies the exact AES contract and test vectors. Keep live mode fail-closed.
 const betnexProductionEncryptionReady = false;
@@ -176,7 +180,7 @@ export const config = Object.freeze({
   betnexCallbackTestEnabled,
   betnexProductionEncryptionReady,
   betnexRealMoneyRequested,
-  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (!isProduction || betnexCallbackAllowedIps.length > 0) && (!isProduction || betnexProductionEncryptionReady)
+  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (isUnitTestRuntime || betnexProductionEncryptionReady) && (!isProduction || betnexCallbackAllowedIps.length > 0)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
