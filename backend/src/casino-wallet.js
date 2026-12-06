@@ -281,11 +281,17 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       if (!round) throw new AppError(500, 'Round casino tidak dapat disiapkan.', 'CASINO_ROUND_UNAVAILABLE');
 
       const duplicate = await client.query(
-        `SELECT id FROM casino_callback_events
+        `SELECT id,outcome,result_message FROM casino_callback_events
          WHERE member_id=$1 AND game_uid=$2 AND game_round=$3 AND serial_number=$4`,
         [user.id, gameUid, gameRound, serialNumber]
       );
-      if (duplicate.rows[0]) return duplicateCallbackResponse(Number(account.current_balance));
+      if (duplicate.rows[0]) {
+        const prior = duplicate.rows[0];
+        if (prior.outcome === 'REJECTED') {
+          return response(200, false, false, Number(account.current_balance), clean(prior.result_message, 160) || 'Transaksi sebelumnya ditolak.');
+        }
+        return duplicateCallbackResponse(Number(account.current_balance));
+      }
 
       const sanitizedPayload = { member_account: betnexUsername, game_uid: gameUid, game_round: gameRound, currency_code: currency, serial_number: serialNumber, bet_amount: betAmount, win_amount: winAmount };
       const eventInsert = await client.query(
@@ -295,20 +301,36 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       );
       if (!eventInsert.rows[0]) {
         const raced = await client.query(
-          `SELECT id FROM casino_callback_events WHERE member_id=$1 AND game_uid=$2 AND game_round=$3 AND serial_number=$4`,
+          `SELECT id,outcome,result_message FROM casino_callback_events WHERE member_id=$1 AND game_uid=$2 AND game_round=$3 AND serial_number=$4`,
           [user.id, gameUid, gameRound, serialNumber]
         );
         if (!raced.rows[0]) throw new AppError(500, 'Hasil callback duplikat tidak tersedia.', 'CASINO_CALLBACK_RESULT_MISSING');
+        if (raced.rows[0].outcome === 'REJECTED') {
+          return response(200, false, false, Number(account.current_balance), clean(raced.rows[0].result_message, 160) || 'Transaksi sebelumnya ditolak.');
+        }
         return duplicateCallbackResponse(Number(account.current_balance));
       }
 
-      if (netAmount !== 0) await transfer(client, {
-        memberId: user.id, systemCode: SYSTEM_ACCOUNTS.CASINO_HOLD, memberDelta: netAmount,
-        type: 'CASINO_ADJUSTMENT', referenceType: 'CASINO_CALLBACK',
-        referenceId: `${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
-        idempotencyKey: `betnex:${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
-        metadata: { providerCode: PROVIDER_CODE, gameUid, gameRound, serialNumber, betAmount, winAmount, currency }
-      });
+      try {
+        if (netAmount !== 0) await transfer(client, {
+          memberId: user.id, systemCode: SYSTEM_ACCOUNTS.CASINO_HOLD, memberDelta: netAmount,
+          type: 'CASINO_ADJUSTMENT', referenceType: 'CASINO_CALLBACK',
+          referenceId: `${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
+          idempotencyKey: `betnex:${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
+          metadata: { providerCode: PROVIDER_CODE, gameUid, gameRound, serialNumber, betAmount, winAmount, currency }
+        });
+      } catch (error) {
+        if (error?.code !== 'INSUFFICIENT_BALANCE') throw error;
+        const refusalMessage = 'Saldo member tidak mencukupi.';
+        await client.query(
+          `UPDATE casino_callback_events
+           SET outcome='REJECTED',result_message=$1,balance_after=$2,processed_at=now()
+           WHERE id=$3`,
+          [refusalMessage, Number(account.current_balance), eventInsert.rows[0].id]
+        );
+        logger.warn('Betnex casino callback rejected for insufficient balance', { memberId: user.id, gameUid, gameRound, serialNumber });
+        return response(200, false, false, Number(account.current_balance), refusalMessage);
+      }
 
       await client.query(
         `UPDATE casino_game_rounds
