@@ -17,7 +17,6 @@ Object.assign(process.env, {
   API_KEY_PEPPER: 'p'.repeat(48),
 
   BETNEX_API_KEY: 'test-betnex-direct-key',
-  BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
   BETNEX_CALLBACK_FRACTIONAL_POLICY: 'reject',
   BETNEX_BASE_URL: 'https://livecasinoapi.betnex.co/casino',
   BETNEX_USERNAME_PREFIX: 'gtr',
@@ -138,7 +137,7 @@ function callback(overrides = {}) {
     game_uid: 'pg-game-1189',
     game_round: 'round-001',
     currency_code: 'IDR',
-    api_key: 'test-betnex-callback-key',
+    api_key: 'test-betnex-direct-key',
     serial_number: 'serial-001',
     ...overrides
   };
@@ -617,7 +616,6 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
     API_KEY_PEPPER: 'p'.repeat(48),
     MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
     BETNEX_API_KEY: 'test-api-key',
-    BETNEX_CALLBACK_KEY: 'test-callback-key',
     BETNEX_REAL_MONEY_ENABLED: 'true',
     BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true'
   };
