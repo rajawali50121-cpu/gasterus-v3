@@ -522,7 +522,7 @@ test('production config keeps Betnex real-money disabled unless its production f
     API_KEY_PEPPER: 'p'.repeat(48),
     MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64')
   };
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /false/);
 });
@@ -543,11 +543,12 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
     BETNEX_API_KEY: 'test-api-key',
     BETNEX_CALLBACK_KEY: 'test-callback-key',
     BETNEX_REAL_MONEY_ENABLED: 'true',
-    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true'
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
+    BETNEX_REAL_MONEY_ENABLED: 'true'
   };
   const withoutAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(withoutAllowlist.status, 0, withoutAllowlist.stderr);
-  assert.match(withoutAllowlist.stdout, /false/);
+  assert.match(withoutAllowlist.stdout, /\"requested\":true,\"enabled\":false/);
 
   const withAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], {
     cwd: backendDir,
@@ -555,7 +556,7 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
     encoding: 'utf8'
   });
   assert.equal(withAllowlist.status, 0, withAllowlist.stderr);
-  assert.match(withAllowlist.stdout, /true/);
+  assert.match(withAllowlist.stdout, /\"requested\":true,\"enabled\":true/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
