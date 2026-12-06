@@ -10,11 +10,9 @@ import { enforceResponsiblePlay } from './responsible-play.js';
 import { danaConfigured, generateQris } from './qris-dana.js';
 
 // ============================================================================
-// QRIS auto deposit — dynamic QRIS (DANA) with webhook auto settlement.
-// AUTO mode: create order -> show dynamic QR -> DANA Finish Notify webhook ->
-// verified signature -> wallet credited via ledger (no admin action needed).
-// MANUAL mode fallback: static QRIS shown, existing admin approval flow on the
-// linked wallet_requests row credits the balance (legacy path, unchanged).
+// QRIS deposit orders — DANA may confirm a dynamic QR payment by signed webhook.
+// Both AUTO and MANUAL payment modes keep the wallet request pending until an
+// Owner approves it; provider confirmation alone must never credit member funds.
 // ============================================================================
 const MIN_AMOUNT=10_000;
 const MAX_AMOUNT=200_000_000;
@@ -134,9 +132,11 @@ export async function createQrisDeposit(session,input,ip=''){
 }
 
 export function qrisMemberStatus(orderStatus,walletStatus){
-  const balanceCredited=String(walletStatus||'').toUpperCase()==='APPROVED';
+  const walletState=String(walletStatus||'').toUpperCase();
+  const balanceCredited=walletState==='APPROVED';
+  const terminalWalletState=['REJECTED','FAILED','CANCELLED'].includes(walletState);
   return{
-    status:balanceCredited?'PAID':(orderStatus==='PAID'?'AWAITING_OWNER_APPROVAL':orderStatus),
+    status:balanceCredited?'PAID':(terminalWalletState?walletState:(orderStatus==='PAID'?'AWAITING_OWNER_APPROVAL':orderStatus)),
     balanceCredited
   };
 }
