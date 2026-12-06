@@ -495,26 +495,27 @@ let _qrisPollTimer = null;
 function openQrisModal(order, form) {
   closeQrisModal();
 
-  // Never substitute a generic static barcode for an order-specific QR.
+  const isManual = String(order.settleMode || '').toUpperCase() === 'MANUAL';
   const rawQrImage = typeof order.qrImage === 'string' ? order.qrImage.trim() : '';
-  const qrSrc = /^(https:\/\/|data:image\/(png|jpeg|webp);base64,)/i.test(rawQrImage)
-    ? rawQrImage
-    : '';
+  const isSafeLocalMerchantQr = isManual && rawQrImage.startsWith('/assets/') && !rawQrImage.includes('..');
+  const qrSrc = isSafeLocalMerchantQr || /^(https:\\/\\/|data:image\\/(png|jpeg|webp);base64,)/i.test(rawQrImage) ? rawQrImage : '';
 
   const overlay = document.createElement('div');
   overlay.id = 'qris-modal-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(2,8,20,.82);display:flex;align-items:center;justify-content:center;padding:16px;';
   overlay.innerHTML = `
     <div style="background:#0f1c30;border:1px solid #2c405a;border-radius:16px;max-width:360px;width:100%;padding:22px;text-align:center;color:#eef3f8;font-family:Inter,Arial,sans-serif;">
-      <div style="font-weight:800;font-size:1.05rem;margin-bottom:4px;">Scan QRIS untuk Deposit</div>
+      <div style="font-weight:800;font-size:1.05rem;margin-bottom:4px;">${isManual ? "QRIS Manual" : "QRIS Dinamis"}</div>
       <div style="font-size:.8rem;color:#92a2b6;margin-bottom:14px;">Nominal: <strong style="color:#e2b84f;">Rp ${Number(order.amount).toLocaleString('id-ID')}</strong></div>
       <div id="qris-image-box" style="background:#fff;border-radius:12px;padding:12px;display:inline-block;min-width:260px;min-height:260px;line-height:260px;">
-        ${qrSrc ? `<img src="${escapeHtml(qrSrc)}" alt="QRIS untuk transaksi ini" style="width:260px;height:260px;object-fit:contain;display:inline-block;vertical-align:middle;">` : '<span style="font-size:.8rem;color:#333;line-height:1.5;display:inline-block;padding:12px;">QRIS khusus transaksi ini tidak tersedia. Jangan pindai QR lain. Hubungi Owner untuk metode pembayaran manual.</span>'}
+        ${qrSrc ? `<img src="${escapeHtml(qrSrc)}" alt="${isManual ? "QRIS merchant statis untuk pembayaran manual" : "QRIS dinamis untuk transaksi ini"}" style="width:260px;height:260px;object-fit:contain;display:inline-block;vertical-align:middle;">` : `<span style="font-size:.8rem;color:#333;line-height:1.5;display:inline-block;padding:12px;">${isManual ? "QRIS merchant statis belum dikonfigurasi. Jangan lakukan pembayaran. Hubungi Owner." : "QRIS dinamis untuk transaksi ini tidak tersedia. Jangan pindai QR lain. Hubungi Owner."}</span>`}
       </div>
-      <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#clock"></use></svg> Menunggu pembayaran…</div>
+      <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;">${isManual ? "Pembayaran manual menunggu pemeriksaan Owner." : "Menunggu pembayaran…"}</div>
       <div id="qris-timer" style="margin-top:4px;font-size:.75rem;color:#92a2b6;"></div>
       <button id="qris-close-btn" type="button" style="margin-top:16px;padding:9px 22px;border-radius:8px;border:1px solid #405570;background:#12243a;color:#fff;cursor:pointer;font-weight:700;">Tutup</button>
-      <div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">Saldo baru bertambah setelah Owner menyetujui pembayaran Anda.</div>
+      <div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">${isManual
+        ? `QRIS ini adalah barcode merchant statis untuk pembayaran manual. Masukkan nominal tepat Rp ${Number(order.amount).toLocaleString("id-ID")}. Simpan referensi ${escapeHtml(order.providerReference || order.orderId)} dan hubungi Owner untuk verifikasi. Saldo hanya bertambah setelah Owner memeriksa dan menyetujui pembayaran.`
+        : "Saldo baru bertambah setelah Owner menyetujui pembayaran Anda."}</div>
     </div>`;
   document.body.appendChild(overlay);
   document.getElementById('qris-close-btn').addEventListener('click', closeQrisModal);
