@@ -70,6 +70,12 @@ export function casinoRapidApiStatus() {
   };
 }
 
+function assertRealMoneyWalletReady() {
+  if (config.betnexRealMoneyRequested && !config.betnexRealMoneyEnabled) {
+    throw new AppError(503, 'Wallet Betnex real-money belum siap dikonfigurasi.', 'CASINO_REAL_WALLET_NOT_READY');
+  }
+}
+
 function clean(value, max = 120) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
@@ -210,6 +216,7 @@ async function rapidFetch(path, params = {}, options = {}) {
 }
 
 export async function casinoProviders() {
+  assertRealMoneyWalletReady();
   const payload = config.betnexRealMoneyEnabled
     ? { data: await betnexProvidersForCurrency('IDR') }
     : await rapidFetch('/casino/getallproviders');
@@ -271,6 +278,7 @@ export async function diagnoseCasinoUpstream(provider) {
 }
 
 export async function casinoGames(provider) {
+  assertRealMoneyWalletReady();
   const code = clean(provider, 40).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
   if (config.betnexRealMoneyEnabled) {
@@ -330,6 +338,7 @@ export async function launchCasinoDemo(memberId, input = {}) {
 }
 
 export async function launchCasinoGame(member, input = {}) {
+  assertRealMoneyWalletReady();
   if (config.betnexRealMoneyEnabled) return launchBetnexGame(member, input);
   const result = await launchCasinoDemo(member?.id, input);
   return { ...result, mode: 'DEMO' };
