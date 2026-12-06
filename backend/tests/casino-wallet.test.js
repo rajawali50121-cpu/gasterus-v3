@@ -65,12 +65,12 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
         }
         if (sql.includes('FROM casino_callback_events') && sql.includes('game_uid')) {
           const event = [...workingState.events.values()].find(item => item.memberId === values[0] && item.gameUid === values[1] && item.gameRound === values[2] && item.serialNumber === values[3]);
-          return { rows: event ? [{ member_id: event.memberId, balance_after: event.balanceAfter }] : [] };
+          return { rows: event ? [{ id: event.id, member_id: event.memberId, balance_after: event.balanceAfter, outcome: event.outcome, result_message: event.resultMessage }] : [] };
         }
         if (sql.includes('INSERT INTO casino_callback_events')) {
           const key = `${values[3]}:${values[5]}:${values[6]}:${values[2]}`;
           if (workingState.events.has(key)) return { rows: [] };
-          workingState.events.set(key, { id: values[0], memberId: values[3], roundId: values[4], gameUid: values[5], gameRound: values[6], serialNumber: values[2], bet: values[7], win: values[8], balanceAfter: null, payload: JSON.parse(values[10]) });
+          workingState.events.set(key, { id: values[0], memberId: values[3], roundId: values[4], gameUid: values[5], gameRound: values[6], serialNumber: values[2], bet: values[7], win: values[8], balanceAfter: null, outcome: 'SUCCESS', resultMessage: 'Callback processed successfully.', payload: JSON.parse(values[10]) });
           return { rows: [{ id: values[0] }] };
         }
         if (sql.includes('UPDATE casino_game_rounds')) {
@@ -83,7 +83,7 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
         }
         if (sql.includes('UPDATE casino_callback_events')) {
           const event = [...workingState.events.values()].find(item => item.id === values[1]);
-          if (event) event.balanceAfter = values[0];
+          if (event) {\n            if (sql.includes(\"outcome='REJECTED'\")) { event.outcome = 'REJECTED'; event.resultMessage = values[0]; event.balanceAfter = values[1]; }\n            else event.balanceAfter = values[0];\n          }
           return { rows: [] };
         }
         throw new Error(`Unhandled fake query: ${sql}`);
@@ -370,14 +370,26 @@ test('unknown game_uid is processed and the round is explicitly marked UNMAPPED'
   assert.equal(round.gameMappingStatus, 'UNMAPPED');
 });
 
-test('Betnex callback rejects insufficient balance without committing callback data', async () => {
+test('Betnex insufficient-balance refusal is stored and a later retry cannot turn into an accepted bet', async () => {
   const store = fakeStore(50);
-  const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
-  assert.equal(result.body.handle, false);
-  assert.equal(result.body.success, false);
-  assert.equal(result.body.money, 50);
+  const payload = callback({ bet_amount: 100 });
+  const first = await wallet.processBetnexCallback(payload, store);
+  assert.equal(first.body.handle, false);
+  assert.equal(first.body.success, false);
+  assert.equal(first.body.money, 50);
   assert.equal(store.state.account.current_balance, 50);
-  assert.equal(store.state.events.size, 0);
+  assert.equal(store.state.events.size, 1);
+  assert.equal([...store.state.events.values()][0].outcome, 'REJECTED');
+  assert.equal(store.state.transfers.length, 0);
+
+  // Simulate a later deposit; replaying the provider's identical callback stays rejected.
+  store.state.account.current_balance = 500;
+  const retry = await wallet.processBetnexCallback(payload, store);
+  assert.equal(retry.body.handle, false);
+  assert.equal(retry.body.success, false);
+  assert.equal(retry.body.money, 500);
+  assert.equal(store.state.account.current_balance, 500);
+  assert.equal(store.state.events.size, 1);
   assert.equal(store.state.transfers.length, 0);
 });
 
@@ -564,6 +576,14 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
   });
   assert.equal(testEndpoint.status, 0, testEndpoint.stderr);
   assert.match(testEndpoint.stdout, /\"requested\":true,\"enabled\":false/);
+});
+
+test('migration 055 stores Betnex callback rejection outcomes for idempotent retries', () => {
+  const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/055_betnex_callback_rejection_idempotency.sql');
+  const migration = readFileSync(migrationPath, 'utf8');
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'SUCCESS'/);
+  assert.match(migration, /outcome IN \('SUCCESS', 'REJECTED'\)/);
+  assert.match(migration, /result_message TEXT NOT NULL/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
