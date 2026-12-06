@@ -3,7 +3,6 @@ import { query, tx } from './db.js';
 import { AppError, assert } from './errors.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
-import { postTransfer, SYSTEM_ACCOUNTS } from './ledger.js';
 import { audit } from './audit.js';
 import { createMemberNotification } from './notifications.js';
 import { fingerprintWalletRequest, MONEY_CURRENCY, recordMoneyEvent } from './money.js';
@@ -11,11 +10,9 @@ import { enforceResponsiblePlay } from './responsible-play.js';
 import { danaConfigured, generateQris } from './qris-dana.js';
 
 // ============================================================================
-// QRIS auto deposit — dynamic QRIS (DANA) with webhook auto settlement.
-// AUTO mode: create order -> show dynamic QR -> DANA Finish Notify webhook ->
-// verified signature -> wallet credited via ledger (no admin action needed).
-// MANUAL mode fallback: static QRIS shown, existing admin approval flow on the
-// linked wallet_requests row credits the balance (legacy path, unchanged).
+// QRIS deposit orders — DANA may confirm a dynamic QR payment by signed webhook.
+// Both AUTO and MANUAL payment modes keep the wallet request pending until an
+// Owner approves it; provider confirmation alone must never credit member funds.
 // ============================================================================
 const MIN_AMOUNT=10_000;
 const MAX_AMOUNT=200_000_000;
@@ -66,6 +63,23 @@ function calculateCrc16Ccitt(data) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+function manualQrImageForDeposit(amount,method,fallbackImage){
+  if(method){
+    assert(amount>=Number(method.min_amount)&&amount<=Number(method.max_amount),400,
+      `Nominal QRIS manual harus antara Rp ${Number(method.min_amount).toLocaleString('id-ID')} dan Rp ${Number(method.max_amount).toLocaleString('id-ID')}.`,
+      'QRIS_MANUAL_AMOUNT_OUT_OF_RANGE');
+  }
+  const image=method?.qr_image||fallbackImage||null;
+  assert(image,503,'QRIS manual belum dikonfigurasi. Pembayaran tidak dapat dilanjutkan.','QRIS_MANUAL_NOT_CONFIGURED');
+  return image;
+}
+
+function qrisImageForMode(mode,providerQrImage,manualQrImage){
+  if(mode==='AUTO'&&typeof providerQrImage==='string')return providerQrImage.trim()||null;
+  if(mode==='MANUAL'&&typeof manualQrImage==='string')return manualQrImage.trim()||null;
+  return null;
+}
+
 function qrisOutput(r,extra={}){
   return{
     orderId:r.id,
@@ -76,6 +90,7 @@ function qrisOutput(r,extra={}){
     settleMode:r.settle_mode,
     qrPayload:r.qr_payload||null,
     qrImage:r.qr_image||null,
+    providerReference:r.provider_ref||null,
     expiresAt:r.expires_at,
     paidAt:r.paid_at||null,
     ...extra
@@ -99,11 +114,11 @@ export async function createQrisDeposit(session,input,ip=''){
     // Linked wallet request keeps riwayat + admin dashboard consistent. In AUTO
     // mode the webhook settles this row; in MANUAL mode admins approve it as usual.
     const walletId=randomUUID();
-    const paymentSnapshot={methodType:'QRIS',name:'QRIS (Otomatis)',integrationMode:'PROVIDER',providerCode:'DANA',currency:MONEY_CURRENCY};
+    const paymentSnapshot={methodType:'QRIS',name:'QRIS',integrationMode:'MANUAL',currency:MONEY_CURRENCY};
     const fingerprint=fingerprintWalletRequest({requestType:'DEPOSIT',amount,paymentMethodId:null,referenceNumber:null,payoutSnapshot:null});
     await client.query(`INSERT INTO wallet_requests(id,member_id,request_type,amount,currency,payment_snapshot,request_key,request_fingerprint,funds_state)
       VALUES($1,$2,'DEPOSIT',$3,$4,$5::jsonb,$6,$7,'NONE')`,[walletId,session.userId,amount,MONEY_CURRENCY,JSON.stringify(paymentSnapshot),requestKey,fingerprint]);
-    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:session.userId,eventType:'DEPOSIT_REQUESTED',amount,currency:MONEY_CURRENCY,actorId:session.userId,metadata:{channel:'QRIS_AUTO'}});
+    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:session.userId,eventType:'DEPOSIT_REQUESTED',amount,currency:MONEY_CURRENCY,actorId:session.userId,metadata:{channel:'QRIS'}});
 
     const orderId=randomUUID();
     const providerRef=`GSTR-${orderId}`;
@@ -116,10 +131,23 @@ export async function createQrisDeposit(session,input,ip=''){
         logger.error('QRIS provider generate failed, degrading to MANUAL mode',{error:error.message,orderId});
       }
     }
-    if(!qrImage){
-      const pm=(await client.query(`SELECT qr_image FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE AND qr_image IS NOT NULL ORDER BY sort_order LIMIT 1`)).rows[0];
-      qrImage=pm?.qr_image||config.qrisStaticImageUrl||null;
+    // AUTO must use only the image returned by the payment provider.
+    // MANUAL may display the configured shared merchant QR, but remains
+    // explicitly manual and can only be credited after Owner verification.
+    let manualQrImage=null;
+    if(mode==='MANUAL'){
+      const pm=(await client.query(`SELECT qr_image,min_amount,max_amount FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE ORDER BY sort_order LIMIT 1`)).rows[0];
+      manualQrImage=manualQrImageForDeposit(amount,pm,config.qrisStaticImageUrl);
     }
+    const finalizedPaymentSnapshot={
+      methodType:'QRIS',
+      name:mode==='AUTO'?'QRIS (Otomatis)':'QRIS (Manual - menunggu verifikasi Owner)',
+      integrationMode:mode==='AUTO'?'PROVIDER':'MANUAL',
+      ...(mode==='AUTO'?{providerCode:'DANA'}:{}),
+      currency:MONEY_CURRENCY
+    };
+    await client.query('UPDATE wallet_requests SET payment_snapshot=$1::jsonb WHERE id=$2',
+      [JSON.stringify(finalizedPaymentSnapshot),walletId]);
     if(!qrPayload){
       // Generate QRIS EMVCo payload for MANUAL mode (no DANA API needed)
       qrPayload = generateQrisEmvcoPayload({ amount, orderId, providerRef, memberUsername: member.username });
@@ -127,11 +155,21 @@ export async function createQrisDeposit(session,input,ip=''){
 
     await client.query(`INSERT INTO qris_deposit_orders(id,member_id,wallet_request_id,amount,currency,request_key,provider_code,provider_ref,merchant_trans_id,qr_payload,qr_image,status,settle_mode,expires_at)
       VALUES($1,$2,$3,$4,$5,$6,'DANA',$7,$8,$9,$10,'WAITING',$11,$12)`,
-      [orderId,session.userId,walletId,amount,MONEY_CURRENCY,requestKey,providerRef,merchantTransId,qrPayload,qrImage,mode,expiresAt]);
+      [orderId,session.userId,walletId,amount,MONEY_CURRENCY,requestKey,providerRef,merchantTransId,qrPayload,qrisImageForMode(mode,qrImage,manualQrImage),mode,expiresAt]);
     await audit({actorId:session.userId,actorRole:'MEMBER',action:'QRIS_DEPOSIT_ORDER_CREATED',targetType:'QRIS_ORDER',targetId:orderId,details:{walletRequestId:walletId,amount,mode,providerRef},ip,client});
     const row=(await client.query('SELECT * FROM qris_deposit_orders WHERE id=$1',[orderId])).rows[0];
     return qrisOutput(row,{duplicate:false});
   },{isolation:'SERIALIZABLE'});
+}
+
+export function qrisMemberStatus(orderStatus,walletStatus){
+  const walletState=String(walletStatus||'').toUpperCase();
+  const balanceCredited=walletState==='APPROVED';
+  const terminalWalletState=['REJECTED','FAILED','CANCELLED'].includes(walletState);
+  return{
+    status:balanceCredited?'PAID':(terminalWalletState?walletState:(orderStatus==='PAID'?'AWAITING_OWNER_APPROVAL':orderStatus)),
+    balanceCredited
+  };
 }
 
 export async function qrisOrderStatus(session,orderId){
@@ -142,13 +180,11 @@ export async function qrisOrderStatus(session,orderId){
     await query(`UPDATE qris_deposit_orders SET status='EXPIRED',updated_at=now() WHERE id=$1 AND status='WAITING'`,[orderId]);
     r.status='EXPIRED';
   }
-  const credited=r.w_status==='APPROVED';
   return{
     orderId:r.id,
-    status:credited?'PAID':r.status,
+    ...qrisMemberStatus(r.status,r.w_status),
     settleMode:r.settle_mode,
     amount:Number(r.amount),
-    balanceCredited:credited,
     paidAt:r.paid_at||null
   };
 }
@@ -160,10 +196,27 @@ export async function rawBody(request,limit=65_536){
   return Buffer.concat(chunks);
 }
 
+async function recordQrisProviderPayment(client,order,partnerRef,payload){
+  // Provider confirmation records payment receipt only. The wallet remains PENDING
+  // and the member balance is credited exclusively by the Owner approval flow.
+  await client.query(`UPDATE wallet_requests
+    SET provider_code=$1,provider_reference=$2,provider_status='CONFIRMED',updated_at=now()
+    WHERE id=$3`,[order.provider_code,partnerRef,order.wallet_request_id]);
+  await client.query(`UPDATE qris_deposit_orders
+    SET status='PAID',paid_at=COALESCE(paid_at,now()),raw_notify=$2::jsonb,updated_at=now()
+    WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
+}
+
+export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment,qrisImageForMode,manualQrImageForDeposit});
+
 const PAID_STATUSES=new Set(['PAID','SUCCESS','SETTLED','PAY_SUCCESS','FINISH','00']);
 
-export async function handleQrisNotify(rawBodyBuffer,headers){
-  const secret=config.danaWebhookSecret;
+export async function handleQrisNotify(rawBodyBuffer,headers,dependencies={}){
+  const secret=dependencies.secret??config.danaWebhookSecret;
+  const transaction=dependencies.transaction??tx;
+  const writeMoneyEvent=dependencies.recordMoneyEvent??recordMoneyEvent;
+  const notifyMember=dependencies.createMemberNotification??createMemberNotification;
+  const writeAudit=dependencies.audit??audit;
   assert(secret,503,'Webhook QRIS belum dikonfigurasi.','QRIS_WEBHOOK_NOT_CONFIGURED');
   const provided=String(headers['x-signature']||'');
   assert(provided,401,'Signature webhook wajib disertakan.','QRIS_SIGNATURE_MISSING');
@@ -177,18 +230,18 @@ export async function handleQrisNotify(rawBodyBuffer,headers){
   const status=String(payload.status||payload.resultStatus||payload.transactionStatus||'').toUpperCase();
   assert(partnerRef&&Number.isSafeInteger(amount)&&amount>0,400,'Payload webhook tidak valid.','QRIS_NOTIFY_INVALID');
   if(!PAID_STATUSES.has(status))return{ok:true,ignored:status||'UNKNOWN'};
-  return tx(async client=>{
+  return transaction(async client=>{
     const order=(await client.query(`SELECT o.*,w.status AS w_status FROM qris_deposit_orders o JOIN wallet_requests w ON w.id=o.wallet_request_id WHERE o.provider_ref=$1 FOR UPDATE`,[partnerRef])).rows[0];
     if(!order)return{ok:true,unknown:true};
     if(order.status==='PAID'||order.w_status==='APPROVED')return{ok:true,duplicate:true};
+    assert(order.settle_mode==='AUTO',409,'Order QRIS ini bukan transaksi provider otomatis.','QRIS_ORDER_NOT_PROVIDER_MANAGED');
+    assert(order.w_status==='PENDING',409,'Pengajuan deposit tidak lagi menunggu persetujuan.','QRIS_WALLET_REQUEST_NOT_PENDING');
     assert(Number(order.amount)===amount,409,'Nominal webhook tidak sesuai dengan transaksi.','PAYMENT_EVENT_AMOUNT_MISMATCH');
     const walletId=order.wallet_request_id;
-    const ledger=await postTransfer(client,{memberId:order.member_id,systemCode:SYSTEM_ACCOUNTS.CLEARING,memberDelta:amount,type:'WALLET_DEPOSIT_SETTLED',referenceType:'WALLET_REQUEST',referenceId:walletId,idempotencyKey:`wallet-settle:${walletId}`,metadata:{qrisOrderId:order.id,providerRef,providerCode:order.provider_code},actorId:null});
-    await client.query(`UPDATE wallet_requests SET status='APPROVED',funds_state='SETTLED',provider_code=$1,provider_reference=$2,provider_status='CONFIRMED',reviewed_at=COALESCE(reviewed_at,now()),settled_at=now(),updated_at=now() WHERE id=$3`,[order.provider_code,partnerRef,walletId]);
-    await client.query(`UPDATE qris_deposit_orders SET status='PAID',paid_at=now(),settled_at=now(),raw_notify=$2::jsonb,updated_at=now() WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
-    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:order.member_id,eventType:'DEPOSIT_SETTLED',amount,currency:order.currency||MONEY_CURRENCY,actorId:null,metadata:{balanceAfter:ledger.after,providerRef,autoQris:true}});
-    await createMemberNotification(client,{memberId:order.member_id,type:'DEPOSIT_APPROVED',title:'Deposit QRIS Berhasil',message:`Saldo sebesar IDR ${amount.toLocaleString('id-ID')} telah masuk ke saldo Anda.`,amount,referenceType:'WALLET_REQUEST',referenceId:walletId,actionUrl:'history.html',priority:'HIGH',metadata:{balanceAfter:ledger.after,autoQris:true}});
-    await audit({actorRole:'SYSTEM',action:'QRIS_DEPOSIT_AUTO_SETTLED',targetType:'QRIS_ORDER',targetId:order.id,details:{walletRequestId:walletId,amount,providerRef,balanceAfter:ledger.after}});
-    return{ok:true,balanceAfter:ledger.after};
+    await recordQrisProviderPayment(client,order,partnerRef,payload);
+    await writeMoneyEvent(client,{walletRequestId:walletId,memberId:order.member_id,eventType:'DEPOSIT_PAYMENT_CONFIRMED',amount,currency:order.currency||MONEY_CURRENCY,actorId:null,metadata:{providerRef:partnerRef,providerCode:order.provider_code,awaitingOwnerApproval:true}});
+    await notifyMember(client,{memberId:order.member_id,type:'SYSTEM',title:'Pembayaran QRIS Diterima',message:`Pembayaran sebesar IDR ${amount.toLocaleString('id-ID')} telah diterima dan sedang menunggu persetujuan Owner. Saldo belum bertambah.`,amount,referenceType:'WALLET_REQUEST',referenceId:walletId,actionUrl:'history.html',priority:'HIGH',metadata:{providerRef:partnerRef,awaitingOwnerApproval:true,balanceCredited:false}});
+    await writeAudit({actorRole:'SYSTEM',action:'QRIS_PAYMENT_CONFIRMED_AWAITING_OWNER_APPROVAL',targetType:'QRIS_ORDER',targetId:order.id,details:{walletRequestId:walletId,amount,providerRef:partnerRef,balanceCredited:false}});
+    return{ok:true,awaitingOwnerApproval:true,balanceCredited:false};
   },{isolation:'SERIALIZABLE'});
 }

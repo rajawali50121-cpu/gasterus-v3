@@ -334,7 +334,7 @@ function setupQrisDepositForm() {
           note: 'QRIS (manual)'
         };
         await api.post('/member/wallet-requests', payload);
-        showToast('Mode QRIS otomatis tidak tersedia, permintaan dikirim manual. Admin akan memproses segera.', 'warning');
+        showToast('Mode QRIS otomatis tidak tersedia, permintaan dikirim manual. Owner akan memeriksa pembayaran Anda.', 'warning');
         form.reset();
         await loadTransactionHistory('DEPOSIT');
       } catch (err) {
@@ -486,32 +486,38 @@ async function loadTransactionHistory(type) {
 }
 
 /* ============================================================
-   QRIS Auto Deposit Modal — dynamic QR + polling until payment
-   is confirmed by the provider webhook (balance auto credited).
+   QRIS Auto Deposit Modal — show the QR image returned for this
+   exact order and poll until Owner approval credits the wallet.
+   Provider payment confirmation alone never credits the balance.
    ============================================================ */
 let _qrisPollTimer = null;
 
 function openQrisModal(order, form) {
   closeQrisModal();
 
-  const auto = order.settleMode === 'AUTO';
-  // Use static QRIS barcode image with cache-buster
-  const qrSrc = '/assets/qris-barcode.png?v=20260914-qris-fixed';
+  const isManual = String(order.settleMode || '').toUpperCase() === 'MANUAL';
+  const rawQrImage = typeof order.qrImage === 'string' ? order.qrImage.trim() : '';
+  const isSafeLocalMerchantQr = isManual && rawQrImage.startsWith('/assets/') && !rawQrImage.includes('..');
+  const isSafeProviderImage = rawQrImage.startsWith('https://')
+    || ['data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,'].some(prefix => rawQrImage.startsWith(prefix));
+  const qrSrc = isSafeLocalMerchantQr || isSafeProviderImage ? rawQrImage : '';
 
   const overlay = document.createElement('div');
   overlay.id = 'qris-modal-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(2,8,20,.82);display:flex;align-items:center;justify-content:center;padding:16px;';
   overlay.innerHTML = `
     <div style="background:#0f1c30;border:1px solid #2c405a;border-radius:16px;max-width:360px;width:100%;padding:22px;text-align:center;color:#eef3f8;font-family:Inter,Arial,sans-serif;">
-      <div style="font-weight:800;font-size:1.05rem;margin-bottom:4px;">Scan QRIS untuk Deposit</div>
+      <div style="font-weight:800;font-size:1.05rem;margin-bottom:4px;">${isManual ? "QRIS Manual" : "QRIS Dinamis"}</div>
       <div style="font-size:.8rem;color:#92a2b6;margin-bottom:14px;">Nominal: <strong style="color:#e2b84f;">Rp ${Number(order.amount).toLocaleString('id-ID')}</strong></div>
       <div id="qris-image-box" style="background:#fff;border-radius:12px;padding:12px;display:inline-block;min-width:260px;min-height:260px;line-height:260px;">
-        ${qrSrc ? `<img src="${qrSrc}" alt="QRIS" style="width:260px;height:260px;display:inline-block;vertical-align:middle;">` : '<span style="font-size:.8rem;color:#333;">QRIS tidak tersedia</span>'}
+        ${qrSrc ? `<img src="${escapeHtml(qrSrc)}" alt="${isManual ? "QRIS merchant statis untuk pembayaran manual" : "QRIS dinamis untuk transaksi ini"}" style="width:260px;height:260px;object-fit:contain;display:inline-block;vertical-align:middle;">` : `<span style="font-size:.8rem;color:#333;line-height:1.5;display:inline-block;padding:12px;">${isManual ? "QRIS merchant statis belum dikonfigurasi. Jangan lakukan pembayaran. Hubungi Owner." : "QRIS dinamis untuk transaksi ini tidak tersedia. Jangan pindai QR lain. Hubungi Owner."}</span>`}
       </div>
-      <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#clock"></use></svg> Menunggu pembayaran…</div>
+      <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;">${isManual ? "Pembayaran manual menunggu pemeriksaan Owner." : "Menunggu pembayaran…"}</div>
       <div id="qris-timer" style="margin-top:4px;font-size:.75rem;color:#92a2b6;"></div>
       <button id="qris-close-btn" type="button" style="margin-top:16px;padding:9px 22px;border-radius:8px;border:1px solid #405570;background:#12243a;color:#fff;cursor:pointer;font-weight:700;">Tutup</button>
-      ${auto ? '' : '<div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">Saldo akan masuk setelah admin mengonfirmasi pembayaran Anda.</div>'}
+      <div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">${isManual
+        ? `QRIS ini adalah barcode merchant statis untuk pembayaran manual. Masukkan nominal tepat Rp ${Number(order.amount).toLocaleString("id-ID")}. Simpan referensi ${escapeHtml(order.providerReference || order.orderId)} dan hubungi Owner untuk verifikasi. Saldo hanya bertambah setelah Owner memeriksa dan menyetujui pembayaran.`
+        : "Saldo baru bertambah setelah Owner menyetujui pembayaran Anda."}</div>
     </div>`;
   document.body.appendChild(overlay);
   document.getElementById('qris-close-btn').addEventListener('click', closeQrisModal);
@@ -529,14 +535,14 @@ function openQrisModal(order, form) {
   const countdown = setInterval(tick, 1000);
   overlay._countdown = countdown;
 
-  // Poll status every 3s until PAID / EXPIRED / closed
+  // Poll status every 3s until credited, rejected, expired, or closed
   _qrisPollTimer = setInterval(async () => {
     try {
       const res = await api.get(`/member/qris/${order.orderId}/status`);
       const st = (res && res.data) ? res.data : res;
       const statusEl = document.getElementById('qris-status');
       if (!statusEl) return;
-      if (st.balanceCredited || st.status === 'PAID') {
+      if (st.balanceCredited === true) {
         statusEl.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#check-circle"></use></svg> Pembayaran diterima! Saldo telah masuk.';
         statusEl.style.color = '#29b56d';
         if (overlay._countdown) clearInterval(overlay._countdown);
@@ -547,6 +553,14 @@ function openQrisModal(order, form) {
           await loadTransactionHistory('DEPOSIT');
           showToast('Deposit berhasil! Saldo telah ditambahkan.', 'success');
         }, 1800);
+      } else if (st.status === 'AWAITING_OWNER_APPROVAL') {
+        statusEl.textContent = 'Pembayaran diterima. Menunggu persetujuan Owner; saldo belum bertambah.';
+        statusEl.style.color = '#facc15';
+      } else if (['REJECTED', 'FAILED', 'CANCELLED'].includes(st.status)) {
+        statusEl.textContent = 'Deposit ditolak atau dibatalkan oleh Owner. Saldo tidak ditambahkan.';
+        statusEl.style.color = '#df5a62';
+        if (overlay._countdown) clearInterval(overlay._countdown);
+        clearInterval(_qrisPollTimer); _qrisPollTimer = null;
       } else if (st.status === 'EXPIRED') {
         statusEl.textContent = '⚠️ Transaksi kedaluwarsa. Silakan buat deposit baru.';
         statusEl.style.color = '#df5a62';

@@ -296,8 +296,8 @@ test("public feed excludes removed bookmakers and outcomes and recomputes active
   assert.equal("removedOutcomes" in result.events[0].markets[0].books[1], false);
 });
 
-test("public feed displays last-known-good cached odds older than one hour as non-bettable", async () => {
-  const staleAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+test("public feed keeps odds older than 210 minutes display-only", async () => {
+  const staleAt = new Date(now - 211 * 60 * 1000).toISOString();
   const staleEvent = { ...validSnapshot.events[0], marketSnapshotAt: staleAt,
     markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: staleAt }] };
   const staleSnapshot = {
@@ -319,6 +319,49 @@ test("public feed displays last-known-good cached odds older than one hour as no
   assert.equal(result.events[0].markets[0].bettable, false);
   assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
   assert.equal(result.betAcceptanceEnabled, false);
+});
+
+test("public feed keeps odds fresh for a 180-minute worker cycle plus 29-minute grace", async () => {
+  const freshAt = new Date(now - 209 * 60 * 1000).toISOString();
+  const freshEvent = {
+    ...validSnapshot.events[0],
+    marketSnapshotAt: freshAt,
+    markets: [{
+      ...validSnapshot.events[0].markets[0],
+      marketSnapshotAt: freshAt,
+      key: "sr:market:1|1X2",
+      specifiers: null,
+      books: [{
+        id: "book-1",
+        outcomes: [{
+          id: "outcome-home", type: "HOME", name: "Home",
+          selectionKey: "outcome-home|", oddsDecimal: 1.95
+        }]
+      }]
+    }]
+  };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith({
+      ...validSnapshot,
+      fetchedAt: freshAt,
+      marketFeeds: [{ ...validSnapshot.marketFeeds[0], fetchedAt: freshAt }],
+      events: [freshEvent]
+    }),
+    now,
+    loadMappings: async () => ({ rows: [{
+      sport_id: "sr:sport:1",
+      provider_market_id: "sr:market:1",
+      provider_market_name: "1X2",
+      period_code: "FT",
+      specifiers: "",
+      outcomes: { HOME: "HOME" },
+      market_code: "SOCCER_1X2_3WAY",
+      settlement_rule: "SOCCER_1X2_3WAY"
+    }] })
+  });
+  assert.equal(result.events[0].markets[0].freshForBetting, true);
+  assert.equal(result.events[0].markets[0].bettable, true);
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, true);
 });
 
 test("public feed rejects malformed feed pagination metadata", async () => {
