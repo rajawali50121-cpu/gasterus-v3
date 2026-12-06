@@ -125,8 +125,14 @@ export async function createQrisDeposit(session,input,ip=''){
     // explicitly manual and can only be credited after Owner verification.
     let manualQrImage=null;
     if(mode==='MANUAL'){
-      const pm=(await client.query(`SELECT qr_image FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE AND qr_image IS NOT NULL ORDER BY sort_order LIMIT 1`)).rows[0];
+      const pm=(await client.query(`SELECT qr_image,min_amount,max_amount FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE ORDER BY sort_order LIMIT 1`)).rows[0];
+      if(pm){
+        assert(amount>=Number(pm.min_amount)&&amount<=Number(pm.max_amount),400,
+          `Nominal QRIS manual harus antara Rp ${Number(pm.min_amount).toLocaleString('id-ID')} dan Rp ${Number(pm.max_amount).toLocaleString('id-ID')}.`,
+          'QRIS_MANUAL_AMOUNT_OUT_OF_RANGE');
+      }
       manualQrImage=pm?.qr_image||config.qrisStaticImageUrl||null;
+      assert(manualQrImage,503,'QRIS manual belum dikonfigurasi. Pembayaran tidak dapat dilanjutkan.','QRIS_MANUAL_NOT_CONFIGURED');
     }
     const finalizedPaymentSnapshot={
       methodType:'QRIS',
