@@ -498,7 +498,9 @@ function openQrisModal(order, form) {
   const isManual = String(order.settleMode || '').toUpperCase() === 'MANUAL';
   const rawQrImage = typeof order.qrImage === 'string' ? order.qrImage.trim() : '';
   const isSafeLocalMerchantQr = isManual && rawQrImage.startsWith('/assets/') && !rawQrImage.includes('..');
-  const qrSrc = isSafeLocalMerchantQr || /^(https:\\/\\/|data:image\\/(png|jpeg|webp);base64,)/i.test(rawQrImage) ? rawQrImage : '';
+  const isSafeProviderImage = rawQrImage.startsWith('https://')
+    || ['data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,'].some(prefix => rawQrImage.startsWith(prefix));
+  const qrSrc = isSafeLocalMerchantQr || isSafeProviderImage ? rawQrImage : '';
 
   const overlay = document.createElement('div');
   overlay.id = 'qris-modal-overlay';
