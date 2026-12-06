@@ -494,8 +494,7 @@ let _qrisPollTimer = null;
 function openQrisModal(order, form) {
   closeQrisModal();
 
-  const auto = order.settleMode === 'AUTO';
-  // Use static QRIS barcode image with cache-buster
+    // Use static QRIS barcode image with cache-buster
   const qrSrc = '/assets/qris-barcode.png?v=20260914-qris-fixed';
 
   const overlay = document.createElement('div');
@@ -511,7 +510,7 @@ function openQrisModal(order, form) {
       <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#clock"></use></svg> Menunggu pembayaran…</div>
       <div id="qris-timer" style="margin-top:4px;font-size:.75rem;color:#92a2b6;"></div>
       <button id="qris-close-btn" type="button" style="margin-top:16px;padding:9px 22px;border-radius:8px;border:1px solid #405570;background:#12243a;color:#fff;cursor:pointer;font-weight:700;">Tutup</button>
-      ${auto ? '' : '<div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">Saldo baru bertambah setelah Owner menyetujui pembayaran Anda.</div>'}
+      <div style="margin-top:10px;font-size:.72rem;color:#92a2b6;">Saldo baru bertambah setelah Owner menyetujui pembayaran Anda.</div>
     </div>`;
   document.body.appendChild(overlay);
   document.getElementById('qris-close-btn').addEventListener('click', closeQrisModal);
@@ -529,7 +528,7 @@ function openQrisModal(order, form) {
   const countdown = setInterval(tick, 1000);
   overlay._countdown = countdown;
 
-  // Poll status every 3s until PAID / EXPIRED / closed
+  // Poll status every 3s until credited, rejected, expired, or closed
   _qrisPollTimer = setInterval(async () => {
     try {
       const res = await api.get(`/member/qris/${order.orderId}/status`);
