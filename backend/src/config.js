@@ -42,6 +42,7 @@ const betnexCallbackTestEnabled = bool('BETNEX_CALLBACK_TESTING_ENABLED', false)
 // Betnex production encryption is account-specific and is not implemented until
 // Betnex supplies the exact AES contract and test vectors. Keep live mode fail-closed.
 const betnexProductionEncryptionReady = false;
+const betnexCallbackIpSourceVerified = bool('BETNEX_CALLBACK_IP_SOURCE_VERIFIED', false);
 const betnexCallbackAllowedIps = text('BETNEX_CALLBACK_ALLOWED_IPS', '')
   .split(',')
   .map(value => value.trim().toLowerCase().replace(/^::ffff:/, ''))
@@ -179,8 +180,9 @@ export const config = Object.freeze({
   betnexCallbackAllowedIps,
   betnexCallbackTestEnabled,
   betnexProductionEncryptionReady,
+  betnexCallbackIpSourceVerified,
   betnexRealMoneyRequested,
-  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (isUnitTestRuntime || betnexProductionEncryptionReady) && (!isProduction || betnexCallbackAllowedIps.length > 0)
+  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (isUnitTestRuntime || betnexProductionEncryptionReady) && (isUnitTestRuntime || betnexCallbackIpSourceVerified) && (!isProduction || betnexCallbackAllowedIps.length > 0)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
