@@ -220,18 +220,29 @@ test('real-money catalog hides unsupported IDR items and uses at least 10-second
     assert.deepEqual(providers.map(provider => provider.code), ['PG']);
 
     const games = await wallet.betnexGamesForCurrency('PG', 'IDR', async url => {
-      assert.equal(new URL(url).searchParams.get('providercode'), 'PG');
-      assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
+      const requestUrl = new URL(url);
+      if (requestUrl.pathname.endsWith('/getallgamesandprovider')) {
+        assert.equal(requestUrl.searchParams.get('provider'), 'PG');
+        return new Response(JSON.stringify({ success: true, games: [
+          { id: 'game-supported', name: 'Supported', img: 'https://cdn.betnex.co/images/pg/1.png', type: 'slot', provider: 'PG' },
+          { id: 'game-unsupported', name: 'Unsupported', img: 'https://cdn.betnex.co/images/pg/2.png', type: 'slot', provider: 'PG' }
+        ] }), { status: 200 });
+      }
+      assert.equal(requestUrl.searchParams.get('providercode'), 'PG');
+      assert.equal(requestUrl.searchParams.get('currency'), 'IDR');
       return new Response(JSON.stringify({ success: true, data: [
-        { game_uid: 'game-supported', game_name: 'Supported', status: 1 },
+        { game_uid: 'game-supported', game_name: 'Supported IDR', status: 1 },
         { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 }
       ] }), { status: 200 });
     });
     assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
+    assert.equal(games[0].id, 'game-supported');
+    assert.equal(games[0].name, 'Supported IDR');
+    assert.equal(games[0].img, 'https://cdn.betnex.co/images/pg/1.png');
   } finally {
     globalThis.setTimeout = originalSetTimeout;
   }
-  assert.ok(timeoutDelays.length >= 2);
+  assert.ok(timeoutDelays.length >= 3);
   assert.ok(timeoutDelays.every(delay => delay >= 10000));
 });
 
