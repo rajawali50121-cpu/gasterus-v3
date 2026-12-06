@@ -27,6 +27,7 @@ export function betnexWalletStatus() {
     callbackIpAllowlistConfigured: config.betnexCallbackAllowedIps.length > 0,
     callbackTestModeEnabled: config.betnexCallbackTestEnabled,
     productionEncryptionReady: config.betnexProductionEncryptionReady,
+    callbackIpSourceVerified: config.betnexCallbackIpSourceVerified,
     endpointEnvironment: config.betnexBaseUrl.startsWith('http://') ? 'TEST' : 'PRODUCTION',
     callbackPath: '/api/member/casino/callback',
     currency: MONEY_CURRENCY
