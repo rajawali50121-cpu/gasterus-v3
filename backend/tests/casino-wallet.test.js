@@ -201,26 +201,38 @@ test('Betnex launch rejects responses without numeric code zero', async () => {
   );
 });
 
-test('real-money catalog hides providers and games unsupported for IDR', async () => {
-  const providers = await wallet.betnexProvidersForCurrency('IDR', async (url, options) => {
-    assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
-    assert.equal(options.headers['x-betnex-key'], 'test-betnex-direct-key');
-    return new Response(JSON.stringify({ success: true, data: [
-      { code: 'PG', name: 'PG Soft', status: 1 },
-      { code: 'UNSUPPORTED', name: 'Unsupported', status: 0 }
-    ] }), { status: 200 });
-  });
-  assert.deepEqual(providers.map(provider => provider.code), ['PG']);
+test('real-money catalog hides unsupported IDR items and uses at least 10-second Betnex request timeouts', async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const timeoutDelays = [];
+  globalThis.setTimeout = (handler, delay, ...args) => {
+    timeoutDelays.push(delay);
+    return originalSetTimeout(handler, delay, ...args);
+  };
+  try {
+    const providers = await wallet.betnexProvidersForCurrency('IDR', async (url, options) => {
+      assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
+      assert.equal(options.headers['x-betnex-key'], 'test-betnex-direct-key');
+      return new Response(JSON.stringify({ success: true, data: [
+        { code: 'PG', name: 'PG Soft', status: 1 },
+        { code: 'UNSUPPORTED', name: 'Unsupported', status: 0 }
+      ] }), { status: 200 });
+    });
+    assert.deepEqual(providers.map(provider => provider.code), ['PG']);
 
-  const games = await wallet.betnexGamesForCurrency('PG', 'IDR', async url => {
-    assert.equal(new URL(url).searchParams.get('providercode'), 'PG');
-    assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
-    return new Response(JSON.stringify({ success: true, data: [
-      { game_uid: 'game-supported', game_name: 'Supported', status: 1 },
-      { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 }
-    ] }), { status: 200 });
-  });
-  assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
+    const games = await wallet.betnexGamesForCurrency('PG', 'IDR', async url => {
+      assert.equal(new URL(url).searchParams.get('providercode'), 'PG');
+      assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
+      return new Response(JSON.stringify({ success: true, data: [
+        { game_uid: 'game-supported', game_name: 'Supported', status: 1 },
+        { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 }
+      ] }), { status: 200 });
+    });
+    assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+  }
+  assert.ok(timeoutDelays.length >= 2);
+  assert.ok(timeoutDelays.every(delay => delay >= 10000));
 });
 
 test('Betnex real-money mode requires explicit protocol verification', () => {
