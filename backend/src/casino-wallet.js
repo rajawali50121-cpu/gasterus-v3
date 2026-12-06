@@ -52,60 +52,84 @@ export function buildBetnexLaunchRequest(member, input = {}, balance) {
   };
 }
 
-async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl = fetch } = {}) {
+const BETNEX_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+const defaultSleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+async function betnexDirectRequest(path, {
+  params = {}, body = null, fetchImpl = fetch,
+  sleepImpl = defaultSleep, randomImpl = Math.random
+} = {}) {
   if (!BETNEX_DIRECT_PATHS.has(path)) throw new AppError(400, 'Endpoint Betnex tidak diizinkan.', 'BETNEX_PATH_INVALID');
   if (config.betnexBaseUrl === 'https://livecasinoapi.betnex.co/casino' && path === '/casino/getgameurl' && !config.betnexProductionEncryptionReady && config.nodeEnv !== 'test') {
     throw new AppError(503, 'Enkripsi request Betnex produksi belum tersedia; peluncuran live ditutup.', 'BETNEX_PRODUCTION_ENCRYPTION_NOT_READY');
   }
   if (!config.betnexApiKey) throw new AppError(503, 'BETNEX_API_KEY belum dikonfigurasi.', 'BETNEX_API_KEY_MISSING');
   const method = body === null ? 'GET' : 'POST';
-  const endpoint = path.replace(/^\/casino\//, '');
-  const url = new URL(endpoint, config.betnexBaseUrl.replace(/\/+$/, '') + '/');
+  const endpoint = path.replace(/^\\/casino\\//, '');
+  const url = new URL(endpoint, config.betnexBaseUrl.replace(/\\/+$/, '') + '/');
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   const cacheKey = method === 'GET' ? url.toString() : null;
   const cached = cacheKey ? betnexCatalogCache.get(cacheKey) : null;
   if (cached && Date.now() - cached.at < 86400000) return cached.payload;
-  const controller = new AbortController();
-  const minimumTimeout = 10000;
-  const timeout = setTimeout(() => controller.abort(), Math.max(minimumTimeout, Number(config.rapidApiCasinoTimeoutMs) || 12000));
-  try {
-    const response = await fetchImpl(url.toString(), {
-      method,
-      headers: { 'x-betnex-key': config.betnexApiKey, accept: 'application/json', ...(body === null ? {} : { 'content-type': 'application/json' }) },
-      ...(body === null ? {} : { body: JSON.stringify(body) }),
-      signal: controller.signal
-    });
-    const text = await response.text();
-    let payload = {};
-    try { payload = text ? JSON.parse(text) : {}; } catch {}
-    if (!response.ok || payload?.success === false) {
-      logger.error('Betnex direct API error', { path, status: response.status, code: payload?.code || null });
-      throw new AppError(502, clean(payload?.message || payload?.msg, 160) || 'Betnex API gagal.', 'BETNEX_UPSTREAM_ERROR');
+
+  const timeoutMs = Math.max(10000, Number(config.rapidApiCasinoTimeoutMs) || 12000);
+  for (let attempt = 0; attempt <= BETNEX_RETRY_DELAYS_MS.length; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let retryDelay = null;
+    try {
+      const response = await fetchImpl(url.toString(), {
+        method,
+        headers: { 'x-betnex-key': config.betnexApiKey, accept: 'application/json', ...(body === null ? {} : { 'content-type': 'application/json' }) },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+        signal: controller.signal
+      });
+      const text = await response.text();
+      let payload = {};
+      try { payload = text ? JSON.parse(text) : {}; } catch {}
+      if (!response.ok || payload?.success === false) {
+        const status = Number(response.status) || 502;
+        if (status >= 500 && status <= 599 && attempt < BETNEX_RETRY_DELAYS_MS.length) {
+          retryDelay = Math.floor(BETNEX_RETRY_DELAYS_MS[attempt] * (0.5 + Math.max(0, Math.min(1, Number(randomImpl()) || 0))));
+          logger.warn('Betnex API transient failure; retry scheduled', { path, status, attempt: attempt + 1, retryDelayMs: retryDelay });
+        } else {
+          logger.error('Betnex direct API error', { path, status, code: payload?.code || null });
+          throw new AppError(502, clean(payload?.message || payload?.msg, 160) || 'Betnex API gagal.', 'BETNEX_UPSTREAM_ERROR');
+        }
+      } else {
+        if (cacheKey) {
+          if (betnexCatalogCache.size > 200) betnexCatalogCache.clear();
+          betnexCatalogCache.set(cacheKey, { payload, at: Date.now() });
+        }
+        return payload;
+      }
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (attempt < BETNEX_RETRY_DELAYS_MS.length) {
+        retryDelay = Math.floor(BETNEX_RETRY_DELAYS_MS[attempt] * (0.5 + Math.max(0, Math.min(1, Number(randomImpl()) || 0))));
+        logger.warn('Betnex direct request failed; retry scheduled', { path, attempt: attempt + 1, retryDelayMs: retryDelay });
+      } else {
+        logger.error('Betnex direct request failed', { path, error: error?.message || 'fetch-failed' });
+        throw new AppError(502, 'Betnex API tidak dapat dihubungi.', 'BETNEX_UPSTREAM_UNAVAILABLE');
+      }
+    } finally {
+      clearTimeout(timeout);
     }
-    if (cacheKey) {
-      if (betnexCatalogCache.size > 200) betnexCatalogCache.clear();
-      betnexCatalogCache.set(cacheKey, { payload, at: Date.now() });
-    }
-    return payload;
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    logger.error('Betnex direct request failed', { path, error: error?.message || 'fetch-failed' });
-    throw new AppError(502, 'Betnex API tidak dapat dihubungi.', 'BETNEX_UPSTREAM_UNAVAILABLE');
-  } finally {
-    clearTimeout(timeout);
+    if (retryDelay !== null) await sleepImpl(retryDelay);
   }
+  throw new AppError(502, 'Betnex API tidak dapat dihubungi.', 'BETNEX_UPSTREAM_UNAVAILABLE');
 }
 
-export async function betnexProvidersForCurrency(currency = MONEY_CURRENCY, fetchImpl = fetch) {
-  const payload = await betnexDirectRequest('/casino/filterproviders', { params: { currency }, fetchImpl });
+export async function betnexProvidersForCurrency(currency = MONEY_CURRENCY, fetchImpl = fetch, retryOptions = {}) {
+  const payload = await betnexDirectRequest('/casino/filterproviders', { params: { currency }, fetchImpl, ...retryOptions });
   const providers = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.providers) ? payload.providers : [];
   return providers.filter(item => Number(item?.status) === 1);
 }
 
-export async function betnexGamesForCurrency(provider, currency = MONEY_CURRENCY, fetchImpl = fetch) {
+export async function betnexGamesForCurrency(provider, currency = MONEY_CURRENCY, fetchImpl = fetch, retryOptions = {}) {
   const code = clean(provider, 60).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
-  const payload = await betnexDirectRequest('/casino/filtergames', { params: { providercode: code, currency }, fetchImpl });
+  const payload = await betnexDirectRequest('/casino/filtergames', { params: { providercode: code, currency }, fetchImpl, ...retryOptions });
   const games = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.games) ? payload.games : [];
   return games.filter(item => Number(item?.status) === 1);
 }
