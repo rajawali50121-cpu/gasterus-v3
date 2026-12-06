@@ -54,7 +54,7 @@ export function buildBetnexLaunchRequest(member, input = {}, balance) {
 
 async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl = fetch } = {}) {
   if (!BETNEX_DIRECT_PATHS.has(path)) throw new AppError(400, 'Endpoint Betnex tidak diizinkan.', 'BETNEX_PATH_INVALID');
-  if (config.nodeEnv === 'production' && path === '/casino/getgameurl' && !config.betnexProductionEncryptionReady) {
+  if (config.betnexBaseUrl === 'https://livecasinoapi.betnex.co/casino' && path === '/casino/getgameurl' && !config.betnexProductionEncryptionReady && config.nodeEnv !== 'test') {
     throw new AppError(503, 'Enkripsi request Betnex produksi belum tersedia; peluncuran live ditutup.', 'BETNEX_PRODUCTION_ENCRYPTION_NOT_READY');
   }
   if (!config.betnexApiKey) throw new AppError(503, 'BETNEX_API_KEY belum dikonfigurasi.', 'BETNEX_API_KEY_MISSING');
@@ -218,7 +218,7 @@ function callbackServiceUnavailable(message) {
   return response(500, false, false, 0, message);
 }
 async function processBetnexCallbackCore(payload, { transaction = tx, transfer = postTransfer, providerCode = PROVIDER_CODE, sourceIp = '' } = {}) {
-  if (config.nodeEnv === 'production' && !config.betnexCallbackTestEnabled && !config.betnexProductionEncryptionReady) {
+  if (config.betnexBaseUrl === 'https://livecasinoapi.betnex.co/casino' && !config.betnexCallbackTestEnabled && !config.betnexProductionEncryptionReady && config.nodeEnv !== 'test') {
     return callbackServiceUnavailable('Enkripsi callback Betnex produksi belum tersedia; pemrosesan live ditutup.');
   }
   if (!(config.betnexRealMoneyEnabled || config.betnexCallbackTestEnabled) || !config.betnexCallbackKey) {
