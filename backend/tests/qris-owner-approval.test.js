@@ -39,6 +39,18 @@ test('QRIS provider-paid status waits for Owner approval before showing credited
   });
 });
 
+test('manual QRIS respects its configured amount limits and requires a merchant image', () => {
+  const method = { qr_image: '/assets/qris-barcode.png', min_amount: 10000, max_amount: 20000000 };
+  assert.equal(__qris.manualQrImageForDeposit(10000, method, null), '/assets/qris-barcode.png');
+  assert.equal(__qris.manualQrImageForDeposit(20000000, method, null), '/assets/qris-barcode.png');
+  assert.throws(() => __qris.manualQrImageForDeposit(9999, method, null),
+    error => error.code === 'QRIS_MANUAL_AMOUNT_OUT_OF_RANGE');
+  assert.throws(() => __qris.manualQrImageForDeposit(20000001, method, null),
+    error => error.code === 'QRIS_MANUAL_AMOUNT_OUT_OF_RANGE');
+  assert.throws(() => __qris.manualQrImageForDeposit(25000, { ...method, qr_image: null }, null),
+    error => error.code === 'QRIS_MANUAL_NOT_CONFIGURED');
+});
+
 test('QRIS images are separated by mode: provider-specific AUTO versus merchant-static MANUAL', () => {
   const providerImage = 'https://provider.example.test/qris/order-123.png';
   const merchantImage = '/assets/qris-barcode.png';
