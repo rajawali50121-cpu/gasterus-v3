@@ -486,16 +486,20 @@ async function loadTransactionHistory(type) {
 }
 
 /* ============================================================
-   QRIS Auto Deposit Modal — dynamic QR + polling until payment
-   is confirmed by the provider webhook (balance auto credited).
+   QRIS Auto Deposit Modal — show the QR image returned for this
+   exact order and poll until Owner approval credits the wallet.
+   Provider payment confirmation alone never credits the balance.
    ============================================================ */
 let _qrisPollTimer = null;
 
 function openQrisModal(order, form) {
   closeQrisModal();
 
-    // Use static QRIS barcode image with cache-buster
-  const qrSrc = '/assets/qris-barcode.png?v=20260914-qris-fixed';
+  // Never substitute a generic static barcode for an order-specific QR.
+  const rawQrImage = typeof order.qrImage === 'string' ? order.qrImage.trim() : '';
+  const qrSrc = /^(https:\/\/|data:image\/(png|jpeg|webp);base64,)/i.test(rawQrImage)
+    ? rawQrImage
+    : '';
 
   const overlay = document.createElement('div');
   overlay.id = 'qris-modal-overlay';
@@ -505,7 +509,7 @@ function openQrisModal(order, form) {
       <div style="font-weight:800;font-size:1.05rem;margin-bottom:4px;">Scan QRIS untuk Deposit</div>
       <div style="font-size:.8rem;color:#92a2b6;margin-bottom:14px;">Nominal: <strong style="color:#e2b84f;">Rp ${Number(order.amount).toLocaleString('id-ID')}</strong></div>
       <div id="qris-image-box" style="background:#fff;border-radius:12px;padding:12px;display:inline-block;min-width:260px;min-height:260px;line-height:260px;">
-        ${qrSrc ? `<img src="${qrSrc}" alt="QRIS" style="width:260px;height:260px;display:inline-block;vertical-align:middle;">` : '<span style="font-size:.8rem;color:#333;">QRIS tidak tersedia</span>'}
+        ${qrSrc ? `<img src="${escapeHtml(qrSrc)}" alt="QRIS untuk transaksi ini" style="width:260px;height:260px;object-fit:contain;display:inline-block;vertical-align:middle;">` : '<span style="font-size:.8rem;color:#333;line-height:1.5;display:inline-block;padding:12px;">QRIS khusus transaksi ini tidak tersedia. Jangan pindai QR lain. Hubungi Owner untuk metode pembayaran manual.</span>'}
       </div>
       <div id="qris-status" style="margin-top:14px;font-size:.85rem;color:#f5dc8a;"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons/ui-icons.svg#clock"></use></svg> Menunggu pembayaran…</div>
       <div id="qris-timer" style="margin-top:4px;font-size:.75rem;color:#92a2b6;"></div>
