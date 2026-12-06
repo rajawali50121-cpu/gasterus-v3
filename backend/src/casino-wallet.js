@@ -65,8 +65,8 @@ async function betnexDirectRequest(path, {
   }
   if (!config.betnexApiKey) throw new AppError(503, 'BETNEX_API_KEY belum dikonfigurasi.', 'BETNEX_API_KEY_MISSING');
   const method = body === null ? 'GET' : 'POST';
-  const endpoint = path.replace(/^\\/casino\\//, '');
-  const url = new URL(endpoint, config.betnexBaseUrl.replace(/\\/+$/, '') + '/');
+  const endpoint = path.startsWith('/casino/') ? path.slice('/casino/'.length) : path.replace(/^\//, '');
+  const url = new URL(endpoint, `${config.betnexBaseUrl}/`);
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   const cacheKey = method === 'GET' ? url.toString() : null;
   const cached = cacheKey ? betnexCatalogCache.get(cacheKey) : null;
