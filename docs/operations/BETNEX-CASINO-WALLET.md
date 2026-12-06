@@ -22,6 +22,7 @@ Configure only in an isolated Railway staging environment first. Never place sec
 - Callback payload field `api_key` must match the same `BETNEX_API_KEY` sent in the `x-betnex-key` request header, as specified by Betnex V1.
 - `BETNEX_USERNAME_PREFIX`: stable 2–3 character lowercase alphanumeric account prefix; default `gtr`. Do not change after member aliases have been registered.
 - `BETNEX_CALLBACK_ALLOWED_IPS`: comma-separated exact Betnex callback source IPs supplied by Betnex. Configure the same allowlist at the edge.
+- `BETNEX_CALLBACK_IP_SOURCE_VERIFIED=true`: set only after confirming that the backend obtains the real client IP from a trusted Cloudflare/Railway proxy chain, not an untrusted client-supplied `X-Forwarded-For` value.
 - `BETNEX_CALLBACK_TESTING_ENABLED=true`: enables the plaintext Callback Tester path only when the Test API URL is selected and real-money mode is off. It must use a dedicated isolated staging database, never the member production ledger. The code also requires `RAILWAY_ENVIRONMENT_NAME` to be a non-`production` environment when running on Railway; it refuses this flag in Railway `production`.
 - `BETNEX_REAL_MONEY_ENABLED=true` and `BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED=true`: enable only after the account's exact callback version, encryption requirements, source IPs and currency support have been verified with Betnex.
 - BetNex API calls use a minimum 10-second request timeout; 5xx/network failures retry with jittered 1s, 2s, 4s and 8s backoff. 4xx responses are not retried.
