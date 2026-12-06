@@ -63,10 +63,10 @@ function calculateCrc16Ccitt(data) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-function orderSpecificQrImage(mode,providerQrImage){
-  if(mode!=='AUTO'||typeof providerQrImage!=='string')return null;
-  const image=providerQrImage.trim();
-  return image||null;
+function qrisImageForMode(mode,providerQrImage,manualQrImage){
+  if(mode==='AUTO'&&typeof providerQrImage==='string')return providerQrImage.trim()||null;
+  if(mode==='MANUAL'&&typeof manualQrImage==='string')return manualQrImage.trim()||null;
+  return null;
 }
 
 function qrisOutput(r,extra={}){
@@ -79,6 +79,7 @@ function qrisOutput(r,extra={}){
     settleMode:r.settle_mode,
     qrPayload:r.qr_payload||null,
     qrImage:r.qr_image||null,
+    providerReference:r.provider_ref||null,
     expiresAt:r.expires_at,
     paidAt:r.paid_at||null,
     ...extra
@@ -119,8 +120,14 @@ export async function createQrisDeposit(session,input,ip=''){
         logger.error('QRIS provider generate failed, degrading to MANUAL mode',{error:error.message,orderId});
       }
     }
-    // Never attach a shared/static merchant QR to an order-specific deposit.
-    // MANUAL orders must show the manual-payment instruction instead.
+    // AUTO must use only the image returned by the payment provider.
+    // MANUAL may display the configured shared merchant QR, but remains
+    // explicitly manual and can only be credited after Owner verification.
+    let manualQrImage=null;
+    if(mode==='MANUAL'){
+      const pm=(await client.query(`SELECT qr_image FROM payment_methods WHERE method_type='QRIS' AND is_active=TRUE AND qr_image IS NOT NULL ORDER BY sort_order LIMIT 1`)).rows[0];
+      manualQrImage=pm?.qr_image||config.qrisStaticImageUrl||null;
+    }
     const finalizedPaymentSnapshot={
       methodType:'QRIS',
       name:mode==='AUTO'?'QRIS (Otomatis)':'QRIS (Manual - menunggu verifikasi Owner)',
@@ -137,7 +144,7 @@ export async function createQrisDeposit(session,input,ip=''){
 
     await client.query(`INSERT INTO qris_deposit_orders(id,member_id,wallet_request_id,amount,currency,request_key,provider_code,provider_ref,merchant_trans_id,qr_payload,qr_image,status,settle_mode,expires_at)
       VALUES($1,$2,$3,$4,$5,$6,'DANA',$7,$8,$9,$10,'WAITING',$11,$12)`,
-      [orderId,session.userId,walletId,amount,MONEY_CURRENCY,requestKey,providerRef,merchantTransId,qrPayload,orderSpecificQrImage(mode,qrImage),mode,expiresAt]);
+      [orderId,session.userId,walletId,amount,MONEY_CURRENCY,requestKey,providerRef,merchantTransId,qrPayload,qrisImageForMode(mode,qrImage,manualQrImage),mode,expiresAt]);
     await audit({actorId:session.userId,actorRole:'MEMBER',action:'QRIS_DEPOSIT_ORDER_CREATED',targetType:'QRIS_ORDER',targetId:orderId,details:{walletRequestId:walletId,amount,mode,providerRef},ip,client});
     const row=(await client.query('SELECT * FROM qris_deposit_orders WHERE id=$1',[orderId])).rows[0];
     return qrisOutput(row,{duplicate:false});
@@ -189,7 +196,7 @@ async function recordQrisProviderPayment(client,order,partnerRef,payload){
     WHERE id=$1`,[order.id,JSON.stringify(payload).slice(0,20_000)]);
 }
 
-export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment,orderSpecificQrImage});
+export const __qris=Object.freeze({qrisMemberStatus,recordQrisProviderPayment,qrisImageForMode});
 
 const PAID_STATUSES=new Set(['PAID','SUCCESS','SETTLED','PAY_SUCCESS','FINISH','00']);
 
