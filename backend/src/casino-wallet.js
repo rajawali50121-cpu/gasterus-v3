@@ -13,7 +13,7 @@ const FRACTIONAL_CALLBACK_POLICY = String(process.env.BETNEX_CALLBACK_FRACTIONAL
 const clean = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 export function betnexWalletStatus() {
-  const callbackNetworkReady = config.nodeEnv !== 'production' || config.betnexCallbackAllowedIps.length > 0;
+  const callbackNetworkReady = config.nodeEnv !== 'production' || config.betnexCallbackTestEnabled || config.betnexCallbackAllowedIps.length > 0;
   const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey && callbackNetworkReady);
   const launchMode = config.betnexRealMoneyRequested
     ? (config.betnexRealMoneyEnabled && realMoneyReady ? 'REAL' : 'REAL_NOT_CONFIGURED')
@@ -25,6 +25,8 @@ export function betnexWalletStatus() {
     directApiConfigured: Boolean(config.betnexApiKey),
     callbackKeyConfigured: Boolean(config.betnexCallbackKey),
     callbackIpAllowlistConfigured: config.betnexCallbackAllowedIps.length > 0,
+    callbackTestModeEnabled: config.betnexCallbackTestEnabled,
+    productionEncryptionReady: config.betnexProductionEncryptionReady,
     endpointEnvironment: config.betnexBaseUrl.startsWith('http://') ? 'TEST' : 'PRODUCTION',
     callbackPath: '/api/member/casino/callback',
     currency: MONEY_CURRENCY
@@ -52,6 +54,9 @@ export function buildBetnexLaunchRequest(member, input = {}, balance) {
 
 async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl = fetch } = {}) {
   if (!BETNEX_DIRECT_PATHS.has(path)) throw new AppError(400, 'Endpoint Betnex tidak diizinkan.', 'BETNEX_PATH_INVALID');
+  if (config.nodeEnv === 'production' && path === '/casino/getgameurl' && !config.betnexProductionEncryptionReady) {
+    throw new AppError(503, 'Enkripsi request Betnex produksi belum tersedia; peluncuran live ditutup.', 'BETNEX_PRODUCTION_ENCRYPTION_NOT_READY');
+  }
   if (!config.betnexApiKey) throw new AppError(503, 'BETNEX_API_KEY belum dikonfigurasi.', 'BETNEX_API_KEY_MISSING');
   const method = body === null ? 'GET' : 'POST';
   const endpoint = path.replace(/^\/casino\//, '');
@@ -144,7 +149,7 @@ function memberIdFromBetnexAccount(value) {
   return /^[a-f0-9]{32}$/.test(memberId) ? memberId : null;
 }
 function betnexCallbackIpAllowed(sourceIp) {
-  if (config.nodeEnv !== 'production') return true;
+  if (config.nodeEnv !== 'production' || config.betnexCallbackTestEnabled) return true;
   const ip = String(sourceIp || '').trim().toLowerCase().replace(/^::ffff:/, '');
   return Boolean(ip && config.betnexCallbackAllowedIps.length &&
     config.betnexCallbackAllowedIps.includes(ip));
@@ -206,21 +211,30 @@ function validLedgerAmount(value) {
 function duplicateCallbackResponse(currentBalance) {
   return response(200, true, true, currentBalance, 'Callback duplikat sudah diproses.');
 }
+function invalidCallback(message) {
+  return response(400, false, false, 0, message);
+}
+function callbackServiceUnavailable(message) {
+  return response(500, false, false, 0, message);
+}
 async function processBetnexCallbackCore(payload, { transaction = tx, transfer = postTransfer, providerCode = PROVIDER_CODE, sourceIp = '' } = {}) {
-  if (!config.betnexRealMoneyEnabled || !config.betnexCallbackKey) {
-    return response(200, false, false, 0, 'Betnex wallet callback belum diaktifkan.');
+  if (config.nodeEnv === 'production' && !config.betnexCallbackTestEnabled && !config.betnexProductionEncryptionReady) {
+    return callbackServiceUnavailable('Enkripsi callback Betnex produksi belum tersedia; pemrosesan live ditutup.');
+  }
+  if (!(config.betnexRealMoneyEnabled || config.betnexCallbackTestEnabled) || !config.betnexCallbackKey) {
+    return callbackServiceUnavailable('Endpoint callback Betnex belum dikonfigurasi untuk lingkungan ini.');
   }
   if (!betnexCallbackIpAllowed(sourceIp)) {
     logger.warn('Betnex callback rejected', { reason: 'source-ip-not-allowed' });
-    return response(200, false, false, 0, 'Sumber callback tidak diizinkan.');
+    return invalidCallback('Sumber callback tidak diizinkan.');
   }
   if (providerCode !== PROVIDER_CODE) {
     logger.warn('Betnex callback rejected', { reason: 'unknown-provider' });
-    return response(200, false, false, 0, 'Provider casino tidak dikenal.');
+    return invalidCallback('Provider casino tidak dikenal.');
   }
   if (!constantTimeSecretMatch(payload?.api_key, config.betnexCallbackKey)) {
     logger.warn('Betnex callback rejected', { reason: 'invalid-key' });
-    return response(200, false, false, 0, 'Callback key tidak valid.');
+    return invalidCallback('Callback key tidak valid.');
   }
   const betnexUsername = clean(payload?.member_account, 40).toLowerCase();
   const memberAccountCode = memberIdFromBetnexAccount(betnexUsername);
@@ -233,16 +247,16 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
   const winAmount = payload?.win_amount;
   const netAmount = winAmount - betAmount;
   if (!memberAccountCode || !serialNumber || !gameUid || !gameRound) {
-    return response(200, false, false, 0, 'Payload callback tidak valid.');
+    return invalidCallback('Payload callback tidak valid.');
   }
   if (!validAmount(betAmount) || !validAmount(winAmount) ||
       !validLedgerAmount(netAmount) || !validLedgerAmount(betAmount) || !validLedgerAmount(winAmount)) {
     const policy = FRACTIONAL_CALLBACK_POLICY === 'warn' ? 'warn' : 'reject';
     logger[policy === 'warn' ? 'warn' : 'error']('Betnex callback rejected: fractional or out-of-range amount', { policy });
-    return response(200, false, false, 0, 'Nominal callback tidak valid.');
+    return invalidCallback('Nominal callback tidak valid.');
   }
   if (currency !== MONEY_CURRENCY) {
-    return response(200, false, false, 0, 'Mata uang callback tidak valid.');
+    return invalidCallback('Mata uang callback tidak valid.');
   }
 
   let resolvedMemberId = null;
@@ -258,14 +272,14 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
         [memberAccountCode]
       );
       const user = userResult.rows[0];
-      if (!user) return response(200, false, false, 0, 'Akun member tidak ditemukan atau tidak aktif.');
+      if (!user) return invalidCallback('Akun member tidak ditemukan atau tidak aktif.');
       resolvedMemberId = user.id;
       const account = await memberAccount(client, user.id, true);
       resolvedBalance = Number(account.current_balance);
-      if (user.status !== 'ACTIVE') return response(200, false, false, 0, 'Akun member tidak ditemukan atau tidak aktif.');
-      if (account.status !== 'ACTIVE') return response(200, false, false, 0, 'Akun saldo tidak aktif.');
+      if (user.status !== 'ACTIVE') return invalidCallback('Akun member tidak ditemukan atau tidak aktif.');
+      if (account.status !== 'ACTIVE') return invalidCallback('Akun saldo tidak aktif.');
       if (!Number.isSafeInteger(resolvedBalance + netAmount)) {
-        return response(200, false, false, 0, 'Nominal callback tidak valid.');
+        return invalidCallback('Nominal callback tidak valid.');
       }
 
       await client.query(
@@ -350,7 +364,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       return response(200, false, false, resolvedBalance, 'Saldo member tidak mencukupi.');
     }
     logger.error('Betnex casino callback processing failed', { code: error?.code || 'CALLBACK_FAILED' });
-    return response(200, false, false, resolvedBalance, 'Callback belum dapat diproses.');
+    return callbackServiceUnavailable('Callback belum dapat diproses.');
   }
 }
 
@@ -361,7 +375,7 @@ export async function processBetnexCallback(payload, options = {}) {
     result = await processBetnexCallbackCore(payload, coreOptions);
   } catch (error) {
     logger.error('Betnex callback processing failed', { code: error?.code || 'CALLBACK_FAILED' });
-    result = response(200, false, false, 0, 'Callback belum dapat diproses.');
+    result = callbackServiceUnavailable('Callback belum dapat diproses.');
   }
   recordBetnexCallbackLog(payload, result, { insert: callbackLogInsert });
   return result;
