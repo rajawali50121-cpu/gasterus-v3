@@ -550,6 +550,11 @@ function openQrisModal(order, form) {
       } else if (st.status === 'AWAITING_OWNER_APPROVAL') {
         statusEl.textContent = 'Pembayaran diterima. Menunggu persetujuan Owner; saldo belum bertambah.';
         statusEl.style.color = '#facc15';
+      } else if (['REJECTED', 'FAILED', 'CANCELLED'].includes(st.status)) {
+        statusEl.textContent = 'Deposit ditolak atau dibatalkan oleh Owner. Saldo tidak ditambahkan.';
+        statusEl.style.color = '#df5a62';
+        if (overlay._countdown) clearInterval(overlay._countdown);
+        clearInterval(_qrisPollTimer); _qrisPollTimer = null;
       } else if (st.status === 'EXPIRED') {
         statusEl.textContent = '⚠️ Transaksi kedaluwarsa. Silakan buat deposit baru.';
         statusEl.style.color = '#df5a62';
