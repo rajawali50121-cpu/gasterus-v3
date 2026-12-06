@@ -25,6 +25,7 @@ const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAP
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const betnexRealMoneyRequested = bool('BETNEX_REAL_MONEY_ENABLED', false);
 const betnexBaseUrl = text(
   'BETNEX_BASE_URL',
   isProduction
@@ -167,7 +168,8 @@ export const config = Object.freeze({
   betnexBaseUrl,
   betnexUsernamePrefix,
   betnexCallbackAllowedIps,
-  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified && (!isProduction || betnexCallbackAllowedIps.length > 0)
+  betnexRealMoneyRequested,
+  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && (!isProduction || betnexCallbackAllowedIps.length > 0)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');
