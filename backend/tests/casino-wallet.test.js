@@ -542,11 +542,9 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
     MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
     BETNEX_API_KEY: 'test-api-key',
     BETNEX_CALLBACK_KEY: 'test-callback-key',
-    BETNEX_REAL_MONEY_ENABLED: 'true',
-    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
-    BETNEX_REAL_MONEY_ENABLED: 'true'
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true'
   };
-  const withoutAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
+  const withoutAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(withoutAllowlist.status, 0, withoutAllowlist.stderr);
   assert.match(withoutAllowlist.stdout, /\"requested\":true,\"enabled\":false/);
 
