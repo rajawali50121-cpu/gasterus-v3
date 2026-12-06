@@ -270,7 +270,7 @@ test('Betnex retries transient 5xx responses with exponential jitter and does no
       sleepImpl: async milliseconds => clientErrorDelays.push(milliseconds),
       randomImpl: () => 0.5
     }),
-    /Betnex API gagal/
+    /invalid request/
   );
   assert.equal(clientErrorCalls, 1);
   assert.deepEqual(clientErrorDelays, []);
