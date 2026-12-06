@@ -15,8 +15,8 @@ const clean = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').tri
 export function betnexWalletStatus() {
   const callbackNetworkReady = config.nodeEnv !== 'production' || config.betnexCallbackAllowedIps.length > 0;
   const realMoneyReady = Boolean(config.betnexApiKey && config.betnexCallbackKey && callbackNetworkReady);
-  const launchMode = config.betnexRealMoneyEnabled
-    ? (realMoneyReady ? 'REAL' : 'REAL_NOT_CONFIGURED')
+  const launchMode = config.betnexRealMoneyRequested
+    ? (config.betnexRealMoneyEnabled && realMoneyReady ? 'REAL' : 'REAL_NOT_CONFIGURED')
     : 'DEMO';
   return {
     launchMode,
