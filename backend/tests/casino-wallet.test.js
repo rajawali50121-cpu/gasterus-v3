@@ -587,8 +587,8 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
   assert.match(testEndpoint.stdout, /\"requested\":true,\"enabled\":false/);
 });
 
-test('migration 055 stores Betnex callback rejection outcomes for idempotent retries', () => {
-  const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/055_betnex_callback_rejection_idempotency.sql');
+test('migration 056 stores Betnex callback rejection outcomes for idempotent retries', () => {
+  const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/056_betnex_callback_rejection_idempotency.sql');
   const migration = readFileSync(migrationPath, 'utf8');
   assert.match(migration, /ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'SUCCESS'/);
   assert.match(migration, /outcome IN \('SUCCESS', 'REJECTED'\)/);
