@@ -39,12 +39,13 @@ test('QRIS provider-paid status waits for Owner approval before showing credited
   });
 });
 
-test('only provider-generated QR images are attached to an order; static fallback is rejected', () => {
+test('QRIS images are separated by mode: provider-specific AUTO versus merchant-static MANUAL', () => {
   const providerImage = 'https://provider.example.test/qris/order-123.png';
-  assert.equal(__qris.orderSpecificQrImage('AUTO', providerImage), providerImage);
-  assert.equal(__qris.orderSpecificQrImage('MANUAL', providerImage), null);
-  assert.equal(__qris.orderSpecificQrImage('AUTO', '   '), null);
-  assert.equal(__qris.orderSpecificQrImage('AUTO', null), null);
+  const merchantImage = '/assets/qris-barcode.png';
+  assert.equal(__qris.qrisImageForMode('AUTO', providerImage, merchantImage), providerImage);
+  assert.equal(__qris.qrisImageForMode('AUTO', '', merchantImage), null);
+  assert.equal(__qris.qrisImageForMode('MANUAL', providerImage, merchantImage), merchantImage);
+  assert.equal(__qris.qrisImageForMode('MANUAL', providerImage, null), null);
 });
 
 test('QRIS provider notification records confirmation but never posts a ledger credit', async () => {
