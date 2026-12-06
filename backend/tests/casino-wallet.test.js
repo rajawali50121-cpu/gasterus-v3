@@ -555,6 +555,14 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
   });
   assert.equal(withAllowlist.status, 0, withAllowlist.stderr);
   assert.match(withAllowlist.stdout, /\"requested\":true,\"enabled\":true/);
+
+  const testEndpoint = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], {
+    cwd: backendDir,
+    env: { ...env, BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino', BETNEX_CALLBACK_ALLOWED_IPS: '203.0.113.10' },
+    encoding: 'utf8'
+  });
+  assert.equal(testEndpoint.status, 0, testEndpoint.stderr);
+  assert.match(testEndpoint.stdout, /\"requested\":true,\"enabled\":false/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
