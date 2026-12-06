@@ -19,7 +19,7 @@ Configure only in an isolated Railway staging environment first. Never place sec
 
 - `BETNEX_BASE_URL`: `http://livecasinoapi.betnex.co:8055/casino` for the documented test API; production is `https://livecasinoapi.betnex.co/casino`.
 - `BETNEX_API_KEY`: private API key supplied by Betnex.
-- `BETNEX_CALLBACK_KEY`: callback key supplied by Betnex (may be the same key only where Betnex confirms it).
+- Callback payload field `api_key` must match the same `BETNEX_API_KEY` sent in the `x-betnex-key` request header, as specified by Betnex V1.
 - `BETNEX_USERNAME_PREFIX`: stable 2–3 character lowercase alphanumeric account prefix; default `gtr`. Do not change after member aliases have been registered.
 - `BETNEX_CALLBACK_ALLOWED_IPS`: comma-separated exact Betnex callback source IPs supplied by Betnex. Configure the same allowlist at the edge.
 - `BETNEX_CALLBACK_TESTING_ENABLED=true`: enables the plaintext Callback Tester path only when the Test API URL is selected and real-money mode is off. It must use a dedicated isolated staging database, never the member production ledger. The code also requires `RAILWAY_ENVIRONMENT_NAME` to be a non-`production` environment when running on Railway; it refuses this flag in Railway `production`.
