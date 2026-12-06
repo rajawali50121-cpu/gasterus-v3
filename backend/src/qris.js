@@ -107,7 +107,7 @@ export async function createQrisDeposit(session,input,ip=''){
     const fingerprint=fingerprintWalletRequest({requestType:'DEPOSIT',amount,paymentMethodId:null,referenceNumber:null,payoutSnapshot:null});
     await client.query(`INSERT INTO wallet_requests(id,member_id,request_type,amount,currency,payment_snapshot,request_key,request_fingerprint,funds_state)
       VALUES($1,$2,'DEPOSIT',$3,$4,$5::jsonb,$6,$7,'NONE')`,[walletId,session.userId,amount,MONEY_CURRENCY,JSON.stringify(paymentSnapshot),requestKey,fingerprint]);
-    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:session.userId,eventType:'DEPOSIT_REQUESTED',amount,currency:MONEY_CURRENCY,actorId:session.userId,metadata:{channel:'QRIS_AUTO'}});
+    await recordMoneyEvent(client,{walletRequestId:walletId,memberId:session.userId,eventType:'DEPOSIT_REQUESTED',amount,currency:MONEY_CURRENCY,actorId:session.userId,metadata:{channel:'QRIS'}});
 
     const orderId=randomUUID();
     const providerRef=`GSTR-${orderId}`;
