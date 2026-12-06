@@ -24,6 +24,23 @@ const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAP
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const betnexBaseUrl = text(
+  'BETNEX_BASE_URL',
+  isProduction
+    ? 'https://livecasinoapi.betnex.co/casino'
+    : 'http://livecasinoapi.betnex.co:8055/casino'
+).replace(/\/+$/, '');
+const betnexUsernamePrefix = text('BETNEX_USERNAME_PREFIX', 'gtr').toLowerCase();
+const betnexCallbackAllowedIps = text('BETNEX_CALLBACK_ALLOWED_IPS', '')
+  .split(',')
+  .map(value => value.trim().toLowerCase().replace(/^::ffff:/, ''))
+  .filter(Boolean);
+if (!['https://livecasinoapi.betnex.co/casino', 'http://livecasinoapi.betnex.co:8055/casino'].includes(betnexBaseUrl)) {
+  throw new Error('BETNEX_BASE_URL must use the official Betnex production or test endpoint');
+}
+if (!/^[a-z0-9]{2,3}$/.test(betnexUsernamePrefix)) {
+  throw new Error('BETNEX_USERNAME_PREFIX must be 2 or 3 alphanumeric characters');
+}
 
 
 export const config = Object.freeze({
@@ -143,6 +160,9 @@ export const config = Object.freeze({
   betnexApiKey,
   betnexCallbackKey,
   betnexProtocolVerified,
+  betnexBaseUrl,
+  betnexUsernamePrefix,
+  betnexCallbackAllowedIps,
   betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
 });
 
