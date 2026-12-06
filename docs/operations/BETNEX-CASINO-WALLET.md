@@ -22,7 +22,7 @@ Configure only in an isolated Railway staging environment first. Never place sec
 - `BETNEX_CALLBACK_ALLOWED_IPS`: comma-separated exact Betnex callback source IPs supplied by Betnex. Configure the same allowlist at the edge.
 - `BETNEX_REAL_MONEY_ENABLED=true` and `BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED=true`: enable only after the account's exact callback version, encryption requirements, source IPs and currency support have been verified with Betnex.
 
-The code accepts only the official Betnex test and production base URLs. It rejects arbitrary URLs. The lobby reports `REAL_NOT_CONFIGURED` whenever real money was requested but protocol verification or the production callback IP allowlist is missing.
+The code accepts only the official Betnex test and production base URLs. It rejects arbitrary URLs. Real-money mode is additionally blocked unless the production HTTPS endpoint is selected. The lobby reports `REAL_NOT_CONFIGURED` whenever real money was requested but protocol verification, HTTPS production endpoint or the production callback IP allowlist is missing.
 
 ## Test and production limitations
 
