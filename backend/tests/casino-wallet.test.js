@@ -320,7 +320,7 @@ test('same serial for another game round is not treated as a duplicate', async (
   assert.equal(store.state.transfers.length, 2);
 });
 
-test('Betnex callback rejects non-numeric and non-finite amounts with HTTP 200 and no ledger writes', async () => {
+test('Betnex callback rejects non-numeric and non-finite amounts with HTTP 400 and no ledger writes', async () => {
   for (const betAmount of ['100', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, 45.21]) {
     const store = fakeStore(500);
     const result = await wallet.processBetnexCallback(callback({ bet_amount: betAmount }), store);
@@ -525,6 +525,37 @@ test('production config keeps Betnex real-money disabled unless its production f
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /false/);
+});
+
+test('production Betnex real-money gate requires an explicit callback IP allowlist', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '',
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48),
+    API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_API_KEY: 'test-api-key',
+    BETNEX_CALLBACK_KEY: 'test-callback-key',
+    BETNEX_REAL_MONEY_ENABLED: 'true',
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true'
+  };
+  const withoutAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(withoutAllowlist.status, 0, withoutAllowlist.stderr);
+  assert.match(withoutAllowlist.stdout, /false/);
+
+  const withAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], {
+    cwd: backendDir,
+    env: { ...env, BETNEX_CALLBACK_ALLOWED_IPS: '203.0.113.10' },
+    encoding: 'utf8'
+  });
+  assert.equal(withAllowlist.status, 0, withAllowlist.stderr);
+  assert.match(withAllowlist.stdout, /true/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
