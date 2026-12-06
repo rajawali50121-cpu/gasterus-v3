@@ -32,6 +32,10 @@ test('QRIS provider-paid status waits for Owner approval before showing credited
     status: 'EXPIRED',
     balanceCredited: false
   });
+  assert.deepEqual(__qris.qrisMemberStatus('PAID', 'REJECTED'), {
+    status: 'REJECTED',
+    balanceCredited: false
+  });
 });
 
 test('QRIS provider notification records confirmation but never posts a ledger credit', async () => {
