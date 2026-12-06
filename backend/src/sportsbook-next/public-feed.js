@@ -2,7 +2,8 @@ import { query } from "../db.js";
 import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
-const MAX_PREMATCH_ODDS_AGE_MS = 60 * 60 * 1000;
+// Keep display/betting freshness aligned with the 180-minute worker cadence plus 30-minute grace.
+const MAX_PREMATCH_ODDS_AGE_MS = 210 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const SUPPORTED_SETTLEMENT_OUTCOMES = Object.freeze({
