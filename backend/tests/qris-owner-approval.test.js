@@ -39,6 +39,14 @@ test('QRIS provider-paid status waits for Owner approval before showing credited
   });
 });
 
+test('only provider-generated QR images are attached to an order; static fallback is rejected', () => {
+  const providerImage = 'https://provider.example.test/qris/order-123.png';
+  assert.equal(__qris.orderSpecificQrImage('AUTO', providerImage), providerImage);
+  assert.equal(__qris.orderSpecificQrImage('MANUAL', providerImage), null);
+  assert.equal(__qris.orderSpecificQrImage('AUTO', '   '), null);
+  assert.equal(__qris.orderSpecificQrImage('AUTO', null), null);
+});
+
 test('QRIS provider notification records confirmation but never posts a ledger credit', async () => {
   const calls = [];
   const client = {
@@ -117,6 +125,7 @@ const pendingQrisOrder = {
   currency: 'IDR',
   amount: 25000,
   status: 'WAITING',
+  settle_mode: 'AUTO',
   w_status: 'PENDING'
 };
 
@@ -180,6 +189,20 @@ test('duplicate QRIS webhook is idempotent and creates no second money event', a
   const result = await handleQrisNotify(signed.raw, { 'x-signature': signed.signature }, harness.dependencies);
 
   assert.deepEqual(result, { ok: true, duplicate: true });
+  assert.equal(harness.calls.length, 1);
+  assert.equal(harness.effects.money.length, 0);
+  assert.equal(harness.effects.notifications.length, 0);
+  assert.equal(harness.effects.audits.length, 0);
+});
+
+test('QRIS webhook cannot accept a callback for a manual-mode order', async () => {
+  const harness = qrisWebhookHarness({ ...pendingQrisOrder, settle_mode: 'MANUAL' });
+  const signed = signedQrisPayload(successfulQrisPayload);
+
+  await assert.rejects(
+    handleQrisNotify(signed.raw, { 'x-signature': signed.signature }, harness.dependencies),
+    error => error.status === 409 && error.code === 'QRIS_ORDER_NOT_PROVIDER_MANAGED'
+  );
   assert.equal(harness.calls.length, 1);
   assert.equal(harness.effects.money.length, 0);
   assert.equal(harness.effects.notifications.length, 0);
