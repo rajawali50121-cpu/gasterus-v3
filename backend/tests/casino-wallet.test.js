@@ -588,6 +588,58 @@ test('production Betnex real-money gate requires an explicit callback IP allowli
   assert.match(testEndpoint.stdout, /\"requested\":true,\"enabled\":false/);
 });
 
+test('Betnex Callback Tester is enabled only outside Railway production and live encryption stays blocked', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const baseEnv = {
+    PATH: process.env.PATH || '',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48),
+    API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_API_KEY: 'test-api-key',
+    BETNEX_CALLBACK_KEY: 'test-callback-key',
+    BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino',
+    BETNEX_CALLBACK_TESTING_ENABLED: 'true',
+    BETNEX_REAL_MONEY_ENABLED: 'false'
+  };
+  const script = "const {config}=await import('./src/config.js');console.log(JSON.stringify({testMode:config.betnexCallbackTestEnabled,live:config.betnexRealMoneyEnabled}))";
+  const railwayProduction = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: backendDir,
+    env: { ...baseEnv, NODE_ENV: 'production', RAILWAY_ENVIRONMENT_ID: 'env-prod', RAILWAY_ENVIRONMENT_NAME: 'production' },
+    encoding: 'utf8'
+  });
+  assert.equal(railwayProduction.status, 0, railwayProduction.stderr);
+  assert.match(railwayProduction.stdout, /"testMode":false/);
+
+  const railwayStaging = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: backendDir,
+    env: { ...baseEnv, NODE_ENV: 'production', RAILWAY_ENVIRONMENT_ID: 'env-stage', RAILWAY_ENVIRONMENT_NAME: 'staging' },
+    encoding: 'utf8'
+  });
+  assert.equal(railwayStaging.status, 0, railwayStaging.stderr);
+  assert.match(railwayStaging.stdout, /"testMode":true/);
+
+  const plaintextLiveRuntime = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: backendDir,
+    env: {
+      ...baseEnv,
+      NODE_ENV: 'development',
+      BETNEX_BASE_URL: 'https://livecasinoapi.betnex.co/casino',
+      BETNEX_CALLBACK_TESTING_ENABLED: 'false',
+      BETNEX_REAL_MONEY_ENABLED: 'true',
+      BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
+      BETNEX_CALLBACK_ALLOWED_IPS: '203.0.113.10'
+    },
+    encoding: 'utf8'
+  });
+  assert.equal(plaintextLiveRuntime.status, 0, plaintextLiveRuntime.stderr);
+  assert.match(plaintextLiveRuntime.stdout, /"live":false/);
+});
+
 test('migration 056 stores Betnex callback rejection outcomes for idempotent retries', () => {
   const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/056_betnex_callback_rejection_idempotency.sql');
   const migration = readFileSync(migrationPath, 'utf8');
