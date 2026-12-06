@@ -66,7 +66,7 @@ async function betnexDirectRequest(path, { params = {}, body = null, fetchImpl =
   const cached = cacheKey ? betnexCatalogCache.get(cacheKey) : null;
   if (cached && Date.now() - cached.at < 86400000) return cached.payload;
   const controller = new AbortController();
-  const minimumTimeout = path === '/casino/getgameurl' ? 10000 : 3000;
+  const minimumTimeout = 10000;
   const timeout = setTimeout(() => controller.abort(), Math.max(minimumTimeout, Number(config.rapidApiCasinoTimeoutMs) || 12000));
   try {
     const response = await fetchImpl(url.toString(), {
