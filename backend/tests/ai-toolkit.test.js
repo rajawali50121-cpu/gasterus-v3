@@ -53,12 +53,12 @@ test("AI Toolkit game summary uses only Toolkit /game and a game ID returned by 
     fetchImpl: async url => {
       requestedUrl = new URL(url);
       return response({
-        game: { id: "578b0dcb-6f7b-4b56-a7e7-fcab633ea591", sport: "soccer", status: "closed" },
+        game: { id: "sr:match:123456789", sport: "soccer", status: "closed" },
         teams: [{ side: "home", score: 1 }, { side: "away", score: 0 }]
       });
     }
   });
-  const result = await client.getSoccerGameSummary({ gameId: "578b0dcb-6f7b-4b56-a7e7-fcab633ea591" });
+  const result = await client.getSoccerGameSummary({ gameId: "sr:match:123456789" });
   assert.equal(result.game.sport, "soccer");
   assert.equal(requestedUrl.pathname, "/toolkit/production/v2/en/game");
   assert.equal(requestedUrl.searchParams.get("gameId"), result.game.id);
@@ -68,12 +68,12 @@ test("AI Toolkit game summary uses only Toolkit /game and a game ID returned by 
 test("AI Toolkit rejects a non-Soccer summary", async () => {
   const client = createAiToolkitClient({ SPORTRADAR_AI_TOOLKIT_API_KEY: "toolkit-test-key" }, {
     fetchImpl: async () => response({
-      game: { id: "578b0dcb-6f7b-4b56-a7e7-fcab633ea591", sport: "baseball" },
+      game: { id: "sr:match:123456789", sport: "baseball" },
       teams: []
     })
   });
   await assert.rejects(
-    client.getSoccerGameSummary({ gameId: "578b0dcb-6f7b-4b56-a7e7-fcab633ea591" }),
+    client.getSoccerGameSummary({ gameId: "sr:match:123456789" }),
     error => error.code === "SPORTRADAR_AI_TOOLKIT_GAME_NOT_SOCCER"
   );
 });
@@ -84,7 +84,7 @@ test("AI Toolkit entitlement denial is fail-closed and is not retried", async ()
     fetchImpl: async () => { calls += 1; return response({ message: "denied" }, 403); }
   });
   await assert.rejects(
-    client.getSoccerGameSummary({ gameId: "578b0dcb-6f7b-4b56-a7e7-fcab633ea591" }),
+    client.getSoccerGameSummary({ gameId: "sr:match:123456789" }),
     error => error.code === "SPORTRADAR_AI_TOOLKIT_NOT_ENTITLED" && error.status === 403
   );
   assert.equal(calls, 1);

@@ -149,7 +149,7 @@ add('POST',/^\/api\/owner\/ai-toolkit\/soccer-ht-audit$/,async({req,res})=>{
 
   if(action==='game'){
     const gameId=String(payload.gameId||'').trim();
-    assert(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(gameId),400,'Pilih ID pertandingan dari hasil pencarian AI Toolkit.','AI_TOOLKIT_GAME_ID_INVALID');
+    assert(/^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$/.test(gameId),400,'Pilih ID pertandingan dari hasil pencarian AI Toolkit.','AI_TOOLKIT_GAME_ID_INVALID');
     const quota=await reserveAiToolkitCall(redis,{limit:quotaLimit});
     const result=await client.getSoccerGameSummary({gameId,timezone});
     ok(res,{
