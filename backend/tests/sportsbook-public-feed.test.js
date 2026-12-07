@@ -299,7 +299,14 @@ test("public feed excludes removed bookmakers and outcomes and recomputes active
 test("public feed keeps cached odds selectable within the 180-minute worker cadence", async () => {
   const cachedAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
   const cachedEvent = { ...validSnapshot.events[0], marketSnapshotAt: cachedAt,
-    markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: cachedAt }] };
+    markets: [{
+      ...validSnapshot.events[0].markets[0],
+      marketSnapshotAt: cachedAt,
+      books: validSnapshot.events[0].markets[0].books.map(book => ({
+        ...book,
+        outcomes: book.outcomes.map(outcome => ({ ...outcome, type: "HOME" }))
+      }))
+    }] };
   const cachedSnapshot = {
     ...validSnapshot,
     marketFeeds: [{ ...validSnapshot.marketFeeds[0], fetchedAt: cachedAt }],
