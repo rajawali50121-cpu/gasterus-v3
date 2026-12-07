@@ -43,13 +43,18 @@ async function memberSession(request){internal(request,'member');return session(
 async function optionalMemberSession(request){internal(request,'member');try{return await session(request,'MEMBER');}catch{return null;}}
 async function ownerSession(request,permission){internal(request,'admin');const s=await session(request,'OWNER');const {rows}=await query(`SELECT username,status,EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role_code='OWNER') AS is_owner FROM users WHERE id=$1`,[s.userId]);assert(rows[0]?.status==='ACTIVE'&&rows[0]?.is_owner,403,'Akses khusus OWNER tidak tersedia.','OWNER_REQUIRED');s.roles=['OWNER'];if(permission)requirePermission(s,permission);return s;}
 
-async function getSportsbookReadinessWithSnapshot() {
-  const [snapshot, readiness] = await Promise.all([
-    readPublicSportsbookSnapshot({ redis }),
+async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } = {}) {
+  const [snapshotResult, readiness] = await Promise.all([
+    readPublicSportsbookSnapshot({ redis })
+      .then(snapshot => ({ snapshot }))
+      .catch(error => ({ error })),
     getSportsbookBetAcceptanceReadiness({ redis })
   ]);
+  if (snapshotResult.error && !snapshotOptional) throw snapshotResult.error;
+  const snapshot = snapshotResult.snapshot || null;
   return {
     snapshot,
+    snapshotError: snapshotResult.error || null,
     readiness: combineSportsbookReadinessWithFeed(readiness, snapshot)
   };
 }
@@ -83,13 +88,17 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
   await memberSession(req);
-  const {readiness}=await getSportsbookReadinessWithSnapshot();
-  ok(res,toMemberSportsbookReadiness(readiness));
+  const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
+  ok(res,{
+    ...toMemberSportsbookReadiness(readiness),
+    feedSnapshotAvailable:!snapshotError,
+    feedSnapshotError:snapshotError?.code||null
+  });
 });
 add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   await ownerSession(req);
-  const {readiness}=await getSportsbookReadinessWithSnapshot();
-  ok(res,readiness);
+  const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
+  ok(res,{...readiness,feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null});
 });
 add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
   await ownerSession(req);
