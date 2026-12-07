@@ -27,6 +27,8 @@ import { totoMarketsHealth, totoMarketsDetail, simpleHealth } from './health-che
 import { requestMemberPasswordReset, resetMemberPasswordByToken } from './password-reset.js';
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
+import { createAiToolkitClient } from './sportsbook-next/ai-toolkit-client.js';
+import { loadAiToolkitQuotaLimit, reserveAiToolkitCall } from './sportsbook-next/ai-toolkit-quota.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
 import { combineSportsbookReadinessWithFeed, createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets, toMemberSportsbookReadiness } from './sportsbook-next/betting-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
@@ -37,6 +39,20 @@ const route=(method,pattern,handler,options={})=>({method,pattern,handler,...opt
 const routes=[];
 const add=(method,pattern,handler,options)=>routes.push(route(method,pattern,handler,options));
 const asInt=(v,fallback,min=0,max=1000)=>{const n=Number(v);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback};
+function toolkitLocalDate(offsetDays = 0, now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Pontianak', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+  const date = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day) + offsetDays));
+  return date.toISOString().slice(0, 10);
+}
+function validToolkitDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value + 'T00:00:00Z')) &&
+    new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value;
+}
+
 function internal(request,channel){const expected=channel==='member'?config.memberProxySecret:channel==='admin'?config.adminProxySecret:config.opsInternalSecret;assert(request.headers['x-internal-proxy-secret']===expected,404,'Not found','NOT_FOUND');}
 async function rateLimit(request,key,limit,windowSec){const ip=clientIp(request);const redisKey=`rate:${key}:${ip}`;const count=await redis.incr(redisKey);if(count===1)await redis.expire(redisKey,windowSec);if(count>limit){metrics.rateLimited++;throw new AppError(429,'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.','RATE_LIMITED');}}
 async function memberSession(request){internal(request,'member');return session(request,'MEMBER');}
@@ -100,6 +116,56 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
   ok(res,{...readiness,feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null});
 });
+
+add('POST',/^\/api\/owner\/ai-toolkit\/soccer-ht-audit$/,async({req,res})=>{
+  const owner=await ownerSession(req);
+  requireCsrf(req,owner);
+  await rateLimit(req,'sportradar-ai-toolkit-audit',6,60);
+  const payload=await body(req,8192);
+  const action=String(payload.action||'schedule').trim().toLowerCase();
+  const client=createAiToolkitClient(process.env);
+  const quotaLimit=loadAiToolkitQuotaLimit(process.env);
+  const timezone='Asia/Pontianak';
+
+  if(action==='schedule'){
+    const league=String(payload.league||'Premier League').trim();
+    const startDate=String(payload.startDate||toolkitLocalDate(-14));
+    const endDate=String(payload.endDate||toolkitLocalDate(0));
+    const limit=payload.limit===undefined?20:Number(payload.limit);
+    assert(validToolkitDate(startDate)&&validToolkitDate(endDate),400,'Tanggal harus menggunakan format YYYY-MM-DD.','AI_TOOLKIT_DATE_INVALID');
+    assert(startDate<=endDate,400,'Tanggal mulai tidak boleh melewati tanggal akhir.','AI_TOOLKIT_DATE_RANGE_INVALID');
+    assert((Date.parse(endDate+'T00:00:00Z')-Date.parse(startDate+'T00:00:00Z'))<=30*86400000,400,'Rentang pencarian maksimal 30 hari.','AI_TOOLKIT_DATE_RANGE_TOO_WIDE');
+    assert(league.length>0&&league.length<=100,400,'Nama kompetisi tidak valid.','AI_TOOLKIT_LEAGUE_INVALID');
+    assert(Number.isSafeInteger(limit)&&limit>=1&&limit<=50,400,'Jumlah pertandingan harus 1 sampai 50.','AI_TOOLKIT_LIMIT_INVALID');
+    const quota=await reserveAiToolkitCall(redis,{limit:quotaLimit});
+    const result=await client.searchSoccerSchedule({league,startDate,endDate,timezone,limit});
+    ok(res,{
+      provider:'SPORTRADAR_AI_TOOLKIT',
+      endpoint:'/toolkit/production/v2/en/schedule',
+      action,league,startDate,endDate,timezone,quota,result
+    });
+    return;
+  }
+
+  if(action==='game'){
+    const gameId=String(payload.gameId||'').trim();
+    assert(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(gameId),400,'Pilih ID pertandingan dari hasil pencarian AI Toolkit.','AI_TOOLKIT_GAME_ID_INVALID');
+    const quota=await reserveAiToolkitCall(redis,{limit:quotaLimit});
+    const result=await client.getSoccerGameSummary({gameId,timezone});
+    ok(res,{
+      provider:'SPORTRADAR_AI_TOOLKIT',
+      endpoint:'/toolkit/production/v2/en/game',
+      action,timezone,quota,
+      periodDataReview:'RAW_PROVIDER_RESPONSE_ONLY',
+      note:'Data ini hanya untuk audit. Jangan gunakan sebagai sumber settlement sebelum skema skor babak pertama diverifikasi.',
+      result
+    });
+    return;
+  }
+
+  throw new AppError(400,'Aksi tidak dikenal. Gunakan schedule atau game.','AI_TOOLKIT_ACTION_INVALID');
+});
+
 add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
   await ownerSession(req);
   const limit=asInt(url.searchParams.get('limit'),50,1,100);
