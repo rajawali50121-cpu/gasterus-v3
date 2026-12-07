@@ -603,6 +603,7 @@ async function load(){
     notice.textContent="Tidak ada data odds aktif. Sistem tidak menggunakan data contoh atau fallback.";
     betAcceptanceEnabled=false;renderBetslip();
     betslipStatus.textContent="Feed tidak tersedia. Penerimaan taruhan tetap dinonaktifkan.";
+    restoreTicketConfirmation();
   }finally{refreshButton.disabled=false;}
 }
 stakeInput.addEventListener("input",renderBetslip);
