@@ -296,8 +296,41 @@ test("public feed excludes removed bookmakers and outcomes and recomputes active
   assert.equal("removedOutcomes" in result.events[0].markets[0].books[1], false);
 });
 
-test("public feed displays last-known-good cached odds older than one hour as non-bettable", async () => {
-  const staleAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+test("public feed keeps cached odds selectable within the 180-minute worker cadence", async () => {
+  const cachedAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+  const cachedEvent = { ...validSnapshot.events[0], marketSnapshotAt: cachedAt,
+    markets: [{
+      ...validSnapshot.events[0].markets[0],
+      marketSnapshotAt: cachedAt,
+      books: validSnapshot.events[0].markets[0].books.map(book => ({
+        ...book,
+        outcomes: book.outcomes.map(outcome => ({ ...outcome, type: "HOME" }))
+      }))
+    }] };
+  const cachedSnapshot = {
+    ...validSnapshot,
+    marketFeeds: [{ ...validSnapshot.marketFeeds[0], fetchedAt: cachedAt }],
+    events: [cachedEvent]
+  };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith(cachedSnapshot),
+    now, loadMappings: async () => ({ rows: [{
+      sport_id: "sr:sport:1", provider_market_id: "sr:market:1",
+      provider_market_name: "1X2", period_code: "FT", specifiers: "",
+      outcomes: { HOME: "HOME" }, market_code: "SOCCER_1X2_3WAY",
+      settlement_rule: "SOCCER_1X2_3WAY"
+    }] })
+  });
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].oddsDecimal, 1.95);
+  assert.equal(result.events[0].markets[0].freshForBetting, true);
+  assert.equal(result.events[0].markets[0].bettable, true);
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, true);
+  assert.equal(result.betAcceptanceEnabled, true);
+});
+
+test("public feed keeps cached odds display-only after the 180-minute worker cadence", async () => {
+  const staleAt = new Date(now - (181 * 60 * 1000)).toISOString();
   const staleEvent = { ...validSnapshot.events[0], marketSnapshotAt: staleAt,
     markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: staleAt }] };
   const staleSnapshot = {
@@ -316,6 +349,7 @@ test("public feed displays last-known-good cached odds older than one hour as no
   });
   assert.equal(result.events.length, 1);
   assert.equal(result.events[0].markets[0].books[0].outcomes[0].oddsDecimal, 1.95);
+  assert.equal(result.events[0].markets[0].freshForBetting, false);
   assert.equal(result.events[0].markets[0].bettable, false);
   assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
   assert.equal(result.betAcceptanceEnabled, false);

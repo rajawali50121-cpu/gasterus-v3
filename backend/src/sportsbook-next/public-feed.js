@@ -2,7 +2,7 @@ import { query } from "../db.js";
 import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
-const MAX_PREMATCH_ODDS_AGE_MS = 60 * 60 * 1000;
+const MAX_PREMATCH_ODDS_AGE_MS = 3 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const SUPPORTED_SETTLEMENT_OUTCOMES = Object.freeze({
@@ -49,7 +49,9 @@ function eventFeedFor(snapshot, event) {
 }
 
 function projectMarket(market, event, now, maxOddsAgeMs) {
-  // Keep last-known-good odds visible, but never make stale or ambiguous prices bettable.
+  // Selection freshness follows the 180-minute bulk worker cadence. This only
+  // permits adding a cached price to the slip; ticket creation still requires
+  // synchronous live-provider revalidation and exact unchanged price matching.
   if (!market || market.live === true || isRemoved(market.removed) ||
       !Array.isArray(market.books)) return null;
 
@@ -78,8 +80,9 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
 
 /**
  * Shared, read-only public/member projection of the worker-owned Redis snapshot.
- * It never calls Sportradar or writes Redis. Stale, removed, suspended, and
- * unknown-live-state prices are excluded fail-closed.
+ * It never calls Sportradar or writes Redis. Prices older than the 180-minute
+ * polling window, removed, suspended, and unknown-live-state prices remain
+ * display-only. Ticket creation separately revalidates every price live.
  */
 export async function readPublicSportsbookSnapshot({
   redis, now = Date.now(), maxAgeMs = MAX_SNAPSHOT_AGE_MS,

@@ -473,6 +473,18 @@ export async function getSportsbookBetAcceptanceReadiness({
   };
 }
 
+export function combineSportsbookReadinessWithFeed(readiness, snapshot) {
+  const hasFreshBettableSelection = snapshot?.betAcceptanceEnabled === true;
+  const reasons = Array.isArray(readiness?.reasons) ? [...readiness.reasons] : [];
+  if (!hasFreshBettableSelection) reasons.push("NO_FRESH_BETTABLE_SELECTIONS");
+  return {
+    ...readiness,
+    enabled: readiness?.enabled === true && hasFreshBettableSelection,
+    reasons: [...new Set(reasons)],
+    hasFreshBettableSelection
+  };
+}
+
 export function toMemberSportsbookReadiness(readiness) {
   return {
     enabled: readiness?.enabled === true,
