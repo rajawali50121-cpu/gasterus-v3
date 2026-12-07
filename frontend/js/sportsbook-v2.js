@@ -30,6 +30,7 @@ const refreshTickets=document.querySelector("#refresh-tickets");
 const selectedLegs=new Map();
 const pendingTicketKeys=new Map();
 const PENDING_TICKET_KEYS_STORAGE="gasterus_sportsbook_pending_ticket_keys_v1";
+const LAST_TICKET_CONFIRMATION_STORAGE="gasterus_sportsbook_last_ticket_confirmation_v1";
 let betAcceptanceEnabled=false;
 let betAcceptanceReasons=[];
 let bettingLimits={single:null,parlay:null};
@@ -88,6 +89,31 @@ function getPendingTicketKey(fingerprint){
     sessionStorage.setItem(PENDING_TICKET_KEYS_STORAGE,JSON.stringify(entries));
   }catch{}
   return key;
+}
+
+function saveTicketConfirmation(ticket){
+  const confirmation={
+    invoice:String(ticket?.invoice||""),
+    status:String(ticket?.status||"DITERIMA"),
+    balanceAfter:Number.isFinite(Number(ticket?.balanceAfter))?Number(ticket.balanceAfter):null,
+    savedAt:Date.now()
+  };
+  try{sessionStorage.setItem(LAST_TICKET_CONFIRMATION_STORAGE,JSON.stringify(confirmation));}catch{}
+  return confirmation;
+}
+function restoreTicketConfirmation(){
+  try{
+    const raw=sessionStorage.getItem(LAST_TICKET_CONFIRMATION_STORAGE);
+    if(!raw)return false;
+    sessionStorage.removeItem(LAST_TICKET_CONFIRMATION_STORAGE);
+    const confirmation=JSON.parse(raw);
+    if(!confirmation||typeof confirmation.invoice!=="string"||!confirmation.invoice||
+      !Number.isFinite(confirmation.savedAt)||Date.now()-confirmation.savedAt>15*60*1000)return false;
+    const balance=Number.isFinite(confirmation.balanceAfter)
+      ?` Saldo setelah transaksi: ${money(confirmation.balanceAfter)}.`:"";
+    betslipStatus.textContent=`Tiket ${confirmation.invoice} diterima. Status: ${confirmation.status}.${balance}`;
+    return true;
+  }catch{return false;}
 }
 
 function clearPendingTicketKey(fingerprint){
@@ -490,8 +516,14 @@ async function submitTicket(){
     const response=await api.post("/member/sportsbook/v2/tickets",{...requestPayload,idempotencyKey});
     const ticket=response.data||response;
     clearPendingTicketKey(fingerprint);
-    betslipStatus.textContent=`Tiket ${ticket.invoice} diterima. Status: ${ticket.status}. Saldo setelah transaksi: ${money(ticket.balanceAfter)}.`;
-    selectedLegs.clear();renderBetslip();await loadTicketHistory();
+    const confirmation=saveTicketConfirmation(ticket);
+    selectedLegs.clear();
+    renderBetslip();
+    syncSelectionButtons();
+    const balance=Number.isFinite(confirmation.balanceAfter)
+      ?` Saldo setelah transaksi: ${money(confirmation.balanceAfter)}.`:"";
+    betslipStatus.textContent=`Tiket ${confirmation.invoice||ticket.invoice} diterima. Status: ${confirmation.status}.${balance}`;
+    await loadTicketHistory();
   }catch(error){
     betslipStatus.textContent=error.message||"Taruhan ditolak. Muat ulang odds dan coba lagi.";
   }finally{
@@ -558,6 +590,7 @@ async function load(){
     betslipStatus.textContent=betAcceptanceEnabled
       ?"Server memvalidasi harga langsung ke Sportradar saat tiket dikirim; hasil dan pembayaran ditangani mesin settlement internal GASTERUS."
       :`Taruhan terkunci. ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
+    restoreTicketConfirmation();
   }catch(error){
     allEvents=[];
     countEl.textContent="—";updatedEl.textContent="—";
