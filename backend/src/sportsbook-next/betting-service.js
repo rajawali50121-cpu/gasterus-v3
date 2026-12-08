@@ -191,14 +191,29 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND catalog.settlement_rule=pm.market_code
         AND (
           (pm.period_code='FT' AND (
-            (pm.provider_market_id='sr:market:1' AND pm.market_code='SOCCER_1X2_3WAY') OR
-            (pm.provider_market_id='sr:market:16' AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY') OR
-            (pm.provider_market_id='sr:market:18' AND pm.market_code='SOCCER_TOTALS_2WAY')
+            (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
+              AND pm.market_code='SOCCER_1X2_3WAY'
+              AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+            (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
+              AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+              AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+            (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
+              AND pm.market_code='SOCCER_TOTALS_2WAY'
+              AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
           ))
           OR
           (pm.period_code='HT' AND
-            pm.provider_market_id IN ('sr:market:60','sr:market:66','sr:market:68') AND
-            pm.provider_definition->>'verification_source'='observed_production_prematch_odds')
+            pm.provider_definition->>'verification_source'='observed_production_prematch_odds' AND (
+              (pm.provider_market_id='sr:market:60' AND pm.provider_market_name='1st half 1x2'
+                AND pm.market_code='SOCCER_1X2_3WAY'
+                AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+              (pm.provider_market_id='sr:market:66' AND pm.provider_market_name='1st half handicap'
+                AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+                AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+              (pm.provider_market_id='sr:market:68' AND pm.provider_market_name='1st half total'
+                AND pm.market_code='SOCCER_TOTALS_2WAY'
+                AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
+            ))
         )
       GROUP BY pm.period_code
     `);
@@ -409,7 +424,7 @@ export async function getSportsbookBetAcceptanceReadiness({
     }
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
-    } else if (verifiedMappingCount < 3) {
+    } else if (verifiedMappingCount !== 3) {
       reasons.push("SPORTSBOOK_MARKET_MAPPING_INCOMPLETE");
     }
     if (!Number.isSafeInteger(verifiedHtMappingCount) || verifiedHtMappingCount < 0) {
@@ -472,8 +487,8 @@ export async function getSportsbookBetAcceptanceReadiness({
     requiredMappingCount: 3,
     verifiedHtMappingCount,
     requiredHtMappingCount: 3,
-    htMappingsReady: verifiedHtMappingCount >= 3,
-    mappingWarnings: verifiedHtMappingCount >= 3 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    htMappingsReady: verifiedHtMappingCount === 3,
+    mappingWarnings: verifiedHtMappingCount === 3 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     bettingLimits: {
       single: {
         minStakeIdr: bettingLimits.single.minStakeIdr,
