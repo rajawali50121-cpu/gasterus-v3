@@ -266,6 +266,34 @@ test("provider result correction detection includes the HT score", () => {
   assert.equal(hasResultChangedSinceBaseline(baseline, baseline, corrected), true);
 });
 
+
+test("adding HT correction tracking does not reopen unchanged historical FT settlements", () => {
+  const previouslySettledFt = {
+    resultSource: "sportradar-soccer-v4",
+    eventStatus: "closed",
+    homeScore: 2,
+    awayScore: 1,
+    homeNormaltimeScore: 2,
+    awayNormaltimeScore: 1,
+    scorePeriod: "NORMAL_TIME",
+    verified: true,
+    reviewRequired: false
+  };
+  const currentFt = buildSoccerResultReviewSnapshot(result({
+    period_code: "FT",
+    provider_payload: {
+      sport_event_status: {
+        status: "closed",
+        home_normaltime_score: 2,
+        away_normaltime_score: 1,
+        period_scores: [{ type: "regular_period", number: 1, home_score: 1, away_score: 0 }]
+      },
+      soccer_v4: { score_period: "NORMAL_TIME" }
+    }
+  }));
+  assert.equal(hasResultChangedSinceBaseline(previouslySettledFt, previouslySettledFt, currentFt), false);
+});
+
 test("unsupported mappings and invalid settlement lines are quarantined for manual review", () => {
   const invalidLine = evaluateSportsbookTicketResults([
     leg({
