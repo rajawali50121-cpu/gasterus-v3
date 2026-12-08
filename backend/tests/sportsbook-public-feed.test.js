@@ -251,23 +251,23 @@ test("public feed exposes exact verified HT 1X2, Asian Handicap and Totals mappi
       sportId: "sr:sport:1",
       markets: [
         {
-          id: "sr:market:60", name: "1st half 1x2",
-          key: "sr:market:60|1st half 1x2", specifiers: null, live: false,
+          id: "sr:market:60", name: "1x2_half_time",
+          key: "sr:market:60|1x2_half_time", specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [
             { id: "home-ht", type: "HOME", name: "Home", selectionKey: "home-ht|", oddsDecimal: 2.1 }
           ] }]
         },
         {
-          id: "sr:market:66", name: "1st half handicap",
-          key: "sr:market:66|1st half handicap", specifiers: null, live: false,
+          id: "sr:market:66", name: "1st half - handicap",
+          key: "sr:market:66|1st half - handicap", specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [
             { id: "home-ah-ht", type: "HOME_HANDICAP", name: "Home -0.25", line: "-0.25", selectionKey: "home-ah-ht|-0.25", oddsDecimal: 1.95 },
             { id: "away-ah-ht", type: "AWAY_HANDICAP", name: "Away +0.25", line: "0.25", selectionKey: "away-ah-ht|0.25", oddsDecimal: 1.95 }
           ] }]
         },
         {
-          id: "sr:market:68", name: "1st half total",
-          key: "sr:market:68|1st half total", specifiers: null, live: false,
+          id: "sr:market:68", name: "1st half - total",
+          key: "sr:market:68|1st half - total", specifiers: null, live: false,
           books: [{ id: "book-1", outcomes: [
             { id: "over-ht", type: "OVER", name: "Over 2.5", line: "2.5", selectionKey: "over-ht|2.5", oddsDecimal: 1.9 },
             { id: "under-ht", type: "UNDER", name: "Under 2.5", line: "2.5", selectionKey: "under-ht|2.5", oddsDecimal: 1.9 }
