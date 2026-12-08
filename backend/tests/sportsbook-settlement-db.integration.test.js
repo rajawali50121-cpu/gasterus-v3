@@ -160,7 +160,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
 
     const htAcceptanceEventId = `sr:sport_event:${Date.now()}9002`;
-    const htAcceptanceMarketKey = "sr:market:60|1st half 1x2";
+    const htAcceptanceMarketKey = "sr:market:60|1x2_half_time";
     eventIds.push(htAcceptanceEventId);
     marketKeys.push(htAcceptanceMarketKey);
     await pool.query(
@@ -174,7 +174,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_markets(
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
-       ) VALUES($1,$2,'sr:market:60','1st half 1x2',FALSE,TRUE,now(),$3::jsonb)`,
+       ) VALUES($1,$2,'sr:market:60','1x2_half_time',FALSE,TRUE,now(),$3::jsonb)`,
       [htAcceptanceEventId, htAcceptanceMarketKey, JSON.stringify({ specifiers: "", live: false })]
     );
     await pool.query(
@@ -210,7 +210,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
        FROM sportsbook_v2_provider_market_mappings
        WHERE provider_product='oddscomparison-prematch-v2'
          AND sport_id='sr:sport:1' AND provider_market_id='sr:market:60'
-         AND provider_market_name='1st half 1x2' AND period_code='HT'`
+         AND provider_market_name='1x2_half_time' AND period_code='HT'`
     );
     assert.deepEqual(verifiedHtMapping.rows[0], {
       mapping_status: "VERIFIED", enabled: true,
@@ -468,7 +468,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         ]
       },
       markets: [{
-        id: "sr:market:60", name: "1st half 1x2", is_live: false, specifiers: "",
+        id: "sr:market:60", name: "1x2_half_time", is_live: false, specifiers: "",
         books: [{
           id: "sr:book:10", name: "Integration Book", removed: false,
           outcomes: [{ id: "sr:outcome:60-home", type: "home", odds_decimal: "2.10", removed: false }]

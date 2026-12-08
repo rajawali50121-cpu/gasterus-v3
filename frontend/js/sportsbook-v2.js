@@ -425,7 +425,7 @@ function makeLeg(event,market,book,outcome){
 function renderEvent(event){
   const card=el("article","event");
   const markets=(event.markets||[]).filter(market=>marketFilterSelect?.value!=="verified"||marketHasVerifiedOutcome(market)).slice().sort((a,b)=>{
-    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2};
+    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"sr:market:66":3,"sr:market:68":4,"sr:market:60":5};
     return (order[String(a.id)]??9)-(order[String(b.id)]??9);
   });
   const top=el("div","event-top");
@@ -446,7 +446,7 @@ function renderEvent(event){
   meta.append(el("strong","match-time",scheduleLabel(event.scheduled)));
   body.append(meta);card.append(body);
 
-  const preferred=markets.filter(market=>["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)));
+  const preferred=markets.filter(market=>["sr:market:16","sr:market:18","sr:market:1","sr:market:66","sr:market:68","sr:market:60"].includes(String(market.id)));
   const primary=preferred.length?preferred:markets.slice(0,3);
   const extras=markets.filter(market=>!primary.includes(market));
   const grid=el("div","market-grid");

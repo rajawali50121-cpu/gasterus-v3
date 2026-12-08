@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { isRemoved, normalizeEventMarkets } from "../src/sportsbook-next/normalize.js";
+import { summarizeMarketIds, summarizeMarketNames } from "../src/sportsbook-next/sportradar-client.js";
 
 const realFixtureUrl = new URL("./fixtures/sportradar/daily-sport-event-markets.sample.json", import.meta.url);
 let realFixture = null;
@@ -60,3 +61,45 @@ test("normalizer excludes removed books and outcomes with string or boolean flag
 });
 
 
+
+test("provider diagnostics count nested Soccer HT market IDs without logging odds or bookmaker data", () => {
+  const counts = summarizeMarketIds({
+    sport_schedule_sport_event_markets: [
+      { sport_event_markets: { markets: [
+        { id: "sr:market:60", books: [{ id: "sr:book:1", outcomes: [{ id: "sr:outcome:1" }] }] },
+        { id: "sr:market:66", books: [] },
+        { id: "sr:market:68", books: [] },
+        { id: "sr:market:1", books: [] }
+      ] } }
+    ]
+  });
+  assert.deepEqual(counts, {
+    "sr:market:1": 1,
+    "sr:market:60": 1,
+    "sr:market:66": 1,
+    "sr:market:68": 1
+  });
+});
+
+test("provider diagnostics report exact HT market names without logging odds or bookmaker data", () => {
+  const counts = summarizeMarketNames({
+    sport_schedule_sport_event_markets: [
+      { sport_event_markets: { markets: [
+        { id: "sr:market:60", name: "1st half - 1x2", books: [{ name: "Book A", outcomes: [{ odds_decimal: "2.10" }] }] },
+        { id: "sr:market:66", name: "1st half - handicap", books: [] },
+        { id: "sr:market:68", name: "1st half - total", books: [] }
+      ] } }
+    ]
+  });
+  assert.deepEqual(counts, {
+    "sr:market:60|1st half - 1x2": 1,
+    "sr:market:66|1st half - handicap": 1,
+    "sr:market:68|1st half - total": 1
+  });
+});
+
+test("Soccer HT 1X2, handicap and total are included in the primary sportsbook panels", async () => {
+  const source = await readFile(new URL("../../frontend/js/sportsbook-v2.js", import.meta.url), "utf8");
+  assert.match(source, /const order=\{[^}]*"sr:market:66"[^}]*"sr:market:68"[^}]*"sr:market:60"[^}]*\}/);
+  assert.match(source, /const preferred=markets\.filter\(market=>\["sr:market:16","sr:market:18","sr:market:1","sr:market:66","sr:market:68","sr:market:60"\]/);
+});

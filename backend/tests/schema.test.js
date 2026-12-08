@@ -13,6 +13,7 @@ const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051
 const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
 const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
 const sportsbookHtMappingSchema=await readFile(new URL('../migrations/056_sportsbook_v2_observed_soccer_ht_mappings.sql',import.meta.url),'utf8');
+const sportsbookHtMarketNameReconciliation=await readFile(new URL('../migrations/057_sportsbook_v2_ht_market_name_reconciliation.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -187,3 +188,8 @@ test('Soccer HT mapping candidates stay disabled until complete production odds 
   assert.ok(sportsbookHtMappingSchema.includes("ARRAY['OVER','UNDER']::text[]"));
   assert.doesNotMatch(sportsbookHtMappingSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
 });
+
+test('Soccer HT mapping reconciles provider market labels by canonical ID before strict outcome verification',()=>{for(const token of ['provider_market_name = observed.market_name','activate_observed_soccer_ht_mappings_strict_v1()','sr:market:60','sr:market:66','sr:market:68'])assert.ok(sportsbookHtMarketNameReconciliation.includes(token),token);assert.ok(sportsbookHtMarketNameReconciliation.includes('RETURN public.activate_observed_soccer_ht_mappings_strict_v1()'));});
+
+
+

@@ -204,13 +204,13 @@ export async function getSportsbookBetAcceptanceReadiness({
           OR
           (pm.period_code='HT' AND
             pm.provider_definition->>'verification_source'='observed_production_prematch_odds' AND (
-              (pm.provider_market_id='sr:market:60' AND pm.provider_market_name='1st half 1x2'
+              (pm.provider_market_id='sr:market:60'
                 AND pm.market_code='SOCCER_1X2_3WAY'
                 AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
-              (pm.provider_market_id='sr:market:66' AND pm.provider_market_name='1st half handicap'
+              (pm.provider_market_id='sr:market:66'
                 AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
                 AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
-              (pm.provider_market_id='sr:market:68' AND pm.provider_market_name='1st half total'
+              (pm.provider_market_id='sr:market:68'
                 AND pm.market_code='SOCCER_TOTALS_2WAY'
                 AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
             ))
@@ -625,7 +625,8 @@ async function loadBettablePrice(client, leg, nowMs, env) {
       WHERE pm.provider_product = $5
         AND pm.sport_id = e.sport_id
         AND pm.provider_market_id = m.provider_market_id
-        AND pm.provider_market_name = m.market_name
+        AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g') =
+            regexp_replace(lower(m.market_name),'[^a-z0-9]+','','g')
         AND pm.period_code IN ('FT','HT')
         AND pm.mapping_status = 'VERIFIED'
         AND pm.enabled = TRUE

@@ -17,7 +17,8 @@ const requiredMigrations = [
   "053_sportsbook_v2_asian_handicap_totals_catalog.sql",
   "054_supabase_member_history_outbox.sql",
   "055_sportsbook_v2_verify_asian_handicap_totals_mappings.sql",
-  "056_sportsbook_v2_observed_soccer_ht_mappings.sql"
+  "056_sportsbook_v2_observed_soccer_ht_mappings.sql",
+  "057_sportsbook_v2_ht_market_name_reconciliation.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -117,17 +118,17 @@ try {
       outcomes: { OVER: "OVER", UNDER: "UNDER" }
     },
     {
-      period: "HT", id: "sr:market:60", name: "1st half 1x2", code: "SOCCER_1X2_3WAY",
+      period: "HT", id: "sr:market:60", code: "SOCCER_1X2_3WAY",
       outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" },
       verificationSource: "observed_production_prematch_odds"
     },
     {
-      period: "HT", id: "sr:market:66", name: "1st half handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      period: "HT", id: "sr:market:66", code: "SOCCER_ASIAN_HANDICAP_2WAY",
       outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
       verificationSource: "observed_production_prematch_odds"
     },
     {
-      period: "HT", id: "sr:market:68", name: "1st half total", code: "SOCCER_TOTALS_2WAY",
+      period: "HT", id: "sr:market:68", code: "SOCCER_TOTALS_2WAY",
       outcomes: { OVER: "OVER", UNDER: "UNDER" },
       verificationSource: "observed_production_prematch_odds"
     }
@@ -141,13 +142,16 @@ try {
     const row = mapping.rows.find(item =>
       item.period_code === expected.period &&
       item.provider_market_id === expected.id &&
-      item.provider_market_name === expected.name &&
+      (expected.period === "HT" || item.provider_market_name === expected.name) &&
       item.market_code === expected.code
     );
     const actualOutcomes = row?.outcomes && typeof row.outcomes === "object" ? row.outcomes : {};
     const expectedKeys = Object.keys(expected.outcomes).sort();
     const actualKeys = Object.keys(actualOutcomes).sort();
-    const baseValid = row && row.catalog_enabled === true &&
+    const providerNameValid = expected.period === "FT"
+      ? row?.provider_market_name === expected.name
+      : typeof row?.provider_market_name === "string" && row.provider_market_name.trim().length > 0;
+    const baseValid = row && providerNameValid && row.catalog_enabled === true &&
       row.settlement_rule === expected.code && row.specifiers === "" &&
       JSON.stringify(actualKeys) === JSON.stringify(expectedKeys) &&
       expectedKeys.every(key => actualOutcomes[key] === expected.outcomes[key]);
