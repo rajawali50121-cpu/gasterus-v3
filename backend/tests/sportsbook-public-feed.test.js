@@ -252,7 +252,7 @@ test("public feed exposes only an exact verified HT mapping as an HT selection",
       markets: [{
         ...validSnapshot.events[0].markets[0],
         id: "sr:market:60",
-        name: "1st half - 1x2",
+        name: "1st half 1x2",
         key: "sr:market:60|1st-half-1x2",
         books: [{
           id: "book-1",
@@ -265,7 +265,7 @@ test("public feed exposes only an exact verified HT mapping as an HT selection",
     redis: redisWith(htSnapshot), now,
     loadMappings: async () => ({ rows: [{
       sport_id: "sr:sport:1", provider_market_id: "sr:market:60",
-      provider_market_name: "1st half - 1x2", period_code: "HT", specifiers: "",
+      provider_market_name: "1st half 1x2", period_code: "HT", specifiers: "",
       outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" },
       market_code: "SOCCER_1X2_3WAY", settlement_rule: "SOCCER_1X2_3WAY"
     }] })
