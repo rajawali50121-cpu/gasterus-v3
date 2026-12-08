@@ -25,7 +25,7 @@ export function summarizeMarketNames(payload) {
       return;
     }
     if (!value || typeof value !== "object") return;
-    if (typeof value.id === "string" && /^sr:market:\\d+$/.test(value.id) && typeof value.name === "string") {
+    if (typeof value.id === "string" && /^sr:market:\d+$/.test(value.id) && typeof value.name === "string") {
       const key = `${value.id}|${value.name}`;
       counts[key] = (counts[key] || 0) + 1;
     }
