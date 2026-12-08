@@ -103,7 +103,7 @@ Member endpoints:
 ## Release checklist
 
 - [ ] All three GitHub Actions workflows pass on the exact release commit.
-- [ ] Migrations 045–056 apply cleanly and schema readiness passes; migration 058 disables unsupported OC Core-derived HT odds candidates for the current API key.
+- [ ] Migrations 045–058 apply cleanly and schema readiness passes; migration 058 disables unsupported OC Core-derived HT odds candidates for the current API key.
 - [ ] Settlement regression verifies FT normal-time scores and HT `regular_period/1` scores are used for the correct ticket period; extra-time totals are never substituted.
 - [ ] Asian Handicap and Totals line tests cover whole, half and quarter lines, including `HALF_WON`, `HALF_LOST`, `PUSH` and parlay payout.
 - [ ] Trial access and rolling usage baselines for both Sportradar products are confirmed separately.
