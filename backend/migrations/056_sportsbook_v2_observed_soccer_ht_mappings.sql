@@ -73,8 +73,11 @@ BEGIN
       m.provider_event_id,
       m.provider_market_key,
       p.provider_book_id,
-      CASE WHEN m.provider_market_id='sr:market:60' THEN NULL
-           ELSE p.line_value END AS line_value,
+      CASE
+        WHEN m.provider_market_id='sr:market:60' THEN NULL
+        WHEN m.provider_market_id='sr:market:66' THEN ABS(p.line_value::numeric)
+        ELSE p.line_value::numeric
+      END AS line_value,
       m.snapshot_at,
       ARRAY_AGG(DISTINCT UPPER(p.outcome_type)) AS outcome_types
     FROM sportsbook_v2_markets m
@@ -105,7 +108,11 @@ BEGIN
       m.provider_market_id,m.market_name,
       COALESCE(m.provider_payload->>'specifiers',''),
       m.provider_event_id,m.provider_market_key,p.provider_book_id,
-      CASE WHEN m.provider_market_id='sr:market:60' THEN NULL ELSE p.line_value END,
+      CASE
+        WHEN m.provider_market_id='sr:market:60' THEN NULL
+        WHEN m.provider_market_id='sr:market:66' THEN ABS(p.line_value::numeric)
+        ELSE p.line_value::numeric
+      END,
       m.snapshot_at
     HAVING
       (m.provider_market_id='sr:market:60' AND
