@@ -111,10 +111,19 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_provider_market_mappings(
          provider_product,sport_id,provider_market_id,provider_market_name,period_code,
          market_code,mapping_status,enabled,outcomes,provider_definition,mapping_version
-       ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
-                'SOCCER_1X2_3WAY','PENDING',FALSE,
-                '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb,
-                '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1)
+       ) VALUES
+         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
+          'SOCCER_1X2_3WAY','PENDING',FALSE,
+          '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb,
+          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1),
+         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:66','1st half handicap','HT',
+          'SOCCER_ASIAN_HANDICAP_2WAY','PENDING',FALSE,
+          '{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb,
+          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1),
+         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:68','1st half total','HT',
+          'SOCCER_TOTALS_2WAY','PENDING',FALSE,
+          '{"OVER":"OVER","UNDER":"UNDER"}'::jsonb,
+          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1)
        ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
        DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='PENDING',enabled=FALSE,
                      outcomes=EXCLUDED.outcomes,provider_definition=EXCLUDED.provider_definition,
