@@ -268,6 +268,31 @@ test("provider result correction detection includes the HT score", () => {
 });
 
 
+
+test("an FT-only correction does not flag an HT ticket when its halftime score is unchanged", () => {
+  const baselinePayload = {
+    sport_event_status: {
+      status: "closed", home_normaltime_score: 2, away_normaltime_score: 1,
+      period_scores: [{ type: "regular_period", number: 1, home_score: 1, away_score: 0 }]
+    },
+    soccer_v4: { score_period: "NORMAL_TIME" }
+  };
+  const baseline = buildSoccerResultReviewSnapshot(result({
+    period_code: "HT", home_score: 2, away_score: 1, provider_payload: baselinePayload
+  }));
+  const ftCorrected = buildSoccerResultReviewSnapshot(result({
+    period_code: "HT", home_score: 3, away_score: 1,
+    provider_payload: {
+      ...baselinePayload,
+      sport_event_status: {
+        ...baselinePayload.sport_event_status,
+        home_normaltime_score: 3
+      }
+    }
+  }));
+  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, ftCorrected), false);
+});
+
 test("adding HT correction tracking does not reopen unchanged historical FT settlements", () => {
   const previouslySettledFt = {
     resultSource: "sportradar-soccer-v4",
