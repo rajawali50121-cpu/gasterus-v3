@@ -85,19 +85,18 @@ try {
   const mapping = await pool.query(`
     SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
            pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
-           pm.outcomes,pm.market_code,pm.mapping_version,
+           catalog.settlement_rule,pm.outcomes,pm.market_code,pm.mapping_version,
            pm.provider_definition->>'specifiers' AS specifiers,
            pm.provider_definition->>'verification_source' AS verification_source
     FROM sportsbook_v2_provider_market_mappings pm
     JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
     WHERE pm.provider_product='oddscomparison-prematch-v2'
       AND pm.sport_id='sr:sport:1'
-      AND pm.period_code IN ('FT','HT')
-      AND pm.mapping_status='VERIFIED'
-      AND pm.enabled=TRUE
-      AND catalog.enabled=TRUE
-      AND pm.mapping_version >= 2
-      AND pm.provider_definition->>'specifiers'=''
+      AND (
+        (pm.period_code='FT' AND pm.provider_market_id IN ('sr:market:1','sr:market:16','sr:market:18'))
+        OR
+        (pm.period_code='HT' AND pm.provider_market_id IN ('sr:market:60','sr:market:66','sr:market:68'))
+      )
       AND pm.market_code = ANY($1::text[])
   `, [[
     "SOCCER_1X2_3WAY",
@@ -134,8 +133,10 @@ try {
     }
   ];
   if (mapping.rows.length !== expectedMappings.length) {
-    throw new Error(`Expected three verified Soccer FT and three observed HT mappings; found ${mapping.rows.length}`);
+    throw new Error(`Expected three FT mappings and three HT mapping candidates; found ${mapping.rows.length}`);
   }
+  let verifiedHtMappingCount = 0;
+  let pendingHtMappingCount = 0;
   for (const expected of expectedMappings) {
     const row = mapping.rows.find(item =>
       item.period_code === expected.period &&
@@ -146,13 +147,29 @@ try {
     const actualOutcomes = row?.outcomes && typeof row.outcomes === "object" ? row.outcomes : {};
     const expectedKeys = Object.keys(expected.outcomes).sort();
     const actualKeys = Object.keys(actualOutcomes).sort();
-    if (!row || row.mapping_status !== "VERIFIED" || row.enabled !== true ||
-        row.catalog_enabled !== true || row.mapping_version < 2 || row.specifiers !== "" ||
-        (expected.verificationSource && row.verification_source !== expected.verificationSource) ||
-        JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys) ||
-        expectedKeys.some(key => actualOutcomes[key] !== expected.outcomes[key])) {
-      throw new Error(`Official Soccer ${expected.period} mapping is missing or invalid: ${expected.id}`);
+    const baseValid = row && row.catalog_enabled === true &&
+      row.settlement_rule === expected.code && row.specifiers === "" &&
+      JSON.stringify(actualKeys) === JSON.stringify(expectedKeys) &&
+      expectedKeys.every(key => actualOutcomes[key] === expected.outcomes[key]);
+    if (!baseValid) {
+      throw new Error(`Official Soccer ${expected.period} mapping candidate is missing or invalid: ${expected.id}`);
     }
+    if (expected.period === "FT") {
+      if (row.mapping_status !== "VERIFIED" || row.enabled !== true || row.mapping_version < 2) {
+        throw new Error(`Official Soccer FT mapping is not verified and enabled: ${expected.id}`);
+      }
+      continue;
+    }
+    const htVerified = row.mapping_status === "VERIFIED" && row.enabled === true &&
+      row.mapping_version >= 2 && row.verification_source === expected.verificationSource;
+    const htPending = row.mapping_status === "PENDING" && row.enabled === false &&
+      row.mapping_version === 1 && !row.verification_source;
+    if (htVerified) verifiedHtMappingCount += 1;
+    else if (htPending) pendingHtMappingCount += 1;
+    else throw new Error(`Official Soccer HT mapping has an unsafe state: ${expected.id}`);
+  }
+  if (process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true" && verifiedHtMappingCount !== 3) {
+    throw new Error(`HT betting go-live blocked: ${verifiedHtMappingCount}/3 mappings verified from production odds; ${pendingHtMappingCount} remain pending`);
   }
 
   const settlementCatalog = await pool.query(`
@@ -190,8 +207,10 @@ try {
     columns: 24,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
-    officialMappings: { FT: 3, HT: 3 },
-    htMappingVerification: "OBSERVED_ACTIVE_PREMATCH_ODDS"
+    officialMappings: { FT: 3, HT: verifiedHtMappingCount },
+    htMappingStatus: verifiedHtMappingCount === 3 ? "READY" : "PENDING_PROVIDER_ODDS",
+    pendingHtMappings: pendingHtMappingCount,
+    htGoLiveRequired: process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true"
   }));
 } finally {
   await pool.end();
