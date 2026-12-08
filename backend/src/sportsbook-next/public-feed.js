@@ -178,7 +178,7 @@ export async function readPublicSportsbookSnapshot({
           row.sport_id === event.sportId &&
           ["FT", "HT"].includes(row.period_code) &&
           row.provider_market_id === market.id &&
-          row.provider_market_name === market.name &&
+          (row.period_code === "HT" || row.provider_market_name === market.name) &&
           row.specifiers === specifiers
         );
         const candidate = matches.length === 1 ? matches[0] : null;
