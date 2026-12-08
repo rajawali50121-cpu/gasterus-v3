@@ -23,19 +23,45 @@ function validScore(value) {
   return Number.isInteger(value) && value >= 0;
 }
 
+function regularPeriodScore(providerStatus, periodNumber) {
+  const periods = Array.isArray(providerStatus?.period_scores)
+    ? providerStatus.period_scores
+    : [];
+  const matches = periods.filter(period =>
+    period?.type === "regular_period" && Number(period?.number) === periodNumber
+  );
+  if (matches.length !== 1) return null;
+  const period = matches[0];
+  if (!validScore(period.home_score) || !validScore(period.away_score)) return null;
+  return { homeScore: period.home_score, awayScore: period.away_score };
+}
+
 export function buildSoccerResultReviewSnapshot(result) {
   const payload = parseProviderPayload(result?.provider_payload ?? result?.providerPayload);
   const status = payload?.sport_event_status ?? {};
   const soccer = payload?.soccer_v4 ?? {};
+  const periodCode = String(result?.period_code ?? result?.periodCode ?? "FT").toUpperCase();
+  const halftimeScore = regularPeriodScore(status, 1);
+  const settlementScore = periodCode === "HT"
+    ? halftimeScore
+    : {
+        homeScore: validScore(result?.home_score) ? result.home_score : null,
+        awayScore: validScore(result?.away_score) ? result.away_score : null
+      };
   return {
     providerEventId: result?.provider_event_id ?? result?.providerEventId ?? null,
     resultSource: result?.result_source ?? result?.resultSource ?? null,
     eventStatus: String(result?.event_status ?? result?.eventStatus ?? "").toLowerCase(),
-    homeScore: validScore(result?.home_score) ? result.home_score : null,
-    awayScore: validScore(result?.away_score) ? result.away_score : null,
-    homeNormaltimeScore: validScore(status.home_normaltime_score) ? status.home_normaltime_score : null,
-    awayNormaltimeScore: validScore(status.away_normaltime_score) ? status.away_normaltime_score : null,
-    scorePeriod: soccer.score_period ?? null,
+    periodCode,
+    homeScore: settlementScore?.homeScore ?? null,
+    awayScore: settlementScore?.awayScore ?? null,
+    settlementHomeScore: settlementScore?.homeScore ?? null,
+    settlementAwayScore: settlementScore?.awayScore ?? null,
+    homeNormaltimeScore: periodCode === "FT" && validScore(status.home_normaltime_score) ? status.home_normaltime_score : null,
+    awayNormaltimeScore: periodCode === "FT" && validScore(status.away_normaltime_score) ? status.away_normaltime_score : null,
+    halftimeHomeScore: periodCode === "HT" ? halftimeScore?.homeScore ?? null : null,
+    halftimeAwayScore: periodCode === "HT" ? halftimeScore?.awayScore ?? null : null,
+    scorePeriod: periodCode === "FT" ? soccer.score_period ?? null : null,
     matchStatus: String(status.match_status ?? "").toLowerCase() || null,
     verified: result?.verified === true,
     reviewRequired: soccer.review_required === true,
@@ -46,16 +72,26 @@ export function buildSoccerResultReviewSnapshot(result) {
 }
 
 function comparableResultSnapshot(value) {
+  const periodCode = String(value?.periodCode ?? value?.period_code ?? "FT").toUpperCase();
+  const homeScore = periodCode === "HT"
+    ? validScore(value?.settlementHomeScore) ? value.settlementHomeScore
+      : validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null
+    : validScore(value?.homeScore) ? value.homeScore : null;
+  const awayScore = periodCode === "HT"
+    ? validScore(value?.settlementAwayScore) ? value.settlementAwayScore
+      : validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null
+    : validScore(value?.awayScore) ? value.awayScore : null;
   return {
     resultSource: value?.resultSource ?? value?.result_source ?? null,
     eventStatus: String(value?.eventStatus ?? value?.event_status ?? "").toLowerCase(),
-    homeScore: validScore(value?.homeScore) ? value.homeScore :
-      validScore(value?.settlementHomeScore) ? value.settlementHomeScore : null,
-    awayScore: validScore(value?.awayScore) ? value.awayScore :
-      validScore(value?.settlementAwayScore) ? value.settlementAwayScore : null,
-    homeNormaltimeScore: validScore(value?.homeNormaltimeScore) ? value.homeNormaltimeScore : null,
-    awayNormaltimeScore: validScore(value?.awayNormaltimeScore) ? value.awayNormaltimeScore : null,
-    scorePeriod: value?.scorePeriod ?? null,
+    periodCode,
+    homeScore,
+    awayScore,
+    homeNormaltimeScore: periodCode === "FT" && validScore(value?.homeNormaltimeScore) ? value.homeNormaltimeScore : null,
+    awayNormaltimeScore: periodCode === "FT" && validScore(value?.awayNormaltimeScore) ? value.awayNormaltimeScore : null,
+    halftimeHomeScore: periodCode === "HT" && validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null,
+    halftimeAwayScore: periodCode === "HT" && validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null,
+    scorePeriod: periodCode === "FT" ? value?.scorePeriod ?? null : null,
     matchStatus: String(value?.matchStatus ?? "").toLowerCase() || null,
     verified: value?.verified === true,
     reviewRequired: value?.reviewRequired === true,
@@ -97,10 +133,22 @@ export function evaluateSportsbookTicketResults(legs, results) {
       return { ready: false, reason: "PROVIDER_RESULT_REQUIRES_MANUAL_REVIEW", legStatuses: [], manualReview: true };
     }
     const scorePeriod = soccerResult?.score_period;
-    if (status !== "cancelled" && scorePeriod !== "NORMAL_TIME") {
+    const periodCode = String(leg.period_code ?? "FT").toUpperCase();
+    if (!["FT", "HT"].includes(periodCode)) {
+      return { ready: false, reason: "SETTLEMENT_PERIOD_UNSUPPORTED", legStatuses: [], manualReview: true };
+    }
+    const halftimeScore = regularPeriodScore(providerStatus, 1);
+    if (status !== "cancelled" && periodCode === "FT" && scorePeriod !== "NORMAL_TIME") {
       return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [], manualReview: true };
     }
-    const scoreComplete = validScore(result.home_score) && validScore(result.away_score);
+    if (status !== "cancelled" && periodCode === "HT" && !halftimeScore) {
+      return { ready: false, reason: "HALF_TIME_SCORE_UNAVAILABLE", legStatuses: [], manualReview: true };
+    }
+    const selectedScore = periodCode === "HT"
+      ? halftimeScore
+      : { homeScore: result.home_score, awayScore: result.away_score };
+    const scoreComplete = selectedScore &&
+      validScore(selectedScore.homeScore) && validScore(selectedScore.awayScore);
     const isFinal = status === "cancelled" || (status === "closed" && scoreComplete);
     if (!isFinal) return { ready: false, reason: "RESULT_NOT_FINAL", legStatuses: [] };
 
@@ -112,7 +160,7 @@ export function evaluateSportsbookTicketResults(legs, results) {
         outcomeCode: leg.outcome_code,
         lineValue: leg.line_value,
         result: {
-          status, homeScore: result.home_score, awayScore: result.away_score,
+          status, homeScore: selectedScore?.homeScore, awayScore: selectedScore?.awayScore,
           isFinal, verified: result.verified === true
         }
       });
@@ -132,6 +180,10 @@ export function evaluateSportsbookTicketResults(legs, results) {
       awayScore: result.away_score,
       homeNormaltimeScore: validScore(providerStatus.home_normaltime_score) ? providerStatus.home_normaltime_score : null,
       awayNormaltimeScore: validScore(providerStatus.away_normaltime_score) ? providerStatus.away_normaltime_score : null,
+      halftimeHomeScore: halftimeScore?.homeScore ?? null,
+      halftimeAwayScore: halftimeScore?.awayScore ?? null,
+      settlementHomeScore: selectedScore?.homeScore ?? null,
+      settlementAwayScore: selectedScore?.awayScore ?? null,
       scorePeriod: scorePeriod ?? null,
       matchStatus: String(providerStatus.match_status ?? "").toLowerCase() || null,
       reviewRequired: soccerResult?.review_required === true,
@@ -182,7 +234,7 @@ async function detectSettledResultCorrections(client) {
       ORDER BY ticket_id,revision_no DESC
     )
     SELECT t.id AS ticket_id,t.reviewed_result_snapshot,
-           ls.metadata,l.provider_event_id,
+           ls.metadata,l.provider_event_id,l.period_code,
            r.result_source,r.event_status,r.home_score,r.away_score,
            r.received_at,r.verified,r.provider_payload
     FROM sportsbook_v2_tickets t

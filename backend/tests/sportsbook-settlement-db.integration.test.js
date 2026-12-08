@@ -107,6 +107,29 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
                      outcomes=EXCLUDED.outcomes`,
     );
 
+    await pool.query(
+      `INSERT INTO sportsbook_v2_provider_market_mappings(
+         provider_product,sport_id,provider_market_id,provider_market_name,period_code,
+         market_code,mapping_status,enabled,outcomes,provider_definition,mapping_version
+       ) VALUES
+         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
+          'SOCCER_1X2_3WAY','PENDING',FALSE,
+          '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb,
+          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1),
+         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:66','1st half handicap','HT',
+          'SOCCER_ASIAN_HANDICAP_2WAY','PENDING',FALSE,
+          '{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb,
+          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1),
+         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:68','1st half total','HT',
+          'SOCCER_TOTALS_2WAY','PENDING',FALSE,
+          '{"OVER":"OVER","UNDER":"UNDER"}'::jsonb,
+          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1)
+       ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
+       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='PENDING',enabled=FALSE,
+                     outcomes=EXCLUDED.outcomes,provider_definition=EXCLUDED.provider_definition,
+                     mapping_version=1`,
+    );
+
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
     const acceptanceMarketKey = "sr:market:1|Match Winner";
     const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
@@ -124,7 +147,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
        ) VALUES($1,$2,'sr:market:1','Match Winner',FALSE,TRUE,now(),$3::jsonb)`,
-      [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "" })]
+      [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "", live: false })]
     );
     await pool.query(
       `INSERT INTO sportsbook_v2_prices(
@@ -135,6 +158,152 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
                 'sr:outcome:1','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
       [acceptanceEventId, acceptanceMarketKey]
     );
+
+    const htAcceptanceEventId = `sr:sport_event:${Date.now()}9002`;
+    const htAcceptanceMarketKey = "sr:market:60|1st half 1x2";
+    eventIds.push(htAcceptanceEventId);
+    marketKeys.push(htAcceptanceMarketKey);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Integration Home','Integration Away',now(),$3::jsonb)`,
+      [htAcceptanceEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_markets(
+         provider_event_id,provider_market_key,provider_market_id,market_name,
+         is_live,is_active,snapshot_at,provider_payload
+       ) VALUES($1,$2,'sr:market:60','1st half 1x2',FALSE,TRUE,now(),$3::jsonb)`,
+      [htAcceptanceEventId, htAcceptanceMarketKey, JSON.stringify({ specifiers: "", live: false })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-home|','sr:outcome:60-home','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
+      [htAcceptanceEventId, htAcceptanceMarketKey]
+    );
+    const incompleteActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(incompleteActivation.rows[0]?.activated), 0);
+
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-draw|','sr:outcome:60-draw','draw','Draw','3.200000',NULL,TRUE,now(),now(),'{}'::jsonb),
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-away|','sr:outcome:60-away','away','Away','3.500000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
+      [htAcceptanceEventId, htAcceptanceMarketKey]
+    );
+    const htActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(htActivation.rows[0]?.activated), 1);
+    const verifiedHtMapping = await pool.query(
+      `SELECT mapping_status,enabled,provider_definition->>'verification_source' AS verification_source
+       FROM sportsbook_v2_provider_market_mappings
+       WHERE provider_product='oddscomparison-prematch-v2'
+         AND sport_id='sr:sport:1' AND provider_market_id='sr:market:60'
+         AND provider_market_name='1st half 1x2' AND period_code='HT'`
+    );
+    assert.deepEqual(verifiedHtMapping.rows[0], {
+      mapping_status: "VERIFIED", enabled: true,
+      verification_source: "observed_production_prematch_odds"
+    });
+
+    const htHandicapEventId = `sr:sport_event:${Date.now()}9003`;
+    const htHandicapMarketKey = "sr:market:66|1st half handicap";
+    eventIds.push(htHandicapEventId);
+    marketKeys.push(htHandicapMarketKey);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','HT Handicap Home','HT Handicap Away',now(),$3::jsonb)`,
+      [htHandicapEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_markets(
+         provider_event_id,provider_market_key,provider_market_id,market_name,
+         is_live,is_active,snapshot_at,provider_payload
+       ) VALUES($1,$2,'sr:market:66','1st half handicap',FALSE,TRUE,now(),$3::jsonb)`,
+      [htHandicapEventId, htHandicapMarketKey, JSON.stringify({ specifiers: "", live: false })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:66','sr:book:10','Integration Book','sr:outcome:66-home|-0.25','sr:outcome:66-home','home_handicap','Home -0.25','1.950000','-0.25',TRUE,now(),now(),'{}'::jsonb)`,
+      [htHandicapEventId, htHandicapMarketKey]
+    );
+    const incompleteHandicapActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(incompleteHandicapActivation.rows[0]?.activated), 0);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:66','sr:book:10','Integration Book','sr:outcome:66-away|+0.25','sr:outcome:66-away','away_handicap','Away +0.25','1.950000','+0.25',TRUE,now(),now(),'{}'::jsonb)`,
+      [htHandicapEventId, htHandicapMarketKey]
+    );
+    const handicapActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(handicapActivation.rows[0]?.activated), 1);
+
+    const htTotalEventId = `sr:sport_event:${Date.now()}9004`;
+    const htTotalMarketKey = "sr:market:68|1st half total";
+    eventIds.push(htTotalEventId);
+    marketKeys.push(htTotalMarketKey);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','HT Total Home','HT Total Away',now(),$3::jsonb)`,
+      [htTotalEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_markets(
+         provider_event_id,provider_market_key,provider_market_id,market_name,
+         is_live,is_active,snapshot_at,provider_payload
+       ) VALUES($1,$2,'sr:market:68','1st half total',FALSE,TRUE,now(),$3::jsonb)`,
+      [htTotalEventId, htTotalMarketKey, JSON.stringify({ specifiers: "", live: false })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:68','sr:book:10','Integration Book','sr:outcome:68-over|2.5','sr:outcome:68-over','over','Over 2.5','1.900000','2.5',TRUE,now(),now(),'{}'::jsonb),
+         ($1,$2,'sr:market:68','sr:book:10','Integration Book','sr:outcome:68-under|2.5','sr:outcome:68-under','under','Under 2.5','1.900000','2.5',TRUE,now(),now(),'{}'::jsonb)`,
+      [htTotalEventId, htTotalMarketKey]
+    );
+    const totalActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(totalActivation.rows[0]?.activated), 1);
+
+    const htMappingCounts = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM sportsbook_v2_provider_market_mappings
+       WHERE provider_product='oddscomparison-prematch-v2'
+         AND sport_id='sr:sport:1' AND period_code='HT'
+         AND mapping_status='VERIFIED' AND enabled=TRUE
+         AND provider_definition->>'verification_source'='observed_production_prematch_odds'`
+    );
+    assert.equal(htMappingCounts.rows[0].count, 3);
 
     const quotaRedisValues = new Map([
       [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({ complete: true, quotaLimited: false, errorCount: 0 })],
@@ -279,6 +448,57 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     const acceptanceLedger = await verifyLedger(pool);
     assert.equal(acceptanceLedger.balanced, true, JSON.stringify(acceptanceLedger));
 
+    // Fund a second isolated test ticket and exercise the real HT mapping lookup.
+    await tx(async client => {
+      await postTransfer(client, {
+        memberId, systemCode: sourceCode, memberDelta: 10_000,
+        type: "TEST_SPORTSBOOK_MEMBER_FUNDING_HT",
+        referenceType: "SPORTSBOOK_TEST_FUNDING", referenceId: suffix,
+        idempotencyKey: `sportsbook-test:${suffix}:member-fund-ht`, actorId
+      });
+    });
+    const htProviderPayload = {
+      generated_at: new Date().toISOString(),
+      sport_event: {
+        id: htAcceptanceEventId, start_time: acceptanceScheduledAt,
+        start_time_confirmed: true, status: "not_started",
+        competitors: [
+          { qualifier: "home", name: "Integration Home" },
+          { qualifier: "away", name: "Integration Away" }
+        ]
+      },
+      markets: [{
+        id: "sr:market:60", name: "1st half 1x2", is_live: false, specifiers: "",
+        books: [{
+          id: "sr:book:10", name: "Integration Book", removed: false,
+          outcomes: [{ id: "sr:outcome:60-home", type: "home", odds_decimal: "2.10", removed: false }]
+        }]
+      }]
+    };
+    const htAccepted = await createSportsbookTicket(memberSession, {
+      stake: 10_000,
+      idempotencyKey: `sportsbook-acceptance:${suffix}:ht`,
+      legs: [{
+        providerEventId: htAcceptanceEventId,
+        providerMarketKey: htAcceptanceMarketKey,
+        providerBookId: "sr:book:10",
+        providerSelectionKey: "sr:outcome:60-home|",
+        expectedOdds: "2.10"
+      }]
+    }, {
+      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1",
+      providerClient: { getSportEventMarkets: async () => ({ body: htProviderPayload }) }
+    });
+    fixtureTickets.push(htAccepted.id);
+    assert.equal(htAccepted.status, "OPEN");
+    const htStoredLeg = await pool.query(
+      "SELECT period_code,market_code,settlement_rule FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1",
+      [htAccepted.id]
+    );
+    assert.deepEqual(htStoredLeg.rows[0], {
+      period_code: "HT", market_code: "SOCCER_1X2_3WAY", settlement_rule: "SOCCER_1X2_3WAY"
+    });
+
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended", marketId = "sr:market:1" } = {}) {
       const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
       const marketKey = `market:${suffix}:${label}`;
@@ -334,7 +554,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
               JSON.stringify({
                 sport_event_status: {
                   status: leg.result.status, match_status: leg.result.matchStatus || null,
-                  home_normaltime_score: leg.result.home, away_normaltime_score: leg.result.away
+                  home_normaltime_score: leg.result.home, away_normaltime_score: leg.result.away,
+                  ...(Array.isArray(leg.result.periodScores) ? { period_scores: leg.result.periodScores } : {})
                 },
                 soccer_v4: {
                   replaced_by: leg.result.replacedBy || null,
@@ -644,6 +865,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     const ahHalfLostEvent = await addEvent("ah-half-lost", { home: 1, away: 1, marketId: "sr:market:16" });
     const ahHalfWonEvent = await addEvent("ah-half-won", { home: 1, away: 1, marketId: "sr:market:16" });
     const totalsHalfWonEvent = await addEvent("totals-half-won", { home: 1, away: 1, marketId: "sr:market:18" });
+    const halftimeWinEvent = await addEvent("ht-win", { home: 1, away: 2, marketId: "sr:market:60" });
     const ahHalfLostTicket = await addTicket("ah-half-lost", [{
       ...ahHalfLostEvent, marketId: "sr:market:16", marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
       settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY", outcome: "HOME_HANDICAP",
@@ -659,6 +881,17 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       settlementRule: "SOCCER_TOTALS_2WAY", outcome: "UNDER",
       lineValue: "2.25", odds: "2.000000", result: totalsHalfWonEvent
     }], { stake: 1000, potential: 2000 });
+    const halftimeWinTicket = await addTicket("ht-win", [{
+      ...halftimeWinEvent, marketId: "sr:market:60", periodCode: "HT",
+      outcome: "HOME", odds: "2.000000",
+      result: {
+        ...halftimeWinEvent,
+        periodScores: [
+          { type: "regular_period", number: 1, home_score: 1, away_score: 0 },
+          { type: "regular_period", number: 2, home_score: 0, away_score: 2 }
+        ]
+      }
+    }], { stake: 1000, potential: 2000 });
     const unmappedEvent = await addEvent("unmapped-market", {
       home: 2, away: 1, marketId: "sr:market:999"
     });
@@ -669,18 +902,19 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     }], { stake: 1000, potential: 2000 });
 
     const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(halfSummary.settled, 3, JSON.stringify(halfSummary));
+    assert.equal(halfSummary.settled, 4, JSON.stringify(halfSummary));
     assert.equal(halfSummary.manualReview, 1, JSON.stringify(halfSummary));
     assert.equal(halfSummary.lost, 1);
-    assert.equal(halfSummary.won, 2);
+    assert.equal(halfSummary.won, 3);
     const halfStates = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
-      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
     );
     const halfStatusById = new Map(halfStates.rows.map(row => [row.id, row.status]));
     assert.equal(halfStatusById.get(ahHalfLostTicket), "LOST");
     assert.equal(halfStatusById.get(ahHalfWonTicket), "WON");
     assert.equal(halfStatusById.get(totalsHalfWonTicket), "WON");
+    assert.equal(halfStatusById.get(halftimeWinTicket), "WON");
     const unmappedState = await pool.query(
       "SELECT status,review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
       [unmappedTicket]
@@ -689,8 +923,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(unmappedState.rows[0].review_required, true);
     assert.equal(unmappedState.rows[0].review_reason, "SETTLEMENT_MAPPING_UNSUPPORTED");
     const halfLegs = await pool.query(
-      "SELECT ticket_id,result_status,result_payload->>'lineValue' AS line_value FROM sportsbook_v2_ticket_legs WHERE ticket_id=ANY($1::uuid[])",
-      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+      "SELECT ticket_id,result_status,result_payload->>'lineValue' AS line_value,result_payload->>'periodCode' AS period_code,result_payload->>'settlementHomeScore' AS settlement_home_score FROM sportsbook_v2_ticket_legs WHERE ticket_id=ANY($1::uuid[])",
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
     );
     const halfLegStatus = new Map(halfLegs.rows.map(row => [row.ticket_id, row]));
     assert.equal(halfLegStatus.get(ahHalfLostTicket).result_status, "HALF_LOST");
@@ -699,29 +933,34 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(halfLegStatus.get(ahHalfWonTicket).line_value, "0.25");
     assert.equal(halfLegStatus.get(totalsHalfWonTicket).result_status, "HALF_WON");
     assert.equal(halfLegStatus.get(totalsHalfWonTicket).line_value, "2.25");
+    assert.equal(halfLegStatus.get(halftimeWinTicket).result_status, "WON");
+    assert.equal(halfLegStatus.get(halftimeWinTicket).period_code, "HT");
+    assert.equal(halfLegStatus.get(halftimeWinTicket).settlement_home_score, "1");
     const halfPayouts = await pool.query(
       "SELECT t.id,COALESCE(SUM(e.amount_signed) FILTER (WHERE a.owner_user_id=$2),0)::bigint AS member_delta FROM sportsbook_v2_tickets t JOIN ledger_transactions lt ON lt.id=t.settlement_ledger_transaction_id JOIN ledger_entries e ON e.transaction_id=lt.id JOIN ledger_accounts a ON a.id=e.account_id WHERE t.id=ANY($1::uuid[]) GROUP BY t.id",
-      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket], memberId]
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket], memberId]
     );
     const actualPrimaryDeltas = new Map(halfPayouts.rows.map(row => [row.id, Number(row.member_delta)]));
     assert.equal(actualPrimaryDeltas.get(ahHalfLostTicket), 500);
     assert.equal(actualPrimaryDeltas.get(ahHalfWonTicket), 1500);
     assert.equal(actualPrimaryDeltas.get(totalsHalfWonTicket), 1500);
+    assert.equal(actualPrimaryDeltas.get(halftimeWinTicket), 2000);
     const ledgerCheck = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
-      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
     );
     // HALF_LOST creates member-return + clearing-loss + reserve-release;
-    // each HALF_WON creates member-return + reserve-release.
-    assert.equal(ledgerCheck.rows[0].count, 7);
+    // each HALF_WON creates member-return + reserve-release; full HT win pays once.
+    assert.equal(ledgerCheck.rows[0].count, 8);
     const perTicketLedger = await pool.query(
       "SELECT reference_id,COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[]) GROUP BY reference_id",
-      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket]]
+      [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
     );
     const perTicketCounts = new Map(perTicketLedger.rows.map(row => [row.reference_id, Number(row.count)]));
     assert.equal(perTicketCounts.get(ahHalfLostTicket), 3);
     assert.equal(perTicketCounts.get(ahHalfWonTicket), 2);
     assert.equal(perTicketCounts.get(totalsHalfWonTicket), 2);
+    assert.equal(perTicketCounts.get(halftimeWinTicket), 1);
     const second = await settleReadySportsbookTickets({ limit: 50, actorId });
     const afterDuplicate = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",

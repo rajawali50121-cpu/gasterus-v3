@@ -175,24 +175,52 @@ function parseRedisJson(raw, code) {
 
 export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
-  loadMappingCount = async () => {
+  loadMappingCounts = async () => {
     const result = await query(`
-      SELECT COUNT(DISTINCT catalog.market_code)::int AS count
+      SELECT pm.period_code,COUNT(*)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
       WHERE pm.provider_product='oddscomparison-prematch-v2'
         AND pm.sport_id='sr:sport:1'
-        AND pm.period_code='FT'
+        AND pm.period_code IN ('FT','HT')
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.mapping_version >= 2
         AND pm.provider_definition->>'specifiers'=''
-        AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
-        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule=pm.market_code
+        AND (
+          (pm.period_code='FT' AND (
+            (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
+              AND pm.market_code='SOCCER_1X2_3WAY'
+              AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+            (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
+              AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+              AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+            (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
+              AND pm.market_code='SOCCER_TOTALS_2WAY'
+              AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
+          ))
+          OR
+          (pm.period_code='HT' AND
+            pm.provider_definition->>'verification_source'='observed_production_prematch_odds' AND (
+              (pm.provider_market_id='sr:market:60' AND pm.provider_market_name='1st half 1x2'
+                AND pm.market_code='SOCCER_1X2_3WAY'
+                AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+              (pm.provider_market_id='sr:market:66' AND pm.provider_market_name='1st half handicap'
+                AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+                AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+              (pm.provider_market_id='sr:market:68' AND pm.provider_market_name='1st half total'
+                AND pm.market_code='SOCCER_TOTALS_2WAY'
+                AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
+            ))
+        )
+      GROUP BY pm.period_code
     `);
-    return Number(result.rows[0]?.count || 0);
+    return Object.fromEntries(result.rows.map(row => [row.period_code, Number(row.count || 0)]));
   },
+  // Backward-compatible test seam; production uses period-separated counts.
+  loadMappingCount = null,
   loadRiskReserveBalance = async () => {
     const result = await query(`
       SELECT current_balance::bigint AS balance
@@ -385,12 +413,22 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 
   let verifiedMappingCount = 0;
+  let verifiedHtMappingCount = 0;
   try {
-    verifiedMappingCount = await loadMappingCount();
+    if (typeof loadMappingCount === "function") {
+      verifiedMappingCount = await loadMappingCount();
+    } else {
+      const counts = await loadMappingCounts();
+      verifiedMappingCount = Number(counts?.FT || 0);
+      verifiedHtMappingCount = Number(counts?.HT || 0);
+    }
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
-    } else if (verifiedMappingCount < 3) {
+    } else if (verifiedMappingCount !== 3) {
       reasons.push("SPORTSBOOK_MARKET_MAPPING_INCOMPLETE");
+    }
+    if (!Number.isSafeInteger(verifiedHtMappingCount) || verifiedHtMappingCount < 0) {
+      verifiedHtMappingCount = 0;
     }
   } catch {
     reasons.push("MARKET_MAPPING_SCHEMA_UNAVAILABLE");
@@ -447,6 +485,10 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons: [...new Set(reasons)],
     verifiedMappingCount,
     requiredMappingCount: 3,
+    verifiedHtMappingCount,
+    requiredHtMappingCount: 3,
+    htMappingsReady: verifiedHtMappingCount === 3,
+    mappingWarnings: verifiedHtMappingCount === 3 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     bettingLimits: {
       single: {
         minStakeIdr: bettingLimits.single.minStakeIdr,
@@ -486,9 +528,22 @@ export function combineSportsbookReadinessWithFeed(readiness, snapshot) {
 }
 
 export function toMemberSportsbookReadiness(readiness) {
+  const verifiedFt = Number.isSafeInteger(readiness?.verifiedMappingCount)
+    ? readiness.verifiedMappingCount : 0;
+  const verifiedHt = Number.isSafeInteger(readiness?.verifiedHtMappingCount)
+    ? readiness.verifiedHtMappingCount : 0;
+  const requiredFt = Number.isSafeInteger(readiness?.requiredMappingCount)
+    ? readiness.requiredMappingCount : 3;
+  const requiredHt = Number.isSafeInteger(readiness?.requiredHtMappingCount)
+    ? readiness.requiredHtMappingCount : 3;
   return {
     enabled: readiness?.enabled === true,
     reasons: Array.isArray(readiness?.reasons) ? readiness.reasons : [],
+    marketMappings: {
+      FT: { verified: verifiedFt, required: requiredFt, ready: verifiedFt === requiredFt },
+      HT: { verified: verifiedHt, required: requiredHt, ready: verifiedHt === requiredHt }
+    },
+    mappingWarnings: Array.isArray(readiness?.mappingWarnings) ? readiness.mappingWarnings : [],
     kickoffCutoffMinutes: KICKOFF_CUTOFF_MINUTES,
     bettingLimits: readiness?.bettingLimits || null
   };
@@ -571,7 +626,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
         AND pm.sport_id = e.sport_id
         AND pm.provider_market_id = m.provider_market_id
         AND pm.provider_market_name = m.market_name
-        AND pm.period_code = 'FT'
+        AND pm.period_code IN ('FT','HT')
         AND pm.mapping_status = 'VERIFIED'
         AND pm.enabled = TRUE
         AND COALESCE(pm.provider_definition->>'specifiers', '') =

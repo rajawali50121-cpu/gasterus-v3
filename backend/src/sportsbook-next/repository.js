@@ -117,6 +117,15 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
           AND NOT (e.provider_event_id = ANY($3::text[]))
       `, params);
     }
+
+    // The migration installs an evidence-gated promoter. Until that migration
+    // exists, ingestion remains compatible and all HT prices stay display-only.
+    const activationFunction = await client.query(
+      "SELECT to_regprocedure('public.activate_observed_soccer_ht_mappings()') IS NOT NULL AS available"
+    );
+    if (activationFunction?.rows?.[0]?.available === true) {
+      await client.query("SELECT public.activate_observed_soccer_ht_mappings()");
+    }
   });
   return { events:eventCount,markets:marketCount,prices:priceCount };
 }

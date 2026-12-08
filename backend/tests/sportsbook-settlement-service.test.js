@@ -194,6 +194,177 @@ test("Asian Handicap and Totals results use the exact line saved on each ticket 
   assert.equal(total.resultPayloads[0].lineValue, "2.25");
 });
 
+
+test("HT settlement uses regular period 1 rather than the final score", () => {
+  const source = result({
+    home_score: 1, away_score: 2,
+    provider_payload: {
+      sport_event_status: {
+        status: "closed", match_status: "ended",
+        home_normaltime_score: 1, away_normaltime_score: 2,
+        period_scores: [
+          { type: "regular_period", number: 1, home_score: 1, away_score: 0 },
+          { type: "regular_period", number: 2, home_score: 0, away_score: 2 }
+        ]
+      },
+      soccer_v4: { score_period: "NORMAL_TIME", review_required: false }
+    }
+  });
+  const ht = evaluateSportsbookTicketResults([leg({ period_code: "HT", outcome_code: "HOME" })], [source]);
+  assert.equal(ht.ready, true);
+  assert.equal(ht.legStatuses[0].resultStatus, "WON");
+  assert.equal(ht.resultPayloads[0].periodCode, "HT");
+  assert.equal(ht.resultPayloads[0].halftimeHomeScore, 1);
+  assert.equal(ht.resultPayloads[0].settlementHomeScore, 1);
+
+  const ft = evaluateSportsbookTicketResults([leg({ period_code: "FT", outcome_code: "HOME" })], [source]);
+  assert.equal(ft.ready, true);
+  assert.equal(ft.legStatuses[0].resultStatus, "LOST");
+});
+
+test("HT Asian Handicap and Totals settle against the first-period score and saved line", () => {
+  const source = result({
+    home_score: 1, away_score: 2,
+    provider_payload: {
+      sport_event_status: {
+        status: "closed", match_status: "ended",
+        home_normaltime_score: 1, away_normaltime_score: 2,
+        period_scores: [
+          { type: "regular_period", number: 1, home_score: 1, away_score: 0 },
+          { type: "regular_period", number: 2, home_score: 0, away_score: 2 }
+        ]
+      },
+      soccer_v4: { score_period: "NORMAL_TIME", review_required: false }
+    }
+  });
+  const handicap = evaluateSportsbookTicketResults([
+    leg({
+      period_code: "HT",
+      market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY",
+      outcome_code: "HOME_HANDICAP",
+      line_value: "-0.25"
+    })
+  ], [source]);
+  assert.equal(handicap.ready, true);
+  assert.equal(handicap.legStatuses[0].resultStatus, "WON");
+  assert.equal(handicap.resultPayloads[0].settlementHomeScore, 1);
+  assert.equal(handicap.resultPayloads[0].settlementAwayScore, 0);
+  assert.equal(handicap.resultPayloads[0].periodCode, "HT");
+
+  const totals = evaluateSportsbookTicketResults([
+    leg({
+      period_code: "HT",
+      market_code: "SOCCER_TOTALS_2WAY",
+      settlement_rule: "SOCCER_TOTALS_2WAY",
+      outcome_code: "OVER",
+      line_value: "0.5"
+    })
+  ], [source]);
+  assert.equal(totals.ready, true);
+  assert.equal(totals.legStatuses[0].resultStatus, "WON");
+  assert.equal(totals.resultPayloads[0].settlementHomeScore, 1);
+  assert.equal(totals.resultPayloads[0].settlementAwayScore, 0);
+});
+
+test("HT settlement refuses missing, duplicate or malformed first-period scores", () => {
+  const invalidPayloads = [
+    { period_scores: [] },
+    { period_scores: [{ type: "regular_period", number: 2, home_score: 1, away_score: 0 }] },
+    { period_scores: [
+      { type: "regular_period", number: 1, home_score: 1, away_score: 0 },
+      { type: "regular_period", number: 1, home_score: 2, away_score: 0 }
+    ] },
+    { period_scores: [{ type: "regular_period", number: 1, home_score: -1, away_score: 0 }] }
+  ];
+  for (const statusPatch of invalidPayloads) {
+    const evaluation = evaluateSportsbookTicketResults([leg({ period_code: "HT" })], [
+      result({ provider_payload: {
+        sport_event_status: { status: "closed", home_normaltime_score: 2, away_normaltime_score: 0, ...statusPatch },
+        soccer_v4: { score_period: "NORMAL_TIME" }
+      } })
+    ]);
+    assert.equal(evaluation.ready, false);
+    assert.equal(evaluation.manualReview, true);
+    assert.equal(evaluation.reason, "HALF_TIME_SCORE_UNAVAILABLE");
+  }
+});
+
+test("provider result correction detection includes the HT score", () => {
+  const payload = {
+    sport_event_status: {
+      status: "closed", home_normaltime_score: 2, away_normaltime_score: 1,
+      period_scores: [{ type: "regular_period", number: 1, home_score: 1, away_score: 0 }]
+    },
+    soccer_v4: { score_period: "NORMAL_TIME" }
+  };
+  const baseline = buildSoccerResultReviewSnapshot(result({ period_code: "HT", provider_payload: payload }));
+  const corrected = buildSoccerResultReviewSnapshot(result({
+    period_code: "HT",
+    provider_payload: {
+      ...payload,
+      sport_event_status: {
+        ...payload.sport_event_status,
+        period_scores: [{ type: "regular_period", number: 1, home_score: 0, away_score: 0 }]
+      }
+    }
+  }));
+  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, corrected), true);
+});
+
+
+
+test("an FT-only correction does not flag an HT ticket when its halftime score is unchanged", () => {
+  const baselinePayload = {
+    sport_event_status: {
+      status: "closed", home_normaltime_score: 2, away_normaltime_score: 1,
+      period_scores: [{ type: "regular_period", number: 1, home_score: 1, away_score: 0 }]
+    },
+    soccer_v4: { score_period: "NORMAL_TIME" }
+  };
+  const baseline = buildSoccerResultReviewSnapshot(result({
+    period_code: "HT", home_score: 2, away_score: 1, provider_payload: baselinePayload
+  }));
+  const ftCorrected = buildSoccerResultReviewSnapshot(result({
+    period_code: "HT", home_score: 3, away_score: 1,
+    provider_payload: {
+      ...baselinePayload,
+      sport_event_status: {
+        ...baselinePayload.sport_event_status,
+        home_normaltime_score: 3
+      }
+    }
+  }));
+  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, ftCorrected), false);
+});
+
+test("adding HT correction tracking does not reopen unchanged historical FT settlements", () => {
+  const previouslySettledFt = {
+    resultSource: "sportradar-soccer-v4",
+    eventStatus: "closed",
+    homeScore: 2,
+    awayScore: 1,
+    homeNormaltimeScore: 2,
+    awayNormaltimeScore: 1,
+    scorePeriod: "NORMAL_TIME",
+    verified: true,
+    reviewRequired: false
+  };
+  const currentFt = buildSoccerResultReviewSnapshot(result({
+    period_code: "FT",
+    provider_payload: {
+      sport_event_status: {
+        status: "closed",
+        home_normaltime_score: 2,
+        away_normaltime_score: 1,
+        period_scores: [{ type: "regular_period", number: 1, home_score: 1, away_score: 0 }]
+      },
+      soccer_v4: { score_period: "NORMAL_TIME" }
+    }
+  }));
+  assert.equal(hasResultChangedSinceBaseline(previouslySettledFt, previouslySettledFt, currentFt), false);
+});
+
 test("unsupported mappings and invalid settlement lines are quarantined for manual review", () => {
   const invalidLine = evaluateSportsbookTicketResults([
     leg({
