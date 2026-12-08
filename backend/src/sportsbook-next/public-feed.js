@@ -5,6 +5,10 @@ const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
 const MAX_PREMATCH_ODDS_AGE_MS = 3 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+function normalizeProviderMarketName(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
 const SUPPORTED_SETTLEMENT_OUTCOMES = Object.freeze({
   SOCCER_1X2_3WAY: { rule: "SOCCER_1X2_3WAY", outcomes: ["HOME", "DRAW", "AWAY"] },
   SOCCER_ASIAN_HANDICAP_2WAY: { rule: "SOCCER_ASIAN_HANDICAP_2WAY", outcomes: ["HOME_HANDICAP", "AWAY_HANDICAP"] },
@@ -178,7 +182,7 @@ export async function readPublicSportsbookSnapshot({
           row.sport_id === event.sportId &&
           ["FT", "HT"].includes(row.period_code) &&
           row.provider_market_id === market.id &&
-          (row.period_code === "HT" || row.provider_market_name === market.name) &&
+          (row.period_code === "HT" || normalizeProviderMarketName(row.provider_market_name) === normalizeProviderMarketName(market.name)) &&
           row.specifiers === specifiers
         );
         const candidate = matches.length === 1 ? matches[0] : null;
