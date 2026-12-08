@@ -306,6 +306,22 @@ test("public feed matches HT mappings across official provider punctuation varia
     market.books.every(book => book.outcomes.every(outcome => outcome.bettable === true))
   ));
   assert.equal(result.betAcceptanceEnabled, true);
+
+  const wrongIdentitySnapshot = {
+    ...htSnapshot,
+    events: [{
+      ...htSnapshot.events[0],
+      markets: htSnapshot.events[0].markets.map(market =>
+        market.id === "sr:market:60" ? { ...market, name: "1st half - total" } : market
+      )
+    }]
+  };
+  const wrongIdentity = await readPublicSportsbookSnapshot({
+    redis: redisWith(wrongIdentitySnapshot), now,
+    loadMappings: async () => ({ rows })
+  });
+  assert.equal(wrongIdentity.events[0].markets[0].bettable, false);
+  assert.equal(wrongIdentity.events[0].markets[0].books[0].outcomes[0].bettable, false);
 });
 
 
