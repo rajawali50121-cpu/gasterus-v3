@@ -134,7 +134,7 @@ function marketDisplayName(market){
   const id=String(market?.id||"");
   const raw=String(market?.name||"");
   if(id==="sr:market:47")return "HT / FT · COMBINED RESULT · DISPLAY ONLY";
-  const firstHalf=market?.periodCode==="HT"||/first half|1st half/i.test(raw)||raw.toLowerCase().startsWith("fh ")||raw.toLowerCase()==="fh";
+  const firstHalf=market?.periodCode==="HT"||["sr:market:60","sr:market:64","sr:market:66","sr:market:68","sr:market:69","sr:market:70"].includes(id)||/first half|1st half/i.test(raw)||raw.toLowerCase().startsWith("fh ")||raw.toLowerCase()==="fh";
   const period=firstHalf?"1H":"FT";
   if(id==="sr:market:1"||id==="sr:market:60")return `${period} 1X2`;
   if(id==="sr:market:11"||id==="sr:market:64")return `${period} DRAW NO BET · DISPLAY ONLY`;
@@ -195,7 +195,7 @@ function marketTitle(market){
 }
 function marketSubtitle(market){
   const id=String(market?.id||"");
-  const period=market?.periodCode==="HT"?"HT":"FT";
+  const period=market?.periodCode==="HT"||["sr:market:60","sr:market:64","sr:market:66","sr:market:68","sr:market:69","sr:market:70"].includes(id)?"HT":"FT";
   if(id==="sr:market:47")return "HASIL GABUNGAN HT / FT · DISPLAY ONLY";
   if(id==="sr:market:16"||id==="sr:market:66")return `HANDICAP · ${period}`;
   if(id==="sr:market:18"||id==="sr:market:68")return `TOTAL GOL · ${period}`;
