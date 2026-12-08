@@ -108,7 +108,7 @@ BEGIN
       AND (
         (m.provider_market_id='sr:market:60' AND p.line_value IS NULL)
         OR (m.provider_market_id IN ('sr:market:66','sr:market:68') AND
-            p.line_value IS NOT NULL AND p.line_value ~ '^[+-]?[0-9]+(\.[0-9]+)?
+            p.line_value IS NOT NULL AND p.line_value ~ '^[+-]?[0-9]+(\.[0-9]+)?$')
       )
     GROUP BY
       m.provider_market_id,m.market_name,
