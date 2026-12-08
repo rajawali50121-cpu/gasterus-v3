@@ -335,6 +335,10 @@ test("member readiness response never discloses global reserve or provider quota
     enabled: false,
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
     verifiedMappingCount: 3,
+    requiredMappingCount: 3,
+    verifiedHtMappingCount: 2,
+    requiredHtMappingCount: 3,
+    mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     riskReserveBalance: 123456,
     requiredRiskReserveBalance: 5000000000,
     soccerQuota: { used: 700, limit: 800, remaining: 100, requiredCalls: 33 },
@@ -349,6 +353,11 @@ test("member readiness response never discloses global reserve or provider quota
   assert.deepEqual(response, {
     enabled: false,
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
+    marketMappings: {
+      FT: { verified: 3, required: 3, ready: true },
+      HT: { verified: 2, required: 3, ready: false }
+    },
+    mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     kickoffCutoffMinutes: 5,
     bettingLimits: {
       single: { minStakeIdr: 10000, maxStakeIdr: 10000000, maxPayoutIdr: 100000000 },
