@@ -243,37 +243,71 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
 });
 
 
-test("public feed exposes only an exact verified HT mapping as an HT selection", async () => {
+test("public feed exposes exact verified HT 1X2, Asian Handicap and Totals mappings as HT selections", async () => {
   const htSnapshot = {
     ...validSnapshot,
     events: [{
       ...validSnapshot.events[0],
       sportId: "sr:sport:1",
-      markets: [{
-        ...validSnapshot.events[0].markets[0],
-        id: "sr:market:60",
-        name: "1st half 1x2",
-        key: "sr:market:60|1st-half-1x2",
-        books: [{
-          id: "book-1",
-          outcomes: [{ id: "home-ht", type: "HOME", name: "Home", selectionKey: "home-ht|", oddsDecimal: 2.1 }]
-        }]
-      }]
+      markets: [
+        {
+          id: "sr:market:60", name: "1st half 1x2",
+          key: "sr:market:60|1st half 1x2", specifiers: null, live: false,
+          books: [{ id: "book-1", outcomes: [
+            { id: "home-ht", type: "HOME", name: "Home", selectionKey: "home-ht|", oddsDecimal: 2.1 }
+          ] }]
+        },
+        {
+          id: "sr:market:66", name: "1st half handicap",
+          key: "sr:market:66|1st half handicap", specifiers: null, live: false,
+          books: [{ id: "book-1", outcomes: [
+            { id: "home-ah-ht", type: "HOME_HANDICAP", name: "Home -0.25", line: "-0.25", selectionKey: "home-ah-ht|-0.25", oddsDecimal: 1.95 },
+            { id: "away-ah-ht", type: "AWAY_HANDICAP", name: "Away +0.25", line: "0.25", selectionKey: "away-ah-ht|0.25", oddsDecimal: 1.95 }
+          ] }]
+        },
+        {
+          id: "sr:market:68", name: "1st half total",
+          key: "sr:market:68|1st half total", specifiers: null, live: false,
+          books: [{ id: "book-1", outcomes: [
+            { id: "over-ht", type: "OVER", name: "Over 2.5", line: "2.5", selectionKey: "over-ht|2.5", oddsDecimal: 1.9 },
+            { id: "under-ht", type: "UNDER", name: "Under 2.5", line: "2.5", selectionKey: "under-ht|2.5", oddsDecimal: 1.9 }
+          ] }]
+        }
+      ]
     }]
   };
-  const result = await readPublicSportsbookSnapshot({
-    redis: redisWith(htSnapshot), now,
-    loadMappings: async () => ({ rows: [{
+  const rows = [
+    {
       sport_id: "sr:sport:1", provider_market_id: "sr:market:60",
       provider_market_name: "1st half 1x2", period_code: "HT", specifiers: "",
       outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" },
       market_code: "SOCCER_1X2_3WAY", settlement_rule: "SOCCER_1X2_3WAY"
-    }] })
+    },
+    {
+      sport_id: "sr:sport:1", provider_market_id: "sr:market:66",
+      provider_market_name: "1st half handicap", period_code: "HT", specifiers: "",
+      outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
+      market_code: "SOCCER_ASIAN_HANDICAP_2WAY", settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY"
+    },
+    {
+      sport_id: "sr:sport:1", provider_market_id: "sr:market:68",
+      provider_market_name: "1st half total", period_code: "HT", specifiers: "",
+      outcomes: { OVER: "OVER", UNDER: "UNDER" },
+      market_code: "SOCCER_TOTALS_2WAY", settlement_rule: "SOCCER_TOTALS_2WAY"
+    }
+  ];
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith(htSnapshot), now,
+    loadMappings: async () => ({ rows })
   });
-  assert.equal(result.events[0].markets[0].periodCode, "HT");
-  assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, true);
+  assert.deepEqual(result.events[0].markets.map(market => market.periodCode), ["HT", "HT", "HT"]);
+  assert.ok(result.events[0].markets.every(market => market.bettable === true));
+  assert.ok(result.events[0].markets.every(market =>
+    market.books.every(book => book.outcomes.every(outcome => outcome.bettable === true))
+  ));
   assert.equal(result.betAcceptanceEnabled, true);
 });
+
 
 test("ambiguous or absent mapping leaves all odds display-only", async () => {
   const result = await readPublicSportsbookSnapshot({
