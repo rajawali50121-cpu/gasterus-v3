@@ -728,7 +728,7 @@ test("fresh feed selections cannot override a failed global readiness gate", () 
 });
 
 
-test("readiness reports FT and HT mapping counts separately without treating FT mappings as HT", async () => {
+test("readiness never counts OC Core-derived v2 Soccer HT mappings", async () => {
   const now = 1_800_000_000_000;
   const partial = await getReadiness({
     loadMappingCounts: async () => ({ FT: 3, HT: 2 }),
@@ -737,7 +737,7 @@ test("readiness reports FT and HT mapping counts separately without treating FT 
   });
   assert.equal(partial.enabled, true);
   assert.equal(partial.verifiedMappingCount, 3);
-  assert.equal(partial.verifiedHtMappingCount, 2);
+  assert.equal(partial.verifiedHtMappingCount, 0);
   assert.equal(partial.htMappingsReady, false);
   assert.deepEqual(partial.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
 
@@ -746,7 +746,7 @@ test("readiness reports FT and HT mapping counts separately without treating FT 
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
-  assert.equal(complete.verifiedHtMappingCount, 3);
-  assert.equal(complete.htMappingsReady, true);
-  assert.deepEqual(complete.mappingWarnings, []);
+  assert.equal(complete.verifiedHtMappingCount, 0);
+  assert.equal(complete.htMappingsReady, false);
+  assert.deepEqual(complete.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
 });
