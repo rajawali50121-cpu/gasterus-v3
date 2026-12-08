@@ -13,6 +13,7 @@ const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051
 const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
 const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
 const sportsbookHtMappingSchema=await readFile(new URL('../migrations/056_sportsbook_v2_observed_soccer_ht_mappings.sql',import.meta.url),'utf8');
+const sportsbookHtMarketNameNormalization=await readFile(new URL('../migrations/057_sportsbook_v2_ht_market_name_normalization.sql',import.meta.url),'utf8');
 const sportsbookHtMarketNameReconciliation=await readFile(new URL('../migrations/057_sportsbook_v2_ht_market_name_reconciliation.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
@@ -190,3 +191,9 @@ test('Soccer HT mapping candidates stay disabled until complete production odds 
 });
 
 test('Soccer HT mapping reconciles provider market labels by canonical ID before strict outcome verification',()=>{for(const token of ['provider_market_name = observed.market_name','activate_observed_soccer_ht_mappings_strict_v1()','sr:market:60','sr:market:66','sr:market:68'])assert.ok(sportsbookHtMarketNameReconciliation.includes(token),token);assert.ok(sportsbookHtMarketNameReconciliation.includes('RETURN public.activate_observed_soccer_ht_mappings_strict_v1()'));});
+
+
+test('HT mapping activation normalizes provider market-name punctuation while preserving exact market IDs and observed outcome gates',()=>{
+  for(const token of ["regexp_replace(lower(mapping.provider_market_name),'[^a-z0-9]+','','g')", "regexp_replace(lower(observation.provider_market_name),'[^a-z0-9]+','','g')", "mapping.provider_market_id=observation.provider_market_id", "mapping.mapping_status='PENDING'", "mapping.enabled=FALSE", "ARRAY['HOME','DRAW','AWAY']::text[]", "ARRAY['HOME_HANDICAP','AWAY_HANDICAP']::text[]", "ARRAY['OVER','UNDER']::text[]", "p.received_at >= now() - INTERVAL '3 hours'"]) assert.ok(sportsbookHtMarketNameNormalization.includes(token),token);
+  assert.doesNotMatch(sportsbookHtMarketNameNormalization,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+});
