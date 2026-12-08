@@ -9,21 +9,21 @@ INSERT INTO sportsbook_v2_provider_market_mappings(
   market_code,mapping_status,enabled,outcomes,provider_definition,mapping_version
 ) VALUES
 (
-  'oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half - 1x2','HT',
+  'oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
   'SOCCER_1X2_3WAY','PENDING',FALSE,
   '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb,
   '{"source":"official_odds_comparison_prematch_v2","specifiers":"","requires_observed_prematch_odds":true,"settlement_period":"HT","official_reference":"https://developer.sportradar.com/odds/reference/oc-core-overview"}'::jsonb,
   1
 ),
 (
-  'oddscomparison-prematch-v2','sr:sport:1','sr:market:66','1st half - handicap','HT',
+  'oddscomparison-prematch-v2','sr:sport:1','sr:market:66','1st half handicap','HT',
   'SOCCER_ASIAN_HANDICAP_2WAY','PENDING',FALSE,
   '{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb,
   '{"source":"official_odds_comparison_prematch_v2","specifiers":"","requires_observed_prematch_odds":true,"line_field":"handicap","settlement_period":"HT","official_reference":"https://developer.sportradar.com/odds/reference/oc-core-overview"}'::jsonb,
   1
 ),
 (
-  'oddscomparison-prematch-v2','sr:sport:1','sr:market:68','1st half - total','HT',
+  'oddscomparison-prematch-v2','sr:sport:1','sr:market:68','1st half total','HT',
   'SOCCER_TOTALS_2WAY','PENDING',FALSE,
   '{"OVER":"OVER","UNDER":"UNDER"}'::jsonb,
   '{"source":"official_odds_comparison_prematch_v2","specifiers":"","requires_observed_prematch_odds":true,"line_field":"total","settlement_period":"HT","official_reference":"https://developer.sportradar.com/odds/reference/oc-core-overview"}'::jsonb,
@@ -43,11 +43,11 @@ BEGIN
       AND provider_market_id IN ('sr:market:60','sr:market:66','sr:market:68')
       AND (
         (provider_market_id='sr:market:60' AND
-          (provider_market_name<>'1st half - 1x2' OR market_code<>'SOCCER_1X2_3WAY'))
+          (provider_market_name<>'1st half 1x2' OR market_code<>'SOCCER_1X2_3WAY'))
         OR (provider_market_id='sr:market:66' AND
-          (provider_market_name<>'1st half - handicap' OR market_code<>'SOCCER_ASIAN_HANDICAP_2WAY'))
+          (provider_market_name<>'1st half handicap' OR market_code<>'SOCCER_ASIAN_HANDICAP_2WAY'))
         OR (provider_market_id='sr:market:68' AND
-          (provider_market_name<>'1st half - total' OR market_code<>'SOCCER_TOTALS_2WAY'))
+          (provider_market_name<>'1st half total' OR market_code<>'SOCCER_TOTALS_2WAY'))
       )
   ) THEN
     RAISE EXCEPTION 'Conflicting Soccer HT provider mapping exists; refusing automatic activation';
