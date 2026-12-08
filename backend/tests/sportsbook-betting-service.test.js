@@ -717,3 +717,27 @@ test("fresh feed selections cannot override a failed global readiness gate", () 
   assert.equal(result.hasFreshBettableSelection, true);
   assert.deepEqual(result.reasons, ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"]);
 });
+
+
+test("readiness reports FT and HT mapping counts separately without treating FT mappings as HT", async () => {
+  const now = 1_800_000_000_000;
+  const partial = await getReadiness({
+    loadMappingCounts: async () => ({ FT: 3, HT: 2 }),
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(partial.enabled, true);
+  assert.equal(partial.verifiedMappingCount, 3);
+  assert.equal(partial.verifiedHtMappingCount, 2);
+  assert.equal(partial.htMappingsReady, false);
+  assert.deepEqual(partial.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
+
+  const complete = await getReadiness({
+    loadMappingCounts: async () => ({ FT: 3, HT: 3 }),
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(complete.verifiedHtMappingCount, 3);
+  assert.equal(complete.htMappingsReady, true);
+  assert.deepEqual(complete.mappingWarnings, []);
+});
