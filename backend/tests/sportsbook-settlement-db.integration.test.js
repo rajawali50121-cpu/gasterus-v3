@@ -208,6 +208,94 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       verification_source: "observed_production_prematch_odds"
     });
 
+    const htHandicapEventId = `sr:sport_event:${Date.now()}9003`;
+    const htHandicapMarketKey = "sr:market:66|1st half handicap";
+    eventIds.push(htHandicapEventId);
+    marketKeys.push(htHandicapMarketKey);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','HT Handicap Home','HT Handicap Away',now(),$3::jsonb)`,
+      [htHandicapEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_markets(
+         provider_event_id,provider_market_key,provider_market_id,market_name,
+         is_live,is_active,snapshot_at,provider_payload
+       ) VALUES($1,$2,'sr:market:66','1st half handicap',FALSE,TRUE,now(),$3::jsonb)`,
+      [htHandicapEventId, htHandicapMarketKey, JSON.stringify({ specifiers: "" })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:66','sr:book:10','Integration Book','sr:outcome:66-home|-0.25','sr:outcome:66-home','home_handicap','Home -0.25','1.950000','-0.25',TRUE,now(),now(),'{}'::jsonb)`,
+      [htHandicapEventId, htHandicapMarketKey]
+    );
+    const incompleteHandicapActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(incompleteHandicapActivation.rows[0]?.activated), 0);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:66','sr:book:10','Integration Book','sr:outcome:66-away|0.25','sr:outcome:66-away','away_handicap','Away +0.25','1.950000','0.25',TRUE,now(),now(),'{}'::jsonb)`,
+      [htHandicapEventId, htHandicapMarketKey]
+    );
+    const handicapActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(handicapActivation.rows[0]?.activated), 1);
+
+    const htTotalEventId = `sr:sport_event:${Date.now()}9004`;
+    const htTotalMarketKey = "sr:market:68|1st half total";
+    eventIds.push(htTotalEventId);
+    marketKeys.push(htTotalMarketKey);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','HT Total Home','HT Total Away',now(),$3::jsonb)`,
+      [htTotalEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_markets(
+         provider_event_id,provider_market_key,provider_market_id,market_name,
+         is_live,is_active,snapshot_at,provider_payload
+       ) VALUES($1,$2,'sr:market:68','1st half total',FALSE,TRUE,now(),$3::jsonb)`,
+      [htTotalEventId, htTotalMarketKey, JSON.stringify({ specifiers: "" })]
+    );
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
+         ($1,$2,'sr:market:68','sr:book:10','Integration Book','sr:outcome:68-over|2.5','sr:outcome:68-over','over','Over 2.5','1.900000','2.5',TRUE,now(),now(),'{}'::jsonb),
+         ($1,$2,'sr:market:68','sr:book:10','Integration Book','sr:outcome:68-under|2.5','sr:outcome:68-under','under','Under 2.5','1.900000','2.5',TRUE,now(),now(),'{}'::jsonb)`,
+      [htTotalEventId, htTotalMarketKey]
+    );
+    const totalActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(totalActivation.rows[0]?.activated), 1);
+
+    const htMappingCounts = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM sportsbook_v2_provider_market_mappings
+       WHERE provider_product='oddscomparison-prematch-v2'
+         AND sport_id='sr:sport:1' AND period_code='HT'
+         AND mapping_status='VERIFIED' AND enabled=TRUE
+         AND provider_definition->>'verification_source'='observed_production_prematch_odds'`
+    );
+    assert.equal(htMappingCounts.rows[0].count, 3);
+
     const quotaRedisValues = new Map([
       [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({ complete: true, quotaLimited: false, errorCount: 0 })],
       [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true })],
