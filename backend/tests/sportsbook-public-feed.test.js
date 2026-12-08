@@ -243,7 +243,7 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
 });
 
 
-test("public feed matches HT mappings across official provider punctuation variants", async () => {
+test("public feed refuses OC Core-derived Soccer HT v2 mappings", async () => {
   const htSnapshot = {
     ...validSnapshot,
     events: [{
@@ -300,12 +300,12 @@ test("public feed matches HT mappings across official provider punctuation varia
     redis: redisWith(htSnapshot), now,
     loadMappings: async () => ({ rows })
   });
-  assert.deepEqual(result.events[0].markets.map(market => market.periodCode), ["HT", "HT", "HT"]);
-  assert.ok(result.events[0].markets.every(market => market.bettable === true));
+  assert.deepEqual(result.events[0].markets.map(market => market.periodCode), [null, null, null]);
+  assert.ok(result.events[0].markets.every(market => market.bettable === false));
   assert.ok(result.events[0].markets.every(market =>
-    market.books.every(book => book.outcomes.every(outcome => outcome.bettable === true))
+    market.books.every(book => book.outcomes.every(outcome => outcome.bettable === false))
   ));
-  assert.equal(result.betAcceptanceEnabled, true);
+  assert.equal(result.betAcceptanceEnabled, false);
 
   const wrongIdentitySnapshot = {
     ...htSnapshot,
