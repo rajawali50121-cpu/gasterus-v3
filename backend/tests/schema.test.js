@@ -178,7 +178,9 @@ test('Soccer HT mapping candidates stay disabled until complete production odds 
     "'sr:market:60'","'1st half 1x2'","'sr:market:66'","'1st half handicap'",
     "'sr:market:68'","'1st half total'","'PENDING'","'observed_production_prematch_odds'",
     'activate_observed_soccer_ht_mappings','ARRAY_AGG(DISTINCT UPPER(p.outcome_type))',
-    "e.event_status IN ('not_started','scheduled')","m.is_live=FALSE","p.is_active=TRUE"
+    "e.event_status IN ('not_started','scheduled')","e.provider_payload->>'startTimeConfirmed'",
+    "m.is_live=TRUE","m.provider_payload->>'live'='false'","p.is_active=TRUE",
+    "p.received_at >= now() - INTERVAL '3 hours'"
   ]) assert.ok(sportsbookHtMappingSchema.includes(token),token);
   assert.ok(sportsbookHtMappingSchema.includes("ARRAY['HOME','DRAW','AWAY']::text[]"));
   assert.ok(sportsbookHtMappingSchema.includes("ARRAY['HOME_HANDICAP','AWAY_HANDICAP']::text[]"));
