@@ -18,7 +18,8 @@ const requiredMigrations = [
   "054_supabase_member_history_outbox.sql",
   "055_sportsbook_v2_verify_asian_handicap_totals_mappings.sql",
   "056_sportsbook_v2_observed_soccer_ht_mappings.sql",
-  "057_sportsbook_v2_ht_market_name_reconciliation.sql"
+  "057_sportsbook_v2_ht_market_name_reconciliation.sql",
+  "058_sportsbook_v2_retire_oc_core_ht_candidates.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -88,7 +89,8 @@ try {
            pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
            catalog.settlement_rule,pm.outcomes,pm.market_code,pm.mapping_version,
            pm.provider_definition->>'specifiers' AS specifiers,
-           pm.provider_definition->>'verification_source' AS verification_source
+           pm.provider_definition->>'verification_source' AS verification_source,
+           pm.provider_definition->>'disabled_reason' AS disabled_reason
     FROM sportsbook_v2_provider_market_mappings pm
     JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
     WHERE pm.provider_product='oddscomparison-prematch-v2'
@@ -167,7 +169,8 @@ try {
     const htVerified = row.mapping_status === "VERIFIED" && row.enabled === true &&
       row.mapping_version >= 2 && row.verification_source === expected.verificationSource;
     const htPending = row.mapping_status === "PENDING" && row.enabled === false &&
-      row.mapping_version === 1 && !row.verification_source;
+      row.mapping_version === 1 && !row.verification_source &&
+      row.disabled_reason === "OC_US_V2_DOES_NOT_PROVIDE_SOCCER_HT_MARKETS";
     if (htVerified) verifiedHtMappingCount += 1;
     else if (htPending) pendingHtMappingCount += 1;
     else throw new Error(`Official Soccer HT mapping has an unsafe state: ${expected.id}`);
@@ -206,13 +209,13 @@ try {
   }
 
   console.log(JSON.stringify({
-    status: verifiedHtMappingCount === 3 ? "verified" : "ft_verified_ht_pending",
+    status: verifiedHtMappingCount === 3 ? "verified" : "ft_verified_ht_source_unconfigured",
     migrations: requiredMigrations.length,
     columns: 24,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMappings: { FT: 3, HT: verifiedHtMappingCount },
-    htMappingStatus: verifiedHtMappingCount === 3 ? "READY" : "PENDING_PROVIDER_ODDS",
+    htMappingStatus: verifiedHtMappingCount === 3 ? "READY" : "NO_SUPPORTED_V2_SOURCE",
     pendingHtMappings: pendingHtMappingCount,
     htGoLiveRequired: process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true"
   }));
