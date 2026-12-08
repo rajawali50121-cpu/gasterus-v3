@@ -242,6 +242,39 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
   assert.equal(result.betAcceptanceEnabled, true);
 });
 
+
+test("public feed exposes only an exact verified HT mapping as an HT selection", async () => {
+  const htSnapshot = {
+    ...validSnapshot,
+    events: [{
+      ...validSnapshot.events[0],
+      sportId: "sr:sport:1",
+      markets: [{
+        ...validSnapshot.events[0].markets[0],
+        id: "sr:market:60",
+        name: "1st half - 1x2",
+        key: "sr:market:60|1st-half-1x2",
+        books: [{
+          id: "book-1",
+          outcomes: [{ id: "home-ht", type: "HOME", name: "Home", selectionKey: "home-ht|", oddsDecimal: 2.1 }]
+        }]
+      }]
+    }]
+  };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith(htSnapshot), now,
+    loadMappings: async () => ({ rows: [{
+      sport_id: "sr:sport:1", provider_market_id: "sr:market:60",
+      provider_market_name: "1st half - 1x2", period_code: "HT", specifiers: "",
+      outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" },
+      market_code: "SOCCER_1X2_3WAY", settlement_rule: "SOCCER_1X2_3WAY"
+    }] })
+  });
+  assert.equal(result.events[0].markets[0].periodCode, "HT");
+  assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, true);
+  assert.equal(result.betAcceptanceEnabled, true);
+});
+
 test("ambiguous or absent mapping leaves all odds display-only", async () => {
   const result = await readPublicSportsbookSnapshot({
     redis: redisWith(validSnapshot), now,
