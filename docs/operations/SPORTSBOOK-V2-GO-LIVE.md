@@ -113,11 +113,11 @@ Member endpoints:
 - [x] Soccer FT 1X2 mapping is verified against the actual production Trial payload and official market catalogue.
 - [ ] Soccer results worker and settlement worker heartbeats are healthy.
 - [ ] Soccer result polling is limited to ticketed event dates; recently settled ticket dates remain in a seven-day correction-watch window.
-- [ ] Full-time market mappings for 1X2 (market 1), Asian Handicap (market 16), and Totals (market 18) are verified/enabled with exact outcome keys and empty specifiers; Draw No Bet (market 2) and three-way handicap (market 14) remain disabled.
+- [ ] FT market mappings for 1X2 (market 1), Asian Handicap (market 16), and Totals (market 18) are verified/enabled; HT 1X2 (60), HT Handicap (66), and HT Total (68) are enabled only after fresh complete provider odds are observed. HT Draw No Bet (64), HT team totals (69/70), combined HT/FT (47), FT Draw No Bet (11), and three-way handicap (14) remain display-only.
 - [ ] Soccer quota readiness reserves calls for active ticket dates plus one new date; it must not assume 780 calls are needed when there are no active tickets.
 - [ ] Risk reserve is funded and reconciled against finance records.
 - [ ] Owner/member session, CSRF, ticket history, responsible-play and audit flows pass staging E2E.
-- [ ] Member eligibility responses expose only enabled/reasons; risk-reserve and provider-quota diagnostics are owner-only.
+- [ ] Member eligibility exposes FT and HT mapping counts/readiness separately; risk-reserve and provider-quota diagnostics remain owner-only.
 - [ ] Test accepted tickets through win, loss, void, parlay void-leg, insufficient reserve, duplicate request, stale odds, missing result, corrected result and owner review scenarios.
 - [ ] Run the PostgreSQL sportsbook settlement integration test against the isolated CI database; verify owner correction acknowledgement, unchanged-poll baseline, abandoned/postponed full-ticket refund, parlay leg voids, ledger reconciliation, and duplicate refund rejection.
-- [ ] Only after staging sign-off should the owner explicitly enable betting flags and deploy. No production deployment is performed by this PR.
+- [ ] Only after staging sign-off should the owner explicitly enable betting flags. This PR/migration never enables real-money bet acceptance or settlement flags automatically.
