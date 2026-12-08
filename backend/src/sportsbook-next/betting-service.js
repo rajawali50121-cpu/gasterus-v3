@@ -175,24 +175,37 @@ function parseRedisJson(raw, code) {
 
 export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
-  loadMappingCount = async () => {
+  loadMappingCounts = async () => {
     const result = await query(`
-      SELECT COUNT(DISTINCT catalog.market_code)::int AS count
+      SELECT pm.period_code,COUNT(DISTINCT pm.provider_market_id)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
       WHERE pm.provider_product='oddscomparison-prematch-v2'
         AND pm.sport_id='sr:sport:1'
-        AND pm.period_code='FT'
+        AND pm.period_code IN ('FT','HT')
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.mapping_version >= 2
         AND pm.provider_definition->>'specifiers'=''
-        AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
-        AND catalog.settlement_rule IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
+        AND catalog.settlement_rule=pm.market_code
+        AND (
+          (pm.period_code='FT' AND (
+            (pm.provider_market_id='sr:market:1' AND pm.market_code='SOCCER_1X2_3WAY') OR
+            (pm.provider_market_id='sr:market:16' AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY') OR
+            (pm.provider_market_id='sr:market:18' AND pm.market_code='SOCCER_TOTALS_2WAY')
+          ))
+          OR
+          (pm.period_code='HT' AND
+            pm.provider_market_id IN ('sr:market:60','sr:market:66','sr:market:68') AND
+            pm.provider_definition->>'verification_source'='observed_production_prematch_odds')
+        )
+      GROUP BY pm.period_code
     `);
-    return Number(result.rows[0]?.count || 0);
+    return Object.fromEntries(result.rows.map(row => [row.period_code, Number(row.count || 0)]));
   },
+  // Backward-compatible test seam; production uses period-separated counts.
+  loadMappingCount = null,
   loadRiskReserveBalance = async () => {
     const result = await query(`
       SELECT current_balance::bigint AS balance
@@ -385,12 +398,22 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 
   let verifiedMappingCount = 0;
+  let verifiedHtMappingCount = 0;
   try {
-    verifiedMappingCount = await loadMappingCount();
+    if (typeof loadMappingCount === "function") {
+      verifiedMappingCount = await loadMappingCount();
+    } else {
+      const counts = await loadMappingCounts();
+      verifiedMappingCount = Number(counts?.FT || 0);
+      verifiedHtMappingCount = Number(counts?.HT || 0);
+    }
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
     } else if (verifiedMappingCount < 3) {
       reasons.push("SPORTSBOOK_MARKET_MAPPING_INCOMPLETE");
+    }
+    if (!Number.isSafeInteger(verifiedHtMappingCount) || verifiedHtMappingCount < 0) {
+      verifiedHtMappingCount = 0;
     }
   } catch {
     reasons.push("MARKET_MAPPING_SCHEMA_UNAVAILABLE");
@@ -447,6 +470,10 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons: [...new Set(reasons)],
     verifiedMappingCount,
     requiredMappingCount: 3,
+    verifiedHtMappingCount,
+    requiredHtMappingCount: 3,
+    htMappingsReady: verifiedHtMappingCount >= 3,
+    mappingWarnings: verifiedHtMappingCount >= 3 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     bettingLimits: {
       single: {
         minStakeIdr: bettingLimits.single.minStakeIdr,
