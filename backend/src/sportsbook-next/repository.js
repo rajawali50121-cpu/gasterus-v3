@@ -123,7 +123,7 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
     const activationFunction = await client.query(
       "SELECT to_regprocedure('public.activate_observed_soccer_ht_mappings()') IS NOT NULL AS available"
     );
-    if (activationFunction.rows[0]?.available === true) {
+    if (activationFunction?.rows?.[0]?.available === true) {
       await client.query("SELECT public.activate_observed_soccer_ht_mappings()");
     }
   });
