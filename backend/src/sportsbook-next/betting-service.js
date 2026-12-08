@@ -177,7 +177,7 @@ export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
   loadMappingCounts = async () => {
     const result = await query(`
-      SELECT pm.period_code,COUNT(DISTINCT pm.provider_market_id)::int AS count
+      SELECT pm.period_code,COUNT(*)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
