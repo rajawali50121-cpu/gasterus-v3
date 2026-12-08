@@ -40,18 +40,28 @@ export function buildSoccerResultReviewSnapshot(result) {
   const payload = parseProviderPayload(result?.provider_payload ?? result?.providerPayload);
   const status = payload?.sport_event_status ?? {};
   const soccer = payload?.soccer_v4 ?? {};
+  const periodCode = String(result?.period_code ?? result?.periodCode ?? "FT").toUpperCase();
+  const halftimeScore = regularPeriodScore(status, 1);
+  const settlementScore = periodCode === "HT"
+    ? halftimeScore
+    : {
+        homeScore: validScore(result?.home_score) ? result.home_score : null,
+        awayScore: validScore(result?.away_score) ? result.away_score : null
+      };
   return {
     providerEventId: result?.provider_event_id ?? result?.providerEventId ?? null,
     resultSource: result?.result_source ?? result?.resultSource ?? null,
     eventStatus: String(result?.event_status ?? result?.eventStatus ?? "").toLowerCase(),
-    periodCode: String(result?.period_code ?? result?.periodCode ?? "FT").toUpperCase(),
-    homeScore: validScore(result?.home_score) ? result.home_score : null,
-    awayScore: validScore(result?.away_score) ? result.away_score : null,
-    homeNormaltimeScore: validScore(status.home_normaltime_score) ? status.home_normaltime_score : null,
-    awayNormaltimeScore: validScore(status.away_normaltime_score) ? status.away_normaltime_score : null,
-    halftimeHomeScore: regularPeriodScore(status, 1)?.homeScore ?? null,
-    halftimeAwayScore: regularPeriodScore(status, 1)?.awayScore ?? null,
-    scorePeriod: soccer.score_period ?? null,
+    periodCode,
+    homeScore: settlementScore?.homeScore ?? null,
+    awayScore: settlementScore?.awayScore ?? null,
+    settlementHomeScore: settlementScore?.homeScore ?? null,
+    settlementAwayScore: settlementScore?.awayScore ?? null,
+    homeNormaltimeScore: periodCode === "FT" && validScore(status.home_normaltime_score) ? status.home_normaltime_score : null,
+    awayNormaltimeScore: periodCode === "FT" && validScore(status.away_normaltime_score) ? status.away_normaltime_score : null,
+    halftimeHomeScore: periodCode === "HT" ? halftimeScore?.homeScore ?? null : null,
+    halftimeAwayScore: periodCode === "HT" ? halftimeScore?.awayScore ?? null : null,
+    scorePeriod: periodCode === "FT" ? soccer.score_period ?? null : null,
     matchStatus: String(status.match_status ?? "").toLowerCase() || null,
     verified: result?.verified === true,
     reviewRequired: soccer.review_required === true,
@@ -63,19 +73,25 @@ export function buildSoccerResultReviewSnapshot(result) {
 
 function comparableResultSnapshot(value) {
   const periodCode = String(value?.periodCode ?? value?.period_code ?? "FT").toUpperCase();
+  const homeScore = periodCode === "HT"
+    ? validScore(value?.settlementHomeScore) ? value.settlementHomeScore
+      : validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null
+    : validScore(value?.homeScore) ? value.homeScore : null;
+  const awayScore = periodCode === "HT"
+    ? validScore(value?.settlementAwayScore) ? value.settlementAwayScore
+      : validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null
+    : validScore(value?.awayScore) ? value.awayScore : null;
   return {
     resultSource: value?.resultSource ?? value?.result_source ?? null,
     eventStatus: String(value?.eventStatus ?? value?.event_status ?? "").toLowerCase(),
     periodCode,
-    homeScore: validScore(value?.homeScore) ? value.homeScore :
-      validScore(value?.settlementHomeScore) ? value.settlementHomeScore : null,
-    awayScore: validScore(value?.awayScore) ? value.awayScore :
-      validScore(value?.settlementAwayScore) ? value.settlementAwayScore : null,
-    homeNormaltimeScore: validScore(value?.homeNormaltimeScore) ? value.homeNormaltimeScore : null,
-    awayNormaltimeScore: validScore(value?.awayNormaltimeScore) ? value.awayNormaltimeScore : null,
+    homeScore,
+    awayScore,
+    homeNormaltimeScore: periodCode === "FT" && validScore(value?.homeNormaltimeScore) ? value.homeNormaltimeScore : null,
+    awayNormaltimeScore: periodCode === "FT" && validScore(value?.awayNormaltimeScore) ? value.awayNormaltimeScore : null,
     halftimeHomeScore: periodCode === "HT" && validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null,
     halftimeAwayScore: periodCode === "HT" && validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null,
-    scorePeriod: value?.scorePeriod ?? null,
+    scorePeriod: periodCode === "FT" ? value?.scorePeriod ?? null : null,
     matchStatus: String(value?.matchStatus ?? "").toLowerCase() || null,
     verified: value?.verified === true,
     reviewRequired: value?.reviewRequired === true,
