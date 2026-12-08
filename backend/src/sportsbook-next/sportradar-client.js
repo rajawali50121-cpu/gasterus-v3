@@ -17,6 +17,23 @@ function safeProviderMessage(body, apiKey) {
   return message.slice(0, 240) || null;
 }
 
+export function summarizeMarketIds(payload) {
+  const counts = {};
+  const visit = value => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    if (typeof value.id === "string" && /^sr:market:\\d+$/.test(value.id)) {
+      counts[value.id] = (counts[value.id] || 0) + 1;
+    }
+    for (const child of Object.values(value)) visit(child);
+  };
+  visit(payload);
+  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
+}
+
 function encodeUrnPathSegment(value) {
   // Sportradar examples use colon-delimited URNs as literal path segments.
   // Keep the separators intact while still escaping any other unsafe chars.
@@ -81,6 +98,7 @@ export class SportradarClient {
           cacheControl: response.headers.get("cache-control"),
           topLevelKeys,
           arrayCounts,
+          marketIdCounts: summarizeMarketIds(body),
           pagination: {
             maxResults: response.headers.get("x-max-results"),
             offset: response.headers.get("x-offset"),
