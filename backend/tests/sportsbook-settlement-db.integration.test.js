@@ -254,7 +254,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
          outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
        ) VALUES
-         ($1,$2,'sr:market:66','sr:book:10','Integration Book','sr:outcome:66-away|0.25','sr:outcome:66-away','away_handicap','Away +0.25','1.950000','0.25',TRUE,now(),now(),'{}'::jsonb)`,
+         ($1,$2,'sr:market:66','sr:book:10','Integration Book','sr:outcome:66-away|+0.25','sr:outcome:66-away','away_handicap','Away +0.25','1.950000','+0.25',TRUE,now(),now(),'{}'::jsonb)`,
       [htHandicapEventId, htHandicapMarketKey]
     );
     const handicapActivation = await pool.query(
