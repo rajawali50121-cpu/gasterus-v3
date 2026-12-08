@@ -147,7 +147,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
        ) VALUES($1,$2,'sr:market:1','Match Winner',FALSE,TRUE,now(),$3::jsonb)`,
-      [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "" })]
+      [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "", live: false })]
     );
     await pool.query(
       `INSERT INTO sportsbook_v2_prices(
@@ -175,7 +175,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
        ) VALUES($1,$2,'sr:market:60','1st half 1x2',FALSE,TRUE,now(),$3::jsonb)`,
-      [htAcceptanceEventId, htAcceptanceMarketKey, JSON.stringify({ specifiers: "" })]
+      [htAcceptanceEventId, htAcceptanceMarketKey, JSON.stringify({ specifiers: "", live: false })]
     );
     await pool.query(
       `INSERT INTO sportsbook_v2_prices(
@@ -233,7 +233,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
        ) VALUES($1,$2,'sr:market:66','1st half handicap',FALSE,TRUE,now(),$3::jsonb)`,
-      [htHandicapEventId, htHandicapMarketKey, JSON.stringify({ specifiers: "" })]
+      [htHandicapEventId, htHandicapMarketKey, JSON.stringify({ specifiers: "", live: false })]
     );
     await pool.query(
       `INSERT INTO sportsbook_v2_prices(
@@ -278,7 +278,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
        ) VALUES($1,$2,'sr:market:68','1st half total',FALSE,TRUE,now(),$3::jsonb)`,
-      [htTotalEventId, htTotalMarketKey, JSON.stringify({ specifiers: "" })]
+      [htTotalEventId, htTotalMarketKey, JSON.stringify({ specifiers: "", live: false })]
     );
     await pool.query(
       `INSERT INTO sportsbook_v2_prices(
