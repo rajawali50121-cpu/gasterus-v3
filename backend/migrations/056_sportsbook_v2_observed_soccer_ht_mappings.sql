@@ -151,6 +151,13 @@ BEGIN
     END
     AND mapping.mapping_status='PENDING'
     AND mapping.enabled=FALSE
+    AND EXISTS (
+      SELECT 1 FROM sportsbook_v2_market_catalog catalog
+      WHERE catalog.market_code=mapping.market_code
+        AND catalog.sport_id='sr:sport:1'
+        AND catalog.settlement_rule=mapping.market_code
+        AND catalog.enabled=TRUE
+    )
     AND COALESCE(mapping.provider_definition->>'specifiers','')=observation.specifiers
     AND mapping.outcomes=CASE observation.provider_market_id
       WHEN 'sr:market:60' THEN '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
