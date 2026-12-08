@@ -468,7 +468,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         ]
       },
       markets: [{
-        id: "sr:market:60", name: "1st half 1x2", is_live: false, specifiers: "",
+        id: "sr:market:60", name: "1x2_half_time", is_live: false, specifiers: "",
         books: [{
           id: "sr:book:10", name: "Integration Book", removed: false,
           outcomes: [{ id: "sr:outcome:60-home", type: "home", odds_decimal: "2.10", removed: false }]
