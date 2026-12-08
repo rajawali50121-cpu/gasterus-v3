@@ -12,6 +12,7 @@ const sportsbookRegulationTimeResults=await readFile(new URL('../migrations/050_
 const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
 const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
 const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
+const sportsbookHtMappingSchema=await readFile(new URL('../migrations/056_sportsbook_v2_observed_soccer_ht_mappings.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -170,4 +171,17 @@ test('sportsbook result persistence allows optional provider time and records re
   assert.doesNotMatch(sportsbookResultsRepository,/new Date\\(\\)/);
   assert.ok(sportsbookResultsRepository.includes('ON CONFLICT (provider_event_id,result_source,received_at)'));
   assert.doesNotMatch(sportsbookResultsRepository,/if \\(!result\\?\\.providerGeneratedAt\\) continue;/);
+});
+
+test('Soccer HT mapping candidates stay disabled until complete production odds are observed',()=>{
+  for(const token of [
+    "'sr:market:60'","'1st half 1x2'","'sr:market:66'","'1st half handicap'",
+    "'sr:market:68'","'1st half total'","'PENDING'","'observed_production_prematch_odds'",
+    'activate_observed_soccer_ht_mappings','ARRAY_AGG(DISTINCT UPPER(p.outcome_type))',
+    "e.event_status IN ('not_started','scheduled')","m.is_live=FALSE","p.is_active=TRUE"
+  ]) assert.ok(sportsbookHtMappingSchema.includes(token),token);
+  assert.ok(sportsbookHtMappingSchema.includes("ARRAY['HOME','DRAW','AWAY']::text[]"));
+  assert.ok(sportsbookHtMappingSchema.includes("ARRAY['HOME_HANDICAP','AWAY_HANDICAP']::text[]"));
+  assert.ok(sportsbookHtMappingSchema.includes("ARRAY['OVER','UNDER']::text[]"));
+  assert.doesNotMatch(sportsbookHtMappingSchema,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
 });
