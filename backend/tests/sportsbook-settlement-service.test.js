@@ -222,6 +222,51 @@ test("HT settlement uses regular period 1 rather than the final score", () => {
   assert.equal(ft.legStatuses[0].resultStatus, "LOST");
 });
 
+test("HT Asian Handicap and Totals settle against the first-period score and saved line", () => {
+  const source = result({
+    home_score: 1, away_score: 2,
+    provider_payload: {
+      sport_event_status: {
+        status: "closed", match_status: "ended",
+        home_normaltime_score: 1, away_normaltime_score: 2,
+        period_scores: [
+          { type: "regular_period", number: 1, home_score: 1, away_score: 0 },
+          { type: "regular_period", number: 2, home_score: 0, away_score: 2 }
+        ]
+      },
+      soccer_v4: { score_period: "NORMAL_TIME", review_required: false }
+    }
+  });
+  const handicap = evaluateSportsbookTicketResults([
+    leg({
+      period_code: "HT",
+      market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      settlement_rule: "SOCCER_ASIAN_HANDICAP_2WAY",
+      outcome_code: "HOME_HANDICAP",
+      line_value: "-0.25"
+    })
+  ], [source]);
+  assert.equal(handicap.ready, true);
+  assert.equal(handicap.legStatuses[0].resultStatus, "WON");
+  assert.equal(handicap.resultPayloads[0].settlementHomeScore, 1);
+  assert.equal(handicap.resultPayloads[0].settlementAwayScore, 0);
+  assert.equal(handicap.resultPayloads[0].periodCode, "HT");
+
+  const totals = evaluateSportsbookTicketResults([
+    leg({
+      period_code: "HT",
+      market_code: "SOCCER_TOTALS_2WAY",
+      settlement_rule: "SOCCER_TOTALS_2WAY",
+      outcome_code: "OVER",
+      line_value: "0.5"
+    })
+  ], [source]);
+  assert.equal(totals.ready, true);
+  assert.equal(totals.legStatuses[0].resultStatus, "WON");
+  assert.equal(totals.resultPayloads[0].settlementHomeScore, 1);
+  assert.equal(totals.resultPayloads[0].settlementAwayScore, 0);
+});
+
 test("HT settlement refuses missing, duplicate or malformed first-period scores", () => {
   const invalidPayloads = [
     { period_scores: [] },
