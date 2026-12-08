@@ -44,6 +44,7 @@ export function buildSoccerResultReviewSnapshot(result) {
     providerEventId: result?.provider_event_id ?? result?.providerEventId ?? null,
     resultSource: result?.result_source ?? result?.resultSource ?? null,
     eventStatus: String(result?.event_status ?? result?.eventStatus ?? "").toLowerCase(),
+    periodCode: String(result?.period_code ?? result?.periodCode ?? "FT").toUpperCase(),
     homeScore: validScore(result?.home_score) ? result.home_score : null,
     awayScore: validScore(result?.away_score) ? result.away_score : null,
     homeNormaltimeScore: validScore(status.home_normaltime_score) ? status.home_normaltime_score : null,
@@ -61,17 +62,19 @@ export function buildSoccerResultReviewSnapshot(result) {
 }
 
 function comparableResultSnapshot(value) {
+  const periodCode = String(value?.periodCode ?? value?.period_code ?? "FT").toUpperCase();
   return {
     resultSource: value?.resultSource ?? value?.result_source ?? null,
     eventStatus: String(value?.eventStatus ?? value?.event_status ?? "").toLowerCase(),
+    periodCode,
     homeScore: validScore(value?.homeScore) ? value.homeScore :
       validScore(value?.settlementHomeScore) ? value.settlementHomeScore : null,
     awayScore: validScore(value?.awayScore) ? value.awayScore :
       validScore(value?.settlementAwayScore) ? value.settlementAwayScore : null,
     homeNormaltimeScore: validScore(value?.homeNormaltimeScore) ? value.homeNormaltimeScore : null,
     awayNormaltimeScore: validScore(value?.awayNormaltimeScore) ? value.awayNormaltimeScore : null,
-    halftimeHomeScore: validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null,
-    halftimeAwayScore: validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null,
+    halftimeHomeScore: periodCode === "HT" && validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null,
+    halftimeAwayScore: periodCode === "HT" && validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null,
     scorePeriod: value?.scorePeriod ?? null,
     matchStatus: String(value?.matchStatus ?? "").toLowerCase() || null,
     verified: value?.verified === true,
@@ -215,7 +218,7 @@ async function detectSettledResultCorrections(client) {
       ORDER BY ticket_id,revision_no DESC
     )
     SELECT t.id AS ticket_id,t.reviewed_result_snapshot,
-           ls.metadata,l.provider_event_id,
+           ls.metadata,l.provider_event_id,l.period_code,
            r.result_source,r.event_status,r.home_score,r.away_score,
            r.received_at,r.verified,r.provider_payload
     FROM sportsbook_v2_tickets t
