@@ -14,6 +14,7 @@ const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_s
 const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
 const sportsbookHtMappingSchema=await readFile(new URL('../migrations/056_sportsbook_v2_observed_soccer_ht_mappings.sql',import.meta.url),'utf8');
 const sportsbookHtMarketNameReconciliation=await readFile(new URL('../migrations/057_sportsbook_v2_ht_market_name_reconciliation.sql',import.meta.url),'utf8');
+const sportsbookDisableUnsupportedHt=await readFile(new URL('../migrations/058_disable_unsupported_soccer_ht_odds_candidates.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -193,3 +194,8 @@ test('Soccer HT mapping reconciles provider market labels by canonical ID before
 
 
 
+
+test('migration 058 disables unsupported OC Core-derived HT odds and prevents future promotion',()=>{
+  for(const token of ["'sr:market:60'","'sr:market:66'","'sr:market:68'","enabled=FALSE","'unsupported_for_current_api_key'","RETURN 0"]) assert.ok(sportsbookDisableUnsupportedHt.includes(token),token);
+  assert.doesNotMatch(sportsbookDisableUnsupportedHt,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+});
