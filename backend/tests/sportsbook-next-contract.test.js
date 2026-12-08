@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { isRemoved, normalizeEventMarkets } from "../src/sportsbook-next/normalize.js";
-import { summarizeMarketIds } from "../src/sportsbook-next/sportradar-client.js";
+import { summarizeMarketIds, summarizeMarketNames } from "../src/sportsbook-next/sportradar-client.js";
 
 const realFixtureUrl = new URL("./fixtures/sportradar/daily-sport-event-markets.sample.json", import.meta.url);
 let realFixture = null;
@@ -78,6 +78,23 @@ test("provider diagnostics count nested Soccer HT market IDs without logging odd
     "sr:market:60": 1,
     "sr:market:66": 1,
     "sr:market:68": 1
+  });
+});
+
+test("provider diagnostics report exact HT market names without logging odds or bookmaker data", () => {
+  const counts = summarizeMarketNames({
+    sport_schedule_sport_event_markets: [
+      { sport_event_markets: { markets: [
+        { id: "sr:market:60", name: "1st half - 1x2", books: [{ name: "Book A", outcomes: [{ odds_decimal: "2.10" }] }] },
+        { id: "sr:market:66", name: "1st half - handicap", books: [] },
+        { id: "sr:market:68", name: "1st half - total", books: [] }
+      ] } }
+    ]
+  });
+  assert.deepEqual(counts, {
+    "sr:market:60|1st half - 1x2": 1,
+    "sr:market:66|1st half - handicap": 1,
+    "sr:market:68|1st half - total": 1
   });
 });
 
