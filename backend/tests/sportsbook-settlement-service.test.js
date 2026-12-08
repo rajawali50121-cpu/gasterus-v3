@@ -253,8 +253,9 @@ test("provider result correction detection includes the HT score", () => {
     },
     soccer_v4: { score_period: "NORMAL_TIME" }
   };
-  const baseline = buildSoccerResultReviewSnapshot(result({ provider_payload: payload }));
+  const baseline = buildSoccerResultReviewSnapshot(result({ period_code: "HT", provider_payload: payload }));
   const corrected = buildSoccerResultReviewSnapshot(result({
+    period_code: "HT",
     provider_payload: {
       ...payload,
       sport_event_status: {
