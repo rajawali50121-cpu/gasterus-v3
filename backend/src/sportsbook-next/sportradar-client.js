@@ -25,7 +25,7 @@ export function summarizeMarketIds(payload) {
       return;
     }
     if (!value || typeof value !== "object") return;
-    if (typeof value.id === "string" && /^sr:market:\\d+$/.test(value.id)) {
+    if (typeof value.id === "string" && /^sr:market:\d+$/.test(value.id)) {
       counts[value.id] = (counts[value.id] || 0) + 1;
     }
     for (const child of Object.values(value)) visit(child);
