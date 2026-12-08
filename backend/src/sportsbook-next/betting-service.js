@@ -205,15 +205,12 @@ export async function getSportsbookBetAcceptanceReadiness({
           (pm.period_code='HT' AND
             pm.provider_definition->>'verification_source'='observed_production_prematch_odds' AND (
               (pm.provider_market_id='sr:market:60'
-                AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g')='1sthalf1x2'
                 AND pm.market_code='SOCCER_1X2_3WAY'
                 AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
               (pm.provider_market_id='sr:market:66'
-                AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g')='1sthalfhandicap'
                 AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
                 AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
               (pm.provider_market_id='sr:market:68'
-                AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g')='1sthalftotal'
                 AND pm.market_code='SOCCER_TOTALS_2WAY'
                 AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
             ))
