@@ -174,7 +174,20 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
          outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
        ) VALUES
-         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-home|','sr:outcome:60-home','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb),
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-home|','sr:outcome:60-home','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
+      [htAcceptanceEventId, htAcceptanceMarketKey]
+    );
+    const incompleteActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(incompleteActivation.rows[0]?.activated), 0);
+
+    await pool.query(
+      `INSERT INTO sportsbook_v2_prices(
+         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+       ) VALUES
          ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-draw|','sr:outcome:60-draw','draw','Draw','3.200000',NULL,TRUE,now(),now(),'{}'::jsonb),
          ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-away|','sr:outcome:60-away','away','Away','3.500000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
       [htAcceptanceEventId, htAcceptanceMarketKey]
