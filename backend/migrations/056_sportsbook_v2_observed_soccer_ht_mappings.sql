@@ -90,11 +90,17 @@ BEGIN
     WHERE e.sport_id='sr:sport:1'
       AND e.event_status IN ('not_started','scheduled')
       AND e.scheduled_at > now()
+      AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE
+      AND NULLIF(e.provider_payload->>'replacedBy','') IS NULL
       AND m.provider_market_id IN ('sr:market:60','sr:market:66','sr:market:68')
       AND m.is_active=TRUE
       AND m.is_live=FALSE
+      AND m.provider_payload->>'live'='false'
+      AND m.snapshot_at >= now() - INTERVAL '3 hours'
       AND COALESCE(m.provider_payload->>'specifiers','')=''
       AND p.is_active=TRUE
+      AND COALESCE(p.provider_payload->>'removed','false')<>'true'
+      AND p.received_at >= now() - INTERVAL '3 hours'
       AND p.odds_decimal > 1
       AND UPPER(p.outcome_type) IN (
         'HOME','DRAW','AWAY','HOME_HANDICAP','AWAY_HANDICAP','OVER','UNDER'
