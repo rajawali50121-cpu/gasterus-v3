@@ -183,7 +183,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
       WHERE pm.provider_product='oddscomparison-prematch-v2'
         AND pm.sport_id='sr:sport:1'
-        AND pm.period_code IN ('FT','HT')
+        AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.mapping_version >= 2
@@ -420,7 +420,7 @@ export async function getSportsbookBetAcceptanceReadiness({
     } else {
       const counts = await loadMappingCounts();
       verifiedMappingCount = Number(counts?.FT || 0);
-      verifiedHtMappingCount = Number(counts?.HT || 0);
+      verifiedHtMappingCount = 0; // OC US v2 has no supported Soccer HT odds source.
     }
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
@@ -627,7 +627,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
         AND pm.provider_market_id = m.provider_market_id
         AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g') =
             regexp_replace(lower(m.market_name),'[^a-z0-9]+','','g')
-        AND pm.period_code IN ('FT','HT')
+        AND pm.period_code='FT'
         AND pm.mapping_status = 'VERIFIED'
         AND pm.enabled = TRUE
         AND COALESCE(pm.provider_definition->>'specifiers', '') =
