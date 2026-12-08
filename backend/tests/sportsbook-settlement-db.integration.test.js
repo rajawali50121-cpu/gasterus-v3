@@ -821,8 +821,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
     );
     // HALF_LOST creates member-return + clearing-loss + reserve-release;
-    // each HALF_WON creates member-return + reserve-release.
-    assert.equal(ledgerCheck.rows[0].count, 9);
+    // each HALF_WON creates member-return + reserve-release; full HT win pays once.
+    assert.equal(ledgerCheck.rows[0].count, 8);
     const perTicketLedger = await pool.query(
       "SELECT reference_id,COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[]) GROUP BY reference_id",
       [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
@@ -831,7 +831,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(perTicketCounts.get(ahHalfLostTicket), 3);
     assert.equal(perTicketCounts.get(ahHalfWonTicket), 2);
     assert.equal(perTicketCounts.get(totalsHalfWonTicket), 2);
-    assert.equal(perTicketCounts.get(halftimeWinTicket), 2);
+    assert.equal(perTicketCounts.get(halftimeWinTicket), 1);
     const second = await settleReadySportsbookTickets({ limit: 50, actorId });
     const afterDuplicate = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
