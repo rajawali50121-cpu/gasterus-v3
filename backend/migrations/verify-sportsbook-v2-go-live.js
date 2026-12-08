@@ -202,7 +202,7 @@ try {
   }
 
   console.log(JSON.stringify({
-    status: "verified",
+    status: verifiedHtMappingCount === 3 ? "verified" : "ft_verified_ht_pending",
     migrations: requiredMigrations.length,
     columns: 24,
     settlementCatalog: 2,
