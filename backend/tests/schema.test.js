@@ -14,6 +14,7 @@ const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_s
 const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
 const sportsbookHtMappingSchema=await readFile(new URL('../migrations/056_sportsbook_v2_observed_soccer_ht_mappings.sql',import.meta.url),'utf8');
 const sportsbookHtMarketNameReconciliation=await readFile(new URL('../migrations/057_sportsbook_v2_ht_market_name_reconciliation.sql',import.meta.url),'utf8');
+const sportsbookHtRetirementMigration=await readFile(new URL('../migrations/058_sportsbook_v2_retire_oc_core_ht_candidates.sql',import.meta.url),'utf8');
 const sportsbookBettingService=await readFile(new URL('../src/sportsbook-next/betting-service.js',import.meta.url),'utf8');
 const sportsbookSettlementService=await readFile(new URL('../src/sportsbook-next/settlement-service.js',import.meta.url),'utf8');
 const sportsbookResultsRepository=await readFile(new URL('../src/sportsbook-next/results-repository.js',import.meta.url),'utf8');
@@ -193,3 +194,12 @@ test('Soccer HT mapping reconciles provider market labels by canonical ID before
 
 
 
+
+
+test('OC Core-derived Soccer HT v2 candidates are retired without touching HT result settlement',()=>{
+  for(const token of ["provider_product='oddscomparison-prematch-v2'","period_code='HT'","mapping_status='PENDING'","enabled=FALSE","OC_US_V2_DOES_NOT_PROVIDE_SOCCER_HT_MARKETS","DROP FUNCTION IF EXISTS public.activate_observed_soccer_ht_mappings()","DROP FUNCTION IF EXISTS public.activate_observed_soccer_ht_mappings_strict_v1()"])
+    assert.ok(sportsbookHtRetirementMigration.includes(token),token);
+  assert.ok(sportsbookHtRetirementMigration.includes("settlement_period"));
+  assert.doesNotMatch(sportsbookHtRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+  assert.ok(sportsbookSettlementService.includes("regular_period"));
+});
