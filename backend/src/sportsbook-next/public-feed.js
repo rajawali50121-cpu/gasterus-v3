@@ -182,7 +182,7 @@ export async function readPublicSportsbookSnapshot({
           row.sport_id === event.sportId &&
           ["FT", "HT"].includes(row.period_code) &&
           row.provider_market_id === market.id &&
-          (row.period_code === "HT" || normalizeProviderMarketName(row.provider_market_name) === normalizeProviderMarketName(market.name)) &&
+          normalizeProviderMarketName(row.provider_market_name) === normalizeProviderMarketName(market.name) &&
           row.specifiers === specifiers
         );
         const candidate = matches.length === 1 ? matches[0] : null;
