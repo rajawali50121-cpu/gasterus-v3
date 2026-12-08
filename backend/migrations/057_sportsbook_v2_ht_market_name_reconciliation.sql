@@ -42,6 +42,16 @@ BEGIN
     AND mapping.provider_market_id=observed.provider_market_id
     AND mapping.mapping_status='PENDING'
     AND mapping.enabled=FALSE
+    AND NOT EXISTS (
+      SELECT 1
+      FROM sportsbook_v2_provider_market_mappings existing
+      WHERE existing.provider_product=mapping.provider_product
+        AND existing.sport_id=mapping.sport_id
+        AND existing.provider_market_id=mapping.provider_market_id
+        AND existing.period_code=mapping.period_code
+        AND existing.provider_market_name=observed.market_name
+        AND existing.ctid<>mapping.ctid
+    )
     AND mapping.market_code=CASE observed.provider_market_id
       WHEN 'sr:market:60' THEN 'SOCCER_1X2_3WAY'
       WHEN 'sr:market:66' THEN 'SOCCER_ASIAN_HANDICAP_2WAY'
