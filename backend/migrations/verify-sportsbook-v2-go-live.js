@@ -16,7 +16,8 @@ const requiredMigrations = [
   "052_sportsbook_v2_asian_handicap_totals_settlement.sql",
   "053_sportsbook_v2_asian_handicap_totals_catalog.sql",
   "054_supabase_member_history_outbox.sql",
-  "055_sportsbook_v2_verify_asian_handicap_totals_mappings.sql"
+  "055_sportsbook_v2_verify_asian_handicap_totals_mappings.sql",
+  "056_sportsbook_v2_observed_soccer_ht_mappings.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -82,14 +83,16 @@ try {
   if (missingIndexes.length) throw new Error(`Missing sportsbook migration indexes: ${missingIndexes.join(", ")}`);
 
   const mapping = await pool.query(`
-    SELECT pm.provider_market_id,pm.provider_market_name,pm.mapping_status,pm.enabled,
-           catalog.enabled AS catalog_enabled,pm.outcomes,pm.market_code,
-           pm.mapping_version,pm.provider_definition->>'specifiers' AS specifiers
+    SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
+           pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
+           pm.outcomes,pm.market_code,pm.mapping_version,
+           pm.provider_definition->>'specifiers' AS specifiers,
+           pm.provider_definition->>'verification_source' AS verification_source
     FROM sportsbook_v2_provider_market_mappings pm
     JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
     WHERE pm.provider_product='oddscomparison-prematch-v2'
       AND pm.sport_id='sr:sport:1'
-      AND pm.period_code='FT'
+      AND pm.period_code IN ('FT','HT')
       AND pm.mapping_status='VERIFIED'
       AND pm.enabled=TRUE
       AND catalog.enabled=TRUE
@@ -103,23 +106,39 @@ try {
   ]]);
   const expectedMappings = [
     {
-      id: "sr:market:1", name: "1x2", code: "SOCCER_1X2_3WAY",
+      period: "FT", id: "sr:market:1", name: "1x2", code: "SOCCER_1X2_3WAY",
       outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" }
     },
     {
-      id: "sr:market:16", name: "handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      period: "FT", id: "sr:market:16", name: "handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
       outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" }
     },
     {
-      id: "sr:market:18", name: "total", code: "SOCCER_TOTALS_2WAY",
+      period: "FT", id: "sr:market:18", name: "total", code: "SOCCER_TOTALS_2WAY",
       outcomes: { OVER: "OVER", UNDER: "UNDER" }
+    },
+    {
+      period: "HT", id: "sr:market:60", name: "1st half 1x2", code: "SOCCER_1X2_3WAY",
+      outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" },
+      verificationSource: "observed_production_prematch_odds"
+    },
+    {
+      period: "HT", id: "sr:market:66", name: "1st half handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
+      verificationSource: "observed_production_prematch_odds"
+    },
+    {
+      period: "HT", id: "sr:market:68", name: "1st half total", code: "SOCCER_TOTALS_2WAY",
+      outcomes: { OVER: "OVER", UNDER: "UNDER" },
+      verificationSource: "observed_production_prematch_odds"
     }
   ];
   if (mapping.rows.length !== expectedMappings.length) {
-    throw new Error(`Expected exactly three verified Soccer FT mappings; found ${mapping.rows.length}`);
+    throw new Error(`Expected three verified Soccer FT and three observed HT mappings; found ${mapping.rows.length}`);
   }
   for (const expected of expectedMappings) {
     const row = mapping.rows.find(item =>
+      item.period_code === expected.period &&
       item.provider_market_id === expected.id &&
       item.provider_market_name === expected.name &&
       item.market_code === expected.code
@@ -129,9 +148,10 @@ try {
     const actualKeys = Object.keys(actualOutcomes).sort();
     if (!row || row.mapping_status !== "VERIFIED" || row.enabled !== true ||
         row.catalog_enabled !== true || row.mapping_version < 2 || row.specifiers !== "" ||
+        (expected.verificationSource && row.verification_source !== expected.verificationSource) ||
         JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys) ||
         expectedKeys.some(key => actualOutcomes[key] !== expected.outcomes[key])) {
-      throw new Error(`Official Soccer FT mapping is missing or invalid: ${expected.code}`);
+      throw new Error(`Official Soccer ${expected.period} mapping is missing or invalid: ${expected.id}`);
     }
   }
 
@@ -170,7 +190,8 @@ try {
     columns: 24,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
-    officialMapping: "THREE_MARKETS_VERIFIED_ENABLED"
+    officialMappings: { FT: 3, HT: 3 },
+    htMappingVerification: "OBSERVED_ACTIVE_PREMATCH_ODDS"
   }));
 } finally {
   await pool.end();
