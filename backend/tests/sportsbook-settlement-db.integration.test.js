@@ -111,7 +111,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_provider_market_mappings(
          provider_product,sport_id,provider_market_id,provider_market_name,period_code,
          market_code,mapping_status,enabled,outcomes
-       ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half - 1x2','HT',
+       ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
                 'SOCCER_1X2_3WAY','VERIFIED',TRUE,
                 '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb)
        ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
@@ -149,7 +149,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     );
 
     const htAcceptanceEventId = `sr:sport_event:${Date.now()}9002`;
-    const htAcceptanceMarketKey = "sr:market:60|1st half - 1x2";
+    const htAcceptanceMarketKey = "sr:market:60|1st half 1x2";
     eventIds.push(htAcceptanceEventId);
     marketKeys.push(htAcceptanceMarketKey);
     await pool.query(
@@ -163,7 +163,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       `INSERT INTO sportsbook_v2_markets(
          provider_event_id,provider_market_key,provider_market_id,market_name,
          is_live,is_active,snapshot_at,provider_payload
-       ) VALUES($1,$2,'sr:market:60','1st half - 1x2',FALSE,TRUE,now(),$3::jsonb)`,
+       ) VALUES($1,$2,'sr:market:60','1st half 1x2',FALSE,TRUE,now(),$3::jsonb)`,
       [htAcceptanceEventId, htAcceptanceMarketKey, JSON.stringify({ specifiers: "" })]
     );
     await pool.query(
@@ -339,7 +339,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
         ]
       },
       markets: [{
-        id: "sr:market:60", name: "1st half - 1x2", is_live: false, specifiers: "",
+        id: "sr:market:60", name: "1st half 1x2", is_live: false, specifiers: "",
         books: [{
           id: "sr:book:10", name: "Integration Book", removed: false,
           outcomes: [{ id: "sr:outcome:60-home", type: "home", odds_decimal: "2.10", removed: false }]
