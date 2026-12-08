@@ -110,13 +110,15 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     await pool.query(
       `INSERT INTO sportsbook_v2_provider_market_mappings(
          provider_product,sport_id,provider_market_id,provider_market_name,period_code,
-         market_code,mapping_status,enabled,outcomes
+         market_code,mapping_status,enabled,outcomes,provider_definition,mapping_version
        ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
-                'SOCCER_1X2_3WAY','VERIFIED',TRUE,
-                '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb)
+                'SOCCER_1X2_3WAY','PENDING',FALSE,
+                '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb,
+                '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1)
        ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
-       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='VERIFIED',enabled=TRUE,
-                     outcomes=EXCLUDED.outcomes`,
+       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='PENDING',enabled=FALSE,
+                     outcomes=EXCLUDED.outcomes,provider_definition=EXCLUDED.provider_definition,
+                     mapping_version=1`,
     );
 
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
@@ -171,10 +173,27 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
          provider_event_id,provider_market_key,provider_market_id,provider_book_id,
          provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
          outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
-       ) VALUES($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-home|',
-                'sr:outcome:60-home','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
+       ) VALUES
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-home|','sr:outcome:60-home','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb),
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-draw|','sr:outcome:60-draw','draw','Draw','3.200000',NULL,TRUE,now(),now(),'{}'::jsonb),
+         ($1,$2,'sr:market:60','sr:book:10','Integration Book','sr:outcome:60-away|','sr:outcome:60-away','away','Away','3.500000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
       [htAcceptanceEventId, htAcceptanceMarketKey]
     );
+    const htActivation = await pool.query(
+      "SELECT public.activate_observed_soccer_ht_mappings() AS activated"
+    );
+    assert.equal(Number(htActivation.rows[0]?.activated), 1);
+    const verifiedHtMapping = await pool.query(
+      `SELECT mapping_status,enabled,provider_definition->>'verification_source' AS verification_source
+       FROM sportsbook_v2_provider_market_mappings
+       WHERE provider_product='oddscomparison-prematch-v2'
+         AND sport_id='sr:sport:1' AND provider_market_id='sr:market:60'
+         AND provider_market_name='1st half 1x2' AND period_code='HT'`
+    );
+    assert.deepEqual(verifiedHtMapping.rows[0], {
+      mapping_status: "VERIFIED", enabled: true,
+      verification_source: "observed_production_prematch_odds"
+    });
 
     const quotaRedisValues = new Map([
       [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({ complete: true, quotaLimited: false, errorCount: 0 })],
