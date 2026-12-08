@@ -17,6 +17,24 @@ function safeProviderMessage(body, apiKey) {
   return message.slice(0, 240) || null;
 }
 
+export function summarizeMarketNames(payload) {
+  const counts = {};
+  const visit = value => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    if (typeof value.id === "string" && /^sr:market:\\d+$/.test(value.id) && typeof value.name === "string") {
+      const key = `${value.id}|${value.name}`;
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    for (const child of Object.values(value)) visit(child);
+  };
+  visit(payload);
+  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
+}
+
 export function summarizeMarketIds(payload) {
   const counts = {};
   const visit = value => {
@@ -99,6 +117,7 @@ export class SportradarClient {
           topLevelKeys,
           arrayCounts,
           marketIdCounts: summarizeMarketIds(body),
+          marketNameCounts: summarizeMarketNames(body),
           pagination: {
             maxResults: response.headers.get("x-max-results"),
             offset: response.headers.get("x-offset"),
