@@ -528,9 +528,22 @@ export function combineSportsbookReadinessWithFeed(readiness, snapshot) {
 }
 
 export function toMemberSportsbookReadiness(readiness) {
+  const verifiedFt = Number.isSafeInteger(readiness?.verifiedMappingCount)
+    ? readiness.verifiedMappingCount : 0;
+  const verifiedHt = Number.isSafeInteger(readiness?.verifiedHtMappingCount)
+    ? readiness.verifiedHtMappingCount : 0;
+  const requiredFt = Number.isSafeInteger(readiness?.requiredMappingCount)
+    ? readiness.requiredMappingCount : 3;
+  const requiredHt = Number.isSafeInteger(readiness?.requiredHtMappingCount)
+    ? readiness.requiredHtMappingCount : 3;
   return {
     enabled: readiness?.enabled === true,
     reasons: Array.isArray(readiness?.reasons) ? readiness.reasons : [],
+    marketMappings: {
+      FT: { verified: verifiedFt, required: requiredFt, ready: verifiedFt === requiredFt },
+      HT: { verified: verifiedHt, required: requiredHt, ready: verifiedHt === requiredHt }
+    },
+    mappingWarnings: Array.isArray(readiness?.mappingWarnings) ? readiness.mappingWarnings : [],
     kickoffCutoffMinutes: KICKOFF_CUTOFF_MINUTES,
     bettingLimits: readiness?.bettingLimits || null
   };
