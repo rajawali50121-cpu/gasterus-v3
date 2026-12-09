@@ -458,6 +458,16 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons.push("SOCCER_RESULTS_HEARTBEAT_STALE");
   }
   if (settlementStatus?.healthy !== true) reasons.push("SETTLEMENT_WORKER_UNHEALTHY");
+  const settlementSummary = settlementStatus?.summary && typeof settlementStatus.summary === "object"
+    ? settlementStatus.summary : {};
+  const pendingManualReviews = Number(settlementSummary.manualReviewPending ?? 0);
+  const liquidityBlockedTickets = Number(settlementSummary.liquidityBlocked ?? 0);
+  if (Number.isSafeInteger(pendingManualReviews) && pendingManualReviews > 0) {
+    reasons.push("SPORTSBOOK_MANUAL_REVIEW_PENDING");
+  }
+  if (Number.isSafeInteger(liquidityBlockedTickets) && liquidityBlockedTickets > 0) {
+    reasons.push("SPORTSBOOK_SETTLEMENT_LIQUIDITY_BLOCKED");
+  }
   const settlementPollSeconds = Number(env.SPORTSBOOK_SETTLEMENT_POLL_SECONDS ?? 15);
   const maxSettlementHeartbeatAgeMs = Math.max(10 * settlementPollSeconds * 1000, 5 * 60_000);
   if (settlementHeartbeatAt === null || settlementHeartbeatAt > now + 60_000 ||
