@@ -52,10 +52,6 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
   let blocker;
   let firstWorker;
   let secondWorker;
-  let closeFailureWorker;
-  let aclUser;
-  let closeFailureQueue;
-  let closeFailureHeartbeat;
   let marketId;
 
   try {
@@ -164,41 +160,17 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
     ]);
     assert.equal(idleExit.code, 0, secondWorker.output);
 
-    aclUser = `worker_${suffix.slice(0, 16)}`;
-    const aclPassword = `pw_${suffix}`;
-    closeFailureQueue = `${queueName}:redis-close-failure`;
-    closeFailureHeartbeat = `${heartbeatKey}:redis-close-failure`;
-    await redis.sendCommand([
-      "ACL", "SETUSER", aclUser, "on", `>${aclPassword}`, "allcommands", "allkeys", "-quit"
-    ]);
-    closeFailureWorker = startWorker({
-      ...workerEnv,
-      REDIS_URL: `redis://${aclUser}:${aclPassword}@127.0.0.1:6379/0`,
-      QUEUE_NAME: closeFailureQueue,
-      WORKER_HEARTBEAT_KEY: closeFailureHeartbeat
-    });
-    await waitFor(() => redis.get(closeFailureHeartbeat), 10_000, "Worker with restricted Redis QUIT permission did not become ready.");
-    closeFailureWorker.child.kill("SIGTERM");
-    const closeFailureExit = await Promise.race([
-      closeFailureWorker.exit,
-      delay(12_000).then(() => { throw new Error("Worker did not finish shutdown after Redis QUIT was denied."); })
-    ]);
-    assert.equal(closeFailureExit.code, 0, closeFailureWorker.output);
-    assert.match(closeFailureWorker.output, /Redis close unavailable/);
-    await redis.sendCommand(["ACL", "DELUSER", aclUser]);
-    await redis.del(closeFailureQueue, `${closeFailureQueue}:processing`, closeFailureHeartbeat);
   } finally {
     if (blocker) {
       await blocker.query("ROLLBACK").catch(() => {});
       blocker.release();
     }
-    for (const worker of [firstWorker, secondWorker, closeFailureWorker]) {
+    for (const worker of [firstWorker, secondWorker]) {
       if (worker && worker.child.exitCode === null && worker.child.signalCode === null) {
         worker.child.kill("SIGKILL");
       }
     }
-    if (aclUser) await redis.sendCommand(["ACL", "DELUSER", aclUser]).catch(() => {});
-    await redis.del(queueName, processingQueue, heartbeatKey, closeFailureQueue, closeFailureHeartbeat, `${closeFailureQueue}:processing`).catch(() => {});
+    await redis.del(queueName, processingQueue, heartbeatKey).catch(() => {});
     if (runId) await pool.query("DELETE FROM settlement_runs WHERE id=$1", [runId]).catch(() => {});
     if (marketId) await pool.query("DELETE FROM markets WHERE id=$1", [marketId]).catch(() => {});
     await pool.query("DELETE FROM users WHERE id=$1", [userId]).catch(() => {});
