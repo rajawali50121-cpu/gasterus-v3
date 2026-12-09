@@ -11,6 +11,20 @@ import { expireStaleWalletApprovals } from './money.js';
 import { startMemoryGuard } from './memory-guard.js';
 
 const processingQueue = `${config.queueName}:processing`;
+const SHUTDOWN_CYCLE_TIMEOUT_MS = 7000;
+
+function withTimeout(promise, timeoutMs, phase) {
+  let timeout;
+  const timeoutPromise = new Promise((resolve, reject) => {
+    timeout = setTimeout(() => {
+      const error = new Error(`Shutdown wait timed out during ${phase}`);
+      error.phase = phase;
+      error.timeoutMs = timeoutMs;
+      reject(error);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeout));
+}
 const lockKey = job => `lock:settlement:${job.marketId}:${job.period}`;
 async function heartbeat() {
   const ttl = Math.max(config.workerHeartbeatMaxAgeSeconds * 2, 60);
@@ -566,9 +580,19 @@ async function shutdown() {
     logger.warn('Settlement worker heartbeat shutdown wait unavailable', { error: error.message });
   });
   if (currentCycle) {
-    await currentCycle.catch(error => {
-      logger.warn('Settlement worker in-flight cycle ended with error during shutdown', { error: error.message });
-    });
+    try {
+      await withTimeout(currentCycle, SHUTDOWN_CYCLE_TIMEOUT_MS, 'currentCycle');
+    } catch (error) {
+      if (error?.phase === 'currentCycle') {
+        logger.warn('Settlement worker in-flight cycle shutdown wait timed out', {
+          phase: 'currentCycle',
+          timeoutMs: error.timeoutMs,
+          error: error.message
+        });
+      } else {
+        logger.warn('Settlement worker in-flight cycle ended with error during shutdown', { error: error.message });
+      }
+    }
   }
   await closeRedis().catch(error => {
     logger.warn('Settlement worker Redis close unavailable', { error: error.message });
