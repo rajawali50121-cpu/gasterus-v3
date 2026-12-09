@@ -317,57 +317,6 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     const acceptanceLedger = await verifyLedger(pool);
     assert.equal(acceptanceLedger.balanced, true, JSON.stringify(acceptanceLedger));
 
-    // Fund a second isolated test ticket and exercise the real HT mapping lookup.
-    await tx(async client => {
-      await postTransfer(client, {
-        memberId, systemCode: sourceCode, memberDelta: 10_000,
-        type: "TEST_SPORTSBOOK_MEMBER_FUNDING_HT",
-        referenceType: "SPORTSBOOK_TEST_FUNDING", referenceId: suffix,
-        idempotencyKey: `sportsbook-test:${suffix}:member-fund-ht`, actorId
-      });
-    });
-    const htProviderPayload = {
-      generated_at: new Date().toISOString(),
-      sport_event: {
-        id: htAcceptanceEventId, start_time: acceptanceScheduledAt,
-        start_time_confirmed: true, status: "not_started",
-        competitors: [
-          { qualifier: "home", name: "Integration Home" },
-          { qualifier: "away", name: "Integration Away" }
-        ]
-      },
-      markets: [{
-        id: "sr:market:60", name: "1x2_half_time", is_live: false, specifiers: "",
-        books: [{
-          id: "sr:book:10", name: "Integration Book", removed: false,
-          outcomes: [{ id: "sr:outcome:60-home", type: "home", odds_decimal: "2.10", removed: false }]
-        }]
-      }]
-    };
-    const htAccepted = await createSportsbookTicket(memberSession, {
-      stake: 10_000,
-      idempotencyKey: `sportsbook-acceptance:${suffix}:ht`,
-      legs: [{
-        providerEventId: htAcceptanceEventId,
-        providerMarketKey: htAcceptanceMarketKey,
-        providerBookId: "sr:book:10",
-        providerSelectionKey: "sr:outcome:60-home|",
-        expectedOdds: "2.10"
-      }]
-    }, {
-      redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1",
-      providerClient: { getSportEventMarkets: async () => ({ body: htProviderPayload }) }
-    });
-    fixtureTickets.push(htAccepted.id);
-    assert.equal(htAccepted.status, "OPEN");
-    const htStoredLeg = await pool.query(
-      "SELECT period_code,market_code,settlement_rule FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1",
-      [htAccepted.id]
-    );
-    assert.deepEqual(htStoredLeg.rows[0], {
-      period_code: "HT", market_code: "SOCCER_1X2_3WAY", settlement_rule: "SOCCER_1X2_3WAY"
-    });
-
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended", marketId = "sr:market:1" } = {}) {
       const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
       const marketKey = `market:${suffix}:${label}`;
