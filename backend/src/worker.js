@@ -576,28 +576,33 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   stopping = true;
-  await stopHeartbeatLoop().catch(error => {
-    logger.warn('Settlement worker heartbeat shutdown wait unavailable', { error: error.message });
-  });
-  if (currentCycle) {
-    try {
-      await withTimeout(currentCycle, SHUTDOWN_CYCLE_TIMEOUT_MS, 'currentCycle');
-    } catch (error) {
-      if (error?.phase === 'currentCycle') {
-        logger.error('Settlement worker shutdown aborted: in-flight cycle did not stop before timeout; unfinished queue work must be recovered on restart', {
-          phase: 'currentCycle',
-          timeoutMs: error.timeoutMs,
-          error: error.message
-        });
-        // Do not close Redis/PostgreSQL while the cycle may still be using them.
-        // A non-zero exit lets PostgreSQL roll back an open transaction; the
-        // processing queue is recovered by recoverProcessingQueue() on restart.
-        process.exit(1);
-        return;
-      } else {
-        logger.warn('Settlement worker in-flight cycle ended with error during shutdown', { error: error.message });
-      }
+  const shutdownDeadline = Date.now() + SHUTDOWN_CYCLE_TIMEOUT_MS;
+  try {
+    // Heartbeat writes and the active cycle share one deadline. A Redis reconnect
+    // must not leave shutdown waiting forever before the cycle timeout starts.
+    await withTimeout(
+      stopHeartbeatLoop(),
+      Math.max(0, shutdownDeadline - Date.now()),
+      'heartbeatWrite'
+    );
+    if (currentCycle) {
+      await withTimeout(
+        currentCycle,
+        Math.max(0, shutdownDeadline - Date.now()),
+        'currentCycle'
+      );
     }
+  } catch (error) {
+    logger.error('Settlement worker shutdown aborted: active work did not settle before the shutdown deadline; unfinished queue work must be recovered on restart', {
+      phase: error?.phase || 'unknown',
+      timeoutMs: error?.timeoutMs ?? SHUTDOWN_CYCLE_TIMEOUT_MS,
+      error: error?.message || String(error)
+    });
+    // Do not close Redis/PostgreSQL while an active operation may still use them.
+    // A non-zero exit lets PostgreSQL roll back an open transaction; the
+    // processing queue is recovered by recoverProcessingQueue() on restart.
+    process.exit(1);
+    return;
   }
   await closeRedis().catch(error => {
     logger.warn('Settlement worker Redis close unavailable', { error: error.message });
