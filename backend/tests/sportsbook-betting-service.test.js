@@ -656,7 +656,7 @@ test("missing settlement summary blocks bet acceptance", async () => {
 test("incomplete or malformed settlement summary blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   for (const settlementSummary of [
-    { manualReviewPending: 0, manualReview: 0 },
+    { manualReviewPending: undefined, manualReview: 0, liquidityBlocked: 0 },
     { manualReviewPending: "0", manualReview: 0, liquidityBlocked: 0 },
     { manualReviewPending: 0, manualReview: -1, liquidityBlocked: 0 },
     { manualReviewPending: 0, manualReview: 0, liquidityBlocked: Number.NaN }
