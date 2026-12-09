@@ -584,11 +584,16 @@ async function shutdown() {
       await withTimeout(currentCycle, SHUTDOWN_CYCLE_TIMEOUT_MS, 'currentCycle');
     } catch (error) {
       if (error?.phase === 'currentCycle') {
-        logger.warn('Settlement worker in-flight cycle shutdown wait timed out', {
+        logger.error('Settlement worker shutdown aborted: in-flight cycle did not stop before timeout; unfinished queue work must be recovered on restart', {
           phase: 'currentCycle',
           timeoutMs: error.timeoutMs,
           error: error.message
         });
+        // Do not close Redis/PostgreSQL while the cycle may still be using them.
+        // A non-zero exit lets PostgreSQL roll back an open transaction; the
+        // processing queue is recovered by recoverProcessingQueue() on restart.
+        process.exit(1);
+        return;
       } else {
         logger.warn('Settlement worker in-flight cycle ended with error during shutdown', { error: error.message });
       }
