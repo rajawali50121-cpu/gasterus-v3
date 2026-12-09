@@ -461,8 +461,12 @@ export async function getSportsbookBetAcceptanceReadiness({
   const settlementSummary = settlementStatus?.summary && typeof settlementStatus.summary === "object"
     ? settlementStatus.summary : {};
   const pendingManualReviews = Number(settlementSummary.manualReviewPending ?? 0);
+  const currentManualReviews = Number(settlementSummary.manualReview ?? 0);
   const liquidityBlockedTickets = Number(settlementSummary.liquidityBlocked ?? 0);
-  if (Number.isSafeInteger(pendingManualReviews) && pendingManualReviews > 0) {
+  if ((Number.isSafeInteger(pendingManualReviews) && pendingManualReviews > 0) ||
+      (Number.isSafeInteger(currentManualReviews) && currentManualReviews > 0)) {
+    // Block immediately in the cycle that first flags an open ticket for review;
+    // manualReviewPending is refreshed from the database on the next cycle.
     reasons.push("SPORTSBOOK_MANUAL_REVIEW_PENDING");
   }
   if (Number.isSafeInteger(liquidityBlockedTickets) && liquidityBlockedTickets > 0) {
