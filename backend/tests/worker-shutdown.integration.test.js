@@ -125,6 +125,17 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
       const processing = await redis.lLen(processingQueue);
       return run.rows[0]?.status === "SUCCESS" && processing === 0;
     }, 30_000, "Restart did not recover and complete the unfinished settlement job.");
+    const audit = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM audit_logs
+       WHERE target_type='SETTLEMENT_RUN' AND target_id=$1 AND action='SETTLEMENT_EXECUTED'`,
+      [runId]
+    );
+    assert.equal(Number(audit.rows[0].count), 1, "Recovered settlement must be audited exactly once.");
+
+    await waitFor(async () => {
+      const clients = String(await redis.sendCommand(["CLIENT", "LIST"]));
+      return clients.split(/\\r?\\n/).some(line => /flags=b/.test(line) && /cmd=brpoplpush/.test(line));
+    }, 10_000, "Idle worker did not enter the expected blocking queue wait.");
 
     const heartbeatBeforeDisconnect = await redis.get(heartbeatKey);
     const testClientId = Number(await redis.sendCommand(["CLIENT", "ID"]));
