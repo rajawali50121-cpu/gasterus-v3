@@ -68,3 +68,17 @@ test('settlement worker fails closed on shutdown timeout without closing depende
   assert.match(worker, /RPOPLPUSH', processingQueue, config\.queueName/);
   assert.match(worker, /await acknowledgeJob\(payload, job\)/);
 });
+
+test('worker shutdown continues to close PostgreSQL when Redis close fails', () => {
+  const worker = read('backend/src/worker.js');
+  const shutdown = worker.slice(worker.indexOf('async function shutdown()'), worker.indexOf("process.on('SIGTERM'"));
+  const redisClose = shutdown.indexOf('await closeRedis().catch');
+  const databaseClose = shutdown.indexOf('await closeDatabase().catch');
+  const successExit = shutdown.indexOf('process.exit(0)');
+  assert.ok(redisClose >= 0 && databaseClose > redisClose && successExit > databaseClose);
+  assert.match(shutdown.slice(redisClose, databaseClose), /logger.warn/);
+  assert.match(shutdown.slice(databaseClose, successExit), /logger.warn/);
+  const launcher = read('deploy/launcher.js');
+  assert.match(launcher, /for\s*\(const \{child\} of children\.values\(\)\)\s*child\.kill\('SIGTERM'\)/);
+  assert.match(launcher, /setTimeout\(\(\)=>process\.exit\(0\),9000\)/);
+});
