@@ -129,8 +129,8 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
     const heartbeatBeforeDisconnect = await redis.get(heartbeatKey);
     const testClientId = Number(await redis.sendCommand(["CLIENT", "ID"]));
     const clientList = String(await redis.sendCommand(["CLIENT", "LIST"]));
-    const workerClientIds = clientList.split(/\\r?\\n/)
-      .map(line => Number(line.match(/(?:^| )id=(\\d+)/)?.[1]))
+    const workerClientIds = clientList.split(/\r?\n/)
+      .map(line => Number(line.match(/(?:^| )id=(\d+)/)?.[1]))
       .filter(id => Number.isSafeInteger(id) && id > 0 && id !== testClientId);
     assert.ok(workerClientIds.length > 0, "Worker Redis connection should be visible for disconnect test.");
     for (const id of workerClientIds) {
