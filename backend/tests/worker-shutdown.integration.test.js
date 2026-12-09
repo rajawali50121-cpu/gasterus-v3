@@ -159,6 +159,31 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
       delay(12_000).then(() => { throw new Error("Idle worker did not shut down cleanly."); })
     ]);
     assert.equal(idleExit.code, 0, secondWorker.output);
+
+    const aclUser = `worker_${suffix.slice(0, 16)}`;
+    const aclPassword = `pw_${suffix}`;
+    const closeFailureQueue = `${queueName}:redis-close-failure`;
+    const closeFailureHeartbeat = `${heartbeatKey}:redis-close-failure`;
+    await redis.sendCommand([
+      "ACL", "SETUSER", aclUser, "on", `>${aclPassword}`, "allcommands", "allkeys", "-quit"
+    ]);
+    const closeFailureWorker = startWorker({
+      ...workerEnv,
+      REDIS_URL: `redis://${aclUser}:${aclPassword}@127.0.0.1:6379/0`,
+      QUEUE_NAME: closeFailureQueue,
+      WORKER_HEARTBEAT_KEY: closeFailureHeartbeat
+    });
+    secondWorker = { ...secondWorker, closeFailureWorker };
+    await waitFor(() => redis.get(closeFailureHeartbeat), 10_000, "Worker with restricted Redis QUIT permission did not become ready.");
+    closeFailureWorker.child.kill("SIGTERM");
+    const closeFailureExit = await Promise.race([
+      closeFailureWorker.exit,
+      delay(12_000).then(() => { throw new Error("Worker did not finish shutdown after Redis QUIT was denied."); })
+    ]);
+    assert.equal(closeFailureExit.code, 0, closeFailureWorker.output);
+    assert.match(closeFailureWorker.output, /Redis close unavailable/);
+    await redis.sendCommand(["ACL", "DELUSER", aclUser]);
+    await redis.del(closeFailureQueue, `${closeFailureQueue}:processing`, closeFailureHeartbeat);
   } finally {
     if (blocker) {
       await blocker.query("ROLLBACK").catch(() => {});
