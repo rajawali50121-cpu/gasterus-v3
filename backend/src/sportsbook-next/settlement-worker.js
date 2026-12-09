@@ -34,15 +34,19 @@ async function main() {
     const completedAt = new Date().toISOString();
     try {
       const summary = await settleReadySportsbookTickets({ limit: batchSize });
-      const healthy = summary.liquidityBlocked === 0 &&
-        summary.manualReview === 0 && summary.correctionsDetected === 0;
+      // A successful cycle means the worker executed correctly. Pending operator
+      // reviews and liquidity blocks are separate business gates, not worker crashes.
+      const healthy = true;
+      const operatorAttentionRequired = summary.manualReviewPending > 0 ||
+        summary.manualReview > 0 || summary.liquidityBlocked > 0;
       await redis.set(STATUS_KEY, JSON.stringify({
         healthy, completedAt, summary,
-        state: healthy ? "ready" : "operator_attention_required",
+        state: operatorAttentionRequired ? "operator_attention_required" : "ready",
         resultAuthority: "sportradar-soccer-v4-closed"
       }), { EX: 900 });
       await redis.set(HEARTBEAT_KEY, completedAt, { EX: 600 });
-      if (summary.scanned || summary.manualReview || summary.liquidityBlocked) {
+      if (summary.scanned || summary.manualReview || summary.manualReviewPending ||
+          summary.liquidityBlocked || summary.correctionsDetected) {
         logger.info("Sportsbook settlement cycle", summary);
       }
     } catch (error) {
