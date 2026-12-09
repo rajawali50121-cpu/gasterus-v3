@@ -19,22 +19,30 @@ async function heartbeat() {
 
 let heartbeatTimer = null;
 let heartbeatWriteInFlight = false;
+let heartbeatWritePromise = null;
+let stopping = false;
+let shuttingDown = false;
+let currentCycle = null;
 function startHeartbeatLoop() {
   if (heartbeatTimer) return;
   const intervalMs = Math.max(5000, Math.min(30000, Math.floor((config.workerHeartbeatMaxAgeSeconds * 1000) / 3)));
   heartbeatTimer = setInterval(async () => {
     if (heartbeatWriteInFlight || !redis.isOpen) return;
     heartbeatWriteInFlight = true;
-    try { await heartbeat(); }
-    catch (error) { logger.warn('Settlement worker heartbeat refresh unavailable', { error: error.message }); }
-    finally { heartbeatWriteInFlight = false; }
+    heartbeatWritePromise = (async () => {
+      try { await heartbeat(); }
+      catch (error) { logger.warn('Settlement worker heartbeat refresh unavailable', { error: error.message }); }
+      finally { heartbeatWriteInFlight = false; heartbeatWritePromise = null; }
+    })();
   }, intervalMs);
   heartbeatTimer.unref();
 }
-function stopHeartbeatLoop() {
-  if (!heartbeatTimer) return;
-  clearInterval(heartbeatTimer);
-  heartbeatTimer = null;
+async function stopHeartbeatLoop() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+  if (heartbeatWritePromise) await heartbeatWritePromise;
 }
 
 async function acquire(key) {
@@ -482,7 +490,7 @@ async function main() {
   let lastMoneyCleanup = 0;
   let lastDurableQueueRecovery = 0;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  while (true) {
+  async function runCycle() {
     try {
       await heartbeat();
     } catch (error) {
@@ -513,9 +521,9 @@ async function main() {
       // of crashing the worker and losing scheduler uptime.
       logger.warn('Queue reservation unavailable', { error: error.message });
       await sleep(2000);
-      continue;
+      return;
     }
-    if (!payload) continue;
+    if (!payload) return;
 
     let job;
     try {
@@ -523,14 +531,14 @@ async function main() {
     } catch {
       logger.warn('Invalid queue payload');
       await removeProcessingPayload(payload);
-      continue;
+      return;
     }
 
     const outcome = await processJob(job);
     if (outcome === 'retry') {
       await new Promise(resolve => setTimeout(resolve, 500));
       await requeueJob(payload);
-      continue;
+      return;
     }
     // Successful jobs and terminal failures are acknowledged. Mid-process crashes
     // remain in the processing list and are recovered on the next worker start.
@@ -539,12 +547,35 @@ async function main() {
     }
     await acknowledgeJob(payload, job);
   }
+
+  while (!stopping) {
+    currentCycle = runCycle();
+    try {
+      await currentCycle;
+    } finally {
+      currentCycle = null;
+    }
+  }
 }
 
 async function shutdown() {
-  stopHeartbeatLoop();
-  await closeRedis().catch(() => {});
-  await closeDatabase().catch(() => {});
+  if (shuttingDown) return;
+  shuttingDown = true;
+  stopping = true;
+  await stopHeartbeatLoop().catch(error => {
+    logger.warn('Settlement worker heartbeat shutdown wait unavailable', { error: error.message });
+  });
+  if (currentCycle) {
+    await currentCycle.catch(error => {
+      logger.warn('Settlement worker in-flight cycle ended with error during shutdown', { error: error.message });
+    });
+  }
+  await closeRedis().catch(error => {
+    logger.warn('Settlement worker Redis close unavailable', { error: error.message });
+  });
+  await closeDatabase().catch(error => {
+    logger.warn('Settlement worker database close unavailable', { error: error.message });
+  });
   process.exit(0);
 }
 
