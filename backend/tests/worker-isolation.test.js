@@ -59,3 +59,12 @@ test('kode display setiap pasar unik dan link member memakai slug', () => {
   assert.match(read('backend/migrations/031_unique_market_codes.sql'), /UPDATE markets SET code=/);
 });
 
+test('settlement worker fails closed on shutdown timeout without closing dependencies under an active cycle', () => {
+  const worker = read('backend/src/worker.js');
+  const timeoutBranch = worker.match(/if \(error\?\.phase === 'currentCycle'\) \{([\s\S]*?)\n\s*\} else \{/);
+  assert.ok(timeoutBranch, 'currentCycle timeout branch should exist');
+  assert.match(timeoutBranch[1], /process\.exit\(1\)/);
+  assert.doesNotMatch(timeoutBranch[1], /closeRedis|closeDatabase|process\.exit\(0\)/);
+  assert.match(worker, /RPOPLPUSH', processingQueue, config\.queueName/);
+  assert.match(worker, /await acknowledgeJob\(payload, job\)/);
+});
