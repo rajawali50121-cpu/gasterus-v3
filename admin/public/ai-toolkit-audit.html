@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>GASTERUS · AI Toolkit HT Audit</title>
+<link rel="stylesheet" href="owner-v2.css?v=2">
+</head>
+<body>
+<aside class="sidebar">
+  <a class="brand" href="owner-v2.html"><b>G<span>.</span></b><span>GASTERUS<small>OWNER PANEL</small></span></a>
+  <nav>
+    <a class="toolkit-nav" href="owner-v2.html">← Kembali ke Owner Panel</a>
+    <a class="toolkit-nav" href="ai-toolkit-audit.html" aria-current="page">⚽ AI Toolkit HT Audit</a>
+  </nav>
+  <div class="side-bottom"><span>KHUSUS OWNER</span></div>
+</aside>
+<main>
+  <header>
+    <div><small>SPORTRADAR / PRODUCT-SPECIFIC DIAGNOSTIC</small><h1>AI Toolkit · Audit Skor HT</h1></div>
+    <div class="topright"><span class="secure" id="sessionState">MEMERIKSA SESI...</span></div>
+  </header>
+  <section class="panel">
+    <h2>1. Cari pertandingan sepak bola</h2>
+    <p class="audit-intro">Pencarian dan ringkasan pertandingan menggunakan API AI Toolkit secara khusus. Setiap tombol yang menjalankan permintaan memakai satu panggilan dari batas internal AI Toolkit GASTERUS. Tidak memanggil Soccer API v4 atau Odds Comparison.</p>
+    <form id="scheduleForm" class="audit-form">
+      <label>Kompetisi
+        <input id="league" maxlength="100" value="Premier League" required>
+      </label>
+      <label>Dari tanggal
+        <input id="startDate" type="date" required>
+      </label>
+      <label>Sampai tanggal
+        <input id="endDate" type="date" required>
+      </label>
+      <button class="btn primary" id="searchButton" type="submit">Cari pertandingan</button>
+    </form>
+    <div id="scheduleStatus" class="audit-status" aria-live="polite">Halaman ini hanya dapat digunakan setelah login sebagai OWNER.</div>
+    <div id="games" class="audit-games"></div>
+  </section>
+  <section class="panel">
+    <h2>2. Periksa ringkasan dan data per periode</h2>
+    <p class="audit-intro">Pilih satu pertandingan dari hasil pencarian. Respons asli AI Toolkit akan ditampilkan apa adanya untuk memeriksa apakah skor babak pertama tersedia. Hasil audit ini belum menjadi dasar taruhan atau settlement.</p>
+    <div id="gameStatus" class="audit-status" aria-live="polite">Belum ada pertandingan yang diperiksa.</div>
+    <pre id="output" class="audit-output">Belum ada respons dari Sportradar AI Toolkit.</pre>
+  </section>
+</main>
+<script>
+'use strict';
+(()=>{
+ const $=id=>document.getElementById(id);
+ const state=$('sessionState'),scheduleStatus=$('scheduleStatus'),gameStatus=$('gameStatus'),games=$('games'),output=$('output');
+ let csrfToken='';
+ function dateInPontianak(offset){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Pontianak',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const values=Object.fromEntries(parts.filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));
+  const date=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));
+  return date.toISOString().slice(0,10);
+ }
+ $('startDate').value=dateInPontianak(-14);
+ $('endDate').value=dateInPontianak(0);
+ async function request(path,options={}){
+  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,headers:{'content-type':'application/json',...(options.method&&options.method!=='GET'?{'x-csrf-token':csrfToken}:{}),...(options.headers||{})},signal:AbortSignal.timeout(20000)});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok){
+   const error=new Error(payload?.error?.message||('Permintaan gagal HTTP '+response.status));
+   error.code=payload?.error?.code||'REQUEST_FAILED';
+   throw error;
+  }
+  return payload.data;
+ }
+ function setBusy(button,busy,label){
+  button.disabled=busy;
+  if(busy)button.dataset.oldLabel=button.textContent;
+  button.textContent=busy?label:(button.dataset.oldLabel||label);
+ }
+ function renderGames(rows){
+  games.replaceChildren();
+  for(const row of rows){
+   const gameId=row?.game?.id||row?.id||'';
+   const teamNames=(Array.isArray(row?.teams)?row.teams:[]).map(team=>team?.name).filter(Boolean);
+   const title=teamNames.length?teamNames.join(' vs '):'Pertandingan sepak bola';
+   const scheduled=row?.game?.scheduled||'Jadwal belum tersedia';
+   const statusText=row?.game?.status||'status belum tersedia';
+   const card=document.createElement('div');card.className='audit-game';
+   const meta=document.createElement('div');
+   const heading=document.createElement('strong');heading.textContent=title;
+   const small=document.createElement('small');small.textContent=scheduled+' · '+statusText+' · ID: '+gameId;
+   meta.append(heading,small);
+   const button=document.createElement('button');button.className='btn';button.type='button';button.textContent='Periksa skor per periode';
+   button.disabled=!gameId;
+   button.addEventListener('click',()=>inspectGame(gameId,button,title));
+   card.append(meta,button);games.append(card);
+  }
+  if(!rows.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='Tidak ada pertandingan untuk rentang dan kompetisi tersebut.';games.append(empty);}
+ }
+ async function inspectGame(gameId,button,title){
+  setBusy(button,true,'Mengambil ringkasan...');
+  gameStatus.textContent='Meminta satu ringkasan pertandingan dari Sportradar AI Toolkit...';
+  output.textContent='Memuat...';
+  try{
+   const data=await request('/admin-api/owner/ai-toolkit/soccer-ht-audit',{method:'POST',body:JSON.stringify({action:'game',gameId})});
+   gameStatus.textContent='Provider: '+data.provider+' · Endpoint: '+data.endpoint+' · Kuota internal terpakai: '+data.quota.used+'/'+data.quota.limit+' · Pertandingan: '+title+'. Periksa struktur respons mentah di bawah; keberadaan skor HT belum diasumsikan.';
+   output.textContent=JSON.stringify(data.result,null,2);
+  }catch(error){gameStatus.textContent='Gagal: '+error.message+' ['+error.code+']';output.textContent='Tidak ada hasil yang disimpan.';}
+  finally{setBusy(button,false,'Periksa skor per periode');}
+ }
+ $('scheduleForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=$('searchButton');setBusy(button,true,'Mencari...');
+  scheduleStatus.textContent='Mengirim satu permintaan ke AI Toolkit /schedule...';
+  games.replaceChildren();output.textContent='Belum ada ringkasan pertandingan.';
+  try{
+   const data=await request('/admin-api/owner/ai-toolkit/soccer-ht-audit',{method:'POST',body:JSON.stringify({
+    action:'schedule',league:$('league').value.trim(),startDate:$('startDate').value,endDate:$('endDate').value,limit:20
+   })});
+   scheduleStatus.textContent='Provider: '+data.provider+' · Endpoint: '+data.endpoint+' · Kuota internal terpakai: '+data.quota.used+'/'+data.quota.limit+' · Ditemukan: '+data.result.results.length+' hasil (total cocok: '+(data.result.total??'—')+').';
+   renderGames(data.result.results);
+  }catch(error){scheduleStatus.textContent='Gagal: '+error.message+' ['+error.code+']';}
+  finally{setBusy(button,false,'Cari pertandingan');}
+ });
+ (async()=>{
+  try{
+   const data=await request('/admin-api/owner/me');
+   if(!data?.user?.roles?.includes('OWNER')||!data?.csrfToken)throw new Error('Sesi OWNER tidak valid. Silakan masuk kembali melalui Owner Panel.');
+   csrfToken=data.csrfToken;
+   state.textContent='OWNER SESSION VERIFIED';
+   scheduleStatus.textContent='Sesi OWNER aktif. Pencarian belum dijalankan.';
+  }catch(error){
+   state.textContent='SESI TIDAK VALID';
+   scheduleStatus.textContent=error.message;
+   $('searchButton').disabled=true;
+  }
+ })();
+})();
+</script>
+</body>
+</html>
