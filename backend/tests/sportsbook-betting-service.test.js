@@ -638,6 +638,19 @@ test("pending manual reviews block acceptance without marking the worker unhealt
   assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
 });
 
+test("current-cycle manual reviews block acceptance immediately", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, { settlementSummary: { manualReview: 1, manualReviewPending: 0 } }),
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
+  assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
+});
+
 test("incomplete Soccer v4 result pagination blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
