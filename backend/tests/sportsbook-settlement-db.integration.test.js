@@ -179,7 +179,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true })],
       [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ complete: true, pagination: { complete: true } })],
       [__sportsbookBetting.SOCCER_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()],
-      [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true })],
+      [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true, summary: { manualReviewPending: 0, manualReview: 0, liquidityBlocked: 0 } })],
       [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()]
     ]);
     const fakeRedis = {
