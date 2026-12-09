@@ -59,18 +59,18 @@ test('kode display setiap pasar unik dan link member memakai slug', () => {
   assert.match(read('backend/migrations/031_unique_market_codes.sql'), /UPDATE markets SET code=/);
 });
 
-test('settlement worker fails closed on shutdown timeout without closing dependencies under an active cycle', () => {
+test('settlement worker bounds heartbeat and active-cycle shutdown waits under one deadline', () => {
   const worker = read('backend/src/worker.js');
-  const timeoutBranch = worker.match(/if \(error\?\.phase === 'currentCycle'\) \{([\s\S]*?)\n\s*\} else \{/);
-  assert.ok(timeoutBranch, 'currentCycle timeout branch should exist');
-  assert.match(timeoutBranch[1], /process\.exit\(1\)/);
-  assert.match(timeoutBranch[1], /stopHeartbeatLoop\(\)/);
-  assert.match(timeoutBranch[1], /shutdownDeadline/);
-  assert.doesNotMatch(timeoutBranch[1], /closeRedis|closeDatabase|process\.exit\(0\)/);
+  const shutdown = worker.slice(worker.indexOf('async function shutdown()'), worker.indexOf("process.on('SIGTERM'"));
+  const boundedWait = shutdown.match(/const shutdownDeadline = Date\.now\(\) \+ SHUTDOWN_CYCLE_TIMEOUT_MS;([\s\S]*?)\n  await closeRedis/);
+  assert.ok(boundedWait, 'heartbeat and active-cycle waits should share one shutdown deadline');
+  assert.match(boundedWait[1], /withTimeout\([\s\S]*stopHeartbeatLoop\(\)/);
+  assert.match(boundedWait[1], /withTimeout\([\s\S]*currentCycle/);
+  assert.match(boundedWait[1], /process\.exit\(1\)/);
+  assert.doesNotMatch(boundedWait[1], /closeRedis|closeDatabase|process\.exit\(0\)/);
   assert.match(worker, /RPOPLPUSH', processingQueue, config\.queueName/);
   assert.match(worker, /await acknowledgeJob\(payload, job\)/);
 });
-
 test('worker shutdown continues to close PostgreSQL when Redis close fails', () => {
   const worker = read('backend/src/worker.js');
   const shutdown = worker.slice(worker.indexOf('async function shutdown()'), worker.indexOf("process.on('SIGTERM'"));
