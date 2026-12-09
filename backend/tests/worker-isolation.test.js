@@ -64,6 +64,8 @@ test('settlement worker fails closed on shutdown timeout without closing depende
   const timeoutBranch = worker.match(/if \(error\?\.phase === 'currentCycle'\) \{([\s\S]*?)\n\s*\} else \{/);
   assert.ok(timeoutBranch, 'currentCycle timeout branch should exist');
   assert.match(timeoutBranch[1], /process\.exit\(1\)/);
+  assert.match(timeoutBranch[1], /stopHeartbeatLoop\(\)/);
+  assert.match(timeoutBranch[1], /shutdownDeadline/);
   assert.doesNotMatch(timeoutBranch[1], /closeRedis|closeDatabase|process\.exit\(0\)/);
   assert.match(worker, /RPOPLPUSH', processingQueue, config\.queueName/);
   assert.match(worker, /await acknowledgeJob\(payload, job\)/);
