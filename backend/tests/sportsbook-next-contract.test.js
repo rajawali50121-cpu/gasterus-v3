@@ -98,8 +98,9 @@ test("provider diagnostics report exact HT market names without logging odds or 
   });
 });
 
-test("Soccer HT 1X2, handicap and total are included in the primary sportsbook panels", async () => {
+test("primary sportsbook panels do not hardcode OC Core Soccer HT market IDs", async () => {
   const source = await readFile(new URL("../../frontend/js/sportsbook-v2.js", import.meta.url), "utf8");
-  assert.match(source, /const order=\{[^}]*"sr:market:66"[^}]*"sr:market:68"[^}]*"sr:market:60"[^}]*\}/);
-  assert.match(source, /const preferred=markets\.filter\(market=>\["sr:market:16","sr:market:18","sr:market:1","sr:market:66","sr:market:68","sr:market:60"\]/);
+  assert.match(source, /const order=\{"sr:market:16":0,"sr:market:18":1,"sr:market:1":2\}/);
+  assert.match(source, /const preferred=markets\.filter\(market=>\["sr:market:16","sr:market:18","sr:market:1"\]/);
+  assert.doesNotMatch(source, /id==="sr:market:(60|66|68)"/);
 });

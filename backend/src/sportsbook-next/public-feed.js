@@ -159,7 +159,7 @@ export async function readPublicSportsbookSnapshot({
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
       WHERE pm.provider_product='oddscomparison-prematch-v2'
         AND pm.sport_id='sr:sport:1'
-        AND pm.period_code IN ('FT','HT')
+        AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
@@ -180,7 +180,7 @@ export async function readPublicSportsbookSnapshot({
         const specifiers = typeof market.specifiers === "string" ? market.specifiers : "";
         const matches = mappingRows.filter(row =>
           row.sport_id === event.sportId &&
-          ["FT", "HT"].includes(row.period_code) &&
+          row.period_code === "FT" &&
           row.provider_market_id === market.id &&
           normalizeProviderMarketName(row.provider_market_name) === normalizeProviderMarketName(market.name) &&
           row.specifiers === specifiers

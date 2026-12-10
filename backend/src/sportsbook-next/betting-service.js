@@ -183,37 +183,22 @@ export async function getSportsbookBetAcceptanceReadiness({
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
       WHERE pm.provider_product='oddscomparison-prematch-v2'
         AND pm.sport_id='sr:sport:1'
-        AND pm.period_code IN ('FT','HT')
+        AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.mapping_version >= 2
         AND pm.provider_definition->>'specifiers'=''
         AND catalog.settlement_rule=pm.market_code
         AND (
-          (pm.period_code='FT' AND (
-            (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
-              AND pm.market_code='SOCCER_1X2_3WAY'
-              AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
-            (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
-              AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
-              AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
-            (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
-              AND pm.market_code='SOCCER_TOTALS_2WAY'
-              AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
-          ))
-          OR
-          (pm.period_code='HT' AND
-            pm.provider_definition->>'verification_source'='observed_production_prematch_odds' AND (
-              (pm.provider_market_id='sr:market:60'
-                AND pm.market_code='SOCCER_1X2_3WAY'
-                AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
-              (pm.provider_market_id='sr:market:66'
-                AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
-                AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
-              (pm.provider_market_id='sr:market:68'
-                AND pm.market_code='SOCCER_TOTALS_2WAY'
-                AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
-            ))
+          (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
+            AND pm.market_code='SOCCER_1X2_3WAY'
+            AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+          (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
+            AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+            AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+          (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
+            AND pm.market_code='SOCCER_TOTALS_2WAY'
+            AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
         )
       GROUP BY pm.period_code
     `);
@@ -420,7 +405,7 @@ export async function getSportsbookBetAcceptanceReadiness({
     } else {
       const counts = await loadMappingCounts();
       verifiedMappingCount = Number(counts?.FT || 0);
-      verifiedHtMappingCount = Number(counts?.HT || 0);
+      verifiedHtMappingCount = 0; // OC US v2 has no supported Soccer HT odds source.
     }
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
@@ -473,6 +458,29 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons.push("SOCCER_RESULTS_HEARTBEAT_STALE");
   }
   if (settlementStatus?.healthy !== true) reasons.push("SETTLEMENT_WORKER_UNHEALTHY");
+  const settlementSummary = settlementStatus?.summary;
+  const settlementSummaryFields = ["manualReviewPending", "manualReview", "liquidityBlocked"];
+  const settlementSummaryValid = settlementSummary !== null &&
+    typeof settlementSummary === "object" && !Array.isArray(settlementSummary) &&
+    settlementSummaryFields.every(field =>
+      Number.isSafeInteger(settlementSummary[field]) && settlementSummary[field] >= 0
+    );
+  if (!settlementSummaryValid) {
+    // Missing or malformed operator-attention state must never open bet acceptance.
+    reasons.push("SETTLEMENT_WORKER_SUMMARY_INVALID");
+  } else {
+    const pendingManualReviews = settlementSummary.manualReviewPending;
+    const currentManualReviews = settlementSummary.manualReview;
+    const liquidityBlockedTickets = settlementSummary.liquidityBlocked;
+    if (pendingManualReviews > 0 || currentManualReviews > 0) {
+      // Block immediately in the cycle that first flags an open ticket for review;
+      // manualReviewPending is refreshed from the database on the next cycle.
+      reasons.push("SPORTSBOOK_MANUAL_REVIEW_PENDING");
+    }
+    if (liquidityBlockedTickets > 0) {
+      reasons.push("SPORTSBOOK_SETTLEMENT_LIQUIDITY_BLOCKED");
+    }
+  }
   const settlementPollSeconds = Number(env.SPORTSBOOK_SETTLEMENT_POLL_SECONDS ?? 15);
   const maxSettlementHeartbeatAgeMs = Math.max(10 * settlementPollSeconds * 1000, 5 * 60_000);
   if (settlementHeartbeatAt === null || settlementHeartbeatAt > now + 60_000 ||
@@ -627,7 +635,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
         AND pm.provider_market_id = m.provider_market_id
         AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g') =
             regexp_replace(lower(m.market_name),'[^a-z0-9]+','','g')
-        AND pm.period_code IN ('FT','HT')
+        AND pm.period_code='FT'
         AND pm.mapping_status = 'VERIFIED'
         AND pm.enabled = TRUE
         AND COALESCE(pm.provider_definition->>'specifiers', '') =

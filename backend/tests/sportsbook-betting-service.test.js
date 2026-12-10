@@ -55,8 +55,14 @@ function healthyRedis(now, {
   soccerPaginationComplete = true, soccerRemaining = null,
   workerRemaining = null, betRevalidationRemaining = null,
   monthlyUsed = null, maxCalls = 800, betLimit = 120,
-  malformedQuotaUsage = false
+  malformedQuotaUsage = false, settlementSummary = {}
 } = {}) {
+  const completeSettlementSummary = {
+    manualReviewPending: 0,
+    manualReview: 0,
+    liquidityBlocked: 0,
+    ...settlementSummary
+  };
   const values = new Map([
     [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({
       complete: true, quotaLimited: false, errorCount: 0,
@@ -65,7 +71,7 @@ function healthyRedis(now, {
     [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true, refreshPending })],
     [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ cycleComplete: true, dateComplete: true, pagination: { complete: soccerPaginationComplete } })],
     [__sportsbookBetting.SOCCER_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()],
-    [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true })],
+    [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true, summary: completeSettlementSummary })],
     [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()]
   ]);
   return {
@@ -625,6 +631,73 @@ test("stale Soccer result or settlement worker heartbeat blocks new bets", async
   assert.ok(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"));
 });
 
+test("missing settlement summary blocks bet acceptance", async () => {
+  const now = 1_800_000_000_000;
+  const redis = healthyRedis(now);
+  const values = new Map();
+  for (const key of [
+    __sportsbookBetting.FEED_STATUS_KEY,
+    __sportsbookBetting.SNAPSHOT_KEY,
+    __sportsbookBetting.SOCCER_STATUS_KEY,
+    __sportsbookBetting.SOCCER_HEARTBEAT_KEY,
+    __sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY
+  ]) values.set(key, await redis.get(key));
+  values.set(__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true }));
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: { get: async key => values.get(key) ?? null, eval: async () => [0, 0, 0, 0] },
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SETTLEMENT_WORKER_SUMMARY_INVALID"));
+});
+
+test("incomplete or malformed settlement summary blocks bet acceptance", async () => {
+  const now = 1_800_000_000_000;
+  for (const settlementSummary of [
+    { manualReviewPending: undefined, manualReview: 0, liquidityBlocked: 0 },
+    { manualReviewPending: "0", manualReview: 0, liquidityBlocked: 0 },
+    { manualReviewPending: 0, manualReview: -1, liquidityBlocked: 0 },
+    { manualReviewPending: 0, manualReview: 0, liquidityBlocked: Number.NaN }
+  ]) {
+    const readiness = await getReadiness({
+      loadMappingCount: async () => 3,
+      loadRiskReserveBalance: async () => 500_000_000,
+      redis: healthyRedis(now, { settlementSummary }),
+      env: readyEnv, now
+    });
+    assert.equal(readiness.enabled, false);
+    assert.ok(readiness.reasons.includes("SETTLEMENT_WORKER_SUMMARY_INVALID"));
+  }
+});
+
+test("pending manual reviews block acceptance without marking the worker unhealthy", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, { settlementSummary: { manualReviewPending: 2 } }),
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
+  assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
+});
+
+test("current-cycle manual reviews block acceptance immediately", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, { settlementSummary: { manualReview: 1, manualReviewPending: 0 } }),
+    env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
+  assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
+});
+
 test("incomplete Soccer v4 result pagination blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
@@ -728,7 +801,7 @@ test("fresh feed selections cannot override a failed global readiness gate", () 
 });
 
 
-test("readiness reports FT and HT mapping counts separately without treating FT mappings as HT", async () => {
+test("readiness never counts OC Core-derived v2 Soccer HT mappings", async () => {
   const now = 1_800_000_000_000;
   const partial = await getReadiness({
     loadMappingCounts: async () => ({ FT: 3, HT: 2 }),
@@ -737,7 +810,7 @@ test("readiness reports FT and HT mapping counts separately without treating FT 
   });
   assert.equal(partial.enabled, true);
   assert.equal(partial.verifiedMappingCount, 3);
-  assert.equal(partial.verifiedHtMappingCount, 2);
+  assert.equal(partial.verifiedHtMappingCount, 0);
   assert.equal(partial.htMappingsReady, false);
   assert.deepEqual(partial.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
 
@@ -746,7 +819,7 @@ test("readiness reports FT and HT mapping counts separately without treating FT 
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now), env: readyEnv, now
   });
-  assert.equal(complete.verifiedHtMappingCount, 3);
-  assert.equal(complete.htMappingsReady, true);
-  assert.deepEqual(complete.mappingWarnings, []);
+  assert.equal(complete.verifiedHtMappingCount, 0);
+  assert.equal(complete.htMappingsReady, false);
+  assert.deepEqual(complete.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
 });

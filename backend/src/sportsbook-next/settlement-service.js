@@ -279,7 +279,10 @@ async function detectSettledResultCorrections(client) {
     FROM sportsbook_v2_tickets
     WHERE review_required=TRUE
   `);
-  return Number(pending.rows[0]?.count || 0);
+  return {
+    correctionsDetected: changedTicketIds.size,
+    pendingReview: Number(pending.rows[0]?.count || 0)
+  };
 }
 export async function settleReadySportsbookTickets({ limit = 50, actorId = null } = {}) {
   assert(Number.isInteger(limit) && limit >= 1 && limit <= 250, 400,
@@ -307,9 +310,12 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
 
     const summary = {
       scanned: candidates.rows.length, settled: 0, won: 0, lost: 0, void: 0, push: 0,
-      waiting: 0, manualReview: 0, liquidityBlocked: 0, correctionsDetected: 0
+      waiting: 0, manualReview: 0, manualReviewPending: 0,
+      liquidityBlocked: 0, correctionsDetected: 0
     };
-    summary.correctionsDetected = await detectSettledResultCorrections(client);
+    const correctionStatus = await detectSettledResultCorrections(client);
+    summary.correctionsDetected = correctionStatus.correctionsDetected;
+    summary.manualReviewPending = correctionStatus.pendingReview;
 
     await ensureSystemAccounts(client);
     for (const ticket of candidates.rows) {
