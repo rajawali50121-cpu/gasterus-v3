@@ -530,7 +530,7 @@ test("Sportradar 429 propagates Retry-After into shared cooldown callback", asyn
 });
 
 test("Regular v1 uses its own documented endpoint, product path, decimal odds format, and event URN", async () => {
-  const config = loadSportsbookConfig({ ...env, SPORTRADAR_ACCESS_LEVEL: "trial" });
+  const config = loadSportsbookConfig({ ...env, SPORTRADAR_ACCESS_LEVEL: "trial", SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800" });
   assert.equal(config.regularBaseUrl, "https://api.sportradar.com/oddscomparison-rowt1/en/eu");
   let requestedUrl = null;
   let requestHeaders = null;
