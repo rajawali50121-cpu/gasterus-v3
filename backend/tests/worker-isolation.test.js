@@ -59,3 +59,28 @@ test('kode display setiap pasar unik dan link member memakai slug', () => {
   assert.match(read('backend/migrations/031_unique_market_codes.sql'), /UPDATE markets SET code=/);
 });
 
+test('settlement worker bounds heartbeat and active-cycle shutdown waits under one deadline', () => {
+  const worker = read('backend/src/worker.js');
+  const shutdown = worker.slice(worker.indexOf('async function shutdown()'), worker.indexOf("process.on('SIGTERM'"));
+  const boundedWait = shutdown.match(/const shutdownDeadline = Date\.now\(\) \+ SHUTDOWN_CYCLE_TIMEOUT_MS;([\s\S]*?)\n  await closeRedis/);
+  assert.ok(boundedWait, 'heartbeat and active-cycle waits should share one shutdown deadline');
+  assert.match(boundedWait[1], /withTimeout\([\s\S]*stopHeartbeatLoop\(\)/);
+  assert.match(boundedWait[1], /withTimeout\([\s\S]*currentCycle/);
+  assert.match(boundedWait[1], /process\.exit\(1\)/);
+  assert.doesNotMatch(boundedWait[1], /closeRedis|closeDatabase|process\.exit\(0\)/);
+  assert.match(worker, /RPOPLPUSH', processingQueue, config\.queueName/);
+  assert.match(worker, /await acknowledgeJob\(payload, job\)/);
+});
+test('worker shutdown continues to close PostgreSQL when Redis close fails', () => {
+  const worker = read('backend/src/worker.js');
+  const shutdown = worker.slice(worker.indexOf('async function shutdown()'), worker.indexOf("process.on('SIGTERM'"));
+  const redisClose = shutdown.indexOf('await closeRedis().catch');
+  const databaseClose = shutdown.indexOf('await closeDatabase().catch');
+  const successExit = shutdown.indexOf('process.exit(0)');
+  assert.ok(redisClose >= 0 && databaseClose > redisClose && successExit > databaseClose);
+  assert.match(shutdown.slice(redisClose, databaseClose), /logger.warn/);
+  assert.match(shutdown.slice(databaseClose, successExit), /logger.warn/);
+  const launcher = read('deploy/launcher.js');
+  assert.match(launcher, /for\s*\(const \{child\} of children\.values\(\)\)\s*child\.kill\('SIGTERM'\)/);
+  assert.match(launcher, /setTimeout\(\(\)=>process\.exit\(0\),9000\)/);
+});
