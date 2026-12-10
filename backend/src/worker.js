@@ -11,6 +11,20 @@ import { expireStaleWalletApprovals } from './money.js';
 import { startMemoryGuard } from './memory-guard.js';
 
 const processingQueue = `${config.queueName}:processing`;
+const SHUTDOWN_CYCLE_TIMEOUT_MS = 7000;
+
+function withTimeout(promise, timeoutMs, phase) {
+  let timeout;
+  const timeoutPromise = new Promise((resolve, reject) => {
+    timeout = setTimeout(() => {
+      const error = new Error(`Shutdown wait timed out during ${phase}`);
+      error.phase = phase;
+      error.timeoutMs = timeoutMs;
+      reject(error);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeout));
+}
 const lockKey = job => `lock:settlement:${job.marketId}:${job.period}`;
 async function heartbeat() {
   const ttl = Math.max(config.workerHeartbeatMaxAgeSeconds * 2, 60);
@@ -19,22 +33,30 @@ async function heartbeat() {
 
 let heartbeatTimer = null;
 let heartbeatWriteInFlight = false;
+let heartbeatWritePromise = null;
+let stopping = false;
+let shuttingDown = false;
+let currentCycle = null;
 function startHeartbeatLoop() {
   if (heartbeatTimer) return;
   const intervalMs = Math.max(5000, Math.min(30000, Math.floor((config.workerHeartbeatMaxAgeSeconds * 1000) / 3)));
   heartbeatTimer = setInterval(async () => {
     if (heartbeatWriteInFlight || !redis.isOpen) return;
     heartbeatWriteInFlight = true;
-    try { await heartbeat(); }
-    catch (error) { logger.warn('Settlement worker heartbeat refresh unavailable', { error: error.message }); }
-    finally { heartbeatWriteInFlight = false; }
+    heartbeatWritePromise = (async () => {
+      try { await heartbeat(); }
+      catch (error) { logger.warn('Settlement worker heartbeat refresh unavailable', { error: error.message }); }
+      finally { heartbeatWriteInFlight = false; heartbeatWritePromise = null; }
+    })();
   }, intervalMs);
   heartbeatTimer.unref();
 }
-function stopHeartbeatLoop() {
-  if (!heartbeatTimer) return;
-  clearInterval(heartbeatTimer);
-  heartbeatTimer = null;
+async function stopHeartbeatLoop() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+  if (heartbeatWritePromise) await heartbeatWritePromise;
 }
 
 async function acquire(key) {
@@ -482,7 +504,7 @@ async function main() {
   let lastMoneyCleanup = 0;
   let lastDurableQueueRecovery = 0;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  while (true) {
+  async function runCycle() {
     try {
       await heartbeat();
     } catch (error) {
@@ -513,9 +535,9 @@ async function main() {
       // of crashing the worker and losing scheduler uptime.
       logger.warn('Queue reservation unavailable', { error: error.message });
       await sleep(2000);
-      continue;
+      return;
     }
-    if (!payload) continue;
+    if (!payload) return;
 
     let job;
     try {
@@ -523,14 +545,14 @@ async function main() {
     } catch {
       logger.warn('Invalid queue payload');
       await removeProcessingPayload(payload);
-      continue;
+      return;
     }
 
     const outcome = await processJob(job);
     if (outcome === 'retry') {
       await new Promise(resolve => setTimeout(resolve, 500));
       await requeueJob(payload);
-      continue;
+      return;
     }
     // Successful jobs and terminal failures are acknowledged. Mid-process crashes
     // remain in the processing list and are recovered on the next worker start.
@@ -539,12 +561,55 @@ async function main() {
     }
     await acknowledgeJob(payload, job);
   }
+
+  while (!stopping) {
+    currentCycle = runCycle();
+    try {
+      await currentCycle;
+    } finally {
+      currentCycle = null;
+    }
+  }
 }
 
 async function shutdown() {
-  stopHeartbeatLoop();
-  await closeRedis().catch(() => {});
-  await closeDatabase().catch(() => {});
+  if (shuttingDown) return;
+  shuttingDown = true;
+  stopping = true;
+  const shutdownDeadline = Date.now() + SHUTDOWN_CYCLE_TIMEOUT_MS;
+  try {
+    // Heartbeat writes and the active cycle share one deadline. A Redis reconnect
+    // must not leave shutdown waiting forever before the cycle timeout starts.
+    await withTimeout(
+      stopHeartbeatLoop(),
+      Math.max(0, shutdownDeadline - Date.now()),
+      'heartbeatWrite'
+    );
+    if (currentCycle) {
+      await withTimeout(
+        currentCycle,
+        Math.max(0, shutdownDeadline - Date.now()),
+        'currentCycle'
+      );
+    }
+  } catch (error) {
+    logger.error('Settlement worker shutdown aborted: active work did not settle before the shutdown deadline; unfinished queue work must be recovered on restart', {
+      phase: error?.phase || 'unknown',
+      timeoutMs: error?.timeoutMs ?? SHUTDOWN_CYCLE_TIMEOUT_MS,
+      error: error?.message || String(error)
+    });
+    // Do not close Redis/PostgreSQL while an active operation may still use them.
+    // A non-zero exit lets PostgreSQL roll back an open transaction; the
+    // processing queue is recovered by recoverProcessingQueue() on restart.
+    process.exit(1);
+    return;
+  }
+  await closeRedis().catch(error => {
+    logger.warn('Settlement worker Redis close unavailable', { error: error.message });
+  });
+  await closeDatabase().catch(error => {
+    logger.warn('Settlement worker database close unavailable', { error: error.message });
+  });
   process.exit(0);
 }
 
