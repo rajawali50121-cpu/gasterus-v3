@@ -230,4 +230,10 @@ export class SportradarClient {
   getSportEventMarkets(eventId, { live = false } = {}) {
     return this.request(this.config.prematchBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/sport_event_markets`, { live });
   }
+  getRegularSportEventMarkets(eventId) {
+    if (typeof eventId !== "string" || !/^sr:sport_event:\\d+$/.test(eventId)) {
+      throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID", "Regular v1 requires a sr:sport_event event identifier");
+    }
+    return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/markets`);
+  }
 }
