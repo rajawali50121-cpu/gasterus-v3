@@ -83,6 +83,11 @@ export function loadSportsbookConfig(env = process.env) {
     throw new Error(`Sportradar 30-day budget is insufficient: target ${targetEvents} events at page size ${marketPageSize} requires ${marketPagesPerCycle} pages; current-day refresh every ${pollMinutes} minutes plus ${daysAhead} future dates refreshed daily requires ${minimumMarketCalls30Days} market calls and ${minimumDiscoveryCalls30Days} discovery calls (total ${minimumCalls30Days}); provider revalidation reserve requires ${betRevalidationCallsPer30Days}, available ${availableCalls30Days}`);
   }
   const language = String(env.SPORTRADAR_LANGUAGE || "en").trim();
+  const regularPackageType = String(env.SPORTRADAR_REGULAR_PACKAGE_TYPE || "row").trim().toLowerCase();
+  if (!["us", "row"].includes(regularPackageType)) throw new Error("SPORTRADAR_REGULAR_PACKAGE_TYPE must be us or row");
+  const regularOddsFormat = String(env.SPORTRADAR_REGULAR_ODDS_FORMAT || "eu").trim().toLowerCase();
+  if (!["us", "uk", "eu"].includes(regularOddsFormat)) throw new Error("SPORTRADAR_REGULAR_ODDS_FORMAT must be us, uk, or eu");
+  const regularAccessLevel = accessLevel === "trial" ? "t" : "p";
   return Object.freeze({
     apiKey, accessLevel, language, sportIds, daysAhead,
     pollIntervalMs: pollMinutes * MINUTE,
@@ -93,6 +98,8 @@ export function loadSportsbookConfig(env = process.env) {
     marketDateCacheTtlSeconds: MARKET_DATE_CACHE_TTL_SECONDS,
     maxSnapshotAgeMs: pollMinutes * MINUTE * 2,
     prematchBaseUrl: `https://api.sportradar.com/oddscomparison-prematch/${accessLevel}/v2/${language}`,
+    regularBaseUrl: `https://api.sportradar.com/oddscomparison-${regularPackageType}${regularAccessLevel}1/${language}/${regularOddsFormat}`,
+    regularPackageType, regularOddsFormat,
     soccerBaseUrl: `https://api.sportradar.com/soccer/${accessLevel}/v4/${language}`,
     requestTimeoutMs: requiredPositiveInteger("SPORTRADAR_TIMEOUT_MS", env.SPORTRADAR_TIMEOUT_MS ?? 15_000)
   });
