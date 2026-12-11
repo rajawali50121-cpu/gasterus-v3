@@ -1,5 +1,8 @@
 BEGIN;
 
+ALTER TABLE sportsbook_v2_ticket_legs
+  ADD COLUMN IF NOT EXISTS provider_product TEXT;
+
 -- Regular v1 HT is a distinct provider contract, not a Prematch v2 sr:market.
 INSERT INTO sportsbook_v2_provider_market_mappings(
   provider_product,sport_id,provider_market_id,provider_market_name,period_code,
