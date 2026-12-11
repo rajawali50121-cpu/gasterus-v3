@@ -1,0 +1,212 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
+import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
+import {
+  normalizeRegularV1DailySchedule,
+  normalizeRegularV1SportEventMarkets
+} from "../src/sportsbook-next/regular-v1-normalize.js";
+import { __regularV1Quota, reserveRegularV1Call } from "../src/sportsbook-next/regular-v1-quota.js";
+import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
+
+const enabledEnv = {
+  SPORTRADAR_API_KEY: "test-key",
+  SPORTRADAR_ACCESS_LEVEL: "trial",
+  SPORTRADAR_REGULAR_ENABLED: "true",
+  SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
+  SPORTRADAR_REGULAR_MAX_CALLS_PER_30_DAYS: "800",
+  SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
+  SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120"
+};
+
+const payload = {
+  generated_at: "2026-12-11T02:31:15+00:00",
+  sport_events: [{
+    sport_event: {
+      id: "sr:match:77367786",
+      scheduled: "2026-12-12T12:00:00+00:00",
+      status: "not_started",
+      start_time_tbd: false,
+      competitors: [
+        { id:"sr:competitor:1", name:"Home", qualifier:"home" },
+        { id:"sr:competitor:2", name:"Away", qualifier:"away" }
+      ],
+      tournament: { id:"sr:tournament:1", name:"League" }
+    },
+    markets: [{
+      odds_type_id:102,
+      name:"1x2_half_time",
+      last_updated:null,
+      books:[{
+        id:"sr:book:6",
+        name:"Book",
+        outcomes:[
+          { odds_field_id:3, type:"home", odds:"2.950" },
+          { odds_field_id:4, type:"draw", odds:"2.140" },
+          { odds_field_id:5, type:"away", odds:"3.500" }
+        ]
+      }]
+    }]
+  }]
+};
+
+test("Regular v1 stays disabled unless explicitly enabled", () => {
+  assert.deepEqual(loadRegularV1Config({ SPORTRADAR_API_KEY:"test-key" }), { enabled:false });
+});
+
+test("Regular v1 Trial config isolates its quota and preserves the ticket reserve", () => {
+  const config = loadRegularV1Config(enabledEnv);
+  assert.equal(config.enabled,true);
+  assert.equal(config.regularBaseUrl,"https://api.sportradar.com/oddscomparison-rowt1/en/eu");
+  assert.equal(config.pageSize,100);
+  assert.equal(config.maxPagesPerDate,2);
+  assert.equal(config.betRevalidationCallsPer30Days,120);
+  assert.equal(config.minimumWorkerCalls30Days,660);
+  assert.equal(config.pollIntervalMs,180*60*1000);
+});
+
+test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv, SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED:"false"
+  }), /baseline is unconfirmed/);
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"30"
+  }), /rolling budget is insufficient/);
+});
+
+test("Regular v1 canonicalizes legacy event IDs to the Soccer v4 SR event ID", () => {
+  const events = normalizeRegularV1DailySchedule(
+    payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  assert.equal(events.length,1);
+  assert.equal(events[0].id,"sr:sport_event:77367786");
+  assert.equal(events[0].home,"Home");
+  assert.equal(events[0].away,"Away");
+  assert.equal(events[0].markets[0].id,"102");
+  assert.equal(events[0].markets[0].key,"regular-v1:102|1x2_half_time");
+  assert.equal(events[0].markets[0].periodCode,"HT");
+  assert.equal(events[0].markets[0].books[0].outcomes.length,3);
+  assert.equal(events[0].markets[0].providerGeneratedAt,"2026-12-11T02:31:15.000Z");
+});
+
+test("Regular v1 never replaces provider timestamps with local receipt time", () => {
+  const events = normalizeRegularV1DailySchedule(
+    payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const market = events[0].markets[0];
+  assert.equal(market.lastUpdated,null);
+  assert.equal(market.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
+  assert.notEqual(market.providerGeneratedAt,"2026-12-11T02:31:20.000Z");
+});
+
+test("Regular v1 rejects guessed roots and incomplete 1X2 bookmaker sets", () => {
+  assert.throws(() => normalizeRegularV1DailySchedule(
+    { events:payload.sport_events },"sr:sport:1","2026-12-12"
+  ));
+  const incomplete = structuredClone(payload);
+  incomplete.sport_events[0].markets[0].books[0].outcomes.pop();
+  assert.equal(normalizeRegularV1DailySchedule(
+    incomplete,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+});
+
+test("Regular v1 event markets client uses the documented markets.json endpoint", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  let requestedUrl="";
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      requestedUrl=String(url);
+      return {
+        ok:true,status:200,headers:{get:()=>null},
+        json:async()=>({
+          sport_event:payload.sport_events[0].sport_event,
+          markets:payload.sport_events[0].markets,
+          generated_at:payload.generated_at
+        })
+      };
+    }
+  });
+  const result=await client.getRegularSportEventMarkets("sr:sport_event:77367786");
+  assert.equal(requestedUrl,
+    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sport_events/sr:sport_event:77367786/markets.json");
+  const event=normalizeRegularV1SportEventMarkets(result.body,"2026-12-11T02:31:20.000Z");
+  assert.equal(event.id,"sr:sport_event:77367786");
+});
+
+test("Regular v1 schedule client uses the official sport/date schedule.json endpoint", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  let requestedUrl="";
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      requestedUrl=String(url);
+      return {
+        ok:true,status:200,headers:{get:()=>null},
+        json:async()=>({sport_events:[],generated_at:"2026-12-11T00:00:00Z"})
+      };
+    }
+  });
+  const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-11");
+  assert.equal(result.pagination.complete,true);
+  assert.equal(requestedUrl,
+    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sports/sr:sport:1/2026-12-11/schedule.json?start=0&limit=100");
+});
+
+test("Regular v1 quota reservations use isolated keys and stop at the HT revalidation reserve", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  let args=null;
+  const redis={eval:async(_script,values)=>{args=values;return [2,200,80,120];}};
+  await assert.rejects(
+    reserveRegularV1Call(redis,config,Date.parse("2026-12-11T00:00:00Z"),{purpose:"bet"}),
+    error=>error.code==="REGULAR_V1_BET_REVALIDATION_QUOTA_EXHAUSTED"
+  );
+  assert.deepEqual(args.keys,[
+    __regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,
+    __regularV1Quota.WORKER_KEY,__regularV1Quota.BET_KEY
+  ]);
+});
+
+test("Regular v1 persistence deactivates only namespaced HT rows", async () => {
+  const events=normalizeRegularV1DailySchedule(
+    payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const statements=[];
+  const transaction=async callback=>callback({
+    query:async(sql,params)=> {
+      statements.push({sql:String(sql),params});
+      if (String(sql).includes("to_regprocedure")) return {rows:[{available:false}],rowCount:1};
+      return {rows:[],rowCount:1};
+    }
+  });
+  const result=await persistRegularV1Snapshot(events,"2026-12-11T02:31:20.000Z",{
+    complete:true,
+    scopes:[{sportId:"sr:sport:1",date:"2026-12-12",ids:[events[0].id]}],
+    transaction
+  });
+  assert.deepEqual(result,{events:1,markets:1,prices:3});
+  const marketDeactivation=statements.find(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE"));
+  const priceDeactivation=statements.find(item=>item.sql.includes("UPDATE sportsbook_v2_prices SET is_active=FALSE"));
+  assert.match(marketDeactivation.sql,/provider_market_key LIKE 'regular-v1:%'/);
+  assert.match(priceDeactivation.sql,/provider_market_key LIKE 'regular-v1:%'/);
+  assert.ok(statements.some(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets")));
+  assert.ok(statements.some(item=>item.sql.includes("INSERT INTO sportsbook_v2_prices")));
+});
+
+test("Regular v1 schema migration is additive and does not retire FT rows", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../migrations/059_sportsbook_regular_v1_ht_1x2_mapping.sql",import.meta.url));
+  const sql=await readFile(path,"utf8");
+  for(const token of [
+    "oddscomparison-regular-v1","'102'","'1x2_half_time'","'HT'",
+    "activate_observed_regular_v1_ht_mappings","'home'","'draw'","'away'"
+  ]) assert.ok(sql.includes(token),token);
+  assert.doesNotMatch(sql,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+});
