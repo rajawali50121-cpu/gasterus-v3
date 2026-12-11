@@ -578,7 +578,7 @@ export function toMemberSportsbookReadiness(readiness) {
   const requiredFt = Number.isSafeInteger(readiness?.requiredMappingCount)
     ? readiness.requiredMappingCount : 3;
   const requiredHt = Number.isSafeInteger(readiness?.requiredHtMappingCount)
-    ? readiness.requiredHtMappingCount : 3;
+    ? readiness.requiredHtMappingCount : 1;
   return {
     enabled: readiness?.enabled === true,
     reasons: Array.isArray(readiness?.reasons) ? readiness.reasons : [],
