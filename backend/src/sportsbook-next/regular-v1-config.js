@@ -33,21 +33,31 @@ export function loadRegularV1Config(env = process.env) {
   }
 
   const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 1440);
+  if (pollMinutes !== 1440) {
+    throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 1440 for the Regular v1 daily schedule");
+  }
   const daysAhead = Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
-  if (!Number.isSafeInteger(daysAhead) || daysAhead < 0 || daysAhead > 7) {
-    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must be an integer from 0 to 7");
+  if (daysAhead !== 3) {
+    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must be 3");
   }
   const pageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 100);
   if (pageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
   const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 2);
+  if (maxPagesPerDate > 2) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 2");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
-  if (maxCallsPerCycle < maxPagesPerDate) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small");
+  if (maxCallsPerCycle > 8) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 8");
+  if (maxCallsPerCycle < maxPagesPerDate * (daysAhead + 1)) {
+    throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
+  }
 
   const betRevalidationCallsPer30Days = positiveInteger(
     "SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS",
     env.SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS,
     120
   );
+  if (betRevalidationCallsPer30Days > 120) {
+    throw new Error("SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS cannot exceed 120");
+  }
   if (betRevalidationCallsPer30Days >= maxCallsPer30Days) {
     throw new Error("Regular v1 revalidation reserve must be smaller than the 30-day quota");
   }

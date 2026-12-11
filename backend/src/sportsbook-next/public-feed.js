@@ -170,17 +170,33 @@ export async function readPublicSportsbookSnapshot({
         now - regularV1HeartbeatAt <= MAX_REGULAR_V1_BULK_AGE_MS;
       const regularV1Snapshot = JSON.parse(regularV1Raw);
       const regularV1Age = parseFreshTimestamp(regularV1Snapshot?.fetchedAt, now, Math.max(maxAgeMs, MAX_REGULAR_V1_BULK_AGE_MS));
-      if (regularV1Snapshot?.complete === true && regularV1Age &&
+      const expectedDates = Array.from({ length: 4 }, (_, offset) =>
+        new Date(now + offset * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+      const completeHorizon = Array.isArray(regularV1Snapshot?.dates) &&
+        regularV1Snapshot.dates.length === expectedDates.length &&
+        regularV1Snapshot.dates.every((date, index) => date === expectedDates[index]) &&
+        Array.isArray(regularV1Snapshot.pendingDates) &&
+        regularV1Snapshot.pendingDates.length === 0;
+      if (regularV1Snapshot?.complete === true && completeHorizon && regularV1Age &&
           regularV1Snapshot?.sportId === "sr:sport:1" &&
           Array.isArray(regularV1Snapshot.events)) {
         const byEventId = new Map(events.map(event => [event.id, event]));
         for (const regularEvent of regularV1Snapshot.events) {
+          if (!/^sr:sport_event:\d+$/.test(String(regularEvent?.id || ""))) continue;
           const scheduledAt = Date.parse(String(regularEvent?.scheduled ?? ""));
           const status = String(regularEvent?.status ?? "").toLowerCase();
           if (!Number.isFinite(scheduledAt) || scheduledAt <= now ||
               !["not_started", "scheduled"].includes(status) ||
               !Array.isArray(regularEvent.markets)) continue;
-          const markets = regularEvent.markets.flatMap(market => {
+          const regularMarkets = regularEvent.markets.filter(market =>
+            market?.id === "102" &&
+            market?.key === "regular-v1:102|1x2_half_time" &&
+            market?.name === "1x2_half_time" &&
+            market?.providerProduct === "oddscomparison-regular-v1" &&
+            market?.periodCode === "HT"
+          );
+          if (regularMarkets.length !== 1) continue;
+          const markets = regularMarkets.flatMap(market => {
             const projected = projectMarket(market, regularEvent, now, maxOddsAgeMs);
             return projected ? [{
               ...projected,
@@ -193,18 +209,15 @@ export async function readPublicSportsbookSnapshot({
           });
           if (!markets.length) continue;
           const existing = byEventId.get(regularEvent.id);
-          if (existing) {
-            const merged = {
-              ...existing,
-              markets: [
-                ...existing.markets.filter(market => market.providerProduct !== "oddscomparison-regular-v1"),
-                ...markets
-              ]
-            };
-            byEventId.set(regularEvent.id, merged);
-          } else {
-            byEventId.set(regularEvent.id, { ...regularEvent, markets });
-          }
+          if (!existing || existing.sportId !== regularEvent.sportId ||
+              Date.parse(String(existing.scheduled || "")) !== scheduledAt) continue;
+          byEventId.set(regularEvent.id, {
+            ...existing,
+            markets: [
+              ...existing.markets.filter(market => market.providerProduct !== "oddscomparison-regular-v1"),
+              ...markets
+            ]
+          });
         }
         events = [...byEventId.values()];
       }

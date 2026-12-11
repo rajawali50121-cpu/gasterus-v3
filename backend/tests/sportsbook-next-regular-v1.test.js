@@ -1,13 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
 import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
 import {
+  buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
   normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
 import { __regularV1Quota, reserveRegularV1Call } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
+import { shouldRefreshRegularV1Date } from "../src/sportsbook-next/regular-v1-worker.js";
 
 const enabledEnv = {
   SPORTRADAR_API_KEY: "test-key",
@@ -74,6 +78,75 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
   }), /rolling budget is insufficient/);
 });
 
+test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle ceilings", () => {
+  for (const [name, value] of [
+    ["SPORTRADAR_REGULAR_POLL_MINUTES","60"],
+    ["SPORTRADAR_REGULAR_DAYS_AHEAD","2"],
+    ["SPORTRADAR_REGULAR_PAGE_SIZE","101"],
+    ["SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE","3"],
+    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","9"],
+    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","7"],
+    ["SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS","121"]
+  ]) {
+    assert.throws(
+      () => loadRegularV1Config({ ...enabledEnv, [name]:value }),
+      new RegExp(name)
+    );
+  }
+});
+
+test("Regular v1 worker restart defers a recent date attempt instead of repeating provider calls", () => {
+  const now=Date.parse("2026-12-11T12:00:00.000Z");
+  const day=24*60*60*1000;
+  for (let offset=0;offset<=3;offset+=1) {
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,0),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-day+1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-day),true);
+  }
+  assert.equal(shouldRefreshRegularV1Date(0,now,now-12*60*60*1000,0),false);
+});
+
+test("Regular v1 aggregate publication requires all four complete, fresh UTC dates", () => {
+  const now=Date.parse("2026-12-11T12:00:00.000Z");
+  const dates=Array.from({length:4},(_,offset)=>
+    new Date(now+offset*24*60*60*1000).toISOString().slice(0,10));
+  const caches=dates.map(date=>({
+    date,fetchedAt:new Date(now).toISOString(),complete:true,persisted:true,
+    pagination:{complete:true,pages:1},events:[]
+  }));
+  const snapshot=buildRegularV1AggregateSnapshot({
+    sportId:"sr:sport:1",daysAhead:3,caches,now
+  });
+  assert.equal(snapshot.complete,true);
+  assert.deepEqual(snapshot.dates,dates);
+  assert.deepEqual(snapshot.pendingDates,[]);
+  assert.throws(
+    ()=>buildRegularV1AggregateSnapshot({sportId:"sr:sport:1",daysAhead:3,caches:caches.slice(1),now}),
+    /SPORTRADAR_REGULAR_V1_AGGREGATE_INCOMPLETE/
+  );
+  assert.throws(
+    ()=>buildRegularV1AggregateSnapshot({
+      sportId:"sr:sport:1",daysAhead:3,
+      caches:caches.map((cache,index)=>index===2?{...cache,pagination:{complete:false}}:cache),now
+    }),
+    /SPORTRADAR_REGULAR_V1_DATE_CACHE_INVALID/
+  );
+  assert.throws(
+    ()=>buildRegularV1AggregateSnapshot({
+      sportId:"sr:sport:1",daysAhead:3,
+      caches:caches.map((cache,index)=>index===2?{...cache,persisted:false}:cache),now
+    }),
+    /SPORTRADAR_REGULAR_V1_DATE_CACHE_INVALID/
+  );
+  assert.throws(
+    ()=>buildRegularV1AggregateSnapshot({
+      sportId:"sr:sport:1",daysAhead:3,
+      caches:caches.map((cache,index)=>index===1?{...cache,fetchedAt:new Date(now-27*60*60*1000).toISOString()}:cache),now
+    }),
+    /SPORTRADAR_REGULAR_V1_DATE_CACHE_INVALID/
+  );
+});
+
 test("Regular v1 canonicalizes legacy event IDs to the Soccer v4 SR event ID", () => {
   const events = normalizeRegularV1DailySchedule(
     payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
@@ -109,6 +182,20 @@ test("Regular v1 rejects guessed roots and incomplete 1X2 bookmaker sets", () =>
   incomplete.sport_events[0].markets[0].books[0].outcomes.pop();
   assert.equal(normalizeRegularV1DailySchedule(
     incomplete,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+});
+
+test("Regular v1 ignores provider-declared removed markets and outcomes", () => {
+  const removedMarket=structuredClone(payload);
+  removedMarket.sport_events[0].markets[0].removed=true;
+  assert.equal(normalizeRegularV1DailySchedule(
+    removedMarket,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+
+  const removedOutcome=structuredClone(payload);
+  removedOutcome.sport_events[0].markets[0].books[0].outcomes[0].removed=true;
+  assert.equal(normalizeRegularV1DailySchedule(
+    removedOutcome,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
   )[0].markets.length,0);
 });
 
@@ -159,6 +246,53 @@ test("Regular v1 schedule client uses the official sport/date schedule.json endp
   assert.equal(result.pagination.complete,true);
   assert.equal(requestedUrl,
     "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sports/sr:sport:1/2026-12-11/schedule.json?start=0&limit=100");
+});
+
+test("Regular v1 does not retry HTTP 429 and applies the shared provider cooldown once", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  let requests=0,beforeRequests=0,cooldowns=0;
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{beforeRequests+=1;},
+    onRateLimit:async()=>{cooldowns+=1;},
+    fetchImpl:async()=>{
+      requests+=1;
+      return {
+        ok:false,status:429,
+        headers:{get:name=>name==="retry-after"?"30":null},
+        json:async()=>({message:"rate limited"})
+      };
+    }
+  });
+  await assert.rejects(
+    client.getRegularDailySchedule("sr:sport:1","2026-12-11"),
+    error=>error.code==="SPORTRADAR_RATE_LIMITED"
+  );
+  assert.deepEqual({requests,beforeRequests,cooldowns},{requests:1,beforeRequests:1,cooldowns:1});
+});
+
+test("Regular v1 request timeout aborts the provider request without retry", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  let requests=0;
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:5
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async(_url,{signal})=>{
+      requests+=1;
+      return new Promise((_resolve,reject)=>{
+        signal.addEventListener("abort",()=>reject(Object.assign(new Error("aborted"),{name:"AbortError"})),{once:true});
+      });
+    }
+  });
+  await assert.rejects(
+    client.getRegularDailySchedule("sr:sport:1","2026-12-11"),
+    error=>error.name==="AbortError"
+  );
+  assert.equal(requests,1);
 });
 
 test("Regular v1 quota reservations use isolated keys and stop at the HT revalidation reserve", async () => {
@@ -275,6 +409,15 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
     () => verifyRegularV1BetPrice(changedOdds,leg,storedRow,nowMs),
     error => error.code==="SPORTSBOOK_PRICE_CHANGED"
   );
+
+  for (const removed of [
+    value=>{value.markets[0].removed=true;},
+    value=>{value.markets[0].books[0].outcomes[0].removed=true;}
+  ]) {
+    const removedPayload=structuredClone(providerPayload);
+    removed(removedPayload);
+    assert.throws(()=>verifyRegularV1BetPrice(removedPayload,leg,storedRow,nowMs));
+  }
 });
 
 
@@ -338,6 +481,16 @@ test("Regular v1 ignores malformed last_updated when generated_at is recent", as
   const verified=verifyRegularV1BetPrice(malformed,leg,stored,nowMs);
   assert.equal(verified.odds,"2.95");
   assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:25.000Z");
+  assert.equal(verified.providerTimestampSource,"response.generated_at");
+  for (const invalidTimestamp of [undefined,"not-a-timestamp","2026-12-11T02:32:31.000Z"]) {
+    const invalid=structuredClone(malformed);
+    if(invalidTimestamp===undefined)delete invalid.generated_at;
+    else invalid.generated_at=invalidTimestamp;
+    assert.throws(
+      ()=>verifyRegularV1BetPrice(invalid,leg,stored,nowMs),
+      error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
+    );
+  }
 });
 
 test("V2 snapshot reconciliation explicitly excludes Regular v1 market and price rows", async () => {
@@ -463,4 +616,70 @@ test("Regular v1 accepts missing last_updated when generated_at is within 120 se
     ()=>verifyRegularV1BetPrice(stale,leg,stored,nowMs),
     error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
   );
+});
+
+test("concurrent identical Regular v1 ticket validations share one provider result for at most 60 seconds", async () => {
+  const { withRegularV1TicketValidationCache } = await import("../src/sportsbook-next/betting-service.js");
+  const values=new Map();
+  const ttls=[];
+  const redis={
+    async get(key) {
+      const entry=values.get(key);
+      if(entry?.expiresAt && entry.expiresAt<=Date.now()) {
+        values.delete(key);
+        return null;
+      }
+      return entry?.value ?? null;
+    },
+    async set(key,value,options={}) {
+      if(options.NX && values.has(key)) return null;
+      ttls.push(options);
+      values.set(key,{
+        value,
+        expiresAt:options.EX?Date.now()+options.EX*1000:
+          options.PX?Date.now()+options.PX:null
+      });
+      return "OK";
+    },
+    async eval(_script,{keys,arguments:args}) {
+      if(values.get(keys[0])?.value===args[0]) values.delete(keys[0]);
+      return 1;
+    }
+  };
+  const now=new Date().toISOString();
+  const leg={
+    providerEventId:"sr:sport_event:77367786",
+    providerMarketKey:"regular-v1:102|1x2_half_time",
+    providerBookId:"sr:book:6",
+    providerSelectionKey:"field:3|home",
+    expectedOddsMicros:2950000n
+  };
+  const storedRow={
+    scheduled_at:"2026-12-12T12:00:00.000Z",
+    field_id:"3",outcome_type:"home",odds_decimal:"2.95",mapping_version:1
+  };
+  let providerCalls=0;
+  const validate=async()=>{
+    providerCalls+=1;
+    await new Promise(resolve=>setTimeout(resolve,25));
+    return {odds:"2.95",providerGeneratedAt:now,verifiedAt:new Date().toISOString()};
+  };
+  const results=await Promise.all([
+    withRegularV1TicketValidationCache(redis,leg,storedRow,validate),
+    withRegularV1TicketValidationCache(redis,leg,storedRow,validate)
+  ]);
+  assert.equal(providerCalls,1);
+  assert.deepEqual(results[0],results[1]);
+  assert.ok(ttls.some(options=>options.EX===60));
+  assert.ok(ttls.some(options=>options.NX===true && options.PX>=30_000));
+});
+
+test("Regular v1 worker exits without provider or database access when disabled", () => {
+  const workerPath=fileURLToPath(new URL("../src/sportsbook-next/regular-v1-worker.js",import.meta.url));
+  const result=spawnSync(process.execPath,[workerPath],{
+    encoding:"utf8",timeout:5000,
+    env:{...process.env,SPORTRADAR_REGULAR_ENABLED:"false"}
+  });
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/worker disabled; no provider requests or database writes will be made/);
 });

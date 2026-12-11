@@ -185,6 +185,7 @@ function formatOdds(value){
 }
 function marketTitle(market){
   const id=String(market?.id||"");
+  if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT")return "1X2";
   if(id==="sr:market:16")return "VOOR";
   if(id==="sr:market:18")return "ATAS / BAWAH";
   if(id==="sr:market:1")return "1X2";
@@ -193,6 +194,7 @@ function marketTitle(market){
 function marketSubtitle(market){
   const id=String(market?.id||"");
   const period=market?.periodCode==="HT"||/first half|1st half|1x2_half_time/i.test(String(market?.name||""))?"HT":"FT";
+  if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&period==="HT")return "HASIL BABAK PERTAMA · HT";
   if(id==="sr:market:16")return `HANDICAP · ${period}`;
   if(id==="sr:market:18")return `TOTAL GOL · ${period}`;
   if(id==="sr:market:1")return period==="HT"?"HASIL BABAK PERTAMA · HT":"HASIL AKHIR · FT";

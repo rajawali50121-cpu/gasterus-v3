@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readPublicSportsbookSnapshot } from "../src/sportsbook-next/public-feed.js";
 
 const now = Date.parse("2026-11-25T06:00:00.000Z");
+const regularHorizonDates = Array.from({length:4},(_,offset)=>
+  new Date(now+offset*24*60*60*1000).toISOString().slice(0,10));
 const validSnapshot = {
   schemaVersion: 1,
   fetchedAt: new Date(now - 60_000).toISOString(),
@@ -492,7 +494,7 @@ test("Regular v1 HT merges by canonical SR event ID and is bettable only with a 
     sportId:"sr:sport:1",
     complete:true,
     fetchedAt:new Date(now-15_000).toISOString(),
-    dates:["2026-11-25"],
+    dates:regularHorizonDates,
     pendingDates:[],
     events:[regularEvent]
   };
@@ -536,11 +538,73 @@ test("Regular v1 HT merges by canonical SR event ID and is bettable only with a 
   assert.ok(calls.includes("sportsbook:regular-v1:status:v1"));
 });
 
+test("Regular v1 partial horizons and events without an exact FT event match are not published", async () => {
+  const generatedAt=new Date(now-15_000).toISOString();
+  const regularEvent={
+    id:"sr:sport_event:999",sportId:"sr:sport:1",
+    scheduled:"2026-11-25T10:00:00.000Z",status:"not_started",
+    startTimeConfirmed:true,replacedBy:null,marketSnapshotAt:generatedAt,
+    markets:[{
+      id:"102",key:"regular-v1:102|1x2_half_time",name:"1x2_half_time",
+      providerProduct:"oddscomparison-regular-v1",periodCode:"HT",
+      providerGeneratedAt:generatedAt,providerTimestampRequired:true,live:false,
+      marketSnapshotAt:generatedAt,specifiers:"",
+      books:[{id:"sr:book:6",outcomes:[
+        {id:"3",fieldId:"3",type:"home",selectionKey:"field:3|home",oddsDecimal:2.95},
+        {id:"4",fieldId:"4",type:"draw",selectionKey:"field:4|draw",oddsDecimal:2.14},
+        {id:"5",fieldId:"5",type:"away",selectionKey:"field:5|away",oddsDecimal:3.5}
+      ]}]
+    }]
+  };
+  const regularSnapshot={
+    sportId:"sr:sport:1",complete:true,fetchedAt:generatedAt,
+    dates:regularHorizonDates.slice(0,3),pendingDates:[regularHorizonDates[3]],
+    events:[regularEvent]
+  };
+  const redis={
+    get:async key=>{
+      if(key==="sportsbook:next:snapshot:v1")return JSON.stringify(validSnapshot);
+      if(key==="sportsbook:regular-v1:ht-snapshot:v1")return JSON.stringify(regularSnapshot);
+      if(key==="sportsbook:regular-v1:status:v1")return JSON.stringify({
+        healthy:true,complete:true,completedAt:generatedAt
+      });
+      return null;
+    },
+    set:async()=>{throw new Error("public feed must never write Redis");}
+  };
+  const result=await readPublicSportsbookSnapshot({
+    redis,now,regularV1Enabled:true,loadMappings:async()=>({rows:[]})
+  });
+  assert.equal(result.events.length,1);
+  assert.ok(result.events[0].markets.every(market=>
+    market.providerProduct!=="oddscomparison-regular-v1"
+  ));
+
+  regularSnapshot.dates=regularHorizonDates;
+  regularSnapshot.pendingDates=[];
+  const unmatched=await readPublicSportsbookSnapshot({
+    redis,now,regularV1Enabled:true,loadMappings:async()=>({rows:[]})
+  });
+  assert.deepEqual(unmatched.events.map(event=>event.id),["sr:sport_event:123"]);
+  assert.ok(unmatched.events[0].markets.every(market=>
+    market.providerProduct!=="oddscomparison-regular-v1"
+  ));
+
+  regularEvent.id="sr:sport_event:123";
+  regularEvent.scheduled="2026-11-25T10:01:00.000Z";
+  const changedKickoff=await readPublicSportsbookSnapshot({
+    redis,now,regularV1Enabled:true,loadMappings:async()=>({rows:[]})
+  });
+  assert.ok(changedKickoff.events[0].markets.every(market=>
+    market.providerProduct!=="oddscomparison-regular-v1"
+  ));
+});
+
 test("Regular v1 HT remains display-only when worker heartbeat is missing or stale", async () => {
   const generatedAt=new Date(now-15_000).toISOString();
   const regularSnapshot={
     sportId:"sr:sport:1",complete:true,fetchedAt:new Date(now-15_000).toISOString(),
-    dates:["2026-11-25"],pendingDates:[],
+    dates:regularHorizonDates,pendingDates:[],
     events:[{
       id:"sr:sport_event:123",sportId:"sr:sport:1",
       scheduled:"2026-11-25T10:00:00.000Z",status:"not_started",
@@ -589,7 +653,7 @@ test("Regular v1 HT remains display-only when worker heartbeat is missing or sta
 test("Regular v1 HT requires a real provider timestamp even when the feed worker is healthy", async () => {
   const regularSnapshot={
     sportId:"sr:sport:1",complete:true,fetchedAt:new Date(now-15_000).toISOString(),
-    dates:["2026-11-25"],pendingDates:[],
+    dates:regularHorizonDates,pendingDates:[],
     events:[{
       id:"sr:sport_event:123",sportId:"sr:sport:1",
       scheduled:"2026-11-25T10:00:00.000Z",status:"not_started",
