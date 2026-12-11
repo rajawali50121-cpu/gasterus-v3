@@ -30,7 +30,7 @@ const RESERVE_SCRIPT = [
 "if purpose == 'bet' and (betLimit < 1 or betUsed >= betLimit) then return {2, providerUsed, managedUsed, workerUsed, betUsed} end",
 "if purpose ~= 'bet' and workerUsed >= tonumber(ARGV[8]) then return {4, providerUsed, managedUsed, workerUsed, betUsed} end",
 "redis.call('ZADD', KEYS[1], now, ARGV[9])",
-"if purpose == 'bet' then redis.call('ZADD', KEYS[4], now, ARGV[9]) else redis.call('ZADD', KEYS[3], now, ARGV[8]) end",
+"if purpose == 'bet' then redis.call('ZADD', KEYS[4], now, ARGV[9]) else redis.call('ZADD', KEYS[3], now, ARGV[9]) end",
 "redis.call('EXPIRE', KEYS[1], 2678400)",
 "redis.call('EXPIRE', KEYS[3], 2678400)",
 "redis.call('EXPIRE', KEYS[4], 2678400)",
