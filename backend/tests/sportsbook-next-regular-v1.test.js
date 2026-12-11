@@ -377,7 +377,7 @@ test("HT mapping migration adds provider product identity without destructive ti
 
 
 test("Regular v1 usage script initializes and rolls the baseline like the reservation script", () => {
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\]/);
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'captured_at', now/);
+  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\], 'captured_at', now/);
+  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', 0, 'captured_at', now/);
   assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
 });
