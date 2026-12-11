@@ -180,30 +180,40 @@ export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
   loadMappingCounts = async () => {
     const result = await query(`
-      SELECT pm.period_code,COUNT(*)::int AS count
+      SELECT CASE WHEN pm.provider_product='oddscomparison-regular-v1' THEN 'HT' ELSE 'FT' END AS period_code,
+             COUNT(*)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
-      WHERE pm.provider_product='oddscomparison-prematch-v2'
-        AND pm.sport_id='sr:sport:1'
-        AND pm.period_code='FT'
+      WHERE pm.sport_id='sr:sport:1'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
-        AND pm.mapping_version >= 2
-        AND pm.provider_definition->>'specifiers'=''
         AND catalog.settlement_rule=pm.market_code
         AND (
-          (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
+          (pm.provider_product='oddscomparison-prematch-v2'
+            AND pm.period_code='FT' AND pm.mapping_version >= 2
+            AND pm.provider_definition->>'specifiers'=''
+            AND (
+              (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
+                AND pm.market_code='SOCCER_1X2_3WAY'
+                AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+              (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
+                AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+                AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+              (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
+                AND pm.market_code='SOCCER_TOTALS_2WAY'
+                AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
+            )
+          ) OR (
+            pm.provider_product='oddscomparison-regular-v1'
+            AND pm.period_code='HT'
+            AND pm.provider_market_id='102'
+            AND pm.provider_market_name='1x2_half_time'
             AND pm.market_code='SOCCER_1X2_3WAY'
-            AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
-          (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
-            AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
-            AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
-          (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
-            AND pm.market_code='SOCCER_TOTALS_2WAY'
-            AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
+            AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
+          )
         )
-      GROUP BY pm.period_code
+      GROUP BY 1
     `);
     return Object.fromEntries(result.rows.map(row => [row.period_code, Number(row.count || 0)]));
   },
@@ -408,7 +418,7 @@ export async function getSportsbookBetAcceptanceReadiness({
     } else {
       const counts = await loadMappingCounts();
       verifiedMappingCount = Number(counts?.FT || 0);
-      verifiedHtMappingCount = 0; // OC US v2 has no supported Soccer HT odds source.
+      verifiedHtMappingCount = Number(counts?.HT || 0);
     }
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
@@ -497,9 +507,9 @@ export async function getSportsbookBetAcceptanceReadiness({
     verifiedMappingCount,
     requiredMappingCount: 3,
     verifiedHtMappingCount,
-    requiredHtMappingCount: 3,
+    requiredHtMappingCount: 1,
     htMappingsReady: verifiedHtMappingCount === 3,
-    mappingWarnings: verifiedHtMappingCount === 3 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    mappingWarnings: verifiedHtMappingCount >= 1 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     bettingLimits: {
       single: {
         minStakeIdr: bettingLimits.single.minStakeIdr,
@@ -610,7 +620,14 @@ async function loadBettablePrice(client, leg, nowMs, env) {
   assert(typeof executeQuery === "function", 500,
     "Koneksi database untuk validasi harga tidak tersedia.", "SPORTSBOOK_DATABASE_CLIENT_INVALID");
   const result = await executeQuery(`
-    SELECT e.provider_event_id, e.sport_id, e.scheduled_at, e.event_status,
+    SELECT e.provider_event_id, e.sport_id,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
+             ELSE e.scheduled_at END AS scheduled_at,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN COALESCE(e.provider_payload->'regularV1'->>'eventStatus',e.event_status)
+             ELSE e.event_status END AS event_status,
+           mapped.provider_product,
            COALESCE(
              (e.provider_payload->>'startTimeConfirmed')::boolean,
              (e.provider_payload->'regularV1'->>'startTimeConfirmed')::boolean,
