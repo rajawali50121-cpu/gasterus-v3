@@ -31,7 +31,6 @@ const RESERVE_SCRIPT = [
 "redis.call('EXPIRE', KEYS[1], 2678400)",
 "redis.call('EXPIRE', KEYS[3], 2678400)",
 "redis.call('EXPIRE', KEYS[4], 2678400)",
-"redis.call('EXPIRE', KEYS[2], 2678400)",
 "return {1, used + 1, workerUsed + (purpose == 'bet' and 0 or 1), betUsed + (purpose == 'bet' and 1 or 0)}"
 ].join("\n");
 
