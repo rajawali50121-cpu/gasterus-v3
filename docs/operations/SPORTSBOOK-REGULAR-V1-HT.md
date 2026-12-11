@@ -1,0 +1,96 @@
+# GASTERUS Soccer HT — Odds Comparison Regular v1
+
+## Scope and safety
+
+This integration uses the existing Sportradar Trial account and GASTERUS-owned ticket/settlement engine. It does not require a paid Sportradar product, a new Railway service, a paid staging environment, or Mapping API access.
+
+- FT remains on Odds Comparison Prematch v2.
+- HT odds are isolated under provider product \`oddscomparison-regular-v1\`.
+- Soccer API v4 remains the result source for both FT and HT.
+- HT settlement uses the existing Soccer v4 \`regular_period\`, \`number=1\` evaluator.
+- The Regular v1 worker is default-off and must remain off until its own product quota baseline and actual rolling usage have been recorded.
+- Regular v1 cache, quota, heartbeat, event markets and prices are source-scoped. FT rows must never be deactivated by Regular v1 reconciliation and Regular v1 rows must never be deactivated by Prematch v2 reconciliation.
+
+## Provider contract
+
+Regular v1 base URL for the currently audited Trial configuration:
+
+\`https://api.sportradar.com/oddscomparison-rowt1/en/eu\`
+
+Daily schedule:
+
+\`GET /sports/{sport_id}/{date}/schedule.json?start={start}&limit={limit}\`
+
+Soccer sport ID:
+
+\`sr:sport:1\`
+
+Per-event market revalidation:
+
+\`GET /sport_events/{sport_event_id}/markets.json\`
+
+Authentication remains server-side using \`x-api-key\`.
+
+The Soccer HT 1X2 market is identified by the Regular v1 fields \`odds_type_id=102\` and \`name=1x2_half_time\`. Its three outcome types are \`home\`, \`draw\`, and \`away\`; the decimal price is \`odds\`, and \`odds_field_id\` is retained as the outcome field identity. Do not convert market ID 102 into an \`sr:market\` URN.
+
+The endpoint schema is intentionally parsed strictly. The daily schedule parser requires the documented \`sport_events\` root and each item’s \`sport_event\` and \`markets\`. Unknown/partial shapes stop the cycle and are not persisted.
+
+## Event identity
+
+Regular v1 may return legacy \`sr:match:{id}\` event IDs. The integration uses the existing \`normalizeSportEventId()\` helper to canonicalize them to \`sr:sport_event:{id}\`, which is the form used by Soccer v4 and the GASTERUS event tables.
+
+No team-name, kickoff-time, or UUID fuzzy matching is used. Invalid IDs and malformed replacement IDs fail closed.
+
+## Source isolation
+
+HT market keys are namespaced:
+
+\`regular-v1:102|1x2_half_time\`
+
+Regular v1 writes only that namespace in \`sportsbook_v2_markets\` and \`sportsbook_v2_prices\`. The V2 repository’s per-event and date-scope deactivation statements explicitly exclude that namespace.
+
+Regular v1 event-specific metadata is stored under \`sportsbook_v2_events.provider_payload.regularV1\`. It must not overwrite Prematch v2 event status, schedule or provider payload fields.
+
+Migration \`059_sportsbook_regular_v1_ht_1x2_mapping.sql\` seeds one disabled \`PENDING\` mapping for the provider product, market ID, market name, period and three outcomes. Its promotion function enables the mapping only after an active, prematch Regular v1 payload contains the complete home/draw/away outcome set for a bookmaker. It is idempotent after promotion.
+
+## Freshness and ticket acceptance
+
+Regular v1 Sport Event Markets responses are revalidated synchronously before any ticket transaction begins. The source timestamp must come from the provider response (\`last_updated\` or \`generated_at\`); local receipt time is never substituted.
+
+The endpoint’s documented 60-second cache TTL is applied to the V1 ticket-time provider timestamp. If the timestamp is missing, malformed, in the future beyond clock-skew tolerance, or older than 60 seconds, the ticket is rejected. Event ID, scheduled time, prematch status, market ID/name, bookmaker, outcome field ID/type and unchanged decimal odds must all match the stored selection.
+
+The cached member feed requires both a fresh provider timestamp and a fresh Regular v1 worker status before HT selections become bettable. Missing/stale worker status or provider timestamp makes the market display-only. FT freshness and ticket-time checks remain unchanged.
+
+## Trial quota plan
+
+Regular v1 quota accounting is independent from Prematch v2 and Soccer v4. Its request pacer delegates to the existing shared Redis QPS limiter, so all Sportradar product requests share one spacing/cooldown mechanism.
+
+Defaults for planning only:
+
+- Daily polling interval: 180 minutes.
+- Future date horizon: 3 dates; each future date refreshed once daily.
+- Page size: 100 events, maximum documented.
+- Safety limit: 2 pages per date; an incomplete result is never published.
+- Worker cycle cap: 4 calls.
+- Ticket-time Regular v1 revalidation reserve: 120 calls per rolling 30 days.
+- Internal Trial ceiling: 800 calls per rolling 30 days.
+
+Worst-case worker forecast with two pages for each poll:
+
+\`(240 current-date polls + 90 future-date refreshes) × 2 pages = 660 worker calls/30 days\`
+
+Including the 120-call ticket revalidation reserve gives 780 calls, below the 800-call internal ceiling. This is a planning projection, not a claim about actual account usage. The worker validates the configured product quota, initial usage and baseline-confirmed flag before it starts.
+
+Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.example\` under “Odds Comparison Regular v1”. Never copy the Prematch v2 quota or Soccer v4 quota into Regular v1 variables. If the account’s actual remaining quota cannot support the configured forecast and reserve, Regular v1 remains disabled.
+
+## Deployment sequence
+
+1. Review and test the isolated GitHub branch.
+2. Apply migration 059 through the existing numeric migration runner only after approval.
+3. Record actual Regular v1 Trial quota and usage in Railway sealed variables; keep \`SPORTRADAR_REGULAR_ENABLED=false\` until that evidence exists.
+4. Enable the Regular v1 worker only after the quota baseline is confirmed. This does not enable betting by itself.
+5. Verify Regular v1 worker heartbeat, complete schedule pagination, HT mapping count, and source timestamp freshness.
+6. Verify FT remains unchanged; verify HT bet revalidation and Soccer v4 HT settlement end-to-end.
+7. Only then consider changing the production betting switches under the normal financial readiness gate.
+
+No production variables, migrations, service settings, DNS records, Pages deployment settings or deployments are changed by this branch alone.
