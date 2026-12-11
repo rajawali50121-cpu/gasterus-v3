@@ -160,8 +160,10 @@ export async function persistRegularV1Snapshot(
         FROM sportsbook_v2_events e
         WHERE e.provider_event_id=m.provider_event_id
           AND e.sport_id=$1
-          AND e.scheduled_at >= ($2::date::timestamp AT TIME ZONE 'UTC')
-          AND e.scheduled_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
+          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
+              >= ($2::date::timestamp AT TIME ZONE 'UTC')
+          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
+              < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
           AND m.provider_market_key LIKE 'regular-v1:%'
           AND NOT (e.provider_event_id = ANY($3::text[]))
       `, [scope.sportId,scope.date,scope.ids]);
@@ -170,8 +172,10 @@ export async function persistRegularV1Snapshot(
         FROM sportsbook_v2_events e
         WHERE e.provider_event_id=p.provider_event_id
           AND e.sport_id=$1
-          AND e.scheduled_at >= ($2::date::timestamp AT TIME ZONE 'UTC')
-          AND e.scheduled_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
+          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
+              >= ($2::date::timestamp AT TIME ZONE 'UTC')
+          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
+              < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
           AND p.provider_market_key LIKE 'regular-v1:%'
           AND NOT (e.provider_event_id = ANY($3::text[]))
       `, [scope.sportId,scope.date,scope.ids]);
