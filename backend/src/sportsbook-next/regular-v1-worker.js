@@ -33,7 +33,7 @@ function utcDate(offset, now = Date.now()) {
   return new Date(now + offset * DAY_MS).toISOString().slice(0, 10);
 }
 
-export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, pollIntervalMs = DAY_MS) {
+export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, pollIntervalMs = 12 * 60 * 60 * 1000) {
   if (!Number.isSafeInteger(day) || day < 0 || day > 3 ||
       !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) {
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
