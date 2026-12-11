@@ -94,3 +94,17 @@ Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.exa
 7. Only then consider changing the production betting switches under the normal financial readiness gate.
 
 No production variables, migrations, service settings, DNS records, Pages deployment settings or deployments are changed by this branch alone.
+
+
+## Cross-feed event identity
+
+The canonical join key is the complete Soccer SR event URN, not its numeric suffix alone.
+
+- Soccer API ID Handling states Soccer uses SR IDs and that its Odds APIs also use the SR ID system.
+- Odds Comparison ID Handling states event IDs are consistent across Odds Comparison packages, and older Odds Comparison URLs use the \`sr:match:\` prefix for the same event identifier. The canonical current form is \`sr:sport_event:\`.
+- The integration calls the existing \`normalizeSportEventId()\` helper only to canonicalize the documented legacy prefix. It does not match by team names, kickoff time, or numeric suffix across different ID families.
+- The exact canonical \`sr:sport_event:\` URN is stored on the ticket leg and used by Soccer v4 result ingestion. If Soccer v4 does not return that exact event ID, the result remains unavailable and the ticket cannot be graded automatically; no fallback event match is attempted.
+
+Official references:
+- Soccer API v4 ID Handling: https://developer.sportradar.com/soccer/docs/soccer-ig-id-handling
+- Odds Comparison ID Handling: https://developer.sportradar.com/odds/docs/oc-ig-id-handling
