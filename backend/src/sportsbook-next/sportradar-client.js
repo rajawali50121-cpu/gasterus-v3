@@ -236,4 +236,52 @@ export class SportradarClient {
     }
     return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/markets`);
   }
+
+  getRegularDailySchedule(sportId, date, { start = 0, limit = 100 } = {}) {
+    if (typeof sportId !== "string" || !/^sr:sport:\d+$/.test(sportId) ||
+        typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isSafeInteger(start) || start < 0 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError("SPORTRADAR_REGULAR_DAILY_SCHEDULE_ARGS_INVALID");
+    }
+    return this.request(this.config.regularBaseUrl,
+      "sports/" + encodeUrnPathSegment(sportId) + "/" + encodeURIComponent(date) + "/schedule",
+      { start, limit });
+  }
+
+  async getAllRegularDailySchedule(sportId, date, { pageSize = 100, maxPages = 2 } = {}) {
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
+        !Number.isSafeInteger(maxPages) || maxPages < 1) {
+      throw new TypeError("SPORTRADAR_REGULAR_PAGINATION_CONFIG_INVALID");
+    }
+    const sportEvents = [];
+    let start = 0;
+    let pages = 0;
+    let complete = false;
+    let generatedAt = null;
+    for (let page = 0; page < maxPages; page += 1) {
+      const response = await this.getRegularDailySchedule(sportId, date, { start, limit: pageSize });
+      pages += 1;
+      if (typeof response.body?.generated_at === "string") generatedAt = response.body.generated_at;
+      if (!Array.isArray(response.body?.sport_events)) {
+        throw providerError("SPORTRADAR_REGULAR_DAILY_SCHEDULE_SHAPE_INVALID",
+          "Regular v1 Daily Sport Schedule must contain the documented sport_events array");
+      }
+      const rows = response.body.sport_events;
+      if (rows.length > pageSize) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_COUNT_INVALID",
+          "Regular v1 returned more events than the requested page limit");
+      }
+      sportEvents.push(...rows);
+      if (rows.length < pageSize) {
+        complete = true;
+        break;
+      }
+      start += rows.length;
+    }
+    return {
+      body: { sport_events: sportEvents, generated_at: generatedAt },
+      pagination: { pages, received: sportEvents.length, complete }
+    };
+  }
 }
