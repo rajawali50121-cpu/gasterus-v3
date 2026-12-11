@@ -65,25 +65,27 @@ Public HT odds come from the daily bulk snapshot and may be up to 26 hours old; 
 
 Regular v1 quota accounting is independent from Prematch v2 and Soccer v4. Its request pacer delegates to the existing shared Redis QPS limiter, so all Sportradar product requests share one spacing/cooldown mechanism.
 
-Defaults for planning only:
+Approved planning envelope:
 
-- Bulk refresh interval: once per 24 hours for the current UTC date.
-- Future date horizon: 3 dates; each future date is refreshed once daily.
+- Bulk refresh interval: every 12 hours for the current UTC date and all 3 future dates.
+- Future date horizon: 3 dates; all four dates are refreshed twice daily.
 - Page size: 100 events, maximum documented.
 - Safety limit: 2 pages per date; incomplete results are never published.
-- Worker cycle cap: 8 requests (four dates × two pages).
-- Ticket-time `markets.json` revalidation reserve: 120 calls per rolling 30 days.
-- Internal Trial ceiling: 800 calls per rolling 30 days.
+- Worker cycle cap: 8 requests (four dates × two pages), with two cycles per day.
+- Ticket-time `markets.json` revalidation reserve: 160 calls per rolling 30 days.
+- Worker budget: 480 calls per rolling 30 days.
+- Internal headroom: 160 calls per rolling 30 days.
+- Hard GASTERUS-managed ceiling: 800 calls per rolling 30 days.
 
-Worst-case bulk worker forecast:
+Worst-case worker forecast:
 
-`(30 current-date refreshes + 90 future-date refreshes) × 2 pages = 240 worker calls/30 days`
+`4 dates × 2 pages × 2 refreshes/day × 30 days = 480 worker calls/30 days`
 
-Including the 120-call ticket revalidation reserve gives 360 calls, leaving 440 calls of the 800-call GASTERUS internal budget unused. This is a forecast, not proof of available account quota.
+Including the 160-call ticket reserve and 160-call headroom gives the 800-call internal envelope. The worker is hard-capped at 480 calls and ticket revalidation at 160; neither may consume the 160-call headroom.
 
-The actual provider quota is configured separately as \`SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS\`; it may be greater or smaller than 800 and must come from Regular v1 account reporting. \`SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE\` records the provider's already-consumed rolling usage. At startup, GASTERUS computes its effective managed budget as the smaller of 800 and the provider quota remaining after that baseline. The 120-call ticket reserve is carved out of that effective budget; worker calls are limited to the remainder. Configuration is rejected unless the effective budget covers at least 240 worker calls plus the 120-call ticket reserve. This is a planning check, not evidence of entitlement or live endpoint access.
+The actual provider quota is configured separately as `SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS`; it must come from Regular v1 account reporting. `SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE` records already-consumed rolling usage. At startup, GASTERUS computes its effective managed budget as the smaller of 800 and the provider quota remaining after that baseline. Configuration is rejected unless the provider remaining quota can cover the full 800-call managed envelope. This is a planning check, not proof of future entitlement or production usage.
 
-Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.example\` under “Odds Comparison Regular v1”. Configure the provider quota, initial rolling usage and baseline-confirmed flag from the same product's account reporting. Never copy the Prematch v2 quota or Soccer v4 quota into Regular v1 variables. If the provider's remaining quota cannot support the 240-call worker forecast plus the 120-call ticket reserve, Regular v1 remains disabled.
+Required Railway sealed variables are listed in `backend/.env.sportsbook-v2.example` under “Odds Comparison Regular v1”. Configure provider quota and initial rolling usage from the same product's account reporting. Never copy Prematch v2 or Soccer v4 usage into Regular v1 variables. Keep the worker disabled if the account's remaining quota cannot fund the full envelope.
 
 ## Deployment sequence
 
@@ -91,7 +93,7 @@ Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.exa
 2. Apply migration 059 through the existing numeric migration runner only after approval.
 3. Record actual Regular v1 Trial quota and usage in Railway sealed variables; keep \`SPORTRADAR_REGULAR_ENABLED=false\` until that evidence exists.
 4. Enable the Regular v1 worker only after the quota baseline is confirmed. This does not enable betting by itself.
-5. Verify once-daily Regular v1 bulk heartbeat, complete schedule pagination, HT mapping count, and on-demand ticket-time `generated_at <= 120 seconds` revalidation.
+5. Verify twice-daily Regular v1 bulk heartbeat, complete schedule pagination, HT mapping count, and on-demand ticket-time `generated_at <= 120 seconds` revalidation.
 6. Verify FT remains unchanged; verify HT bet revalidation and Soccer v4 HT settlement end-to-end.
 7. Only then consider changing the production betting switches under the normal financial readiness gate.
 
