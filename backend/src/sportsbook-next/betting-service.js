@@ -179,43 +179,53 @@ function parseRedisJson(raw, code) {
 export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
   loadMappingCounts = async () => {
-    const result = await query(`
-      SELECT CASE WHEN pm.provider_product='oddscomparison-regular-v1' THEN 'HT' ELSE 'FT' END AS period_code,
-             COUNT(*)::int AS count
+    const result = await query(\`
+      SELECT pm.period_code,COUNT(*)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
-      WHERE pm.sport_id='sr:sport:1'
+      WHERE pm.provider_product='oddscomparison-prematch-v2'
+        AND pm.sport_id='sr:sport:1'
+        AND pm.period_code='FT'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
+        AND pm.mapping_version >= 2
+        AND pm.provider_definition->>'specifiers'=''
         AND catalog.settlement_rule=pm.market_code
         AND (
-          (pm.provider_product='oddscomparison-prematch-v2'
-            AND pm.period_code='FT' AND pm.mapping_version >= 2
-            AND pm.provider_definition->>'specifiers'=''
-            AND (
-              (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
-                AND pm.market_code='SOCCER_1X2_3WAY'
-                AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
-              (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
-                AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
-                AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
-              (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
-                AND pm.market_code='SOCCER_TOTALS_2WAY'
-                AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
-            )
-          ) OR (
-            pm.provider_product='oddscomparison-regular-v1'
-            AND pm.period_code='HT'
-            AND pm.provider_market_id='102'
-            AND pm.provider_market_name='1x2_half_time'
+          (pm.provider_market_id='sr:market:1' AND pm.provider_market_name='1x2'
             AND pm.market_code='SOCCER_1X2_3WAY'
-            AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
-          )
+            AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb) OR
+          (pm.provider_market_id='sr:market:16' AND pm.provider_market_name='handicap'
+            AND pm.market_code='SOCCER_ASIAN_HANDICAP_2WAY'
+            AND pm.outcomes='{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb) OR
+          (pm.provider_market_id='sr:market:18' AND pm.provider_market_name='total'
+            AND pm.market_code='SOCCER_TOTALS_2WAY'
+            AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
         )
-      GROUP BY 1
-    `);
+      GROUP BY pm.period_code
+    \`);
     return Object.fromEntries(result.rows.map(row => [row.period_code, Number(row.count || 0)]));
+  },
+  loadRegularV1MappingCount = async () => {
+    const result = await query(\`
+      SELECT COUNT(*)::int AS count
+      FROM sportsbook_v2_provider_market_mappings pm
+      JOIN sportsbook_v2_market_catalog catalog
+        ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
+      WHERE pm.provider_product='oddscomparison-regular-v1'
+        AND pm.sport_id='sr:sport:1'
+        AND pm.provider_market_id='102'
+        AND pm.provider_market_name='1x2_half_time'
+        AND pm.period_code='HT'
+        AND pm.market_code='SOCCER_1X2_3WAY'
+        AND pm.mapping_status='VERIFIED'
+        AND pm.enabled=TRUE
+        AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
+        AND pm.provider_definition->>'verification_source'='observed_regular_v1_schedule_payload'
+        AND catalog.settlement_rule=pm.market_code
+    \`);
+    return Number(result.rows[0]?.count || 0);
   },
   // Backward-compatible test seam; production uses period-separated counts.
   loadMappingCount = null,
@@ -418,8 +428,8 @@ export async function getSportsbookBetAcceptanceReadiness({
     } else {
       const counts = await loadMappingCounts();
       verifiedMappingCount = Number(counts?.FT || 0);
-      verifiedHtMappingCount = Number(counts?.HT || 0);
     }
+    verifiedHtMappingCount = await loadRegularV1MappingCount();
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
     } else if (verifiedMappingCount !== 3) {
