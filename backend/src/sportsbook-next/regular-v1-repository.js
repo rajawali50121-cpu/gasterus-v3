@@ -43,6 +43,12 @@ export async function persistRegularV1Snapshot(
         feedDate: event.marketFeedDate,
         startTimeConfirmed: event.startTimeConfirmed === true,
         replacedBy: event.replacedBy ?? null,
+        scheduled: event.scheduled,
+        eventStatus: event.status,
+        home: event.home ?? null,
+        away: event.away ?? null,
+        competitionId: event.competitionId ?? null,
+        competition: event.competition ?? null,
         feedGeneratedAt: event.feedGeneratedAt ?? null
       };
 
