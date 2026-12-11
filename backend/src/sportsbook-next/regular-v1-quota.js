@@ -28,9 +28,9 @@ const RESERVE_SCRIPT = [
 "if providerUsed >= providerLimit then return {0, providerUsed, managedUsed, workerUsed, betUsed} end",
 "if managedUsed >= managedLimit then return {3, providerUsed, managedUsed, workerUsed, betUsed} end",
 "if purpose == 'bet' and (betLimit < 1 or betUsed >= betLimit) then return {2, providerUsed, managedUsed, workerUsed, betUsed} end",
-"if purpose ~= 'bet' and workerUsed >= managedLimit - betLimit then return {4, providerUsed, managedUsed, workerUsed, betUsed} end",
-"redis.call('ZADD', KEYS[1], now, ARGV[8])",
-"if purpose == 'bet' then redis.call('ZADD', KEYS[4], now, ARGV[8]) else redis.call('ZADD', KEYS[3], now, ARGV[8]) end",
+"if purpose ~= 'bet' and workerUsed >= tonumber(ARGV[8]) then return {4, providerUsed, managedUsed, workerUsed, betUsed} end",
+"redis.call('ZADD', KEYS[1], now, ARGV[9])",
+"if purpose == 'bet' then redis.call('ZADD', KEYS[4], now, ARGV[9]) else redis.call('ZADD', KEYS[3], now, ARGV[8]) end",
 "redis.call('EXPIRE', KEYS[1], 2678400)",
 "redis.call('EXPIRE', KEYS[3], 2678400)",
 "redis.call('EXPIRE', KEYS[4], 2678400)",
@@ -66,7 +66,7 @@ export async function reserveRegularV1Call(redis, config, now = Date.now(), { pu
     arguments:[
       String(now),String(now-WINDOW_MS),String(config.initialCallsUsed30Days),
       String(config.providerQuotaPer30Days),String(config.managedBudgetPer30Days),
-      String(config.betRevalidationCallsPer30Days),purpose,randomUUID()
+      String(config.betRevalidationCallsPer30Days),purpose,String(config.workerCallsLimitPer30Days),randomUUID()
     ]
   });
   const values = Array.isArray(result) ? result.map(Number) : [Number(result),0,0,0,0];
