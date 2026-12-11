@@ -179,7 +179,7 @@ function parseRedisJson(raw, code) {
 export async function getSportsbookBetAcceptanceReadiness({
   redis, env = process.env, now = Date.now(),
   loadMappingCounts = async () => {
-    const result = await query(\`
+    const result = await query(`
       SELECT pm.period_code,COUNT(*)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
@@ -204,11 +204,11 @@ export async function getSportsbookBetAcceptanceReadiness({
             AND pm.outcomes='{"OVER":"OVER","UNDER":"UNDER"}'::jsonb)
         )
       GROUP BY pm.period_code
-    \`);
+    `);
     return Object.fromEntries(result.rows.map(row => [row.period_code, Number(row.count || 0)]));
   },
   loadRegularV1MappingCount = async () => {
-    const result = await query(\`
+    const result = await query(`
       SELECT COUNT(*)::int AS count
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
@@ -224,7 +224,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
         AND pm.provider_definition->>'verification_source'='observed_regular_v1_schedule_payload'
         AND catalog.settlement_rule=pm.market_code
-    \`);
+    `);
     return Number(result.rows[0]?.count || 0);
   },
   // Backward-compatible test seam; production uses period-separated counts.
