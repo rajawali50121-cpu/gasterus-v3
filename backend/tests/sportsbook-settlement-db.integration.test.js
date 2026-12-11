@@ -130,6 +130,75 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
                      mapping_version=1`,
     );
 
+    // Exercise the real migration promoter: two outcomes must not activate
+    // HT; only a complete home/draw/away bookmaker market may verify it.
+    const regularV1Probe = await pool.connect();
+    try {
+      await regularV1Probe.query("BEGIN");
+      const probeEventId = "sr:sport_event:" + Date.now() +
+        String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
+      const probeScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+      await regularV1Probe.query(
+        `INSERT INTO sportsbook_v2_events(
+           provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+           snapshot_at,provider_payload
+         ) VALUES($1,'sr:sport:1',$2,'not_started','Regular HT Probe Home','Regular HT Probe Away',now(),$3::jsonb)`,
+        [probeEventId, probeScheduledAt, JSON.stringify({
+          regularV1: {
+            scheduled: probeScheduledAt, eventStatus: "not_started",
+            startTimeConfirmed: true, replacedBy: null
+          }
+        })]
+      );
+      await regularV1Probe.query(
+        `INSERT INTO sportsbook_v2_markets(
+           provider_event_id,provider_market_key,provider_market_id,market_name,
+           is_live,is_active,snapshot_at,provider_generated_at,provider_payload
+         ) VALUES($1,'regular-v1:102|1x2_half_time','102','1x2_half_time',
+                  FALSE,TRUE,now(),now(),'{"specifiers":""}'::jsonb)`,
+        [probeEventId]
+      );
+      const insertProbePrice = async (fieldId, type, name, odds) => regularV1Probe.query(
+        `INSERT INTO sportsbook_v2_prices(
+           provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+           provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+           outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+         ) VALUES($1,'regular-v1:102|1x2_half_time','102','sr:book:regular-v1-probe',
+                  'Regular v1 Probe Book',$2,$3,$4,$5,$6,NULL,TRUE,now(),now(),'{}'::jsonb)`,
+        [probeEventId, `field:${fieldId}|${type}`, String(fieldId), type, name, odds]
+      );
+      await insertProbePrice(3, "home", "Home", "2.100000");
+      await insertProbePrice(4, "draw", "Draw", "3.200000");
+      const incompletePromotion = await regularV1Probe.query(
+        "SELECT public.activate_observed_regular_v1_ht_mappings() AS promoted"
+      );
+      assert.equal(Number(incompletePromotion.rows[0].promoted), 0);
+      await insertProbePrice(5, "away", "Away", "3.500000");
+      const completePromotion = await regularV1Probe.query(
+        "SELECT public.activate_observed_regular_v1_ht_mappings() AS promoted"
+      );
+      assert.equal(Number(completePromotion.rows[0].promoted), 1);
+      const promotedMapping = await regularV1Probe.query(
+        `SELECT mapping_status,enabled,mapping_version,outcomes,
+                provider_definition->>'verification_source' AS verification_source
+         FROM sportsbook_v2_provider_market_mappings
+         WHERE provider_product='oddscomparison-regular-v1'
+           AND sport_id='sr:sport:1' AND provider_market_id='102'
+           AND provider_market_name='1x2_half_time' AND period_code='HT'`
+      );
+      assert.equal(promotedMapping.rows[0].mapping_status, "VERIFIED");
+      assert.equal(promotedMapping.rows[0].enabled, true);
+      assert.ok(Number(promotedMapping.rows[0].mapping_version) >= 2);
+      assert.deepEqual(promotedMapping.rows[0].outcomes, {
+        HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY"
+      });
+      assert.equal(promotedMapping.rows[0].verification_source,
+        "observed_regular_v1_schedule_payload");
+    } finally {
+      await regularV1Probe.query("ROLLBACK").catch(() => {});
+      regularV1Probe.release();
+    }
+
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
     const acceptanceMarketKey = "sr:market:1|Match Winner";
     const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
