@@ -1093,14 +1093,14 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
         INSERT INTO sportsbook_v2_ticket_legs(
           id,ticket_id,leg_no,provider_event_id,provider_market_key,provider_market_id,
           provider_market_name,provider_book_id,provider_book_name,provider_selection_key,
-          provider_outcome_name,provider_outcome_type,accepted_odds,source_updated_at,
+          provider_outcome_name,provider_outcome_type,provider_product,accepted_odds,source_updated_at,
           price_received_at,market_code,outcome_code,settlement_rule,mapping_version,line_value,period_code
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
       `, [
         randomUUID(), ticketId, index + 1, row.provider_event_id, row.provider_market_key,
         row.provider_market_id, row.market_name, row.provider_book_id, row.provider_book_name,
         row.provider_selection_key, row.outcome_name, row.outcome_type,
-        row.odds_decimal, row.source_updated_at, row.received_at, row.market_code,
+        row.provider_product, row.odds_decimal, row.source_updated_at, row.received_at, row.market_code,
         outcomeCode, row.settlement_rule, row.mapping_version, row.line_value,
         row.period_code
       ]);
