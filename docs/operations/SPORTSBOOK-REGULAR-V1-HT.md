@@ -112,3 +112,6 @@ The canonical join key is the complete Soccer SR event URN, not its numeric suff
 Official references:
 - Soccer API v4 ID Handling: https://developer.sportradar.com/soccer/docs/soccer-ig-id-handling
 - Odds Comparison ID Handling: https://developer.sportradar.com/odds/docs/oc-ig-id-handling
+- Odds Comparison Regular v1 Overview: https://developer.sportradar.com/odds/v1/reference/oc-regular-overview
+- Odds Comparison Regular v1 Sport Event Markets: https://developer.sportradar.com/odds/v1/reference/oc-regular-sport-event-markets
+- Odds Comparison Regular v1 Daily Sport Schedule: https://developer.sportradar.com/odds/v1/reference/oc-regular-daily-sport-schedule
