@@ -787,20 +787,11 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
     item.providerProduct === "oddscomparison-regular-v1" &&
     item.id === "102" && item.name === "1x2_half_time"
   );
-  const providerTimestampCandidates = [
-    { source: "response.generated_at", value: market?.providerGeneratedAt },
-    { source: "market.last_updated", value: market?.lastUpdated }
-  ].map(candidate => ({
-    source: candidate.source,
-    timestamp: Date.parse(String(candidate.value || ""))
-  })).filter(candidate =>
-    Number.isFinite(candidate.timestamp) &&
-    candidate.timestamp <= nowMs + 60_000 &&
-    nowMs - candidate.timestamp <= 120_000
-  ).sort((left, right) => right.timestamp - left.timestamp);
-  const providerTimestamp = providerTimestampCandidates[0] || null;
-  if (!market || !providerTimestamp) {
-    throw new AppError(503, "generated_at/last_updated Regular v1 tidak tersedia atau lebih lama dari batas 120 detik.", "SPORTSBOOK_REGULAR_V1_DATA_STALE");
+  const providerTimestampMs = Date.parse(String(market?.providerGeneratedAt || ""));
+  if (!market || market.providerGeneratedAtInvalid === true ||
+      !Number.isFinite(providerTimestampMs) ||
+      providerTimestampMs > nowMs + 60_000 || nowMs - providerTimestampMs > 120_000) {
+    throw new AppError(503, "generated_at Regular v1 tidak tersedia atau lebih lama dari batas 120 detik.", "SPORTSBOOK_REGULAR_V1_DATA_STALE");
   }
   assert(event.id === leg.providerEventId, 503,
     "Regular v1 mengembalikan pertandingan yang berbeda.", "SPORTSBOOK_PROVIDER_EVENT_MISMATCH");
@@ -834,7 +825,7 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
     odds:String(outcome.oddsDecimal),
     lineValue:null,
     providerGeneratedAt:market.providerGeneratedAt,
-    providerTimestampSource:providerTimestamp.source,
+    providerTimestampSource:"response.generated_at",
     verifiedAt:new Date(nowMs).toISOString()
   };
 }
