@@ -11,7 +11,7 @@ import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarReques
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
 import { normalizeRegularV1SportEventMarkets } from "./regular-v1-normalize.js";
-import { reserveRegularV1Call, waitForRegularV1Request, applyRegularV1RateLimitCooldown } from "./regular-v1-quota.js";
+import { reserveRegularV1Call, getRegularV1QuotaUsage, waitForRegularV1Request, applyRegularV1RateLimitCooldown } from "./regular-v1-quota.js";
 
 const FEED_STATUS_KEY = "sportsbook:next:feed-status:v1";
 const SNAPSHOT_KEY = "sportsbook:next:snapshot:v1";
@@ -433,21 +433,27 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
   let feedStatus = null;
   let snapshot = null;
+  let regularV1Status = null;
+  let regularV1Quota = null;
   let soccerStatus = null;
   let settlementStatus = null;
   let soccerHeartbeatAt = null;
   let settlementHeartbeatAt = null;
   try {
     const [
-      statusRaw, snapshotRaw, soccerStatusRaw,
+      statusRaw, snapshotRaw, regularV1StatusRaw, soccerStatusRaw,
       soccerHeartbeatRaw, settlementStatusRaw, settlementHeartbeatRaw
     ] = await Promise.all([
       redis.get(FEED_STATUS_KEY), redis.get(SNAPSHOT_KEY),
+      redis.get("sportsbook:regular-v1:status:v1").catch(() => null),
       redis.get(SOCCER_STATUS_KEY), redis.get(SOCCER_HEARTBEAT_KEY),
       redis.get(SETTLEMENT_STATUS_KEY), redis.get(SETTLEMENT_HEARTBEAT_KEY)
     ]);
     feedStatus = parseRedisJson(statusRaw, "SPORTSBOOK_FEED_STATUS_INVALID");
     snapshot = parseRedisJson(snapshotRaw, "SPORTSBOOK_SNAPSHOT_INVALID");
+    if (regularV1StatusRaw) {
+      try { regularV1Status = JSON.parse(regularV1StatusRaw); } catch {}
+    }
     soccerStatus = parseRedisJson(soccerStatusRaw, "SOCCER_RESULTS_STATUS_INVALID");
     settlementStatus = parseRedisJson(settlementStatusRaw, "SPORTSBOOK_SETTLEMENT_STATUS_INVALID");
     const soccerTime = Date.parse(String(soccerHeartbeatRaw || ""));
@@ -501,6 +507,16 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons.push("SETTLEMENT_HEARTBEAT_STALE");
   }
 
+  if (String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true") {
+    try {
+      const regularConfig = loadRegularV1Config(env);
+      regularV1Quota = await getRegularV1QuotaUsage(redis,regularConfig,now);
+    } catch {
+      // Regular v1 remains an optional HT source; do not take healthy FT offline.
+      regularV1Quota = null;
+    }
+  }
+
   return {
     enabled: reasons.length === 0,
     reasons: [...new Set(reasons)],
@@ -508,8 +524,14 @@ export async function getSportsbookBetAcceptanceReadiness({
     requiredMappingCount: 3,
     verifiedHtMappingCount,
     requiredHtMappingCount: 1,
-    htMappingsReady: verifiedHtMappingCount === 3,
+    htMappingsReady: verifiedHtMappingCount >= 1,
     mappingWarnings: verifiedHtMappingCount >= 1 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    regularV1: {
+      enabled: String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true",
+      workerHealthy: regularV1Status?.healthy === true && regularV1Status?.complete === true,
+      completedAt: regularV1Status?.completedAt ?? null,
+      quota: regularV1Quota
+    },
     bettingLimits: {
       single: {
         minStakeIdr: bettingLimits.single.minStakeIdr,
