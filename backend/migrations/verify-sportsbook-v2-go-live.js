@@ -19,7 +19,8 @@ const requiredMigrations = [
   "055_sportsbook_v2_verify_asian_handicap_totals_mappings.sql",
   "056_sportsbook_v2_observed_soccer_ht_mappings.sql",
   "057_sportsbook_v2_ht_market_name_reconciliation.sql",
-  "058_sportsbook_v2_retire_oc_core_ht_candidates.sql"
+  "058_sportsbook_v2_retire_oc_core_ht_candidates.sql",
+  "059_sportsbook_regular_v1_ht_1x2_mapping.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -55,6 +56,7 @@ try {
       ('sportsbook_v2_ticket_legs','line_value'),
       ('sportsbook_v2_ticket_legs','period_code'),
       ('sportsbook_v2_ticket_legs','provider_event_id'),
+      ('sportsbook_v2_ticket_legs','provider_product'),
       ('sportsbook_v2_ticket_legs','ticket_id'),
       ('sportsbook_v2_tickets','settled_at')
     ) AS required(table_name, column_name)
@@ -211,7 +213,7 @@ try {
   console.log(JSON.stringify({
     status: verifiedHtMappingCount === 3 ? "verified" : "ft_verified_ht_source_unconfigured",
     migrations: requiredMigrations.length,
-    columns: 24,
+    columns: 25,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMappings: { FT: 3, HT: verifiedHtMappingCount },
