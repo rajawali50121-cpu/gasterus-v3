@@ -48,8 +48,8 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
         fetchedAt,event.providerGeneratedAt ? new Date(event.providerGeneratedAt) : null,JSON.stringify(event)
       ]);
       eventCount += 1;
-      await client.query("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=$1",[event.id]);
-      await client.query("UPDATE sportsbook_v2_prices SET is_active=FALSE WHERE provider_event_id=$1",[event.id]);
+      await client.query("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=$1 AND provider_market_key NOT LIKE 'regular-v1:%'",[event.id]);
+      await client.query("UPDATE sportsbook_v2_prices SET is_active=FALSE WHERE provider_event_id=$1 AND provider_market_key NOT LIKE 'regular-v1:%'",[event.id]);
 
       for (const market of event.markets||[]) {
         await client.query(`
@@ -106,6 +106,7 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
         WHERE e.provider_event_id=m.provider_event_id AND e.sport_id=$1
           AND e.scheduled_at >= ($2::date::timestamp AT TIME ZONE 'UTC')
           AND e.scheduled_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
+          AND m.provider_market_key NOT LIKE 'regular-v1:%'
           AND NOT (e.provider_event_id = ANY($3::text[]))
       `, params);
       await client.query(`
@@ -114,6 +115,7 @@ export async function persistSportsbookSnapshot(events, snapshotAt = new Date().
         WHERE e.provider_event_id=p.provider_event_id AND e.sport_id=$1
           AND e.scheduled_at >= ($2::date::timestamp AT TIME ZONE 'UTC')
           AND e.scheduled_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
+          AND p.provider_market_key NOT LIKE 'regular-v1:%'
           AND NOT (e.provider_event_id = ANY($3::text[]))
       `, params);
     }
