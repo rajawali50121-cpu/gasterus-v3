@@ -39,7 +39,7 @@ export function loadRegularV1Config(env = process.env) {
   const providerRemainingAtBaseline = providerQuotaPer30Days - initialCallsUsed30Days;
   const managedBudgetPer30Days = Math.min(INTERNAL_MAX_CALLS_PER_30_DAYS, providerRemainingAtBaseline);
 
-  const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 1440);
+  const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 720);
   if (pollMinutes !== 720) {
     throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 720 for the approved twice-daily schedule");
   }
