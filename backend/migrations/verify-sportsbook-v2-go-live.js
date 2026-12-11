@@ -203,15 +203,22 @@ try {
     regularHt.settlement_rule === 'SOCCER_1X2_3WAY' &&
     regularHt.source === 'official_odds_comparison_regular_v1' &&
     regularHt.requires_observed_complete_market === 'true';
+  const regularOutcomesMatch = (actual, expected) => {
+    if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return false;
+    const actualKeys = Object.keys(actual).sort();
+    const expectedKeys = Object.keys(expected).sort();
+    return JSON.stringify(actualKeys) === JSON.stringify(expectedKeys) &&
+      expectedKeys.every(key => actual[key] === expected[key]);
+  };
   const regularPendingValid = regularHt.mapping_status === 'PENDING' &&
     regularHt.enabled === false &&
     regularHt.mapping_version === 1 &&
-    JSON.stringify(regularHt.outcomes) === JSON.stringify({ home: 'HOME', draw: 'DRAW', away: 'AWAY' }) &&
+    regularOutcomesMatch(regularHt.outcomes, { home: 'HOME', draw: 'DRAW', away: 'AWAY' }) &&
     !regularHt.verification_source;
   const regularVerifiedValid = regularHt.mapping_status === 'VERIFIED' &&
     regularHt.enabled === true &&
     regularHt.mapping_version >= 2 &&
-    JSON.stringify(regularHt.outcomes) === JSON.stringify({ HOME: 'HOME', DRAW: 'DRAW', AWAY: 'AWAY' }) &&
+    regularOutcomesMatch(regularHt.outcomes, { HOME: 'HOME', DRAW: 'DRAW', AWAY: 'AWAY' }) &&
     regularHt.verification_source === 'observed_regular_v1_schedule_payload';
   if (!regularBaseValid || (!regularPendingValid && !regularVerifiedValid)) {
     throw new Error('Regular v1 Soccer HT 1X2 mapping has an unsafe or unverified state');
