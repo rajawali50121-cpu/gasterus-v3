@@ -55,7 +55,7 @@ Migration \`059_sportsbook_regular_v1_ht_1x2_mapping.sql\` seeds one disabled \`
 
 ## Freshness and ticket acceptance
 
-Regular v1 Sport Event Markets responses are revalidated synchronously before any ticket transaction begins. The source timestamp must come from the provider response (\`last_updated\` or \`generated_at\`); local receipt time is never substituted.
+Regular v1 Sport Event Markets responses are revalidated synchronously before any ticket transaction begins. Under the Trial contract used here, ticket freshness is gated by the response-level \`generated_at\`; market-level \`last_updated\` may be absent and is not substituted with local receipt time.
 
 The Trial payload may omit market-level `last_updated`; this field is not used as a ticket gate. Bulk Schedule `generated_at` is retained separately for display provenance. Ticket-time revalidation calls `/sport_events/{sport_event_id}/markets.json` and requires response-level `generated_at` to be valid, no more than 60 seconds in the future, and no older than 120 seconds. Local receipt time is never substituted. Event ID, scheduled time, confirmed prematch status, market ID/name, bookmaker, outcome field ID/type and unchanged decimal odds must all match the stored selection.
 
@@ -79,10 +79,11 @@ Worst-case bulk worker forecast:
 
 `(30 current-date refreshes + 90 future-date refreshes) × 2 pages = 240 worker calls/30 days`
 
-Including the 120-call ticket revalidation reserve gives 360 calls, leaving 440 calls of internal headroom. This is a forecast, not proof of available account quota.
-Including the 120-call ticket revalidation reserve gives 780 calls, below the 800-call internal ceiling. This is a planning projection, not a claim about actual account usage. The worker validates the configured product quota, initial usage and baseline-confirmed flag before it starts.
+Including the 120-call ticket revalidation reserve gives 360 calls, leaving 440 calls of the 800-call GASTERUS internal budget unused. This is a forecast, not proof of available account quota.
 
-Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.example\` under “Odds Comparison Regular v1”. Never copy the Prematch v2 quota or Soccer v4 quota into Regular v1 variables. If the account’s actual remaining quota cannot support the configured forecast and reserve, Regular v1 remains disabled.
+The actual provider quota is configured separately as \`SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS\`; it may be greater or smaller than 800 and must come from Regular v1 account reporting. \`SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE\` records the provider's already-consumed rolling usage. At startup, GASTERUS computes its effective managed budget as the smaller of 800 and the provider quota remaining after that baseline. The 120-call ticket reserve is carved out of that effective budget; worker calls are limited to the remainder. Configuration is rejected unless the effective budget covers at least 240 worker calls plus the 120-call ticket reserve. This is a planning check, not evidence of entitlement or live endpoint access.
+
+Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.example\` under “Odds Comparison Regular v1”. Configure the provider quota, initial rolling usage and baseline-confirmed flag from the same product's account reporting. Never copy the Prematch v2 quota or Soccer v4 quota into Regular v1 variables. If the provider's remaining quota cannot support the 240-call worker forecast plus the 120-call ticket reserve, Regular v1 remains disabled.
 
 ## Deployment sequence
 

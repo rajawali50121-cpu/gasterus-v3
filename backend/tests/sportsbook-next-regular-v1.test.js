@@ -9,7 +9,7 @@ import {
   normalizeRegularV1DailySchedule,
   normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
-import { __regularV1Quota, reserveRegularV1Call } from "../src/sportsbook-next/regular-v1-quota.js";
+import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import { shouldRefreshRegularV1Date } from "../src/sportsbook-next/regular-v1-worker.js";
 
@@ -18,7 +18,7 @@ const enabledEnv = {
   SPORTRADAR_ACCESS_LEVEL: "trial",
   SPORTRADAR_REGULAR_ENABLED: "true",
   SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
-  SPORTRADAR_REGULAR_MAX_CALLS_PER_30_DAYS: "800",
+  SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
   SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
   SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120"
 };
@@ -64,6 +64,11 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   assert.equal(config.regularBaseUrl,"https://api.sportradar.com/oddscomparison-rowt1/en/eu");
   assert.equal(config.pageSize,100);
   assert.equal(config.maxPagesPerDate,2);
+  assert.equal(config.providerQuotaPer30Days,1000);
+  assert.equal(config.internalMaxCallsPer30Days,800);
+  assert.equal(config.providerRemainingAtBaseline,1000);
+  assert.equal(config.managedBudgetPer30Days,800);
+  assert.equal(config.workerCallsLimitPer30Days,680);
   assert.equal(config.betRevalidationCallsPer30Days,120);
   assert.equal(config.minimumWorkerCalls30Days,240);
   assert.equal(config.pollIntervalMs,24*60*60*1000);
@@ -74,8 +79,16 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
     ...enabledEnv, SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED:"false"
   }), /baseline is unconfirmed/);
   assert.throws(() => loadRegularV1Config({
-    ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"500"
+    ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"641"
   }), /rolling budget is insufficient/);
+  const smallerProviderQuota=loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"500",
+    SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"100"
+  });
+  assert.equal(smallerProviderQuota.providerRemainingAtBaseline,400);
+  assert.equal(smallerProviderQuota.managedBudgetPer30Days,400);
+  assert.equal(smallerProviderQuota.workerCallsLimitPer30Days,280);
 });
 
 test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle ceilings", () => {
@@ -298,7 +311,7 @@ test("Regular v1 request timeout aborts the provider request without retry", asy
 test("Regular v1 quota reservations use isolated keys and stop at the HT revalidation reserve", async () => {
   const config=loadRegularV1Config(enabledEnv);
   let args=null;
-  const redis={eval:async(_script,values)=>{args=values;return [2,200,80,120];}};
+  const redis={eval:async(_script,values)=>{args=values;return [2,200,80,80,120];}};
   await assert.rejects(
     reserveRegularV1Call(redis,config,Date.parse("2026-12-11T00:00:00Z"),{purpose:"bet"}),
     error=>error.code==="REGULAR_V1_BET_REVALIDATION_QUOTA_EXHAUSTED"
@@ -307,6 +320,24 @@ test("Regular v1 quota reservations use isolated keys and stop at the HT revalid
     __regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,
     __regularV1Quota.WORKER_KEY,__regularV1Quota.BET_KEY
   ]);
+  assert.deepEqual(args.arguments.slice(3,6),["1000","800","120"]);
+});
+
+
+test("Regular v1 quota reports provider usage separately from its 800-call internal managed budget", async () => {
+  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"500" });
+  const redis={eval:async(script,values)=>{
+    assert.equal(script,__regularV1Quota.USAGE_SCRIPT);
+    assert.equal(values.keys[0],__regularV1Quota.ALL_KEY);
+    return [520,20,15,5];
+  }};
+  const usage=await getRegularV1QuotaUsage(redis,config,Date.parse("2026-12-11T00:00:00Z"));
+  assert.deepEqual(usage,{
+    used:520,remaining:480,limit:1000,
+    managedUsed:20,managedRemaining:480,managedLimit:500,
+    workerUsed:15,workerRemaining:365,workerLimit:380,
+    betUsed:5,betRemaining:115,betLimit:120
+  });
 });
 
 test("Regular v1 persistence deactivates only namespaced HT rows", async () => {
@@ -518,6 +549,8 @@ test("the existing worker supervisor keeps Regular v1 as an independent opt-in c
 test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
   assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
+  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local providerUsed = tonumber\(baselineCount\) \+ redis.call\('ZCARD', KEYS\[1\]\)/);
+  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local managedUsed = redis.call\('ZCARD', KEYS\[1\]\)/);
 });
 
 

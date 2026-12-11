@@ -1031,7 +1031,7 @@ function createRegularV1TicketProviderClient(redis, env) {
   return new SportradarClient({
     apiKey:config.apiKey,
     regularBaseUrl:config.regularBaseUrl,
-    maxCallsPer30Days:config.maxCallsPer30Days,
+    maxCallsPer30Days:config.providerQuotaPer30Days,
     initialCallsUsed30Days:config.initialCallsUsed30Days,
     requestTimeoutMs:config.requestTimeoutMs
   },{

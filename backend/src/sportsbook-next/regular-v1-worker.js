@@ -175,7 +175,7 @@ async function main() {
   await connectRedis();
   const client = new SportradarClient({
     apiKey:config.apiKey,regularBaseUrl:config.regularBaseUrl,
-    maxCallsPer30Days:config.maxCallsPer30Days,
+    maxCallsPer30Days:config.providerQuotaPer30Days,
     initialCallsUsed30Days:config.initialCallsUsed30Days,
     requestTimeoutMs:config.requestTimeoutMs
   },{
@@ -193,7 +193,9 @@ async function main() {
     accessLevel:config.accessLevel,pollMinutes:config.pollIntervalMs/60000,
     daysAhead:config.daysAhead,pageSize:config.pageSize,
     maxPagesPerDate:config.maxPagesPerDate,
-    quotaLimit30Days:config.maxCallsPer30Days,
+    providerQuota30Days:config.providerQuotaPer30Days,
+    initialProviderUsage30Days:config.initialCallsUsed30Days,
+    internalManagedBudget30Days:config.managedBudgetPer30Days,
     revalidationReserve:config.betRevalidationCallsPer30Days
   });
 
