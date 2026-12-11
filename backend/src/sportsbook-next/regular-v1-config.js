@@ -1,0 +1,85 @@
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+
+function positiveInteger(name, value, fallback) {
+  const parsed = Number(value ?? fallback);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) throw new Error(name + " must be a positive integer");
+  return parsed;
+}
+
+export function loadRegularV1Config(env = process.env) {
+  const enabled = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true";
+  if (!enabled) return Object.freeze({ enabled: false });
+
+  const apiKey = String(env.SPORTRADAR_API_KEY || "").trim();
+  if (!apiKey) throw new Error("SPORTRADAR_API_KEY is required for Regular v1");
+  const accessLevel = String(env.SPORTRADAR_REGULAR_ACCESS_LEVEL || env.SPORTRADAR_ACCESS_LEVEL || "trial").toLowerCase();
+  if (!["trial", "production"].includes(accessLevel)) throw new Error("SPORTRADAR_REGULAR_ACCESS_LEVEL must be trial or production");
+  if (env.SPORTRADAR_REGULAR_MAX_CALLS_PER_30_DAYS === undefined ||
+      env.SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE === undefined) {
+    throw new Error("Regular v1 requires an explicit 30-day quota and actual initial usage baseline");
+  }
+  if (String(env.SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED || "").toLowerCase() !== "true") {
+    throw new Error("Regular v1 quota baseline is unconfirmed");
+  }
+
+  const maxCallsPer30Days = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_30_DAYS", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_30_DAYS);
+  if (accessLevel === "trial" && maxCallsPer30Days > 800) {
+    throw new Error("Regular v1 Trial internal budget must not exceed 800 calls per rolling 30 days");
+  }
+  const initialCallsUsed30Days = Number(env.SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE);
+  if (!Number.isSafeInteger(initialCallsUsed30Days) || initialCallsUsed30Days < 0 || initialCallsUsed30Days > maxCallsPer30Days) {
+    throw new Error("SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE is invalid");
+  }
+
+  const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 180);
+  const daysAhead = Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
+  if (!Number.isSafeInteger(daysAhead) || daysAhead < 0 || daysAhead > 7) {
+    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must be an integer from 0 to 7");
+  }
+  const pageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 100);
+  if (pageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
+  const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 2);
+  const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * 2);
+  if (maxCallsPerCycle < maxPagesPerDate) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small");
+
+  const betRevalidationCallsPer30Days = positiveInteger(
+    "SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS",
+    env.SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS,
+    120
+  );
+  if (betRevalidationCallsPer30Days >= maxCallsPer30Days) {
+    throw new Error("Regular v1 revalidation reserve must be smaller than the 30-day quota");
+  }
+
+  const currentDatePolls = Math.ceil((30 * 24 * 60) / pollMinutes);
+  const futureDatePolls = daysAhead * 30;
+  const minimumWorkerCalls30Days = (currentDatePolls + futureDatePolls) * maxPagesPerDate;
+  const availableCalls30Days = maxCallsPer30Days - initialCallsUsed30Days;
+  if (availableCalls30Days < minimumWorkerCalls30Days + betRevalidationCallsPer30Days) {
+    throw new Error(
+      "Regular v1 rolling budget is insufficient: projected worker calls " +
+      minimumWorkerCalls30Days + ", ticket revalidation reserve " +
+      betRevalidationCallsPer30Days + ", remaining " + availableCalls30Days
+    );
+  }
+
+  const packageType = String(env.SPORTRADAR_REGULAR_PACKAGE_TYPE || "row").toLowerCase();
+  if (!["row", "us"].includes(packageType)) throw new Error("SPORTRADAR_REGULAR_PACKAGE_TYPE must be row or us");
+  const oddsFormat = String(env.SPORTRADAR_REGULAR_ODDS_FORMAT || "eu").toLowerCase();
+  if (!["eu", "us", "uk"].includes(oddsFormat)) throw new Error("SPORTRADAR_REGULAR_ODDS_FORMAT must be eu, us or uk");
+  const language = String(env.SPORTRADAR_LANGUAGE || "en").trim();
+  const accessCode = accessLevel === "trial" ? "t" : "p";
+
+  return Object.freeze({
+    enabled: true, apiKey, accessLevel, packageType, oddsFormat, language,
+    sportId: "sr:sport:1",
+    regularBaseUrl: "https://api.sportradar.com/oddscomparison-" + packageType + accessCode + "1/" + language + "/" + oddsFormat,
+    maxCallsPer30Days, initialCallsUsed30Days, betRevalidationCallsPer30Days,
+    pollIntervalMs: pollMinutes * MINUTE_MS,
+    futureRefreshIntervalMs: DAY_MS,
+    daysAhead, pageSize, maxPagesPerDate, maxCallsPerCycle,
+    minimumWorkerCalls30Days,
+    requestTimeoutMs: positiveInteger("SPORTRADAR_REGULAR_TIMEOUT_MS", env.SPORTRADAR_REGULAR_TIMEOUT_MS, 15000)
+  });
+}
