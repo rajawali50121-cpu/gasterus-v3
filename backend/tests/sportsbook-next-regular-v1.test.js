@@ -20,7 +20,7 @@ const enabledEnv = {
   SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
   SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
-  SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120"
+  SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "160"
 };
 
 const payload = {
@@ -68,10 +68,11 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   assert.equal(config.internalMaxCallsPer30Days,800);
   assert.equal(config.providerRemainingAtBaseline,1000);
   assert.equal(config.managedBudgetPer30Days,800);
-  assert.equal(config.workerCallsLimitPer30Days,680);
-  assert.equal(config.betRevalidationCallsPer30Days,120);
-  assert.equal(config.minimumWorkerCalls30Days,240);
-  assert.equal(config.pollIntervalMs,24*60*60*1000);
+  assert.equal(config.workerCallsLimitPer30Days,480);
+  assert.equal(config.headroomCallsPer30Days,160);
+  assert.equal(config.betRevalidationCallsPer30Days,160);
+  assert.equal(config.minimumWorkerCalls30Days,480);
+  assert.equal(config.pollIntervalMs,12*60*60*1000);
 });
 
 test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
@@ -81,14 +82,11 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
   assert.throws(() => loadRegularV1Config({
     ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"641"
   }), /rolling budget is insufficient/);
-  const smallerProviderQuota=loadRegularV1Config({
+  assert.throws(() => loadRegularV1Config({
     ...enabledEnv,
     SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"500",
     SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"100"
-  });
-  assert.equal(smallerProviderQuota.providerRemainingAtBaseline,400);
-  assert.equal(smallerProviderQuota.managedBudgetPer30Days,400);
-  assert.equal(smallerProviderQuota.workerCallsLimitPer30Days,280);
+  }), /rolling budget is insufficient/);
 });
 
 test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle ceilings", () => {
@@ -97,7 +95,7 @@ test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle
     ["SPORTRADAR_REGULAR_DAYS_AHEAD","2"],
     ["SPORTRADAR_REGULAR_PAGE_SIZE","101"],
     ["SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE","3"],
-    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","9"],
+    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","17"],
     ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","7"],
     ["SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS","121"]
   ]) {
@@ -113,10 +111,10 @@ test("Regular v1 worker restart defers a recent date attempt instead of repeatin
   const day=24*60*60*1000;
   for (let offset=0;offset<=3;offset+=1) {
     assert.equal(shouldRefreshRegularV1Date(offset,now,0,0),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-day+1),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-day),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-12*60*60*1000+1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-12*60*60*1000),true);
   }
-  assert.equal(shouldRefreshRegularV1Date(0,now,now-12*60*60*1000,0),false);
+  assert.equal(shouldRefreshRegularV1Date(0,now,now-12*60*60*1000,0),true);
 });
 
 test("Regular v1 aggregate publication requires all four complete, fresh UTC dates", () => {
@@ -320,23 +318,24 @@ test("Regular v1 quota reservations use isolated keys and stop at the HT revalid
     __regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,
     __regularV1Quota.WORKER_KEY,__regularV1Quota.BET_KEY
   ]);
-  assert.deepEqual(args.arguments.slice(3,6),["1000","800","120"]);
+  assert.deepEqual(args.arguments.slice(3,6),["1000","800","160"]);
+  assert.equal(args.arguments[7],"480");
 });
 
 
 test("Regular v1 quota reports provider usage separately from its 800-call internal managed budget", async () => {
-  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"500" });
+  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"200" });
   const redis={eval:async(script,values)=>{
     assert.equal(script,__regularV1Quota.USAGE_SCRIPT);
     assert.equal(values.keys[0],__regularV1Quota.ALL_KEY);
-    return [520,20,15,5];
+    return [220,20,15,5];
   }};
   const usage=await getRegularV1QuotaUsage(redis,config,Date.parse("2026-12-11T00:00:00Z"));
   assert.deepEqual(usage,{
-    used:520,remaining:480,limit:1000,
-    managedUsed:20,managedRemaining:480,managedLimit:500,
-    workerUsed:15,workerRemaining:365,workerLimit:380,
-    betUsed:5,betRemaining:115,betLimit:120
+    used:220,remaining:780,limit:1000,
+    managedUsed:20,managedRemaining:780,managedLimit:800,
+    workerUsed:15,workerRemaining:465,workerLimit:480,
+    betUsed:5,betRemaining:155,betLimit:160
   });
 });
 
