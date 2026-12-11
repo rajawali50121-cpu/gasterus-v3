@@ -421,7 +421,7 @@ function makeLeg(event,market,book,outcome){
 function renderEvent(event){
   const card=el("article","event");
   const markets=(event.markets||[]).filter(market=>marketFilterSelect?.value!=="verified"||marketHasVerifiedOutcome(market)).slice().sort((a,b)=>{
-    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2};
+    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
     return (order[String(a.id)]??9)-(order[String(b.id)]??9);
   });
   const top=el("div","event-top");
