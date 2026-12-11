@@ -274,3 +274,87 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
   );
 });
 
+
+
+test("Regular v1 schedule pagination continues after a full 100-event page and reports capped results incomplete", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const offsets=[];
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      offsets.push(Number(parsed.searchParams.get("start")));
+      const rows=offsets.length===1
+        ? Array.from({length:100},(_,i)=>({sport_event:{id:"sr:sport_event:"+i},markets:[]}))
+        : [];
+      return {ok:true,status:200,headers:{get:()=>null},json:async()=>({sport_events:rows})};
+    }
+  });
+  const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-11",{pageSize:100,maxPages:2});
+  assert.deepEqual(offsets,[0,100]);
+  assert.equal(result.pagination.complete,true);
+  assert.equal(result.pagination.received,100);
+
+  const cappedClient=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async()=>({
+      ok:true,status:200,headers:{get:()=>null},
+      json:async()=>({sport_events:Array.from({length:100},(_,i)=>({sport_event:{id:"sr:sport_event:"+i},markets:[]}))})
+    })
+  });
+  const capped=await cappedClient.getAllRegularDailySchedule("sr:sport:1","2026-12-11",{pageSize:100,maxPages:1});
+  assert.equal(capped.pagination.complete,false);
+});
+
+test("Regular v1 refuses malformed last_updated even when generated_at is otherwise recent", async () => {
+  const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
+  const nowMs=Date.parse("2026-12-11T02:31:30.000Z");
+  const malformed= {
+    generated_at:"2026-12-11T02:31:25.000Z",
+    sport_event:payload.sport_events[0].sport_event,
+    markets:structuredClone(payload.sport_events[0].markets)
+  };
+  malformed.markets[0].last_updated="not-a-timestamp";
+  const leg={
+    providerEventId:"sr:sport_event:77367786",
+    providerMarketKey:"regular-v1:102|1x2_half_time",
+    providerBookId:"sr:book:6",
+    providerSelectionKey:"field:3|home",
+    expectedOdds:"2.950",expectedOddsMicros:2950000n
+  };
+  const stored={
+    scheduled_at:"2026-12-12T12:00:00.000Z",
+    field_id:"3",outcome_type:"home",odds_decimal:"2.950"
+  };
+  assert.throws(
+    ()=>verifyRegularV1BetPrice(malformed,leg,stored,nowMs),
+    error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
+  );
+});
+
+test("V2 snapshot reconciliation explicitly excludes Regular v1 market and price rows", async () => {
+  const { readFile }=await import("node:fs/promises");
+  const { fileURLToPath }=await import("node:url");
+  const path=fileURLToPath(new URL("../src/sportsbook-next/repository.js",import.meta.url));
+  const source=await readFile(path,"utf8");
+  assert.match(source,/UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=\$1 AND provider_market_key NOT LIKE 'regular-v1:%'/);
+  assert.match(source,/UPDATE sportsbook_v2_prices SET is_active=FALSE WHERE provider_event_id=\$1 AND provider_market_key NOT LIKE 'regular-v1:%'/);
+  assert.match(source,/m\.provider_market_key NOT LIKE 'regular-v1:%'/);
+  assert.match(source,/p\.provider_market_key NOT LIKE 'regular-v1:%'/);
+});
+
+test("the existing worker supervisor keeps Regular v1 as an independent opt-in child", async () => {
+  const { readFile }=await import("node:fs/promises");
+  const { fileURLToPath }=await import("node:url");
+  const path=fileURLToPath(new URL("../src/sportsbook-next/worker-supervisor.js",import.meta.url));
+  const source=await readFile(path,"utf8");
+  assert.match(source,/name: "regular-v1-ht"/);
+  assert.match(source,/SPORTRADAR_REGULAR_ENABLED/);
+  assert.match(source,/regular-v1-worker\.js/);
+});
