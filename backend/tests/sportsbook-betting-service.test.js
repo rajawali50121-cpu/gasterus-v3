@@ -17,6 +17,7 @@ import {
 
 const getReadiness = options => getSportsbookBetAcceptanceReadiness({
   loadResultPollingDemand: async () => ({ openDateCount: 0, correctionDateCount: 0 }),
+  loadRegularV1MappingCount: async () => 0,
   ...options
 });
 
@@ -342,9 +343,9 @@ test("member readiness response never discloses global reserve or provider quota
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
     verifiedMappingCount: 3,
     requiredMappingCount: 3,
-    verifiedHtMappingCount: 2,
-    requiredHtMappingCount: 3,
-    mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    verifiedHtMappingCount: 1,
+    requiredHtMappingCount: 1,
+    mappingWarnings: [],
     riskReserveBalance: 123456,
     requiredRiskReserveBalance: 5000000000,
     soccerQuota: { used: 700, limit: 800, remaining: 100, requiredCalls: 33 },
@@ -361,7 +362,7 @@ test("member readiness response never discloses global reserve or provider quota
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
     marketMappings: {
       FT: { verified: 3, required: 3, ready: true },
-      HT: { verified: 2, required: 3, ready: false }
+      HT: { verified: 1, required: 1, ready: true }
     },
     mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
     kickoffCutoffMinutes: 5,
@@ -822,4 +823,21 @@ test("readiness never counts OC Core-derived v2 Soccer HT mappings", async () =>
   assert.equal(complete.verifiedHtMappingCount, 0);
   assert.equal(complete.htMappingsReady, false);
   assert.deepEqual(complete.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
+});
+
+
+test("Regular v1 mapping readiness is counted independently from retired Prematch v2 HT mappings", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCounts: async () => ({ FT:3, HT:3 }),
+    loadRegularV1MappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(readiness.enabled,true);
+  assert.equal(readiness.verifiedMappingCount,3);
+  assert.equal(readiness.verifiedHtMappingCount,1);
+  assert.equal(readiness.requiredHtMappingCount,1);
+  assert.equal(readiness.htMappingsReady,true);
+  assert.deepEqual(readiness.mappingWarnings,[]);
 });
