@@ -678,7 +678,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
            p.provider_book_id, p.provider_book_name, p.provider_selection_key,
            p.outcome_type, p.outcome_name,
            p.odds_decimal::text AS odds_decimal, p.line_value, p.is_active AS price_active,
-           p.source_updated_at, p.received_at,
+           COALESCE(p.source_updated_at,m.provider_generated_at) AS source_updated_at, p.received_at,
            mapped.market_code, mapped.settlement_rule, mapped.mapping_status,
            mapped.mapping_version, mapped.period_code, mapped.outcomes,
            mapped.mapping_count
