@@ -123,24 +123,20 @@ try {
     },
     {
       period: "HT", id: "sr:market:60", code: "SOCCER_1X2_3WAY",
-      outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" },
-      verificationSource: "observed_production_prematch_odds"
+      outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" }
     },
     {
       period: "HT", id: "sr:market:66", code: "SOCCER_ASIAN_HANDICAP_2WAY",
-      outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" },
-      verificationSource: "observed_production_prematch_odds"
+      outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" }
     },
     {
       period: "HT", id: "sr:market:68", code: "SOCCER_TOTALS_2WAY",
-      outcomes: { OVER: "OVER", UNDER: "UNDER" },
-      verificationSource: "observed_production_prematch_odds"
+      outcomes: { OVER: "OVER", UNDER: "UNDER" }
     }
   ];
   if (mapping.rows.length !== expectedMappings.length) {
     throw new Error(`Expected three FT mappings and three HT mapping candidates; found ${mapping.rows.length}`);
   }
-  let verifiedHtMappingCount = 0;
   let pendingHtMappingCount = 0;
   for (const expected of expectedMappings) {
     const row = mapping.rows.find(item =>
@@ -168,15 +164,16 @@ try {
       }
       continue;
     }
-    const htVerified = row.mapping_status === "VERIFIED" && row.enabled === true &&
-      row.mapping_version >= 2 && row.verification_source === expected.verificationSource;
     const htPending = row.mapping_status === "PENDING" && row.enabled === false &&
       row.mapping_version === 1 && !row.verification_source &&
       row.disabled_reason === "OC_US_V2_DOES_NOT_PROVIDE_SOCCER_HT_MARKETS";
-    if (htVerified) verifiedHtMappingCount += 1;
-    else if (htPending) pendingHtMappingCount += 1;
-    else throw new Error(`Official Soccer HT mapping has an unsafe state: ${expected.id}`);
+    if (htPending) pendingHtMappingCount += 1;
+    else throw new Error(`Legacy Prematch v2 HT mapping is not retired: ${expected.id}`);
   }
+  if (pendingHtMappingCount !== 3) {
+    throw new Error(`Expected all three legacy Prematch v2 HT candidates to remain retired; found ${pendingHtMappingCount}/3`);
+  }
+
   // Legacy Prematch v2 HT candidates must remain retired. Regular v1 is
   // the only supported HT odds source and has exactly one Soccer 1X2 mapping.
   const regularV1Mapping = await pool.query(`
