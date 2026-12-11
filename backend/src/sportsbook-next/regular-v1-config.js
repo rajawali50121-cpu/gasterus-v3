@@ -1,6 +1,9 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const INTERNAL_MAX_CALLS_PER_30_DAYS = 800;
+const WORKER_CALLS_PER_30_DAYS = 480;
+const BET_REVALIDATION_CALLS_PER_30_DAYS = 160;
+const HEADROOM_CALLS_PER_30_DAYS = 160;
 
 function positiveInteger(name, value, fallback) {
   const parsed = Number(value ?? fallback);
@@ -37,8 +40,8 @@ export function loadRegularV1Config(env = process.env) {
   const managedBudgetPer30Days = Math.min(INTERNAL_MAX_CALLS_PER_30_DAYS, providerRemainingAtBaseline);
 
   const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 1440);
-  if (pollMinutes !== 1440) {
-    throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 1440 for the Regular v1 daily schedule");
+  if (pollMinutes !== 720) {
+    throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 720 for the approved twice-daily schedule");
   }
   const daysAhead = Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
   if (daysAhead !== 3) {
@@ -49,7 +52,7 @@ export function loadRegularV1Config(env = process.env) {
   const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 2);
   if (maxPagesPerDate > 2) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 2");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
-  if (maxCallsPerCycle > 8) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 8");
+  if (maxCallsPerCycle > 16) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 16");
   if (maxCallsPerCycle < maxPagesPerDate * (daysAhead + 1)) {
     throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
   }
@@ -59,17 +62,15 @@ export function loadRegularV1Config(env = process.env) {
     env.SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS,
     120
   );
-  if (betRevalidationCallsPer30Days > 120) {
-    throw new Error("SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS cannot exceed 120");
+  if (betRevalidationCallsPer30Days !== BET_REVALIDATION_CALLS_PER_30_DAYS) {
+    throw new Error("SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS must be 160 for the approved reserve");
   }
   if (betRevalidationCallsPer30Days >= managedBudgetPer30Days) {
     throw new Error("Regular v1 ticket reserve must be smaller than the effective GASTERUS budget");
   }
 
-  const currentDatePolls = Math.ceil((30 * 24 * 60) / pollMinutes);
-  const futureDatePolls = daysAhead * 30;
-  const minimumWorkerCalls30Days = (currentDatePolls + futureDatePolls) * maxPagesPerDate;
-  if (managedBudgetPer30Days < minimumWorkerCalls30Days + betRevalidationCallsPer30Days) {
+  const minimumWorkerCalls30Days = WORKER_CALLS_PER_30_DAYS;
+  if (managedBudgetPer30Days < minimumWorkerCalls30Days + betRevalidationCallsPer30Days + HEADROOM_CALLS_PER_30_DAYS) {
     throw new Error(
       "Regular v1 rolling budget is insufficient: projected worker calls " +
       minimumWorkerCalls30Days + ", ticket revalidation reserve " +
@@ -78,7 +79,11 @@ export function loadRegularV1Config(env = process.env) {
       providerRemainingAtBaseline
     );
   }
-  const workerCallsLimitPer30Days = managedBudgetPer30Days - betRevalidationCallsPer30Days;
+  const workerCallsLimitPer30Days = WORKER_CALLS_PER_30_DAYS;
+  const headroomCallsPer30Days = managedBudgetPer30Days - workerCallsLimitPer30Days - betRevalidationCallsPer30Days;
+  if (headroomCallsPer30Days < HEADROOM_CALLS_PER_30_DAYS) {
+    throw new Error("Regular v1 must preserve at least 160 calls of internal headroom");
+  }
 
   const packageType = String(env.SPORTRADAR_REGULAR_PACKAGE_TYPE || "row").toLowerCase();
   if (!["row", "us"].includes(packageType)) throw new Error("SPORTRADAR_REGULAR_PACKAGE_TYPE must be row or us");
@@ -94,7 +99,7 @@ export function loadRegularV1Config(env = process.env) {
     providerQuotaPer30Days, initialCallsUsed30Days,
     internalMaxCallsPer30Days: INTERNAL_MAX_CALLS_PER_30_DAYS,
     providerRemainingAtBaseline, managedBudgetPer30Days,
-    workerCallsLimitPer30Days, betRevalidationCallsPer30Days,
+    workerCallsLimitPer30Days, betRevalidationCallsPer30Days, headroomCallsPer30Days,
     pollIntervalMs: pollMinutes * MINUTE_MS,
     futureRefreshIntervalMs: DAY_MS,
     daysAhead, pageSize, maxPagesPerDate, maxCallsPerCycle,
