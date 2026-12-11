@@ -54,7 +54,7 @@ export async function persistRegularV1Snapshot(
 
       // Shared event metadata is not replaced by Regular v1. This isolates
       // source-specific market/price writes while retaining the canonical SR ID.
-      await client.query(\`
+      await client.query(`
         INSERT INTO sportsbook_v2_events(
           provider_event_id,sport_id,competition_id,competition_name,scheduled_at,event_status,
           home_name,away_name,snapshot_at,provider_payload,updated_at
@@ -68,7 +68,7 @@ export async function persistRegularV1Snapshot(
           provider_payload=sportsbook_v2_events.provider_payload ||
             jsonb_build_object('regularV1',excluded.provider_payload->'regularV1'),
           updated_at=now()
-      \`, [
+      `, [
         event.id,event.sportId,event.competitionId,event.competition,event.scheduled,
         event.status || "unknown",event.home,event.away,fetchedAt,
         JSON.stringify({ regularV1: regularPayload })
@@ -96,7 +96,7 @@ export async function persistRegularV1Snapshot(
           periodCode: "HT",
           specifiers: ""
         };
-        await client.query(\`
+        await client.query(`
           INSERT INTO sportsbook_v2_markets(
             provider_event_id,provider_market_key,provider_market_id,market_name,
             is_live,is_active,snapshot_at,provider_generated_at,provider_payload
@@ -106,7 +106,7 @@ export async function persistRegularV1Snapshot(
             snapshot_at=excluded.snapshot_at,
             provider_generated_at=excluded.provider_generated_at,
             provider_payload=excluded.provider_payload
-        \`, [
+        `, [
           event.id,market.key,"102",market.name,market.live !== false,fetchedAt,
           market.providerGeneratedAt ? new Date(market.providerGeneratedAt) : null,
           JSON.stringify(marketPayload)
@@ -117,7 +117,7 @@ export async function persistRegularV1Snapshot(
           for (const outcome of book.outcomes || []) {
             const odds = Number(outcome.oddsDecimal);
             if (!Number.isFinite(odds) || odds <= 1) continue;
-            await client.query(\`
+            await client.query(`
               INSERT INTO sportsbook_v2_prices(
                 provider_event_id,provider_market_key,provider_market_id,
                 provider_book_id,provider_book_name,provider_selection_key,
@@ -139,7 +139,7 @@ export async function persistRegularV1Snapshot(
                 source_updated_at=excluded.source_updated_at,
                 received_at=excluded.received_at,
                 provider_payload=excluded.provider_payload
-            \`, [
+            `, [
               event.id,market.key,"102",book.id,book.name,
               outcome.selectionKey,String(outcome.fieldId),String(outcome.fieldId),
               outcome.type,outcome.name,odds,outcome.openingOddsDecimal,
@@ -155,7 +155,7 @@ export async function persistRegularV1Snapshot(
     // Scope reconciliation affects Regular v1 rows only. FT V2 rows with the
     // same provider_event_id are never deactivated by this worker.
     for (const scope of normalizedScopes.values()) {
-      await client.query(\`
+      await client.query(`
         UPDATE sportsbook_v2_markets m SET is_active=FALSE
         FROM sportsbook_v2_events e
         WHERE e.provider_event_id=m.provider_event_id
@@ -164,8 +164,8 @@ export async function persistRegularV1Snapshot(
           AND e.scheduled_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
           AND m.provider_market_key LIKE 'regular-v1:%'
           AND NOT (e.provider_event_id = ANY($3::text[]))
-      \`, [scope.sportId,scope.date,scope.ids]);
-      await client.query(\`
+      `, [scope.sportId,scope.date,scope.ids]);
+      await client.query(`
         UPDATE sportsbook_v2_prices p SET is_active=FALSE
         FROM sportsbook_v2_events e
         WHERE e.provider_event_id=p.provider_event_id
@@ -174,7 +174,7 @@ export async function persistRegularV1Snapshot(
           AND e.scheduled_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
           AND p.provider_market_key LIKE 'regular-v1:%'
           AND NOT (e.provider_event_id = ANY($3::text[]))
-      \`, [scope.sportId,scope.date,scope.ids]);
+      `, [scope.sportId,scope.date,scope.ids]);
     }
 
     const promoter = await client.query(
