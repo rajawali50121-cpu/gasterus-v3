@@ -43,7 +43,9 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
       if (!Array.isArray(market.books)) throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
       const updatedAt = validTimestamp(market.last_updated);
       const generatedAt = validTimestamp(feedGeneratedAt);
-      const providerTimestamp = updatedAt || generatedAt;
+      // generated_at describes response generation, not the market price's
+      // last update. It must never be substituted for last_updated.
+      const providerTimestamp = updatedAt;
       const timestampInvalid = market.last_updated != null && !updatedAt;
       const books = market.books.flatMap(book => {
         if (!book?.id || isRemoved(book.removed)) return [];
@@ -74,6 +76,7 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
         providerProduct: PROVIDER_PRODUCT, periodCode:"HT", providerMarketId:String(MARKET_ID),
         providerTimestampRequired:true, providerGeneratedAt:providerTimestamp,
         providerGeneratedAtInvalid:timestampInvalid, lastUpdated:updatedAt,
+        responseGeneratedAt:generatedAt,
         live: status === "not_started" && startTimeConfirmed ? false : true,
         marketSnapshotAt:fetchedAt, specifiers:"", books
       };
