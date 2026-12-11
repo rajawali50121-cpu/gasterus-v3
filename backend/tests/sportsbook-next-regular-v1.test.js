@@ -381,3 +381,57 @@ test("Regular v1 usage script initializes and rolls the baseline like the reserv
   assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', 0, 'captured_at', now/);
   assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
 });
+
+
+test("Regular v1 pagination completes exact full-page totals from documented response headers", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const offsets=[];
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const start=Number(parsed.searchParams.get("start"));
+      offsets.push(start);
+      const rows=Array.from({length:100},(_,i)=>({
+        sport_event:{id:"sr:sport_event:"+(start+i)},markets:[]
+      }));
+      return {
+        ok:true,status:200,
+        headers:{get:name=>{
+          if(name==="x-offset")return String(start);
+          if(name==="x-result")return "100";
+          if(name==="x-max-results")return "200";
+          return null;
+        }},
+        json:async()=>({sport_events:rows})
+      };
+    }
+  });
+  const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-11",{pageSize:100,maxPages:2});
+  assert.deepEqual(offsets,[0,100]);
+  assert.deepEqual(result.pagination,{pages:2,received:200,total:200,complete:true});
+});
+
+test("Regular v1 rejects a short page before the advertised pagination total", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async()=>({
+      ok:true,status:200,
+      headers:{get:name=>name==="x-max-results"?"150":name==="x-result"?"50":null},
+      json:async()=>({sport_events:Array.from({length:50},(_,i)=>({
+        sport_event:{id:"sr:sport_event:"+i},markets:[]
+      }))})
+    })
+  });
+  await assert.rejects(
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-11",{pageSize:100,maxPages:2}),
+    error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_SHORT_PAGE"
+  );
+});
