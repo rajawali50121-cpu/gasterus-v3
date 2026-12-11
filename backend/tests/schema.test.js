@@ -217,6 +217,9 @@ test('Regular v1 HT migration and go-live verifier require ticket leg provider_p
   assert.ok(verifier.includes("regularV1HtMappingCount !== 1"));
   assert.ok(verifier.includes("PENDING_OBSERVED_REGULAR_V1_MARKET"));
   assert.ok(verifier.includes("retiredPrematchV2HtCandidates"));
+  assert.ok(verifier.includes("Legacy Prematch v2 HT mapping is not retired"));
+  assert.ok(verifier.includes("pendingHtMappingCount !== 3"));
+  assert.doesNotMatch(verifier,/const htVerified =/);
   assert.ok(migration.includes('ADD COLUMN IF NOT EXISTS provider_product TEXT'));
   assert.ok(migration.includes("'oddscomparison-regular-v1'"));
   assert.ok(migration.includes("'PENDING'"));
