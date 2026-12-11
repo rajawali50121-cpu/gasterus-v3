@@ -523,7 +523,7 @@ test("Regular v1 HT merges by canonical SR event ID and is bettable only with a 
     settlement_rule:"SOCCER_1X2_3WAY"
   }];
   const result=await readPublicSportsbookSnapshot({
-    redis,now,loadMappings:async()=>({rows:mappingRows})
+    redis,now,regularV1Enabled:true,loadMappings:async()=>({rows:mappingRows})
   });
   assert.equal(result.events.length,1);
   assert.deepEqual(result.events[0].markets.map(market=>market.providerProduct||"oddscomparison-prematch-v2"),
@@ -577,7 +577,7 @@ test("Regular v1 HT remains display-only when worker heartbeat is missing or sta
     market_code:"SOCCER_1X2_3WAY",settlement_rule:"SOCCER_1X2_3WAY"
   }];
   const result=await readPublicSportsbookSnapshot({
-    redis,now,loadMappings:async()=>({rows})
+    redis,now,regularV1Enabled:true,loadMappings:async()=>({rows})
   });
   const ht=result.events[0].markets.find(market=>market.providerProduct==="oddscomparison-regular-v1");
   assert.ok(ht);
