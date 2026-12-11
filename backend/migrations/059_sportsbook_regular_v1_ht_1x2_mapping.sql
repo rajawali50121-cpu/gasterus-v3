@@ -62,7 +62,8 @@ BEGIN
         AND market.is_active=TRUE
         AND market.is_live=FALSE
         AND event.sport_id='sr:sport:1'
-        AND event.event_status='not_started'
+        AND COALESCE(event.provider_payload->'regularV1'->>'eventStatus',event.event_status)='not_started'
+        AND COALESCE((event.provider_payload->'regularV1'->>'startTimeConfirmed')::boolean,FALSE)=TRUE
         AND price.is_active=TRUE
         AND price.odds_decimal > 1
       GROUP BY event.provider_event_id,market.provider_market_key,price.provider_book_id
