@@ -205,11 +205,19 @@ test('OC Core-derived Soccer HT v2 candidates are retired without touching HT re
 });
 
 
-test('Regular v1 HT migration and go-live verifier require ticket leg provider_product',async()=>{
+test('Regular v1 HT migration and go-live verifier require ticket leg provider_product and validate its sole HT mapping',async()=>{
   const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
   const migration = await readFile(new URL('../migrations/059_sportsbook_regular_v1_ht_1x2_mapping.sql',import.meta.url),'utf8');
   assert.ok(verifier.includes('"059_sportsbook_regular_v1_ht_1x2_mapping.sql"'));
   assert.ok(verifier.includes("('sportsbook_v2_ticket_legs','provider_product')"));
   assert.ok(verifier.includes('columns: 25'));
+  assert.ok(verifier.includes("pm.provider_product='oddscomparison-regular-v1'"));
+  assert.ok(verifier.includes("pm.provider_market_id='102'"));
+  assert.ok(verifier.includes("pm.provider_market_name='1x2_half_time'"));
+  assert.ok(verifier.includes("regularV1HtMappingCount !== 1"));
+  assert.ok(verifier.includes("PENDING_OBSERVED_REGULAR_V1_MARKET"));
+  assert.ok(verifier.includes("retiredPrematchV2HtCandidates"));
   assert.ok(migration.includes('ADD COLUMN IF NOT EXISTS provider_product TEXT'));
+  assert.ok(migration.includes("'oddscomparison-regular-v1'"));
+  assert.ok(migration.includes("'PENDING'"));
 });
