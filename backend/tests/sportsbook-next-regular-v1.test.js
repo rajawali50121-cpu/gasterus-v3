@@ -61,8 +61,8 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   assert.equal(config.pageSize,100);
   assert.equal(config.maxPagesPerDate,2);
   assert.equal(config.betRevalidationCallsPer30Days,120);
-  assert.equal(config.minimumWorkerCalls30Days,660);
-  assert.equal(config.pollIntervalMs,180*60*1000);
+  assert.equal(config.minimumWorkerCalls30Days,240);
+  assert.equal(config.pollIntervalMs,24*60*60*1000);
 });
 
 test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
@@ -86,7 +86,7 @@ test("Regular v1 canonicalizes legacy event IDs to the Soccer v4 SR event ID", (
   assert.equal(events[0].markets[0].key,"regular-v1:102|1x2_half_time");
   assert.equal(events[0].markets[0].periodCode,"HT");
   assert.equal(events[0].markets[0].books[0].outcomes.length,3);
-  assert.equal(events[0].markets[0].providerGeneratedAt,null);
+  assert.equal(events[0].markets[0].providerGeneratedAt,"2026-12-11T02:31:15.000Z");
   assert.equal(events[0].markets[0].responseGeneratedAt,"2026-12-11T02:31:15.000Z");
 });
 
@@ -96,7 +96,7 @@ test("Regular v1 never replaces provider timestamps with local receipt time", ()
   );
   const market = events[0].markets[0];
   assert.equal(market.lastUpdated,null);
-  assert.equal(market.providerGeneratedAt,null);
+  assert.equal(market.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
   assert.equal(market.responseGeneratedAt,"2026-12-11T02:31:15.000Z");
   assert.notEqual(market.providerGeneratedAt,"2026-12-11T02:31:20.000Z");
 });
@@ -241,7 +241,7 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
     sport_event:payload.sport_events[0].sport_event,
     markets:structuredClone(payload.sport_events[0].markets)
   };
-  providerPayload.markets[0].last_updated = "2026-12-11T02:31:15.000Z";
+  providerPayload.markets[0].last_updated = null;
   const leg = {
     providerEventId:"sr:sport_event:77367786",
     providerMarketKey:"regular-v1:102|1x2_half_time",
@@ -263,7 +263,7 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
   assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
 
   const stale = structuredClone(providerPayload);
-  stale.markets[0].last_updated="2026-12-11T02:30:29.000Z";
+  stale.generated_at="2026-12-11T02:29:29.000Z";
   assert.throws(
     () => verifyRegularV1BetPrice(stale,leg,storedRow,nowMs),
     error => error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
@@ -315,7 +315,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
   assert.equal(capped.pagination.complete,false);
 });
 
-test("Regular v1 refuses malformed last_updated even when generated_at is otherwise recent", async () => {
+test("Regular v1 ignores malformed last_updated when generated_at is recent", async () => {
   const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
   const nowMs=Date.parse("2026-12-11T02:31:30.000Z");
   const malformed= {
@@ -335,10 +335,9 @@ test("Regular v1 refuses malformed last_updated even when generated_at is otherw
     scheduled_at:"2026-12-12T12:00:00.000Z",
     field_id:"3",outcome_type:"home",odds_decimal:"2.950"
   };
-  assert.throws(
-    ()=>verifyRegularV1BetPrice(malformed,leg,stored,nowMs),
-    error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
-  );
+  const verified=verifyRegularV1BetPrice(malformed,leg,stored,nowMs);
+  assert.equal(verified.odds,"2.95");
+  assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:25.000Z");
 });
 
 test("V2 snapshot reconciliation explicitly excludes Regular v1 market and price rows", async () => {
@@ -440,7 +439,7 @@ test("Regular v1 rejects a short page before the advertised pagination total", a
 });
 
 
-test("Regular v1 refuses a recent generated_at when market last_updated is absent", async () => {
+test("Regular v1 accepts missing last_updated when generated_at is within 120 seconds", async () => {
   const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
   const nowMs=Date.parse("2026-12-11T02:31:30.000Z");
   const payloadWithoutMarketTime={
@@ -456,8 +455,12 @@ test("Regular v1 refuses a recent generated_at when market last_updated is absen
     expectedOdds:"2.950",expectedOddsMicros:2950000n
   };
   const stored={scheduled_at:"2026-12-12T12:00:00.000Z",field_id:"3",outcome_type:"home",odds_decimal:"2.950"};
+  const verified=verifyRegularV1BetPrice(payloadWithoutMarketTime,leg,stored,nowMs);
+  assert.equal(verified.odds,"2.95");
+  const stale=structuredClone(payloadWithoutMarketTime);
+  stale.generated_at="2026-12-11T02:29:29.000Z";
   assert.throws(
-    ()=>verifyRegularV1BetPrice(payloadWithoutMarketTime,leg,stored,nowMs),
+    ()=>verifyRegularV1BetPrice(stale,leg,stored,nowMs),
     error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
   );
 });

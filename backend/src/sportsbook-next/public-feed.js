@@ -3,6 +3,7 @@ import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
 const MAX_PREMATCH_ODDS_AGE_MS = 3 * 60 * 60 * 1000;
+const MAX_REGULAR_V1_BULK_AGE_MS = 26 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 function normalizeProviderMarketName(value) {
@@ -59,13 +60,15 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
   if (!market || market.live === true || isRemoved(market.removed) ||
       !Array.isArray(market.books)) return null;
 
+  const sourceMaxAgeMs = market.providerProduct === "oddscomparison-regular-v1"
+    ? MAX_REGULAR_V1_BULK_AGE_MS : maxOddsAgeMs;
   const marketTimestamp = market.marketSnapshotAt ?? event.marketSnapshotAt;
-  const marketFresh = Boolean(parseFreshTimestamp(marketTimestamp, now, maxOddsAgeMs));
+  const marketFresh = Boolean(parseFreshTimestamp(marketTimestamp, now, sourceMaxAgeMs));
   const marketProviderTimestamp = market.providerGeneratedAt ?? event.providerGeneratedAt;
   const providerFresh = market.providerTimestampRequired === true
-    ? Boolean(marketProviderTimestamp && parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs))
+    ? Boolean(marketProviderTimestamp && parseFreshTimestamp(marketProviderTimestamp, now, sourceMaxAgeMs))
     : marketProviderTimestamp == null
-      ? true : Boolean(parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs));
+      ? true : Boolean(parseFreshTimestamp(marketProviderTimestamp, now, sourceMaxAgeMs));
   const freshForBetting = marketFresh && providerFresh &&
     market.providerGeneratedAtInvalid !== true && event.providerGeneratedAtInvalid !== true &&
     market.live === false;
@@ -164,9 +167,9 @@ export async function readPublicSportsbookSnapshot({
         regularV1Status?.complete === true &&
         Number.isFinite(regularV1HeartbeatAt) &&
         regularV1HeartbeatAt <= now + 60_000 &&
-        now - regularV1HeartbeatAt <= 9 * 60 * 60 * 1000;
+        now - regularV1HeartbeatAt <= MAX_REGULAR_V1_BULK_AGE_MS;
       const regularV1Snapshot = JSON.parse(regularV1Raw);
-      const regularV1Age = parseFreshTimestamp(regularV1Snapshot?.fetchedAt, now, maxAgeMs);
+      const regularV1Age = parseFreshTimestamp(regularV1Snapshot?.fetchedAt, now, Math.max(maxAgeMs, MAX_REGULAR_V1_BULK_AGE_MS));
       if (regularV1Snapshot?.complete === true && regularV1Age &&
           regularV1Snapshot?.sportId === "sr:sport:1" &&
           Array.isArray(regularV1Snapshot.events)) {

@@ -43,10 +43,10 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
       if (!Array.isArray(market.books)) throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
       const updatedAt = validTimestamp(market.last_updated);
       const generatedAt = validTimestamp(feedGeneratedAt);
-      // generated_at describes response generation, not the market price's
-      // last update. It must never be substituted for last_updated.
-      const providerTimestamp = updatedAt;
-      const timestampInvalid = market.last_updated != null && !updatedAt;
+      // Trial payloads may omit market.last_updated. Ticket-time freshness is
+      // bounded by response-level generated_at, never local receipt time.
+      const providerTimestamp = generatedAt;
+      const timestampInvalid = !generatedAt;
       const books = market.books.flatMap(book => {
         if (!book?.id || isRemoved(book.removed)) return [];
         if (!Array.isArray(book.outcomes)) throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
@@ -74,7 +74,7 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
       return {
         id: String(MARKET_ID), key: MARKET_KEY, name: MARKET_NAME,
         providerProduct: PROVIDER_PRODUCT, periodCode:"HT", providerMarketId:String(MARKET_ID),
-        providerTimestampRequired:true, providerGeneratedAt:providerTimestamp,
+        providerTimestampRequired:false, providerGeneratedAt:providerTimestamp,
         providerGeneratedAtInvalid:timestampInvalid, lastUpdated:updatedAt,
         responseGeneratedAt:generatedAt,
         live: status === "not_started" && startTimeConfirmed ? false : true,

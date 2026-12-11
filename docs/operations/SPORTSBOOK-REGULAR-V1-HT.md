@@ -57,9 +57,9 @@ Migration \`059_sportsbook_regular_v1_ht_1x2_mapping.sql\` seeds one disabled \`
 
 Regular v1 Sport Event Markets responses are revalidated synchronously before any ticket transaction begins. The source timestamp must come from the provider response (\`last_updated\` or \`generated_at\`); local receipt time is never substituted.
 
-The endpoint’s documented 60-second cache TTL is applied to the V1 ticket-time provider timestamp. If the timestamp is missing, malformed, in the future beyond clock-skew tolerance, or older than 60 seconds, the ticket is rejected. Event ID, scheduled time, prematch status, market ID/name, bookmaker, outcome field ID/type and unchanged decimal odds must all match the stored selection.
+The Trial payload may omit market-level `last_updated`; this field is not used as a ticket gate. Bulk Schedule `generated_at` is retained separately for display provenance. Ticket-time revalidation calls `/sport_events/{sport_event_id}/markets.json` and requires response-level `generated_at` to be valid, no more than 60 seconds in the future, and no older than 120 seconds. Local receipt time is never substituted. Event ID, scheduled time, confirmed prematch status, market ID/name, bookmaker, outcome field ID/type and unchanged decimal odds must all match the stored selection.
 
-The cached member feed requires both a fresh provider timestamp and a fresh Regular v1 worker status before HT selections become bettable. Missing/stale worker status or provider timestamp makes the market display-only. FT freshness and ticket-time checks remain unchanged.
+Public HT odds come from the daily bulk snapshot and may be up to 26 hours old; they are eligible for display/selection only while the bulk snapshot and worker status remain within that window. This does not authorize acceptance at the displayed price: ticket creation always performs a separate on-demand `markets.json` revalidation with the 120-second `generated_at` gate. FT freshness and ticket-time checks remain unchanged.
 
 ## Trial quota plan
 
@@ -67,18 +67,19 @@ Regular v1 quota accounting is independent from Prematch v2 and Soccer v4. Its r
 
 Defaults for planning only:
 
-- Daily polling interval: 180 minutes.
-- Future date horizon: 3 dates; each future date refreshed once daily.
+- Bulk refresh interval: once per 24 hours for the current UTC date.
+- Future date horizon: 3 dates; each future date is refreshed once daily.
 - Page size: 100 events, maximum documented.
-- Safety limit: 2 pages per date; an incomplete result is never published.
-- Worker cycle cap: 4 calls.
-- Ticket-time Regular v1 revalidation reserve: 120 calls per rolling 30 days.
+- Safety limit: 2 pages per date; incomplete results are never published.
+- Worker cycle cap: 8 requests (four dates × two pages).
+- Ticket-time `markets.json` revalidation reserve: 120 calls per rolling 30 days.
 - Internal Trial ceiling: 800 calls per rolling 30 days.
 
-Worst-case worker forecast with two pages for each poll:
+Worst-case bulk worker forecast:
 
-\`(240 current-date polls + 90 future-date refreshes) × 2 pages = 660 worker calls/30 days\`
+`(30 current-date refreshes + 90 future-date refreshes) × 2 pages = 240 worker calls/30 days`
 
+Including the 120-call ticket revalidation reserve gives 360 calls, leaving 440 calls of internal headroom. This is a forecast, not proof of available account quota.
 Including the 120-call ticket revalidation reserve gives 780 calls, below the 800-call internal ceiling. This is a planning projection, not a claim about actual account usage. The worker validates the configured product quota, initial usage and baseline-confirmed flag before it starts.
 
 Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.example\` under “Odds Comparison Regular v1”. Never copy the Prematch v2 quota or Soccer v4 quota into Regular v1 variables. If the account’s actual remaining quota cannot support the configured forecast and reserve, Regular v1 remains disabled.
@@ -89,7 +90,7 @@ Required Railway sealed variables are listed in \`backend/.env.sportsbook-v2.exa
 2. Apply migration 059 through the existing numeric migration runner only after approval.
 3. Record actual Regular v1 Trial quota and usage in Railway sealed variables; keep \`SPORTRADAR_REGULAR_ENABLED=false\` until that evidence exists.
 4. Enable the Regular v1 worker only after the quota baseline is confirmed. This does not enable betting by itself.
-5. Verify Regular v1 worker heartbeat, complete schedule pagination, HT mapping count, and source timestamp freshness.
+5. Verify once-daily Regular v1 bulk heartbeat, complete schedule pagination, HT mapping count, and on-demand ticket-time `generated_at <= 120 seconds` revalidation.
 6. Verify FT remains unchanged; verify HT bet revalidation and Soccer v4 HT settlement end-to-end.
 7. Only then consider changing the production betting switches under the normal financial readiness gate.
 
