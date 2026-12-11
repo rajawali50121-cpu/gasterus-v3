@@ -259,6 +259,8 @@ export class SportradarClient {
     let pages = 0;
     let complete = false;
     let generatedAt = null;
+    let reportedTotal = null;
+
     for (let page = 0; page < maxPages; page += 1) {
       const response = await this.getRegularDailySchedule(sportId, date, { start, limit: pageSize });
       pages += 1;
@@ -267,21 +269,71 @@ export class SportradarClient {
         throw providerError("SPORTRADAR_REGULAR_DAILY_SCHEDULE_SHAPE_INVALID",
           "Regular v1 Daily Sport Schedule must contain the documented sport_events array");
       }
+
       const rows = response.body.sport_events;
-      if (rows.length > pageSize) {
-        throw providerError("SPORTRADAR_REGULAR_PAGINATION_COUNT_INVALID",
-          "Regular v1 returned more events than the requested page limit");
+      const getHeader = name => response.headers && typeof response.headers.get === "function"
+        ? response.headers.get(name) : null;
+      const offsetHeader = getHeader("x-offset");
+      const offset = offsetHeader == null ? start : Number(offsetHeader);
+      if (!Number.isSafeInteger(offset) || offset !== start) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_OFFSET_MISMATCH",
+          "Regular v1 X-Offset does not match the requested page offset");
+      }
+
+      const totalHeader = getHeader("x-max-results");
+      const resultHeader = getHeader("x-result");
+      const total = totalHeader == null ? null : Number(totalHeader);
+      const returned = resultHeader == null ? rows.length : Number(resultHeader);
+      if ((totalHeader != null && (!Number.isSafeInteger(total) || total < 0)) ||
+          (resultHeader != null && (!Number.isSafeInteger(returned) || returned < 0))) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID",
+          "Regular v1 returned invalid pagination headers");
+      }
+      if (rows.length > pageSize || returned !== rows.length || returned > pageSize) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
+          "Regular v1 page count does not match its event array or requested limit");
+      }
+      if (total != null) {
+        if (reportedTotal != null && reportedTotal !== total) {
+          throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_CHANGED",
+            "Regular v1 X-Max-Results changed while paging");
+        }
+        reportedTotal = total;
+      }
+
+      const nextStart = start + returned;
+      if (reportedTotal != null && (nextStart > reportedTotal || sportEvents.length + returned > reportedTotal)) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_MISMATCH",
+          "Regular v1 returned more events than X-Max-Results");
       }
       sportEvents.push(...rows);
-      if (rows.length < pageSize) {
+
+      const hasMore = reportedTotal != null
+        ? nextStart < reportedTotal
+        : returned >= pageSize;
+      if (reportedTotal != null && hasMore && returned < pageSize) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_SHORT_PAGE",
+          "Regular v1 ended a page before X-Max-Results was reached");
+      }
+      if (hasMore && returned === 0) {
+        throw providerError("SPORTRADAR_REGULAR_PAGINATION_STALLED",
+          "Regular v1 returned an empty page before its advertised end");
+      }
+      if (!hasMore) {
         complete = true;
         break;
       }
-      start += rows.length;
+      start = nextStart;
     }
+
+    if (reportedTotal != null && complete && sportEvents.length !== reportedTotal) {
+      throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_MISMATCH",
+        "Regular v1 completed pages do not match X-Max-Results");
+    }
+
     return {
       body: { sport_events: sportEvents, generated_at: generatedAt },
-      pagination: { pages, received: sportEvents.length, complete }
+      pagination: { pages, received: sportEvents.length, total: reportedTotal, complete }
     };
   }
 }
