@@ -364,7 +364,7 @@ test("member readiness response never discloses global reserve or provider quota
       FT: { verified: 3, required: 3, ready: true },
       HT: { verified: 1, required: 1, ready: true }
     },
-    mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    mappingWarnings: [],
     kickoffCutoffMinutes: 5,
     bettingLimits: {
       single: { minStakeIdr: 10000, maxStakeIdr: 10000000, maxPayoutIdr: 100000000 },
@@ -379,6 +379,7 @@ test("readiness reserves Soccer quota for current ticket demand instead of assum
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
     loadResultPollingDemand: async () => ({ openDateCount: 2, correctionDateCount: 1 }),
+    loadRegularV1MappingCount: async () => 0,
     redis: healthyRedis(now, { soccerRemaining: 106 }),
     env: readyEnv, now
   };
@@ -832,7 +833,16 @@ test("Regular v1 mapping readiness is counted independently from retired Prematc
     loadMappingCounts: async () => ({ FT:3, HT:3 }),
     loadRegularV1MappingCount: async () => 1,
     loadRiskReserveBalance: async () => 500_000_000,
-    redis: healthyRedis(now), env: readyEnv, now
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_REGULAR_ENABLED: "true",
+      SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
+      SPORTRADAR_REGULAR_MAX_CALLS_PER_30_DAYS: "800",
+      SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
+      SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120"
+    },
+    now
   });
   assert.equal(readiness.enabled,true);
   assert.equal(readiness.verifiedMappingCount,3);
