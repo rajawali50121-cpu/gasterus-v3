@@ -210,3 +210,67 @@ test("Regular v1 schema migration is additive and does not retire FT rows", asyn
   ]) assert.ok(sql.includes(token),token);
   assert.doesNotMatch(sql,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
+
+
+test("Regular v1 event schedule must explicitly confirm start_time_tbd=false", () => {
+  const uncertain = structuredClone(payload);
+  delete uncertain.sport_events[0].sport_event.start_time_tbd;
+  const event = normalizeRegularV1DailySchedule(
+    uncertain,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(event.startTimeConfirmed,false);
+  assert.equal(event.markets[0].live,true);
+});
+
+test("Regular v1 rejects malformed replaced_by IDs instead of dropping the replacement", () => {
+  const malformed = structuredClone(payload);
+  malformed.sport_events[0].sport_event.replaced_by = "unknown-event-id";
+  assert.throws(
+    () => normalizeRegularV1DailySchedule(malformed,"sr:sport:1","2026-12-12"),
+    /SPORTRADAR_REGULAR_V1_REPLACED_BY_INVALID/
+  );
+});
+
+test("Regular v1 synchronous ticket revalidation accepts only exact, recent provider prices", async () => {
+  const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
+  const nowMs = Date.parse("2026-12-11T02:31:30.000Z");
+  const providerPayload = {
+    generated_at:"2026-12-11T02:31:15.000Z",
+    sport_event:payload.sport_events[0].sport_event,
+    markets:payload.sport_events[0].markets
+  };
+  const leg = {
+    providerEventId:"sr:sport_event:77367786",
+    providerMarketKey:"regular-v1:102|1x2_half_time",
+    providerBookId:"sr:book:6",
+    providerSelectionKey:"field:3|home",
+    expectedOdds:"2.950",
+    expectedOddsMicros:2950000n
+  };
+  const storedRow = {
+    scheduled_at:"2026-12-12T12:00:00.000Z",
+    provider_market_id:"102",
+    market_payload:{specifiers:""},
+    field_id:"3",
+    outcome_type:"home",
+    odds_decimal:"2.950"
+  };
+  const verified=verifyRegularV1BetPrice(providerPayload,leg,storedRow,nowMs);
+  assert.equal(verified.odds,"2.95");
+  assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
+
+  const stale = structuredClone(providerPayload);
+  stale.generated_at="2026-12-11T02:30:29.000Z";
+  assert.throws(
+    () => verifyRegularV1BetPrice(stale,leg,storedRow,nowMs),
+    error => error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
+  );
+
+  const changedOdds = structuredClone(providerPayload);
+  changedOdds.markets[0].books[0].outcomes[0].odds="2.960";
+  assert.throws(
+    () => verifyRegularV1BetPrice(changedOdds,leg,storedRow,nowMs),
+    error => error.code==="SPORTSBOOK_PRICE_CHANGED"
+  );
+});
+
