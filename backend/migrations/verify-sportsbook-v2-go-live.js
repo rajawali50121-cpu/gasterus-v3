@@ -177,8 +177,48 @@ try {
     else if (htPending) pendingHtMappingCount += 1;
     else throw new Error(`Official Soccer HT mapping has an unsafe state: ${expected.id}`);
   }
-  if (process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true" && verifiedHtMappingCount !== 3) {
-    throw new Error(`HT betting go-live blocked: ${verifiedHtMappingCount}/3 mappings verified from production odds; ${pendingHtMappingCount} remain pending`);
+  // Legacy Prematch v2 HT candidates must remain retired. Regular v1 is
+  // the only supported HT odds source and has exactly one Soccer 1X2 mapping.
+  const regularV1Mapping = await pool.query(`
+    SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
+           pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
+           catalog.settlement_rule,pm.outcomes,pm.market_code,pm.mapping_version,
+           pm.provider_definition->>'source' AS source,
+           pm.provider_definition->>'requires_observed_complete_market' AS requires_observed_complete_market,
+           pm.provider_definition->>'verification_source' AS verification_source
+    FROM sportsbook_v2_provider_market_mappings pm
+    JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
+    WHERE pm.provider_product='oddscomparison-regular-v1'
+      AND pm.sport_id='sr:sport:1'
+      AND pm.provider_market_id='102'
+      AND pm.provider_market_name='1x2_half_time'
+      AND pm.period_code='HT'
+      AND pm.market_code='SOCCER_1X2_3WAY'
+  `);
+  if (regularV1Mapping.rows.length !== 1) {
+    throw new Error(`Expected exactly one Regular v1 Soccer HT 1X2 mapping; found ${regularV1Mapping.rows.length}`);
+  }
+  const regularHt = regularV1Mapping.rows[0];
+  const regularBaseValid = regularHt.catalog_enabled === true &&
+    regularHt.settlement_rule === 'SOCCER_1X2_3WAY' &&
+    regularHt.source === 'official_odds_comparison_regular_v1' &&
+    regularHt.requires_observed_complete_market === 'true';
+  const regularPendingValid = regularHt.mapping_status === 'PENDING' &&
+    regularHt.enabled === false &&
+    regularHt.mapping_version === 1 &&
+    JSON.stringify(regularHt.outcomes) === JSON.stringify({ home: 'HOME', draw: 'DRAW', away: 'AWAY' }) &&
+    !regularHt.verification_source;
+  const regularVerifiedValid = regularHt.mapping_status === 'VERIFIED' &&
+    regularHt.enabled === true &&
+    regularHt.mapping_version >= 2 &&
+    JSON.stringify(regularHt.outcomes) === JSON.stringify({ HOME: 'HOME', DRAW: 'DRAW', AWAY: 'AWAY' }) &&
+    regularHt.verification_source === 'observed_regular_v1_schedule_payload';
+  if (!regularBaseValid || (!regularPendingValid && !regularVerifiedValid)) {
+    throw new Error('Regular v1 Soccer HT 1X2 mapping has an unsafe or unverified state');
+  }
+  const regularV1HtMappingCount = regularVerifiedValid ? 1 : 0;
+  if (process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true" && regularV1HtMappingCount !== 1) {
+    throw new Error('HT betting go-live blocked: Regular v1 Soccer HT 1X2 mapping is not verified from a complete observed market');
   }
 
   const settlementCatalog = await pool.query(`
@@ -211,14 +251,14 @@ try {
   }
 
   console.log(JSON.stringify({
-    status: verifiedHtMappingCount === 3 ? "verified" : "ft_verified_ht_source_unconfigured",
+    status: regularV1HtMappingCount === 1 ? "verified" : "ft_verified_ht_pending_regular_v1",
     migrations: requiredMigrations.length,
     columns: 25,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
-    officialMappings: { FT: 3, HT: verifiedHtMappingCount },
-    htMappingStatus: verifiedHtMappingCount === 3 ? "READY" : "NO_SUPPORTED_V2_SOURCE",
-    pendingHtMappings: pendingHtMappingCount,
+    officialMappings: { FT: 3, HT: regularV1HtMappingCount },
+    htMappingStatus: regularV1HtMappingCount === 1 ? "READY" : "PENDING_OBSERVED_REGULAR_V1_MARKET",
+    retiredPrematchV2HtCandidates: pendingHtMappingCount,
     htGoLiveRequired: process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true"
   }));
 } finally {
