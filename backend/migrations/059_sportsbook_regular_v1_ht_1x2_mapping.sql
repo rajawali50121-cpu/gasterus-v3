@@ -47,7 +47,8 @@ BEGIN
     AND mapping.provider_market_name='1x2_half_time'
     AND mapping.period_code='HT'
     AND mapping.market_code='SOCCER_1X2_3WAY'
-    AND mapping.mapping_status IN ('PENDING','VERIFIED')
+    AND mapping.mapping_status='PENDING'
+    AND mapping.enabled=FALSE
     AND EXISTS (
       SELECT 1
       FROM sportsbook_v2_markets market
