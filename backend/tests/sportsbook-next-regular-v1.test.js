@@ -760,3 +760,18 @@ test("Regular v1 worker 480-call cap and ticket 160-call reserve are enforced in
   assert.equal(sets.get(__regularV1Quota.BET_KEY).size,160);
   assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,640);
 });
+
+
+test("Regular v1 ticket lookup restores the persisted outcome field ID before live revalidation", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../src/sportsbook-next/betting-service.js", import.meta.url));
+  const source = await readFile(path, "utf8");
+  const loader = source.slice(
+    source.indexOf("async function loadBettablePrice"),
+    source.indexOf("export function verifyRegularV1BetPrice")
+  );
+  assert.match(loader, /AS field_id/);
+  assert.match(loader, /p\.provider_selection_key ~ '\^field:\[0-9\]\+\[\|\]\[a-z\]\+\$'/);
+  assert.match(loader, /split_part\(split_part\(p\.provider_selection_key,'\|',1\),':',2\)/);
+});
