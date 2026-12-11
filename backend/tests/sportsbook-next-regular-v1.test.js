@@ -374,3 +374,10 @@ test("HT mapping migration adds provider product identity without destructive ti
   assert.match(sql,/ALTER TABLE sportsbook_v2_ticket_legs\s+ADD COLUMN IF NOT EXISTS provider_product TEXT/i);
   assert.doesNotMatch(sql,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
+
+
+test("Regular v1 usage script initializes and rolls the baseline like the reservation script", () => {
+  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\]/);
+  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'captured_at', now/);
+  assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
+});
