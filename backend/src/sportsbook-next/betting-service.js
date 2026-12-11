@@ -781,7 +781,8 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
     item.id === "102" && item.name === "1x2_half_time"
   );
   const providerTimestampMs = Date.parse(String(market?.providerGeneratedAt || ""));
-  if (!market || !Number.isFinite(providerTimestampMs) ||
+  if (!market || market.providerGeneratedAtInvalid === true ||
+      !Number.isFinite(providerTimestampMs) ||
       providerTimestampMs > nowMs + 60_000 || nowMs - providerTimestampMs > 60_000) {
     throw new AppError(503, "Timestamp Regular v1 tidak tersedia atau lebih lama dari cache TTL 60 detik.", "SPORTSBOOK_REGULAR_V1_DATA_STALE");
   }
