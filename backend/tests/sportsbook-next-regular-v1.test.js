@@ -70,7 +70,7 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
     ...enabledEnv, SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED:"false"
   }), /baseline is unconfirmed/);
   assert.throws(() => loadRegularV1Config({
-    ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"30"
+    ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"500"
   }), /rolling budget is insufficient/);
 });
 

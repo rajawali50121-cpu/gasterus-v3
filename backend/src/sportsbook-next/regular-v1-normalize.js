@@ -74,7 +74,7 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
       return {
         id: String(MARKET_ID), key: MARKET_KEY, name: MARKET_NAME,
         providerProduct: PROVIDER_PRODUCT, periodCode:"HT", providerMarketId:String(MARKET_ID),
-        providerTimestampRequired:false, providerGeneratedAt:providerTimestamp,
+        providerTimestampRequired:true, providerGeneratedAt:providerTimestamp,
         providerGeneratedAtInvalid:timestampInvalid, lastUpdated:updatedAt,
         responseGeneratedAt:generatedAt,
         live: status === "not_started" && startTimeConfirmed ? false : true,
