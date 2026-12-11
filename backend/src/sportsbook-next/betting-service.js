@@ -445,7 +445,8 @@ export async function getSportsbookBetAcceptanceReadiness({
       soccerHeartbeatRaw, settlementStatusRaw, settlementHeartbeatRaw
     ] = await Promise.all([
       redis.get(FEED_STATUS_KEY), redis.get(SNAPSHOT_KEY),
-      redis.get("sportsbook:regular-v1:status:v1").catch(() => null),
+      String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true"
+        ? redis.get("sportsbook:regular-v1:status:v1").catch(() => null) : Promise.resolve(null),
       redis.get(SOCCER_STATUS_KEY), redis.get(SOCCER_HEARTBEAT_KEY),
       redis.get(SETTLEMENT_STATUS_KEY), redis.get(SETTLEMENT_HEARTBEAT_KEY)
     ]);
