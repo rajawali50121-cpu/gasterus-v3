@@ -62,8 +62,10 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
   const marketTimestamp = market.marketSnapshotAt ?? event.marketSnapshotAt;
   const marketFresh = Boolean(parseFreshTimestamp(marketTimestamp, now, maxOddsAgeMs));
   const marketProviderTimestamp = market.providerGeneratedAt ?? event.providerGeneratedAt;
-  const providerFresh = marketProviderTimestamp == null
-    ? true : Boolean(parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs));
+  const providerFresh = market.providerTimestampRequired === true
+    ? Boolean(marketProviderTimestamp && parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs))
+    : marketProviderTimestamp == null
+      ? true : Boolean(parseFreshTimestamp(marketProviderTimestamp, now, maxOddsAgeMs));
   const freshForBetting = marketFresh && providerFresh &&
     market.providerGeneratedAtInvalid !== true && event.providerGeneratedAtInvalid !== true &&
     market.live === false;
@@ -119,7 +121,7 @@ export async function readPublicSportsbookSnapshot({
     throw new AppError(503, "Snapshot sportsbook tidak lengkap atau metadata pagination tidak valid.", "SPORTSBOOK_FEED_INCOMPLETE");
   }
 
-  const events = snapshot.events.flatMap(event => {
+  let events = snapshot.events.flatMap(event => {
     const scheduledAt = Date.parse(String(event?.scheduled ?? ""));
     const eventStatus = String(event?.status ?? "").toLowerCase();
     if (!Number.isFinite(scheduledAt) || scheduledAt <= now ||
@@ -141,6 +143,54 @@ export async function readPublicSportsbookSnapshot({
     return markets.length ? [{ ...event, markets }] : [];
   });
 
+  // Regular v1 uses its own complete snapshot and source namespace. It is
+  // optional for FT availability: a Regular v1 cache fault never hides FT.
+  let regularV1Raw = null;
+  try {
+    regularV1Raw = await redis.get("sportsbook:regular-v1:ht-snapshot:v1");
+  } catch {
+    regularV1Raw = null;
+  }
+  if (regularV1Raw) {
+    try {
+      const regularV1Snapshot = JSON.parse(regularV1Raw);
+      const regularV1Age = parseFreshTimestamp(regularV1Snapshot?.fetchedAt, now, maxAgeMs);
+      if (regularV1Snapshot?.complete === true && regularV1Age &&
+          regularV1Snapshot?.sportId === "sr:sport:1" &&
+          Array.isArray(regularV1Snapshot.events)) {
+        const byEventId = new Map(events.map(event => [event.id, event]));
+        for (const regularEvent of regularV1Snapshot.events) {
+          const scheduledAt = Date.parse(String(regularEvent?.scheduled ?? ""));
+          const status = String(regularEvent?.status ?? "").toLowerCase();
+          if (!Number.isFinite(scheduledAt) || scheduledAt <= now ||
+              !["not_started", "scheduled"].includes(status) ||
+              !Array.isArray(regularEvent.markets)) continue;
+          const markets = regularEvent.markets.flatMap(market => {
+            const projected = projectMarket(market, regularEvent, now, maxOddsAgeMs);
+            return projected ? [projected] : [];
+          });
+          if (!markets.length) continue;
+          const existing = byEventId.get(regularEvent.id);
+          if (existing) {
+            const merged = {
+              ...existing,
+              markets: [
+                ...existing.markets.filter(market => market.providerProduct !== "oddscomparison-regular-v1"),
+                ...markets
+              ]
+            };
+            byEventId.set(regularEvent.id, merged);
+          } else {
+            byEventId.set(regularEvent.id, { ...regularEvent, markets });
+          }
+        }
+        events = [...byEventId.values()];
+      }
+    } catch {
+      // Malformed Regular v1 cache is ignored; the independent FT snapshot remains usable.
+    }
+  }
+
   if (!events.length) {
     throw new AppError(503, "Belum ada pertandingan dengan odds prematch yang masih segar.", "SPORTSBOOK_ODDS_UNAVAILABLE");
   }
@@ -151,15 +201,16 @@ export async function readPublicSportsbookSnapshot({
   let bettingMappingsAvailable = false;
   try {
     const mapped = await loadMappings(`
-      SELECT pm.sport_id,pm.provider_market_id,pm.provider_market_name,pm.period_code,
+      SELECT pm.provider_product,pm.sport_id,pm.provider_market_id,pm.provider_market_name,pm.period_code,
              COALESCE(pm.provider_definition->>'specifiers','') AS specifiers,
              pm.outcomes,pm.market_code,catalog.settlement_rule
       FROM sportsbook_v2_provider_market_mappings pm
       JOIN sportsbook_v2_market_catalog catalog
         ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
-      WHERE pm.provider_product='oddscomparison-prematch-v2'
+      WHERE pm.provider_product IN ('oddscomparison-prematch-v2','oddscomparison-regular-v1')
         AND pm.sport_id='sr:sport:1'
-        AND pm.period_code='FT'
+        AND ((pm.provider_product='oddscomparison-prematch-v2' AND pm.period_code='FT')
+          OR (pm.provider_product='oddscomparison-regular-v1' AND pm.period_code='HT'))
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.market_code IN ('SOCCER_1X2_3WAY','SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY')
@@ -178,9 +229,12 @@ export async function readPublicSportsbookSnapshot({
       ...event,
       markets: event.markets.map(market => {
         const specifiers = typeof market.specifiers === "string" ? market.specifiers : "";
+        const providerProduct = market.providerProduct || "oddscomparison-prematch-v2";
+        const periodCode = market.periodCode || "FT";
         const matches = mappingRows.filter(row =>
           row.sport_id === event.sportId &&
-          row.period_code === "FT" &&
+          (row.provider_product || "oddscomparison-prematch-v2") === providerProduct &&
+          row.period_code === periodCode &&
           row.provider_market_id === market.id &&
           normalizeProviderMarketName(row.provider_market_name) === normalizeProviderMarketName(market.name) &&
           row.specifiers === specifiers
@@ -202,7 +256,7 @@ export async function readPublicSportsbookSnapshot({
         }));
         return {
           ...market,
-          periodCode: mapping?.period_code ?? null,
+          periodCode: mapping?.period_code ?? market.periodCode ?? null,
           marketCode: mapping?.market_code ?? null,
           bettable: eventBettable && market.freshForBetting === true &&
             market.live === false && books.some(book =>
