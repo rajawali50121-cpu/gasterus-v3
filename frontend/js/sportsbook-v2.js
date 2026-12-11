@@ -442,7 +442,10 @@ function renderEvent(event){
   meta.append(el("strong","match-time",scheduleLabel(event.scheduled)));
   body.append(meta);card.append(body);
 
-  const preferred=markets.filter(market=>["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)));
+  const preferred=markets.filter(market=>
+    ["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)) ||
+    (String(market.id)==="102" && market.providerProduct === "oddscomparison-regular-v1" && market.periodCode === "HT")
+  );
   const primary=preferred.length?preferred:markets.slice(0,3);
   const extras=markets.filter(market=>!primary.includes(market));
   const grid=el("div","market-grid");
