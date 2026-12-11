@@ -358,3 +358,9 @@ test("the existing worker supervisor keeps Regular v1 as an independent opt-in c
   assert.match(source,/SPORTRADAR_REGULAR_ENABLED/);
   assert.match(source,/regular-v1-worker\.js/);
 });
+
+
+test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
+  assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
+  assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
+});
