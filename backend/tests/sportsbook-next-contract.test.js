@@ -100,7 +100,8 @@ test("provider diagnostics report exact HT market names without logging odds or 
 
 test("primary sportsbook panels do not hardcode OC Core Soccer HT market IDs", async () => {
   const source = await readFile(new URL("../../frontend/js/sportsbook-v2.js", import.meta.url), "utf8");
-  assert.match(source, /const order=\{"sr:market:16":0,"sr:market:18":1,"sr:market:1":2\}/);
-  assert.match(source, /const preferred=markets\.filter\(market=>\["sr:market:16","sr:market:18","sr:market:1"\]/);
+  assert.match(source, /"102":3/);
+  assert.match(source, /market\.providerProduct\s*===\s*"oddscomparison-regular-v1"/);
+  assert.match(source, /market\.periodCode\s*===\s*"HT"/);
   assert.doesNotMatch(source, /id==="sr:market:(60|66|68)"/);
 });
