@@ -153,6 +153,15 @@ export async function readPublicSportsbookSnapshot({
   }
   if (regularV1Raw) {
     try {
+      const statusRaw = await redis.get("sportsbook:regular-v1:status:v1").catch(() => null);
+      let regularV1Status = null;
+      try { regularV1Status = statusRaw ? JSON.parse(statusRaw) : null; } catch {}
+      const regularV1HeartbeatAt = Date.parse(String(regularV1Status?.completedAt || ""));
+      const regularV1WorkerReady = regularV1Status?.healthy === true &&
+        regularV1Status?.complete === true &&
+        Number.isFinite(regularV1HeartbeatAt) &&
+        regularV1HeartbeatAt <= now + 60_000 &&
+        now - regularV1HeartbeatAt <= 9 * 60 * 60 * 1000;
       const regularV1Snapshot = JSON.parse(regularV1Raw);
       const regularV1Age = parseFreshTimestamp(regularV1Snapshot?.fetchedAt, now, maxAgeMs);
       if (regularV1Snapshot?.complete === true && regularV1Age &&
@@ -167,7 +176,10 @@ export async function readPublicSportsbookSnapshot({
               !Array.isArray(regularEvent.markets)) continue;
           const markets = regularEvent.markets.flatMap(market => {
             const projected = projectMarket(market, regularEvent, now, maxOddsAgeMs);
-            return projected ? [projected] : [];
+            return projected ? [{
+              ...projected,
+              sourceWorkerReady: regularV1WorkerReady
+            }] : [];
           });
           if (!markets.length) continue;
           const existing = byEventId.get(regularEvent.id);
@@ -249,8 +261,10 @@ export async function readPublicSportsbookSnapshot({
             const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
             return {
               ...outcome,
-              bettable: Boolean(eventBettable && market.freshForBetting === true &&
-                mapping && market.live === false && contract.outcomes.includes(outcomeCode))
+              bettable: Boolean(eventBettable &&
+                (providerProduct !== "oddscomparison-regular-v1" || market.sourceWorkerReady === true) &&
+                market.freshForBetting === true && mapping && market.live === false &&
+                contract.outcomes.includes(outcomeCode))
             };
           })
         }));
@@ -258,8 +272,9 @@ export async function readPublicSportsbookSnapshot({
           ...market,
           periodCode: mapping?.period_code ?? market.periodCode ?? null,
           marketCode: mapping?.market_code ?? null,
-          bettable: eventBettable && market.freshForBetting === true &&
-            market.live === false && books.some(book =>
+          bettable: eventBettable &&
+            (providerProduct !== "oddscomparison-regular-v1" || market.sourceWorkerReady === true) &&
+            market.freshForBetting === true && market.live === false && books.some(book =>
               book.outcomes.some(outcome => outcome.bettable === true)
             ),
           books
