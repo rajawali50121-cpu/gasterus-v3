@@ -262,6 +262,12 @@ export async function readPublicSportsbookSnapshot({
         const contract = candidate ? SUPPORTED_SETTLEMENT_OUTCOMES[candidate.market_code] : null;
         const mapping = contract && contract.rule === candidate.settlement_rule ? candidate : null;
         const outcomeMap = mapping?.outcomes && typeof mapping.outcomes === "object" ? mapping.outcomes : {};
+        const sourceEventBettable = providerProduct === "oddscomparison-regular-v1"
+          ? market.sourceEventStartTimeConfirmed === true &&
+            !market.sourceEventReplacedBy &&
+            String(market.sourceEventStatus || "").toLowerCase() === "not_started" &&
+            Date.parse(String(market.sourceEventScheduled || "")) > now
+          : eventBettable;
         const books = market.books.map(book => ({
           ...book,
           outcomes: book.outcomes.map(outcome => {
@@ -275,12 +281,6 @@ export async function readPublicSportsbookSnapshot({
             };
           })
         }));
-        const sourceEventBettable = providerProduct === "oddscomparison-regular-v1"
-          ? market.sourceEventStartTimeConfirmed === true &&
-            !market.sourceEventReplacedBy &&
-            String(market.sourceEventStatus || "").toLowerCase() === "not_started" &&
-            Date.parse(String(market.sourceEventScheduled || "")) > now
-          : eventBettable;
         return {
           ...market,
           periodCode: mapping?.period_code ?? market.periodCode ?? null,
