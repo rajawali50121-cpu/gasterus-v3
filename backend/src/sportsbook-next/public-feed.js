@@ -181,7 +181,11 @@ export async function readPublicSportsbookSnapshot({
             const projected = projectMarket(market, regularEvent, now, maxOddsAgeMs);
             return projected ? [{
               ...projected,
-              sourceWorkerReady: regularV1WorkerReady
+              sourceWorkerReady: regularV1WorkerReady,
+              sourceEventScheduled: regularEvent.scheduled,
+              sourceEventStatus: regularEvent.status,
+              sourceEventStartTimeConfirmed: regularEvent.startTimeConfirmed,
+              sourceEventReplacedBy: regularEvent.replacedBy ?? null
             }] : [];
           });
           if (!markets.length) continue;
@@ -264,18 +268,24 @@ export async function readPublicSportsbookSnapshot({
             const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
             return {
               ...outcome,
-              bettable: Boolean(eventBettable &&
+              bettable: Boolean(sourceEventBettable &&
                 (providerProduct !== "oddscomparison-regular-v1" || market.sourceWorkerReady === true) &&
                 market.freshForBetting === true && mapping && market.live === false &&
                 contract.outcomes.includes(outcomeCode))
             };
           })
         }));
+        const sourceEventBettable = providerProduct === "oddscomparison-regular-v1"
+          ? market.sourceEventStartTimeConfirmed === true &&
+            !market.sourceEventReplacedBy &&
+            String(market.sourceEventStatus || "").toLowerCase() === "not_started" &&
+            Date.parse(String(market.sourceEventScheduled || "")) > now
+          : eventBettable;
         return {
           ...market,
           periodCode: mapping?.period_code ?? market.periodCode ?? null,
           marketCode: mapping?.market_code ?? null,
-          bettable: eventBettable &&
+          bettable: sourceEventBettable &&
             (providerProduct !== "oddscomparison-regular-v1" || market.sourceWorkerReady === true) &&
             market.freshForBetting === true && market.live === false && books.some(book =>
               book.outcomes.some(outcome => outcome.bettable === true)
