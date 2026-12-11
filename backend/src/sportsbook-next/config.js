@@ -83,7 +83,18 @@ export function loadSportsbookConfig(env = process.env) {
     throw new Error(`Sportradar 30-day budget is insufficient: target ${targetEvents} events at page size ${marketPageSize} requires ${marketPagesPerCycle} pages; current-day refresh every ${pollMinutes} minutes plus ${daysAhead} future dates refreshed daily requires ${minimumMarketCalls30Days} market calls and ${minimumDiscoveryCalls30Days} discovery calls (total ${minimumCalls30Days}); provider revalidation reserve requires ${betRevalidationCallsPer30Days}, available ${availableCalls30Days}`);
   }
   const language = String(env.SPORTRADAR_LANGUAGE || "en").trim();
+  const regularPackageType = String(env.SPORTRADAR_REGULAR_PACKAGE_TYPE || "row").trim().toLowerCase();
+  if (!["us", "row"].includes(regularPackageType)) throw new Error("SPORTRADAR_REGULAR_PACKAGE_TYPE must be us or row");
+  const regularOddsFormat = String(env.SPORTRADAR_REGULAR_ODDS_FORMAT || "eu").trim().toLowerCase();
+  if (!["us", "uk", "eu"].includes(regularOddsFormat)) throw new Error("SPORTRADAR_REGULAR_ODDS_FORMAT must be us, uk, or eu");
+  const regularAccessLevelValue = String(env.SPORTRADAR_REGULAR_ACCESS_LEVEL || accessLevel).trim().toLowerCase();
+  if (!["trial", "production"].includes(regularAccessLevelValue)) {
+    throw new Error("SPORTRADAR_REGULAR_ACCESS_LEVEL must be trial or production");
+  }
+  const regularAccessLevel = regularAccessLevelValue === "trial" ? "t" : "p";
   return Object.freeze({
+    regularBaseUrl: `https://api.sportradar.com/oddscomparison-${regularPackageType}${regularAccessLevel}1/${language}/${regularOddsFormat}`,
+    regularPackageType, regularOddsFormat,
     apiKey, accessLevel, language, sportIds, daysAhead,
     pollIntervalMs: pollMinutes * MINUTE,
     maxCallsPerHour, maxCallsPer30Days, initialCallsUsed30Days,
