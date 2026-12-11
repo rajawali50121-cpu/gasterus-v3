@@ -677,7 +677,11 @@ async function loadBettablePrice(client, leg, nowMs, env) {
            m.is_live, m.is_active AS market_active, m.provider_payload AS market_payload,
            p.provider_book_id, p.provider_book_name, p.provider_selection_key,
            CASE WHEN $5='oddscomparison-regular-v1'
-             AND p.provider_selection_key ~ '^field:[0-9]+[|][a-z]+           p.odds_decimal::text AS odds_decimal, p.line_value, p.is_active AS price_active,
+             AND p.provider_selection_key ~ '^field:[0-9]+[|][a-z]+$'
+             THEN split_part(split_part(p.provider_selection_key,'|',1),':',2)
+             ELSE NULL END AS field_id,
+           p.outcome_type, p.outcome_name,
+           p.odds_decimal::text AS odds_decimal, p.line_value, p.is_active AS price_active,
            COALESCE(p.source_updated_at,m.provider_generated_at) AS source_updated_at, p.received_at,
            mapped.market_code, mapped.settlement_rule, mapped.mapping_status,
            mapped.mapping_version, mapped.period_code, mapped.outcomes,
