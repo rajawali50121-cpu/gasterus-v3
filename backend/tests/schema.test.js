@@ -203,3 +203,13 @@ test('OC Core-derived Soccer HT v2 candidates are retired without touching HT re
   assert.doesNotMatch(sportsbookHtRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
   assert.ok(sportsbookSettlementService.includes("regular_period"));
 });
+
+
+test('Regular v1 HT migration and go-live verifier require ticket leg provider_product',async()=>{
+  const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  const migration = await readFile(new URL('../migrations/059_sportsbook_regular_v1_ht_1x2_mapping.sql',import.meta.url),'utf8');
+  assert.ok(verifier.includes('"059_sportsbook_regular_v1_ht_1x2_mapping.sql"'));
+  assert.ok(verifier.includes("('sportsbook_v2_ticket_legs','provider_product')"));
+  assert.ok(verifier.includes('columns: 25'));
+  assert.ok(migration.includes('ADD COLUMN IF NOT EXISTS provider_product TEXT'));
+});
