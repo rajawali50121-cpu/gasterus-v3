@@ -92,7 +92,8 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
  */
 export async function readPublicSportsbookSnapshot({
   redis, now = Date.now(), maxAgeMs = MAX_SNAPSHOT_AGE_MS,
-  maxOddsAgeMs = MAX_PREMATCH_ODDS_AGE_MS, loadMappings = query
+  maxOddsAgeMs = MAX_PREMATCH_ODDS_AGE_MS, loadMappings = query,
+  regularV1Enabled = String(process.env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true"
 }) {
   let raw;
   try {
@@ -146,10 +147,12 @@ export async function readPublicSportsbookSnapshot({
   // Regular v1 uses its own complete snapshot and source namespace. It is
   // optional for FT availability: a Regular v1 cache fault never hides FT.
   let regularV1Raw = null;
-  try {
-    regularV1Raw = await redis.get("sportsbook:regular-v1:ht-snapshot:v1");
-  } catch {
-    regularV1Raw = null;
+  if (regularV1Enabled === true) {
+    try {
+      regularV1Raw = await redis.get("sportsbook:regular-v1:ht-snapshot:v1");
+    } catch {
+      regularV1Raw = null;
+    }
   }
   if (regularV1Raw) {
     try {
