@@ -425,14 +425,14 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
   const verified=verifyRegularV1BetPrice(providerPayload,leg,storedRow,nowMs);
   assert.equal(verified.odds,"2.95");
   assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
-  assert.equal(verified.providerTimestampSource,"generated_at");
+  assert.equal(verified.providerTimestampSource,"response.generated_at");
 
   const lastUpdatedFallback = structuredClone(providerPayload);
   delete lastUpdatedFallback.generated_at;
   lastUpdatedFallback.markets[0].last_updated = "2026-12-11T02:31:00.000Z";
   const fallbackVerified = verifyRegularV1BetPrice(lastUpdatedFallback,leg,storedRow,nowMs);
   assert.equal(fallbackVerified.providerGeneratedAt,null);
-  assert.equal(fallbackVerified.providerTimestampSource,"last_updated");
+  assert.equal(fallbackVerified.providerTimestampSource,"market.last_updated");
 
   const noProviderTimestamp = structuredClone(lastUpdatedFallback);
   noProviderTimestamp.markets[0].last_updated = null;
