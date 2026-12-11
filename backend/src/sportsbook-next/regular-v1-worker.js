@@ -38,7 +38,7 @@ export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, p
       !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) {
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
   }
-  const interval = day === 0 ? pollIntervalMs : DAY_MS;
+  const interval = pollIntervalMs;
   return (!Number.isFinite(lastSuccess) || lastSuccess <= 0 || now - lastSuccess >= interval) &&
     (!Number.isFinite(lastAttempt) || lastAttempt <= 0 || now - lastAttempt >= interval);
 }
