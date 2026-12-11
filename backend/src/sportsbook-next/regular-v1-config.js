@@ -52,7 +52,7 @@ export function loadRegularV1Config(env = process.env) {
   const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 2);
   if (maxPagesPerDate > 2) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 2");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
-  if (maxCallsPerCycle > 16) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 16");
+  if (maxCallsPerCycle > 8) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 8");
   if (maxCallsPerCycle < maxPagesPerDate * (daysAhead + 1)) {
     throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
   }
