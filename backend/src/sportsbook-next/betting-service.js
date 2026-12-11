@@ -663,15 +663,14 @@ async function loadBettablePrice(client, leg, nowMs, env) {
              THEN COALESCE(e.provider_payload->'regularV1'->>'eventStatus',e.event_status)
              ELSE e.event_status END AS event_status,
            mapped.provider_product,
-           COALESCE(
-             (e.provider_payload->>'startTimeConfirmed')::boolean,
-             (e.provider_payload->'regularV1'->>'startTimeConfirmed')::boolean,
-             FALSE
-           ) AS start_time_confirmed,
-           COALESCE(
-             NULLIF(e.provider_payload->>'replacedBy',''),
-             NULLIF(e.provider_payload->'regularV1'->>'replacedBy','')
-           ) AS replaced_by,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN COALESCE((e.provider_payload->'regularV1'->>'startTimeConfirmed')::boolean,FALSE)
+             ELSE COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)
+           END AS start_time_confirmed,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN NULLIF(e.provider_payload->'regularV1'->>'replacedBy','')
+             ELSE NULLIF(e.provider_payload->>'replacedBy','')
+           END AS replaced_by,
            m.provider_market_key, m.provider_market_id, m.market_name,
            m.is_live, m.is_active AS market_active, m.provider_payload AS market_payload,
            p.provider_book_id, p.provider_book_name, p.provider_selection_key,
