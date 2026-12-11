@@ -778,3 +778,16 @@ test("normalizer preserves unknown is_live values instead of silently treating t
   assert.equal(normalized.providerGeneratedAt, null);
   assert.equal(normalized.providerGeneratedAtInvalid, true);
 });
+
+
+test("primary sportsbook panels include Regular v1 HT 1X2 without hardcoding an OC Core market ID", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../../frontend/js/sportsbook-v2.js", import.meta.url));
+  const source = await readFile(path, "utf8");
+  assert.match(source, /"102"\s*:\s*3/);
+  assert.match(source, /market\.providerProduct==="oddscomparison-regular-v1"/);
+  assert.match(source, /market\.periodCode==="HT"/);
+  assert.match(source, /HASIL BABAK PERTAMA/);
+  assert.doesNotMatch(source, /sr:market:(60|66|68)/);
+});
