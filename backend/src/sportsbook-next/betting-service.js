@@ -789,7 +789,7 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
   );
   const providerTimestampCandidates = [
     { source: "response.generated_at", value: market?.providerGeneratedAt },
-    { source: "market.last_updated", value: market?.updatedAt }
+    { source: "market.last_updated", value: market?.lastUpdated }
   ].map(candidate => ({
     source: candidate.source,
     timestamp: Date.parse(String(candidate.value || ""))
