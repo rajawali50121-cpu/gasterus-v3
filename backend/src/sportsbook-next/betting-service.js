@@ -429,7 +429,9 @@ export async function getSportsbookBetAcceptanceReadiness({
       const counts = await loadMappingCounts();
       verifiedMappingCount = Number(counts?.FT || 0);
     }
-    verifiedHtMappingCount = await loadRegularV1MappingCount();
+    verifiedHtMappingCount = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true"
+      ? await loadRegularV1MappingCount()
+      : 0;
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
     } else if (verifiedMappingCount !== 3) {
