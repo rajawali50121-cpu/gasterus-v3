@@ -100,6 +100,10 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           WORKER_SHUTDOWN_DB_INTEGRATION: "true"
         run: node --test backend/tests/worker-shutdown.integration.test.js
+      - name: Run Regular v1 Redis quota Lua integration
+        env:
+          REDIS_URL: redis://localhost:6379/0
+        run: node --test backend/tests/sportsbook-next-regular-v1-redis.integration.test.js
       - name: Run PostgreSQL sportsbook settlement integration
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
