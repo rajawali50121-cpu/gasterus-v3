@@ -788,8 +788,8 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
     item.id === "102" && item.name === "1x2_half_time"
   );
   const providerTimestampCandidates = [
-    { source: "generated_at", value: market?.providerGeneratedAt },
-    { source: "last_updated", value: market?.updatedAt }
+    { source: "response.generated_at", value: market?.providerGeneratedAt },
+    { source: "market.last_updated", value: market?.updatedAt }
   ].map(candidate => ({
     source: candidate.source,
     timestamp: Date.parse(String(candidate.value || ""))
@@ -834,7 +834,7 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
     odds:String(outcome.oddsDecimal),
     lineValue:null,
     providerGeneratedAt:market.providerGeneratedAt,
-    providerTimestampSource:market.providerTimestampSource,
+    providerTimestampSource:providerTimestamp.source,
     verifiedAt:new Date(nowMs).toISOString()
   };
 }
@@ -1010,7 +1010,7 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
     odds: String(outcome.oddsDecimal),
     lineValue: outcome.line == null ? null : String(outcome.line),
     providerGeneratedAt: normalized.providerGeneratedAt,
-    providerTimestampSource: providerTimestamp.source,
+    providerTimestampSource: "response.generated_at",
     verifiedAt: new Date(nowMs).toISOString()
   };
 }
