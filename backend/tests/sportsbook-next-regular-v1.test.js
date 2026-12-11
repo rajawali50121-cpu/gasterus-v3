@@ -715,3 +715,48 @@ test("Regular v1 worker exits without provider or database access when disabled"
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/worker disabled; no provider requests or database writes will be made/);
 });
+
+
+test("Regular v1 worker 480-call cap and ticket 160-call reserve are enforced independently", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const sets=new Map();
+  const redis={
+    async eval(script,{keys,arguments:args}) {
+      const [now,cutoff,baseline,providerLimit,managedLimit,betLimit,purpose,workerLimit,requestId]=args;
+      const all=sets.get(keys[0]) || new Set();
+      const worker=sets.get(keys[2]) || new Set();
+      const bets=sets.get(keys[3]) || new Set();
+      assert.match(script,/if purpose == 'bet' then redis\.call\('ZADD', KEYS\[4\], now, ARGV\[9\]\) else redis\.call\('ZADD', KEYS\[3\], now, ARGV\[9\]\) end/);
+      const providerUsed=Number(baseline)+all.size;
+      if(providerUsed>=Number(providerLimit)) return [0,providerUsed,all.size,worker.size,bets.size];
+      if(all.size>=Number(managedLimit)) return [3,providerUsed,all.size,worker.size,bets.size];
+      if(purpose==="bet" && (Number(betLimit)<1 || bets.size>=Number(betLimit))) {
+        return [2,providerUsed,all.size,worker.size,bets.size];
+      }
+      if(purpose!=="bet" && worker.size>=Number(workerLimit)) {
+        return [4,providerUsed,all.size,worker.size,bets.size];
+      }
+      all.add(requestId);
+      if(purpose==="bet") bets.add(requestId); else worker.add(requestId);
+      sets.set(keys[0],all); sets.set(keys[2],worker); sets.set(keys[3],bets);
+      return [1,providerUsed+1,all.size,worker.size,bets.size];
+    }
+  };
+  for(let i=0;i<480;i+=1) {
+    await reserveRegularV1Call(redis,config,Date.UTC(2026,11,12)+i,{purpose:"worker"});
+  }
+  await assert.rejects(
+    reserveRegularV1Call(redis,config,Date.UTC(2026,11,13),{purpose:"worker"}),
+    error=>error.quotaScope==="worker_internal_30_days" && error.quotaUsed===480 && error.quotaLimit===480
+  );
+  for(let i=0;i<160;i+=1) {
+    await reserveRegularV1Call(redis,config,Date.UTC(2026,11,14)+i,{purpose:"bet"});
+  }
+  await assert.rejects(
+    reserveRegularV1Call(redis,config,Date.UTC(2026,11,15),{purpose:"bet"}),
+    error=>error.quotaScope==="bet_revalidation_30_days" && error.quotaUsed===160 && error.quotaLimit===160
+  );
+  assert.equal(sets.get(__regularV1Quota.WORKER_KEY).size,480);
+  assert.equal(sets.get(__regularV1Quota.BET_KEY).size,160);
+  assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,640);
+});
