@@ -32,7 +32,11 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
   const away = competitors.find(value => value?.qualifier === "away");
   const competition = item.sport_event_context?.competition ?? event.tournament ?? null;
   const status = typeof event.status === "string" ? event.status.toLowerCase() : "unknown";
-  const startTimeConfirmed = event.start_time_tbd !== true;
+  const startTimeConfirmed = event.start_time_tbd === false;
+  const replacedBy = event.replaced_by == null ? null : normalizeSportEventId(event.replaced_by);
+  if (event.replaced_by != null && !replacedBy) {
+    throw new Error("SPORTRADAR_REGULAR_V1_REPLACED_BY_INVALID");
+  }
 
   const markets = item.markets.filter(market => market?.odds_type_id === MARKET_ID && market?.name === MARKET_NAME)
     .map(market => {
@@ -79,7 +83,7 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
     id:eventId, sportId,
     competitionId:competition?.id ?? null, competition:competition?.name ?? null,
     scheduled, status, startTimeConfirmed,
-    replacedBy:event.replaced_by ? normalizeSportEventId(event.replaced_by) : null,
+    replacedBy,
     home:home?.name ?? null, away:away?.name ?? null,
     marketFeedDate:date, marketSnapshotAt:fetchedAt,
     feedGeneratedAt:validTimestamp(feedGeneratedAt), providerProduct:PROVIDER_PRODUCT, markets
