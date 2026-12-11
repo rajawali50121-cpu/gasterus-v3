@@ -364,3 +364,13 @@ test("Regular v1 quota baseline is retained until its original rolling 30-day wi
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
   assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
 });
+
+
+test("HT mapping migration adds provider product identity without destructive ticket migration", async () => {
+  const {readFile}=await import("node:fs/promises");
+  const {fileURLToPath}=await import("node:url");
+  const path=fileURLToPath(new URL("../migrations/059_sportsbook_regular_v1_ht_1x2_mapping.sql",import.meta.url));
+  const sql=await readFile(path,"utf8");
+  assert.match(sql,/ALTER TABLE sportsbook_v2_ticket_legs\s+ADD COLUMN IF NOT EXISTS provider_product TEXT/i);
+  assert.doesNotMatch(sql,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+});
