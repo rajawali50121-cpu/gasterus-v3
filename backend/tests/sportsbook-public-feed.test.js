@@ -626,7 +626,7 @@ test("Regular v1 HT requires a real provider timestamp even when the feed worker
     market_code:"SOCCER_1X2_3WAY",settlement_rule:"SOCCER_1X2_3WAY"
   }];
   const result=await readPublicSportsbookSnapshot({
-    redis,now,loadMappings:async()=>({rows})
+    redis,now,regularV1Enabled:true,loadMappings:async()=>({rows})
   });
   const ht=result.events[0].markets.find(market=>market.providerProduct==="oddscomparison-regular-v1");
   assert.equal(ht.freshForBetting,false);
