@@ -739,6 +739,39 @@ test("Regular v1 pagination mismatch exposes only numeric diagnostics", async ()
   );
 });
 
+test("Regular v1 invalid event identity returns safe structural diagnostics", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async()=>({
+      ok:true,status:200,
+      headers:{get:name=>{
+        if(name==="x-offset")return "0";
+        if(name==="x-result")return "1";
+        if(name==="x-max-results")return "1";
+        return null;
+      }},
+      json:async()=>({sport_events:[{
+        sport_event:{id:"sr:sport_event:abc",scheduled:"2026-12-12T10:00:00Z"},
+        markets:[]
+      }]})
+    })
+  });
+  await assert.rejects(
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:1}),
+    error=>error.code==="SPORTRADAR_REGULAR_EVENT_ID_INVALID" &&
+      error.offset===0 && error.pageItemIndex===0 &&
+      error.sportEventType==="object" &&
+      error.sportEventKeys.includes("id") &&
+      error.sportEventIdType==="string" &&
+      error.sportEventIdPreview==="sr:sport_event:abc" &&
+      error.sportEventIdLength===18
+  );
+});
+
 test("Regular v1 accepts missing last_updated when generated_at is within 120 seconds", async () => {
   const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
   const nowMs=Date.parse("2026-12-11T02:31:30.000Z");
