@@ -231,6 +231,14 @@ export async function getSportsbookBetAcceptanceReadiness({
   },
   // Backward-compatible test seam; production uses period-separated counts.
   loadMappingCount = null,
+  loadPendingResultCorrectionCount = async () => {
+    const result = await query(`
+      SELECT COUNT(*)::int AS count
+      FROM sportsbook_v2_tickets
+      WHERE review_required=TRUE
+    `);
+    return Number(result.rows[0]?.count || 0);
+  },
   loadRiskReserveBalance = async () => {
     const result = await query(`
       SELECT current_balance::bigint AS balance
@@ -280,6 +288,18 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 }) {
   const reasons = [];
+  let pendingResultCorrectionReviews = null;
+  try {
+    pendingResultCorrectionReviews = await loadPendingResultCorrectionCount();
+    if (!Number.isSafeInteger(pendingResultCorrectionReviews) || pendingResultCorrectionReviews < 0) {
+      throw new Error("SPORTSBOOK_RESULT_REVIEW_COUNT_INVALID");
+    }
+    if (pendingResultCorrectionReviews > 0) {
+      reasons.push("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING");
+    }
+  } catch {
+    reasons.push("SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE");
+  }
   if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() !== "true") {
     reasons.push("PROVIDER_PRICE_REVALIDATION_DISABLED");
   }
@@ -542,6 +562,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         maxPayoutIdr: bettingLimits.parlay.maxPayoutIdr
       }
     },
+    pendingResultCorrectionReviews,
     soccerQuota: {
       ...(soccerQuotaUsage || {}),
       requiredCalls: Number.isFinite(soccerMinimumCalls) ? soccerMinimumCalls : null,
