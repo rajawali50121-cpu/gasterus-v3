@@ -7,6 +7,7 @@ import { closeDatabase } from "./db.js";
 import { logger } from "../logger.js";
 import { SportradarClient } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
+import { runRegularV1TournamentScheduleProbe } from "./regular-v1-tournament-probe.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule
@@ -206,6 +207,17 @@ async function main() {
     internalManagedBudget30Days:config.managedBudgetPer30Days,
     revalidationReserve:config.betRevalidationCallsPer30Days
   });
+
+  const tournamentProbeId = String(process.env.SPORTRADAR_REGULAR_TOURNAMENT_PROBE_ID || "").trim();
+  if (tournamentProbeId) {
+    await runRegularV1TournamentScheduleProbe({
+      redisClient:redis,client,tournamentId:tournamentProbeId,logger
+    }).catch(error => {
+      logger.warn("Regular v1 tournament schedule probe failed safely", {
+        code:error?.code || "SPORTRADAR_REGULAR_TOURNAMENT_PROBE_FAILED"
+      });
+    });
+  }
 
   while (!stopping) {
     try {
