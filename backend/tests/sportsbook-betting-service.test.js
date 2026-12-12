@@ -430,6 +430,30 @@ test("bet acceptance fails closed when result review state cannot be read", asyn
   assert.ok(readiness.reasons.includes("SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE"));
 });
 
+test("quota readiness reserves the live global monthly balance after ticket revalidation calls", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, {
+      monthlyUsed: 523,
+      workerRemaining: 403,
+      betRevalidationRemaining: 87,
+      maxCalls: 800,
+      betLimit: 90
+    }),
+    env: {
+      ...readyEnv,
+      SPORTSBOOK_POLL_MINUTES: "210",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("ODDS_COMPARISON_LIVE_TOTAL_BUDGET_INSUFFICIENT"));
+});
+
 test("quota readiness budgets a three-day Trial horizon using one daily future-date refresh", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
