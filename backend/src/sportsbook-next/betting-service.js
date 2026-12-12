@@ -245,15 +245,11 @@ export async function getSportsbookBetAcceptanceReadiness({
         SELECT (e.scheduled_at AT TIME ZONE 'UTC')::date AS event_date,
                BOOL_OR(
                  t.status='OPEN'
-                 AND NOT (r.verified=TRUE AND r.event_status IN ('closed','cancelled'))
-                 AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
-                 AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
+                 AND NOT (r.verified=TRUE AND r.event_status IN ('closed','cancelled','abandoned','postponed'))
                ) AS has_open_ticket,
                BOOL_OR(
                  t.status <> 'OPEN'
                  AND t.settled_at >= $1::timestamptz - ($3::text || ' days')::interval
-                 AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
-                 AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
                ) AS correction_watch
         FROM sportsbook_v2_events e
         JOIN sportsbook_v2_ticket_legs l
@@ -1297,7 +1293,6 @@ export async function listMemberSportsbookTickets(memberId, { limit = 20, offset
   const result = await query(`
     SELECT t.id,t.invoice,t.stake,t.total_odds::text AS total_odds,
            t.potential_payout,t.status,t.accepted_at,t.settled_at,
-           t.review_required,t.review_reason,
            COALESCE(jsonb_agg(jsonb_build_object(
              'eventId',l.provider_event_id,
              'home',e.home_name,
