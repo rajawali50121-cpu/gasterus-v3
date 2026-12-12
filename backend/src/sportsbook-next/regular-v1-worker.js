@@ -190,6 +190,9 @@ async function main() {
       httpStatus:details.httpStatus,requestPath:details.requestPath,
       requestPagination:details.requestPagination,pagination:details.pagination,
       providerGeneratedAt:details.providerGeneratedAt,eventBoundaryIds:details.eventBoundaryIds,
+      responseFormat:details.responseFormat,xmlEventCount:details.xmlEventCount,
+      xmlBoundaryIds:details.xmlBoundaryIds,rawTextLength:details.rawTextLength,
+      cacheControl:details.cacheControl,etag:details.etag,responseDate:details.responseDate,xCache:details.xCache,
       arrayCounts:details.arrayCounts,topLevelKeys:details.topLevelKeys
     })
   });
@@ -223,7 +226,9 @@ async function main() {
           limit:error.limit ?? null,
           pageEventCount:error.pageEventCount ?? null,
           resultHeader:error.resultHeader ?? null,
-          maxResultsHeader:error.maxResultsHeader ?? null
+          maxResultsHeader:error.maxResultsHeader ?? null,
+          xmlProbe:error.xmlProbe ?? null,
+          xmlProbeOnly:error.xmlProbeOnly ?? false
         } : null,
         quota
       };
