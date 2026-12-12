@@ -408,13 +408,16 @@ export async function getSportsbookBetAcceptanceReadiness({
       if (quotaUsage.workerRemaining < minimumCalls) {
         reasons.push("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT");
       }
-      // The global rolling monthly ceiling also counts calls that are not
-      // attributed to the current worker bucket. Preserve the remaining
-      // ticket-time revalidation reserve before declaring worker capacity.
-      const totalWorkerRemaining = Math.max(
-        0, quotaUsage.monthlyRemaining - quotaUsage.betRevalidationRemaining
-      );
-      if (totalWorkerRemaining < minimumCalls) {
+      // Project the next rolling 30-day workload without counting current
+      // worker and ticket calls twice: those calls already belong to the
+      // rolling usage window and are replaced as their timestamps expire.
+      // Unattributed provider usage remains charged against the global cap.
+      const nonWorkerUsage = quotaUsage.monthlyUsed -
+        quotaUsage.workerUsed - quotaUsage.betRevalidationUsed;
+      const projectedGlobalUsage = nonWorkerUsage +
+        minimumCalls + (betRevalidationBudget || 0);
+      if (!Number.isSafeInteger(nonWorkerUsage) || nonWorkerUsage < 0 ||
+          projectedGlobalUsage > quotaUsage.monthlyLimit) {
         reasons.push("ODDS_COMPARISON_LIVE_TOTAL_BUDGET_INSUFFICIENT");
       }
       if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
