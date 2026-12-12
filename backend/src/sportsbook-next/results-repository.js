@@ -39,7 +39,7 @@ export function buildSoccerResultCandidateGroups(events, {
   let correctionWatchCount = 0;
 
   for (const event of Array.isArray(events) ? events : []) {
-    const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket;
+    const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket ?? true;
     const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
     if (hasOpenTicket !== true && !correctionWatch) continue;
     const eventId = providerEventIdFrom(event);
