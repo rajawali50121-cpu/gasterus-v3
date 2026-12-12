@@ -21,7 +21,7 @@ test("Prematch v2 worker preserves ticket-time reserve against unclassified glob
   await redis.connect();
   const keys = [__quota.KEY, __quota.BASELINE_KEY, __quota.WORKER_KEY, __quota.BET_KEY];
   const config = {
-    initialCallsUsed30Days: 0,
+    initialCallsUsed30Days: 50,
     maxCallsPer30Days: 800,
     maxCallsPerHour: 0,
     betRevalidationCallsPer30Days: 90
@@ -49,13 +49,13 @@ test("Prematch v2 worker preserves ticket-time reserve against unclassified glob
       reserveSportradarCall(redis, config, now + 1, { purpose: "worker" }),
       error => error.code === "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED" &&
         error.quotaScope === "30_days_total_bet_reserve" &&
-        error.quotaUsed === 713 &&
+        error.quotaUsed === 763 &&
         error.quotaLimit === 800
     );
 
     await reserveSportradarCall(redis, config, now + 2, { purpose: "bet" });
     const usage = await getSportradarQuotaUsage(redis, config, now + 3);
-    assert.equal(usage.monthlyRemaining, 86);
+    assert.equal(usage.monthlyRemaining, 36);
     assert.equal(usage.workerRemaining, 403);
     assert.equal(usage.betRevalidationRemaining, 86);
   } finally {
