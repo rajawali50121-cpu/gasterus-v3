@@ -627,7 +627,7 @@ test("Regular v1 HT remains display-only when worker heartbeat is missing or sta
       if(key==="sportsbook:next:snapshot:v1")return JSON.stringify(validSnapshot);
       if(key==="sportsbook:regular-v1:ht-snapshot:v1")return JSON.stringify(regularSnapshot);
       if(key==="sportsbook:regular-v1:status:v1")return JSON.stringify({
-        healthy:true,complete:true,completedAt:new Date(now-27*60*60*1000).toISOString()
+        healthy:true,complete:true,completedAt:new Date(now-79*60*60*1000).toISOString()
       });
       return null;
     },
