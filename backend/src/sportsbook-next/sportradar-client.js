@@ -163,7 +163,8 @@ export class SportradarClient {
     let reportedTotal = null;
     let providerGeneratedAt = null;
     let complete = false;
-    for (let page = 0; page < maxPages; page += 1) {
+    let oneShortPageRetryUsed = false;
+    while (pages < maxPages) {
       const result = await this.getDailySportEventMarkets(sportId, date, { start, limit: pageSize });
       pages += 1;
       if (typeof result.body?.generated_at === "string") providerGeneratedAt = result.body.generated_at;
@@ -262,6 +263,7 @@ export class SportradarClient {
     let complete = false;
     let generatedAt = null;
     let reportedTotal = null;
+    let oneShortPageRetryUsed = false;
 
     for (let page = 0; page < maxPages; page += 1) {
       const response = await this.getRegularDailySchedule(sportId, date, { start, limit: pageSize });
@@ -292,6 +294,11 @@ export class SportradarClient {
           "Regular v1 returned invalid pagination headers");
       }
       if (rows.length > pageSize || returned !== rows.length || returned > pageSize) {
+        const isExactlyOneItemShort = returned === pageSize && rows.length === pageSize - 1;
+        if (isExactlyOneItemShort && !oneShortPageRetryUsed && pages < maxPages) {
+          oneShortPageRetryUsed = true;
+          continue;
+        }
         throw providerError(
           "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
           "Regular v1 page count does not match its event array or requested limit",
@@ -300,7 +307,8 @@ export class SportradarClient {
             limit:pageSize,
             pageEventCount:rows.length,
             resultHeader:returned,
-            maxResultsHeader:total
+            maxResultsHeader:total,
+            oneShortPageRetryUsed
           }
         );
       }
