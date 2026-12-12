@@ -578,6 +578,43 @@ test("Regular v1 rejects malformed event IDs before making a request", async () 
   assert.equal(calls, 0);
 });
 
+test("Regular v1 tournament schedule uses the documented tournament endpoint and one bounded page", async () => {
+  const config = loadSportsbookConfig({ ...env, SPORTRADAR_ACCESS_LEVEL: "trial", SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800" });
+  const requested = [];
+  const client = new SportradarClient(config, {
+    fetchImpl: async (url, options) => {
+      requested.push({ url:String(url), headers:options.headers });
+      return {
+        ok:true,status:200,
+        headers:{get:()=>null},
+        json:async()=>({generated_at:"2026-12-12T00:00:00Z",tournament:{id:"sr:tournament:27092"},sport_events:[]})
+      };
+    }
+  });
+  const result = await client.getRegularTournamentSchedule("sr:tournament:27092",{start:0,limit:100});
+  const url = new URL(requested[0].url);
+  assert.equal(url.pathname,"/oddscomparison-rowt1/en/eu/tournaments/sr:tournament:27092/schedule.json");
+  assert.equal(url.searchParams.get("start"),"0");
+  assert.equal(url.searchParams.get("limit"),"100");
+  assert.equal(requested[0].headers["x-api-key"],"test-key");
+  assert.deepEqual(result.sport_events,[]);
+});
+
+test("Regular v1 tournament schedule rejects malformed IDs and pagination before provider calls", () => {
+  const config = loadSportsbookConfig(env);
+  let calls=0;
+  const client = new SportradarClient(config, {
+    fetchImpl:async()=>{calls+=1;throw new Error("unexpected request");}
+  });
+  assert.throws(()=>client.getRegularTournamentSchedule("not-a-tournament"),
+    error=>error.code==="SPORTRADAR_REGULAR_TOURNAMENT_ID_INVALID");
+  assert.throws(()=>client.getRegularTournamentSchedule("sr:tournament:27092",{start:-1,limit:100}),
+    error=>error.code==="SPORTRADAR_REGULAR_TOURNAMENT_PAGINATION_INVALID");
+  assert.throws(()=>client.getRegularTournamentSchedule("sr:tournament:27092",{start:0,limit:101}),
+    error=>error.code==="SPORTRADAR_REGULAR_TOURNAMENT_PAGINATION_INVALID");
+  assert.equal(calls,0);
+});
+
 test("bulk daily market pagination fails explicitly instead of publishing a truncated result", async () => {
   const config = loadSportsbookConfig(env);
   const offsets = [];
