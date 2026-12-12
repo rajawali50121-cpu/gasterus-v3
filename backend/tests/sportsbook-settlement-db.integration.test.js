@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket } from "../src/sportsbook-next/settlement-service.js";
+import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection } from "../src/sportsbook-next/settlement-service.js";
+import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
@@ -501,6 +502,70 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(first.void, 1);
     assert.equal(first.manualReview, 2);
     assert.equal(first.reviewPending, 2);
+
+    const sameOutcomeCorrection = await persistSoccerResultRevisions([{
+      eventId: win.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 3,
+      awayScore: 1,
+      scorePeriod: "NORMAL_TIME",
+      verified: true,
+      payload: {
+        sport_event_status: {
+          status: "closed", match_status: "ended",
+          home_normaltime_score: 3, away_normaltime_score: 1
+        }
+      }
+    }]);
+    assert.equal(sameOutcomeCorrection.correctionReviewsFlagged, 1);
+    const pendingReviewList = await listSportsbookResultCorrectionReviews({ limit: 20 });
+    assert.ok(pendingReviewList.reviews.some(row => row.id === winTicket));
+    const sameOutcomeAcknowledgement = await acknowledgeSportsbookResultCorrection({
+      ticketId: winTicket, actorId: memberId,
+      note: "Skor provider berubah tetapi hasil HOME dan nilai payout tetap sama setelah dihitung ulang.",
+      evidenceReference: "soccer-v4:correction:" + win.eventId
+    });
+    assert.equal(sameOutcomeAcknowledgement.status, "WON");
+    const acknowledgedState = await pool.query(
+      "SELECT review_required,reviewed_by,reviewed_result_snapshot FROM sportsbook_v2_tickets WHERE id=$1",
+      [winTicket]
+    );
+    assert.equal(acknowledgedState.rows[0].review_required, false);
+    assert.equal(acknowledgedState.rows[0].reviewed_by, memberId);
+    assert.equal(Array.isArray(acknowledgedState.rows[0].reviewed_result_snapshot), true);
+
+    const changedOutcomeCorrection = await persistSoccerResultRevisions([{
+      eventId: loss.eventId,
+      source: "sportradar-soccer-v4",
+      status: "closed",
+      homeScore: 2,
+      awayScore: 1,
+      scorePeriod: "NORMAL_TIME",
+      verified: true,
+      payload: {
+        sport_event_status: {
+          status: "closed", match_status: "ended",
+          home_normaltime_score: 2, away_normaltime_score: 1
+        }
+      }
+    }]);
+    assert.equal(changedOutcomeCorrection.correctionReviewsFlagged, 1);
+    await assert.rejects(
+      acknowledgeSportsbookResultCorrection({
+        ticketId: lossTicket, actorId: memberId,
+        note: "Koreksi hasil mengubah status kalah menjadi menang dan mengubah payout.",
+        evidenceReference: "soccer-v4:financial-correction:" + loss.eventId
+      }),
+      error => error?.code === "SPORTSBOOK_REVIEW_FINANCIAL_RECONCILIATION_REQUIRED"
+    );
+    const financialReviewState = await pool.query(
+      "SELECT status,review_required,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
+      [lossTicket]
+    );
+    assert.equal(financialReviewState.rows[0].status, "LOST");
+    assert.equal(financialReviewState.rows[0].review_required, true);
+    assert.ok(financialReviewState.rows[0].settlement_ledger_transaction_id);
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
