@@ -123,7 +123,7 @@ test('manual sportsbook result-review schema is retired while legacy migrations 
     'DROP COLUMN IF EXISTS review_note',
     'DROP COLUMN IF EXISTS reviewed_result_snapshot'
   ]) assert.ok(sportsbookManualReviewRetirementMigration.includes(token),token);
-  assert.doesNotMatch(sportsbookManualReviewRetirementMigration,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(sportsbookManualReviewRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('runtime sportsbook settlement and owner API no longer expose manual result review',()=>{
@@ -161,7 +161,7 @@ test('sportsbook regulation-time migration invalidates legacy total-score-only r
 test('legacy reviewed-result snapshot migration is retired by migration 060',()=>{
   assert.ok(sportsbookReviewedResultSnapshot.includes("ADD COLUMN IF NOT EXISTS reviewed_result_snapshot"));
   assert.ok(sportsbookManualReviewRetirementMigration.includes("DROP COLUMN IF EXISTS reviewed_result_snapshot"));
-  assert.doesNotMatch(sportsbookManualReviewRetirementMigration,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(sportsbookManualReviewRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
