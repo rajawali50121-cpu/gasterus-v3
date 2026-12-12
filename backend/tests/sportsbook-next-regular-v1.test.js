@@ -699,7 +699,7 @@ test("Regular v1 retries one page once when its JSON array is exactly one item s
   assert.equal(result.pagination.complete,true);
 });
 
-test("Regular v1 advances by the JSON array count after a persistent one-item header mismatch and verifies the complete unique total", async () => {
+test("Regular v1 fails closed after a persistent one-item X-Result mismatch without advancing to an overlapping offset", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const attempts=[];
   const client=new SportradarClient({
@@ -711,7 +711,7 @@ test("Regular v1 advances by the JSON array count after a persistent one-item he
       const parsed=new URL(String(url));
       const start=Number(parsed.searchParams.get("start"));
       attempts.push(start);
-      const count=start===0?100:start===100?99:1;
+      const count=start===0?100:99;
       const rows=Array.from({length:count},(_,i)=>({
         sport_event:{id:"sr:sport_event:"+(start+i)},markets:[]
       }));
@@ -727,13 +727,14 @@ test("Regular v1 advances by the JSON array count after a persistent one-item he
       };
     }
   });
-  const result=await client.getAllRegularDailySchedule(
-    "sr:sport:1","2026-12-12",{pageSize:100,maxPages:4}
+  await assert.rejects(
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:4}),
+    error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
+      error.offset===100 && error.pageEventCount===99 && error.resultHeader===100 &&
+      error.maxResultsHeader===200 && error.retryAttempted===true
   );
-  assert.deepEqual(attempts,[0,100,100,199]);
-  assert.deepEqual(result.pagination,{
-    pages:4,received:200,total:200,headerCountMismatches:1,complete:true
-  });
+  assert.deepEqual(attempts,[0,100,100]);
+  assert.equal(attempts.includes(199),false);
 });
 
 test("Regular v1 rejects a short page before the advertised pagination total", async () => {
