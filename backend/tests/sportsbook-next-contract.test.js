@@ -44,6 +44,19 @@ test("isRemoved accepts boolean and string true only", () => {
   for (const value of [false, "false", undefined, null, 1, 0, "1"]) assert.equal(isRemoved(value), false);
 });
 
+test("Prematch V2 normalizer rejects Regular V1 odds_type_id payload instead of silently dropping HT markets", () => {
+  assert.throws(() => normalizeEventMarkets({
+    sport_event: { id: "sr:sport_event:1", start_time: "2099-01-01T00:00:00Z" },
+    markets: [{ odds_type_id: 102, name: "1x2_half_time", books: [
+      { id: "sr:book:1", name: "Book", outcomes: [
+        { odds_field_id: 3, type: "home", odds: "2.10" },
+        { odds_field_id: 4, type: "draw", odds: "3.20" },
+        { odds_field_id: 5, type: "away", odds: "3.40" }
+      ] }
+    ] }]
+  }), /SPORTRADAR_MARKET_CONTRACT_MISMATCH_REGULAR_V1_IN_PREMATCH_V2/);
+});
+
 test("normalizer excludes removed books and outcomes with string or boolean flags", () => {
   const normalized = normalizeEventMarkets({
     sport_event: { id: "sr:sport_event:1", start_time: "2099-01-01T00:00:00Z" },

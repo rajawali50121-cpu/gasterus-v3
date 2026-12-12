@@ -16,7 +16,13 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
   const providerGeneratedAt = providerGeneratedAtValid
     ? new Date(providerGeneratedAtRaw).toISOString() : null;
   const providerGeneratedAtInvalid = providerGeneratedAtRaw != null && !providerGeneratedAtValid;
-  const markets = arr(payload?.markets).flatMap(market => {
+  const rawMarkets = arr(payload?.markets);
+  // Prematch V2 uses sr:market URNs. Regular V1 uses odds_type_id integers;
+  // never silently discard a Regular V1 payload in the Prematch V2 pipeline.
+  if (rawMarkets.some(market => market?.odds_type_id != null && market?.id == null)) {
+    throw new Error("SPORTRADAR_MARKET_CONTRACT_MISMATCH_REGULAR_V1_IN_PREMATCH_V2");
+  }
+  const markets = rawMarkets.flatMap(market => {
     const marketId = market?.id;
     if (typeof marketId !== "string" || !/^sr:market:\d+$/.test(marketId)) return [];
     const normalizeOutcome = outcome => {
