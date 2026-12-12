@@ -46,7 +46,7 @@ test("closed soccer results remain verifiable when optional provider generated_a
     sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
   });
   assert.equal(missingNormalTime.verified, false);
-  assert.equal(missingNormalTime.reviewRequired, true);
+  assert.equal(missingNormalTime.validationRequired, true);
 });
 
 test("result feed validates its root shape and event identity", () => {
