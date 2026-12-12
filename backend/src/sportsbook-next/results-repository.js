@@ -70,7 +70,7 @@ export function buildSoccerResultCandidateGroups(events, {
     if (kickoff === null || kickoff > cutoff) continue;
     const status = String(event.resultStatus ?? event.result_status ?? event.event_status ?? "").toLowerCase();
     const verified = (event.resultVerified ?? event.result_verified ?? event.verified) === true;
-    const isVerifiedFinal = ["cancelled", "abandoned", "postponed"].includes(status) ||
+    const isVerifiedFinal = (["cancelled", "abandoned", "postponed"].includes(status) && verified) ||
       (status === "closed" && verified);
     const date = new Date(kickoff).toISOString().slice(0, 10);
 
