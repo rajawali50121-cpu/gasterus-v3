@@ -263,6 +263,7 @@ export class SportradarClient {
     let complete = false;
     let generatedAt = null;
     let reportedTotal = null;
+    let oneShortPageRetryUsed = false;
 
     for (let page = 0; page < maxPages; page += 1) {
       const response = await this.getRegularDailySchedule(sportId, date, { start, limit: pageSize });
