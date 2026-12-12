@@ -130,7 +130,7 @@ test('manual sportsbook result-review schema is retired while legacy migrations 
 test('member read model no longer stores the retired sportsbook result-review flag',()=>{
   assert.ok(supabaseManualReviewRetirementMigration.includes('ALTER TABLE public.member_betting_history'));
   assert.ok(supabaseManualReviewRetirementMigration.includes('DROP COLUMN IF EXISTS review_required'));
-  assert.doesNotMatch(supabaseManualReviewRetirementMigration,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(supabaseManualReviewRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('runtime sportsbook settlement and owner API no longer expose manual result review',()=>{
