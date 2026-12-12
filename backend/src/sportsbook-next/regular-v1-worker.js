@@ -189,6 +189,7 @@ async function main() {
     onResponse:details=>logger.info("Sportradar Regular v1 response",{
       httpStatus:details.httpStatus,requestPath:details.requestPath,
       requestPagination:details.requestPagination,pagination:details.pagination,
+      providerGeneratedAt:details.providerGeneratedAt,eventBoundaryIds:details.eventBoundaryIds,
       arrayCounts:details.arrayCounts,topLevelKeys:details.topLevelKeys
     })
   });
