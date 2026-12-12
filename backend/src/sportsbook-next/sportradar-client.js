@@ -263,7 +263,9 @@ export class SportradarClient {
     let complete = false;
     let generatedAt = null;
     let reportedTotal = null;
-    let oneShortPageRetryUsed = false;
+    let headerCountMismatches = 0;
+    const retriedOffsets = new Set();
+    const seenEventIds = new Set();
 
     for (let page = 0; page < maxPages; page += 1) {
       const response = await this.getRegularDailySchedule(sportId, date, { start, limit: pageSize });
@@ -293,24 +295,43 @@ export class SportradarClient {
         throw providerError("SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID",
           "Regular v1 returned invalid pagination headers");
       }
-      if (rows.length > pageSize || returned !== rows.length || returned > pageSize) {
-        const isExactlyOneItemShort = returned === pageSize && rows.length === pageSize - 1;
-        if (isExactlyOneItemShort && !oneShortPageRetryUsed && pages < maxPages) {
-          oneShortPageRetryUsed = true;
-          continue;
-        }
+      if (rows.length > pageSize || returned > pageSize) {
         throw providerError(
           "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-          "Regular v1 page count does not match its event array or requested limit",
+          "Regular v1 page count exceeds its requested limit",
           {
             offset:start,
             limit:pageSize,
             pageEventCount:rows.length,
             resultHeader:returned,
-            maxResultsHeader:total,
-            oneShortPageRetryUsed
+            maxResultsHeader:total
           }
         );
+      }
+      if (returned !== rows.length) {
+        const isExactlyOneShort = returned === pageSize && rows.length === pageSize - 1;
+        if (!isExactlyOneShort) {
+          throw providerError(
+            "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
+            "Regular v1 X-Result does not match the number of JSON events",
+            {
+              offset:start,
+              limit:pageSize,
+              pageEventCount:rows.length,
+              resultHeader:returned,
+              maxResultsHeader:total
+            }
+          );
+        }
+        if (!retriedOffsets.has(start) && pages < maxPages) {
+          retriedOffsets.add(start);
+          continue;
+        }
+        // The provider repeatedly reports one more result than the JSON array.
+        // Advance using the actual array length; final total and unique-ID checks
+        // still require every advertised event to be present exactly once.
+        returned = rows.length;
+        headerCountMismatches += 1;
       }
       if (total != null) {
         if (reportedTotal != null && reportedTotal !== total) {
@@ -318,6 +339,22 @@ export class SportradarClient {
             "Regular v1 X-Max-Results changed while paging");
         }
         reportedTotal = total;
+      }
+
+      for (let index = 0; index < rows.length; index += 1) {
+        const rawEventId = rows[index]?.sport_event?.id;
+        if (typeof rawEventId !== "string" || !/^sr:(?:sport_event|match):\\d+$/.test(rawEventId)) {
+          throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID",
+            "Regular v1 page contains an event without a canonical provider identity",
+            { offset:start, pageItemIndex:index });
+        }
+        const canonicalEventId = rawEventId.replace(/^sr:match:/, "sr:sport_event:");
+        if (seenEventIds.has(canonicalEventId)) {
+          throw providerError("SPORTRADAR_REGULAR_PAGINATION_DUPLICATE_EVENT",
+            "Regular v1 pagination returned a duplicate event identity",
+            { offset:start, pageItemIndex:index });
+        }
+        seenEventIds.add(canonicalEventId);
       }
 
       const nextStart = start + returned;
@@ -352,7 +389,7 @@ export class SportradarClient {
 
     return {
       body: { sport_events: sportEvents, generated_at: generatedAt },
-      pagination: { pages, received: sportEvents.length, total: reportedTotal, complete }
+      pagination: { pages, received: sportEvents.length, total: reportedTotal, headerCountMismatches, complete }
     };
   }
 }
