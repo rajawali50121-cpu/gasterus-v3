@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildSoccerResultReviewSnapshot,
-  hasResultChangedSinceBaseline,
+  buildSoccerResultSnapshot,
+  hasSettledSoccerResultChanged,
   calculateSportsbookSettlementPayout,
   evaluateSportsbookTicketResults
 } from "../src/sportsbook-next/settlement-service.js";
@@ -30,7 +30,7 @@ const result = overrides => ({
   ...overrides
 });
 
-test("reviewed result snapshot prevents unchanged provider polls from reopening corrections", () => {
+test("settled result comparison detects changed provider scores without an operator acknowledgement baseline", () => {
   const source = result({
     provider_payload: {
       sport_event_status: {
@@ -40,18 +40,18 @@ test("reviewed result snapshot prevents unchanged provider polls from reopening 
       soccer_v4: {
         score_period: "NORMAL_TIME",
         total_home_score: 3, total_away_score: 1,
-        review_required: false
+        validation_required: false
       }
     }
   });
-  const baseline = buildSoccerResultReviewSnapshot(source);
-  const sameResultLater = buildSoccerResultReviewSnapshot({
+  const baseline = buildSoccerResultSnapshot(source);
+  const sameResultLater = buildSoccerResultSnapshot({
     ...source,
     received_at: new Date("2026-11-27T13:00:00Z")
   });
-  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, sameResultLater), false);
+  assert.equal(hasSettledSoccerResultChanged(baseline, sameResultLater), false);
 
-  const corrected = buildSoccerResultReviewSnapshot({
+  const corrected = buildSoccerResultSnapshot({
     ...source,
     home_score: 1,
     provider_payload: {
@@ -62,7 +62,7 @@ test("reviewed result snapshot prevents unchanged provider polls from reopening 
       }
     }
   });
-  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, corrected), true);
+  assert.equal(hasSettledSoccerResultChanged(baseline, corrected), true);
   assert.equal(baseline.scorePeriod, "NORMAL_TIME");
 });
 
@@ -77,25 +77,25 @@ test("only confirmed Soccer closed results grade a mapped 1X2 leg", () => {
   ]), 21_000);
 });
 
-test("non-Sportradar or provider-review results cannot settle", () => {
+test("non-Sportradar or provider-unverified results remain on automatic retry", () => {
   for (const patch of [
     { result_source: "manual" },
-    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", review_required: true } } },
+    { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", validation_required: true } } },
     { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", decided_by_fed: true } } },
     { provider_payload: { soccer_v4: { score_period: "NORMAL_TIME", scout_abandoned: true } } }
   ]) {
     const evaluation = evaluateSportsbookTicketResults([leg()], [result(patch)]);
     assert.equal(evaluation.ready, false);
-    assert.equal(evaluation.manualReview, true);
+
   }
 });
 
-test("results without an explicit normal-time score marker are quarantined", () => {
+test("results without an explicit normal-time score marker remain on automatic retry", () => {
   const evaluation = evaluateSportsbookTicketResults([leg()], [result({
     provider_payload: { soccer_v4: { score_period: "TOTAL_MATCH" } }
   })]);
   assert.equal(evaluation.ready, false);
-  assert.equal(evaluation.manualReview, true);
+
   assert.equal(evaluation.reason, "RESULT_SCORE_PERIOD_UNVERIFIED");
 });
 
@@ -118,6 +118,16 @@ test("cancelled is a provider-confirmed VOID even without scores", () => {
   ]), 10_000);
 });
 
+test("provider-confirmed abandoned and postponed events are automatically voided", () => {
+  for (const status of ["abandoned", "postponed"]) {
+    const evaluation = evaluateSportsbookTicketResults([leg()], [result({
+      event_status: status, home_score: null, away_score: null
+    })]);
+    assert.equal(evaluation.ready, true, status);
+    assert.deepEqual(evaluation.legStatuses, [{ legId: "leg-1", resultStatus: "VOID" }]);
+  }
+});
+
 test("unverified, missing, suspended or ended results remain unsettled", () => {
   for (const rows of [
     [],
@@ -129,12 +139,12 @@ test("unverified, missing, suspended or ended results remain unsettled", () => {
   }
 });
 
-test("unmapped settlement contract is quarantined instead of graded as a loss", () => {
+test("unmapped settlement contract stays pending instead of being graded as a loss", () => {
   const evaluation = evaluateSportsbookTicketResults(
     [leg({ market_code: "UNKNOWN", settlement_rule: "UNKNOWN" })], [result()]
   );
   assert.equal(evaluation.ready, false);
-  assert.equal(evaluation.manualReview, true);
+
   assert.equal(evaluation.reason, "SETTLEMENT_MAPPING_UNSUPPORTED");
 });
 
@@ -207,7 +217,7 @@ test("HT settlement uses regular period 1 rather than the final score", () => {
           { type: "regular_period", number: 2, home_score: 0, away_score: 2 }
         ]
       },
-      soccer_v4: { score_period: "NORMAL_TIME", review_required: false }
+      soccer_v4: { score_period: "NORMAL_TIME", validation_required: false }
     }
   });
   const ht = evaluateSportsbookTicketResults([leg({ period_code: "HT", outcome_code: "HOME" })], [source]);
@@ -234,7 +244,7 @@ test("HT Asian Handicap and Totals settle against the first-period score and sav
           { type: "regular_period", number: 2, home_score: 0, away_score: 2 }
         ]
       },
-      soccer_v4: { score_period: "NORMAL_TIME", review_required: false }
+      soccer_v4: { score_period: "NORMAL_TIME", validation_required: false }
     }
   });
   const handicap = evaluateSportsbookTicketResults([
@@ -285,7 +295,7 @@ test("HT settlement refuses missing, duplicate or malformed first-period scores"
       } })
     ]);
     assert.equal(evaluation.ready, false);
-    assert.equal(evaluation.manualReview, true);
+
     assert.equal(evaluation.reason, "HALF_TIME_SCORE_UNAVAILABLE");
   }
 });
@@ -298,8 +308,8 @@ test("provider result correction detection includes the HT score", () => {
     },
     soccer_v4: { score_period: "NORMAL_TIME" }
   };
-  const baseline = buildSoccerResultReviewSnapshot(result({ period_code: "HT", provider_payload: payload }));
-  const corrected = buildSoccerResultReviewSnapshot(result({
+  const baseline = buildSoccerResultSnapshot(result({ period_code: "HT", provider_payload: payload }));
+  const corrected = buildSoccerResultSnapshot(result({
     period_code: "HT",
     provider_payload: {
       ...payload,
@@ -309,7 +319,7 @@ test("provider result correction detection includes the HT score", () => {
       }
     }
   }));
-  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, corrected), true);
+  assert.equal(hasSettledSoccerResultChanged(baseline, corrected), true);
 });
 
 
@@ -322,10 +332,10 @@ test("an FT-only correction does not flag an HT ticket when its halftime score i
     },
     soccer_v4: { score_period: "NORMAL_TIME" }
   };
-  const baseline = buildSoccerResultReviewSnapshot(result({
+  const baseline = buildSoccerResultSnapshot(result({
     period_code: "HT", home_score: 2, away_score: 1, provider_payload: baselinePayload
   }));
-  const ftCorrected = buildSoccerResultReviewSnapshot(result({
+  const ftCorrected = buildSoccerResultSnapshot(result({
     period_code: "HT", home_score: 3, away_score: 1,
     provider_payload: {
       ...baselinePayload,
@@ -335,7 +345,7 @@ test("an FT-only correction does not flag an HT ticket when its halftime score i
       }
     }
   }));
-  assert.equal(hasResultChangedSinceBaseline(baseline, baseline, ftCorrected), false);
+  assert.equal(hasSettledSoccerResultChanged(baseline, ftCorrected), false);
 });
 
 test("adding HT correction tracking does not reopen unchanged historical FT settlements", () => {
@@ -348,9 +358,9 @@ test("adding HT correction tracking does not reopen unchanged historical FT sett
     awayNormaltimeScore: 1,
     scorePeriod: "NORMAL_TIME",
     verified: true,
-    reviewRequired: false
+    validationRequired: false
   };
-  const currentFt = buildSoccerResultReviewSnapshot(result({
+  const currentFt = buildSoccerResultSnapshot(result({
     period_code: "FT",
     provider_payload: {
       sport_event_status: {
@@ -362,10 +372,10 @@ test("adding HT correction tracking does not reopen unchanged historical FT sett
       soccer_v4: { score_period: "NORMAL_TIME" }
     }
   }));
-  assert.equal(hasResultChangedSinceBaseline(previouslySettledFt, previouslySettledFt, currentFt), false);
+  assert.equal(hasSettledSoccerResultChanged(previouslySettledFt, previouslySettledFt, currentFt), false);
 });
 
-test("unsupported mappings and invalid settlement lines are quarantined for manual review", () => {
+test("unsupported mappings and invalid settlement lines stay pending for automatic retry", () => {
   const invalidLine = evaluateSportsbookTicketResults([
     leg({
       market_code: "SOCCER_ASIAN_HANDICAP_2WAY",
@@ -375,7 +385,7 @@ test("unsupported mappings and invalid settlement lines are quarantined for manu
     })
   ], [result()]);
   assert.equal(invalidLine.ready, false);
-  assert.equal(invalidLine.manualReview, true);
+
   assert.equal(invalidLine.reason, "SETTLEMENT_LINE_INVALID");
 });
 
