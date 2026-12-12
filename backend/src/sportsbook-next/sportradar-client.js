@@ -253,7 +253,7 @@ export class SportradarClient {
         quotaScope:"30_days",quotaUsed:this.callsUsed30Days,quotaLimit:this.config.maxCallsPer30Days
       });
     }
-    const url = new URL(\`\${baseUrl}/\${String(path).replace(/^\/+/, "")}.xml\`);
+    const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
     if (this.beforeRequest) await this.beforeRequest();
     const controller = new AbortController();
@@ -266,8 +266,8 @@ export class SportradarClient {
         signal:controller.signal
       });
       const body = await response.text().catch(()=>null);
-      const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\\s/>])[^>]*>/gi)].map(match=>match[0]) : [];
-      const ids = tags.map(tag=>tag.match(/\\bid=["']([^"']+)["']/i)?.[1] ?? null);
+      const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\s/>])[^>]*>/gi)].map(match => match[0]) : [];
+      const ids = tags.map(tag => tag.match(/\bid=["\x27]([^"\x27]+)["\x27]/i)?.[1] ?? null);
       const headers = response.headers;
       const diagnostics = {
         responseFormat:"xml",
