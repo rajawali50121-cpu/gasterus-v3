@@ -231,6 +231,14 @@ export async function getSportsbookBetAcceptanceReadiness({
   },
   // Backward-compatible test seam; production uses period-separated counts.
   loadMappingCount = null,
+  loadPendingResultCorrectionCount = async () => {
+    const result = await query(`
+      SELECT COUNT(*)::int AS count
+      FROM sportsbook_v2_tickets
+      WHERE review_required=TRUE
+    `);
+    return Number(result.rows[0]?.count || 0);
+  },
   loadRiskReserveBalance = async () => {
     const result = await query(`
       SELECT current_balance::bigint AS balance
@@ -280,6 +288,18 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
 }) {
   const reasons = [];
+  let pendingResultCorrectionReviews = null;
+  try {
+    pendingResultCorrectionReviews = await loadPendingResultCorrectionCount();
+    if (!Number.isSafeInteger(pendingResultCorrectionReviews) || pendingResultCorrectionReviews < 0) {
+      throw new Error("SPORTSBOOK_RESULT_REVIEW_COUNT_INVALID");
+    }
+    if (pendingResultCorrectionReviews > 0) {
+      reasons.push("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING");
+    }
+  } catch {
+    reasons.push("SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE");
+  }
   if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() !== "true") {
     reasons.push("PROVIDER_PRICE_REVALIDATION_DISABLED");
   }
@@ -385,8 +405,20 @@ export async function getSportsbookBetAcceptanceReadiness({
         maxCallsPerHour: Number(env.SPORTRADAR_MAX_CALLS_PER_HOUR ?? 0),
         betRevalidationCallsPer30Days: betRevalidationBudget || 0
       });
-      if (quotaUsage.workerRemaining < minimumCalls) {
+      if (minimumCalls > quotaUsage.workerLimit) {
         reasons.push("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT");
+      }
+      // Project the next rolling 30-day workload without counting current
+      // worker and ticket calls twice: those calls already belong to the
+      // rolling usage window and are replaced as their timestamps expire.
+      // Unattributed provider usage remains charged against the global cap.
+      const nonWorkerUsage = quotaUsage.monthlyUsed -
+        quotaUsage.workerUsed - quotaUsage.betRevalidationUsed;
+      const projectedGlobalUsage = nonWorkerUsage +
+        minimumCalls + (betRevalidationBudget || 0);
+      if (!Number.isSafeInteger(nonWorkerUsage) || nonWorkerUsage < 0 ||
+          projectedGlobalUsage > quotaUsage.monthlyLimit) {
+        reasons.push("ODDS_COMPARISON_LIVE_TOTAL_BUDGET_INSUFFICIENT");
       }
       if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
           quotaUsage.betRevalidationRemaining < 1) {
@@ -542,6 +574,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         maxPayoutIdr: bettingLimits.parlay.maxPayoutIdr
       }
     },
+    pendingResultCorrectionReviews,
     soccerQuota: {
       ...(soccerQuotaUsage || {}),
       requiredCalls: Number.isFinite(soccerMinimumCalls) ? soccerMinimumCalls : null,

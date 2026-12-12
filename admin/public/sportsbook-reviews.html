@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>GASTERUS Owner | Sportsbook Result Reviews</title>
+<script src="api.js?v=20261012-admin-api"></script>
+<link href="enterprise-ui-r6820.css?v=20261012-admin-ui-r6" rel="stylesheet"/>
+<style>
+:root{--bg:#07111f;--panel:#101d30;--line:#2c405a;--gold:#e2b84f;--text:#eef3f8;--muted:#92a2b6}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#07111f,#0b1728);color:var(--text);font:14px Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;padding:14px 20px;background:#050c15;border-bottom:2px solid #b48a25;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{color:#f3d47a;font-size:20px;font-weight:900}.nav{display:flex;gap:8px;flex-wrap:wrap}
+button,a.btn{padding:9px 12px;border:1px solid #405570;border-radius:7px;color:#fff;background:#12243a;text-decoration:none;cursor:pointer}
+button.primary{background:#e2b84f;color:#17100a;border-color:#e2b84f;font-weight:700}button.danger{background:#551f27;border-color:#8b3944}button:disabled{opacity:.55;cursor:wait}
+main{max-width:1280px;margin:auto;padding:22px 16px 60px}.notice{padding:13px 15px;border:1px solid #65511e;border-radius:9px;background:#221c0c;color:#f5dc8a;margin-bottom:16px}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 0;flex-wrap:wrap}#message{padding:10px 12px;border-radius:8px;display:none;white-space:pre-wrap}
+#message.error{display:block;color:#ffd4d4;background:#39171d;border:1px solid #843640}#message.ok{display:block;color:#c8f6d8;background:#123522;border:1px solid #28734b}
+.card{background:rgba(16,29,48,.97);border:1px solid var(--line);border-radius:12px;padding:18px;margin:14px 0;box-shadow:0 10px 30px rgba(0,0,0,.2)}
+.card h2{margin:0 0 8px;color:#f3d47a;font-size:17px}.meta{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:10px 0}
+.badge{border-radius:999px;padding:4px 8px;font-size:11px;font-weight:700;background:#3c3420;color:#f5dc8a}
+.legs{width:100%;border-collapse:collapse;margin-top:12px;font-size:12px}.legs th,.legs td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.legs th{color:#f3d47a}.legs td{color:#d9e2ed}
+.form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}label{display:block;color:#b9c7d6;font-size:12px}
+input,textarea{width:100%;margin-top:6px;padding:10px;border:1px solid #405570;border-radius:7px;background:#081522;color:#fff;font:13px Arial}
+textarea{min-height:76px;resize:vertical}.action{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.small{color:var(--muted);font-size:12px;line-height:1.5}
+.empty{padding:24px;text-align:center;color:var(--muted);border:1px dashed #405570;border-radius:10px}
+@media(max-width:680px){.form{grid-template-columns:1fr}.brand{font-size:16px}header{padding:12px}}
+</style></head><body>
+<header><div class="brand">GASTERUS • SPORTSBOOK RESULT REVIEW</div><nav class="nav"><a class="btn" href="bets.html">BETTING</a><button id="refresh">MUAT ULANG</button><button id="logout">KELUAR</button></nav></header>
+<main>
+<div class="notice"><strong>PERLINDUNGAN SETTLEMENT.</strong> Antrean ini berisi tiket yang membutuhkan pemeriksaan hasil provider. Pengakuan hanya dapat menutup review bila hasil, status tiket, dan payout tetap sama. Koreksi yang mengubah nilai uang tetap ditahan untuk rekonsiliasi ledger.</div>
+<div id="message" role="status"></div><div class="toolbar"><div><strong>Antrean review:</strong> <span id="count">0</span></div><div class="small">Tidak ada saldo yang diubah hanya dengan membuka halaman ini.</div></div><section id="reviews"></section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
+function showMessage(message,type){const box=$('message');box.textContent=message;box.className=type||'error';box.style.display='block';}
+function clearMessage(){const box=$('message');box.textContent='';box.className='';box.style.display='none';}
+function money(v){return 'IDR '+Number(v||0).toLocaleString('id-ID');}
+function field(parent,title,id,tag){const label=el('label','',title);const input=document.createElement(tag||'input');input.id=id;input.name=id;if(tag==='textarea')input.maxLength=1000;label.append(input);parent.append(label);return input;}
+function renderLegs(card,legs){
+ const table=el('table','legs'),head=el('thead'),row=el('tr');
+ ['Event','Periode','Market','Pilihan','Hasil saat settle','Hasil provider terbaru','Skor FT terbaru','Skor HT terbaru','Status tiket'].forEach(x=>row.append(el('th','',x)));
+ head.append(row);table.append(head);const body=el('tbody');
+ (Array.isArray(legs)?legs:[]).forEach(leg=>{
+  const r=el('tr'),periods=Array.isArray(leg.halfTimePeriods)?leg.halfTimePeriods:[],baseline=leg.settledResultSnapshot||{};
+  const ht=periods.filter(p=>p.type==='regular_period'&&Number(p.number)===1).map(p=>String(p.home_score)+' - '+String(p.away_score)).join(', ')||'-';
+  const oldScore=baseline.settlementHomeScore==null||baseline.settlementAwayScore==null
+    ? '-' : String(baseline.settlementHomeScore)+' - '+String(baseline.settlementAwayScore);
+  const oldPeriod=baseline.periodCode||leg.periodCode;
+  const oldResult=baseline.eventStatus?String(baseline.eventStatus)+' • '+oldPeriod+' • '+oldScore:'Belum ada snapshot settlement';
+  const latestStatus=leg.providerStatus||'-';
+  const vals=[leg.providerEventId,leg.periodCode,leg.marketCode,leg.outcomeCode,oldResult,latestStatus,
+   String(leg.normalTimeHomeScore??'-')+' - '+String(leg.normalTimeAwayScore??'-'),ht,leg.resultStatus];
+  vals.forEach(v=>r.append(el('td','',v??'-')));body.append(r);
+ });
+ table.append(body);card.append(table);
+}
+async function perform(button,action){
+ button.disabled=true;clearMessage();
+ try{await action();await load();showMessage('Tindakan berhasil. Status antrean diperbarui.','ok');}
+ catch(error){showMessage(error.message||String(error),'error');}
+ finally{button.disabled=false;}
+}
+function renderReview(review){
+ const card=el('article','card');card.append(el('h2','',review.invoice||review.id));
+ const meta=el('div','meta');
+ meta.append(el('span','badge',review.review_reason||'REVIEW_REQUIRED'));
+ meta.append(el('span','', 'Tiket: '+review.status));
+ meta.append(el('span','', 'Stake: '+money(review.stake)));
+ meta.append(el('span','', 'Potensi payout: '+money(review.potential_payout)));
+ meta.append(el('span','', 'Terdeteksi: '+(review.review_detected_at||'-')));
+ card.append(meta);renderLegs(card,review.legs);
+ const isOpen=review.status==='OPEN';
+ const isProviderVoid=['PROVIDER_EVENT_ABANDONED','PROVIDER_EVENT_POSTPONED'].includes(review.review_reason);
+ if(isOpen&&isProviderVoid){
+  const section=el('section','action');
+  section.append(el('p','small','VOID/refund hanya tersedia bila SEMUA leg pada tiket terkonfirmasi postponed/abandoned, belum pernah disettle, dan Owner menyetujui pembatalan seluruh tiket.'));
+  const form=el('div','form');
+  const reason=field(form,'Alasan Owner (minimal 30 karakter)','reason-'+review.id,'textarea');
+  const evidence=field(form,'Referensi bukti provider','evidence-'+review.id);
+  const label=el('label');const check=el('input');check.type='checkbox';check.style.width='auto';check.style.marginRight='8px';
+  label.append(check,document.createTextNode('Saya mengonfirmasi pembatalan seluruh tiket dan refund penuh kepada member.'));
+  label.style.gridColumn='1/-1';form.append(label);section.append(form);
+  const button=el('button','danger','VOID + REFUND FULL');
+  button.onclick=()=>perform(button,async()=>{
+   if(!check.checked)throw new Error('Konfirmasi pembatalan seluruh tiket wajib dicentang.');
+   if(reason.value.trim().length<30)throw new Error('Alasan Owner minimal 30 karakter.');
+   if(evidence.value.trim().length<5)throw new Error('Referensi bukti minimal 5 karakter.');
+   await ASEAN_API.request('/admin-api/owner/sportsbook/v2/result-reviews/'+encodeURIComponent(review.id)+'/void-refund',{
+    method:'POST',body:JSON.stringify({reason:reason.value,evidenceReference:evidence.value,confirmFullTicketVoid:true})
+   });
+  });
+  section.append(button);card.append(section);
+ }else if(!isOpen){
+  const section=el('section','action');
+  section.append(el('p','small','Pengakuan hanya menutup antrean bila hasil perhitungan ulang menghasilkan status tiket dan payout yang persis sama. Perubahan finansial akan ditolak dan tetap memblokir penerimaan taruhan.'));
+  const form=el('div','form');
+  const note=field(form,'Catatan pemeriksaan Owner (minimal 30 karakter)','note-'+review.id,'textarea');
+  const evidence=field(form,'Referensi bukti pemeriksaan','evidence-'+review.id);
+  section.append(form);
+  const button=el('button','primary','AKUI KOREKSI TANPA DAMPAK FINANSIAL');
+  button.onclick=()=>perform(button,async()=>{
+   if(note.value.trim().length<30)throw new Error('Catatan pemeriksaan minimal 30 karakter.');
+   if(evidence.value.trim().length<5)throw new Error('Referensi bukti minimal 5 karakter.');
+   await ASEAN_API.request('/admin-api/owner/sportsbook/v2/result-reviews/'+encodeURIComponent(review.id)+'/acknowledge',{
+    method:'POST',body:JSON.stringify({note:note.value,evidenceReference:evidence.value})
+   });
+  });
+  section.append(button);card.append(section);
+ }
+ return card;
+}
+async function load(){
+ clearMessage();$('reviews').replaceChildren(el('div','empty','Memuat antrean review...'));
+ try{
+  const data=await ASEAN_API.request('/admin-api/owner/sportsbook/v2/result-reviews?limit=200');
+  const rows=Array.isArray(data.reviews)?data.reviews:[];
+  $('count').textContent=String(rows.length);const list=$('reviews');list.replaceChildren();
+  if(!rows.length){list.append(el('div','empty','Tidak ada tiket yang menunggu pemeriksaan hasil.'));return;}
+  rows.forEach(row=>list.append(renderReview(row)));
+ }catch(error){$('reviews').replaceChildren(el('div','empty','Gagal memuat antrean review.'));showMessage(error.message||String(error));}
+}
+$('refresh').addEventListener('click',load);
+$('logout').addEventListener('click',async()=>{await ASEAN_API.request('/admin-api/owner/logout',{method:'POST',body:'{}'}).catch(()=>{});location.href='index.html';});
+ASEAN_API.refreshCsrf().then(load).catch(error=>showMessage(error.message||String(error)));
+</script>
+<script src="enterprise-ui-r6820.js?v=6820-maxpremium"></script><script src="enterprise-3d-r7000.js?v=7000-3d-glass"></script>
+</body></html>

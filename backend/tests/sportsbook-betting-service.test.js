@@ -18,6 +18,7 @@ import {
 const getReadiness = options => getSportsbookBetAcceptanceReadiness({
   loadResultPollingDemand: async () => ({ openDateCount: 0, correctionDateCount: 0 }),
   loadRegularV1MappingCount: async () => 0,
+  loadPendingResultCorrectionCount: async () => 0,
   ...options
 });
 
@@ -84,7 +85,6 @@ function healthyRedis(now, {
       }
       if (malformedQuotaUsage) return null;
       const baseline = Number(args[2] || 0);
-      const used = monthlyUsed ?? baseline;
       const workerLimit = maxCalls - betLimit;
       const workerUsed = workerRemaining === null
         ? baseline
@@ -92,6 +92,7 @@ function healthyRedis(now, {
       const betUsed = betRevalidationRemaining === null
         ? 0
         : Math.max(0, betLimit - betRevalidationRemaining);
+      const used = monthlyUsed ?? workerUsed + betUsed;
       return [0, used, workerUsed, betUsed];
     }
   };
@@ -376,6 +377,7 @@ test("readiness reserves Soccer quota for current ticket demand instead of assum
   const options = {
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
+    loadPendingResultCorrectionCount: async () => 0,
     loadResultPollingDemand: async () => ({ openDateCount: 2, correctionDateCount: 1 }),
     loadRegularV1MappingCount: async () => 0,
     redis: healthyRedis(now, { soccerRemaining: 106 }),
@@ -401,6 +403,78 @@ test("bet acceptance readiness requires explicit synchronous provider revalidati
   assert.equal(readiness.enabled, false);
   assert.ok(readiness.reasons.includes("PROVIDER_PRICE_REVALIDATION_DISABLED"));
   assert.deepEqual(readiness.reasons, ["PROVIDER_PRICE_REVALIDATION_DISABLED"]);
+});
+
+test("bet acceptance fails closed while settled result corrections await owner review", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    loadPendingResultCorrectionCount: async () => 2,
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.equal(readiness.pendingResultCorrectionReviews, 2);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING"));
+});
+
+test("bet acceptance fails closed when result review state cannot be read", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    loadPendingResultCorrectionCount: async () => { throw new Error("database unavailable"); },
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE"));
+});
+
+test("quota readiness does not double-count current rolling worker and ticket usage", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, {
+      monthlyUsed: 527,
+      workerRemaining: 300,
+      betRevalidationRemaining: 87,
+      maxCalls: 800,
+      betLimit: 90
+    }),
+    env: {
+      ...readyEnv,
+      SPORTSBOOK_POLL_MINUTES: "210",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(readiness.reasons.includes("ODDS_COMPARISON_LIVE_TOTAL_BUDGET_INSUFFICIENT"), false);
+});
+
+test("quota readiness fails closed when projected non-worker usage exceeds the global cap", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, {
+      monthlyUsed: 740,
+      workerRemaining: 300,
+      betRevalidationRemaining: 87,
+      maxCalls: 800,
+      betLimit: 90
+    }),
+    env: {
+      ...readyEnv,
+      SPORTSBOOK_POLL_MINUTES: "210",
+      SPORTRADAR_DAYS_AHEAD: "3",
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90"
+    },
+    now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("ODDS_COMPARISON_LIVE_TOTAL_BUDGET_INSUFFICIENT"));
 });
 
 test("quota readiness budgets a three-day Trial horizon using one daily future-date refresh", async () => {
@@ -449,16 +523,31 @@ test("readiness fails closed when live Soccer v4 rolling usage cannot fund the r
   assert.ok(readiness.reasons.includes("SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
-test("readiness fails closed when live Redis quota counters consume worker or ticket reserve", async () => {
+test("readiness projects worker demand against its rolling cap and preserves ticket reserve", async () => {
   const now = 1_800_000_000_000;
-  const workerExhausted = await getReadiness({
+  const healthyProjection = await getReadiness({
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { workerRemaining: 100, betRevalidationRemaining: 120 }),
     env: readyEnv, now
   });
-  assert.equal(workerExhausted.enabled, false);
-  assert.ok(workerExhausted.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
+  assert.equal(healthyProjection.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"), false);
+
+  const workerBudgetTooSmall = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, {
+      monthlyUsed: 350, workerRemaining: 0, betRevalidationRemaining: 450,
+      maxCalls: 800, betLimit: 450
+    }),
+    env: {
+      ...readyEnv,
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "450"
+    },
+    now
+  });
+  assert.equal(workerBudgetTooSmall.enabled, false);
+  assert.ok(workerBudgetTooSmall.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
 
   const ticketReserveExhausted = await getReadiness({
     loadMappingCount: async () => 3,

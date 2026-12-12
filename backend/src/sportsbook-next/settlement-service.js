@@ -9,6 +9,8 @@ import {
   SYSTEM_ACCOUNTS
 } from "../ledger.js";
 import { evaluateSoccerMarketLeg, evaluateTicketStatus, calculateTicketPayout, __sportsbookSettlementRules } from "./settlement-rules.js";
+import { buildSoccerResultSnapshot, hasSettledSoccerResultChanged } from "./result-snapshots.js";
+export { buildSoccerResultSnapshot, hasSettledSoccerResultChanged };
 
 
 function parseProviderPayload(value) {
@@ -34,77 +36,6 @@ function regularPeriodScore(providerStatus, periodNumber) {
   const period = matches[0];
   if (!validScore(period.home_score) || !validScore(period.away_score)) return null;
   return { homeScore: period.home_score, awayScore: period.away_score };
-}
-
-export function buildSoccerResultSnapshot(result) {
-  const payload = parseProviderPayload(result?.provider_payload ?? result?.providerPayload);
-  const status = payload?.sport_event_status ?? {};
-  const soccer = payload?.soccer_v4 ?? {};
-  const periodCode = String(result?.period_code ?? result?.periodCode ?? "FT").toUpperCase();
-  const halftimeScore = regularPeriodScore(status, 1);
-  const settlementScore = periodCode === "HT"
-    ? halftimeScore
-    : {
-        homeScore: validScore(result?.home_score) ? result.home_score : null,
-        awayScore: validScore(result?.away_score) ? result.away_score : null
-      };
-  return {
-    providerEventId: result?.provider_event_id ?? result?.providerEventId ?? null,
-    resultSource: result?.result_source ?? result?.resultSource ?? null,
-    eventStatus: String(result?.event_status ?? result?.eventStatus ?? "").toLowerCase(),
-    periodCode,
-    homeScore: settlementScore?.homeScore ?? null,
-    awayScore: settlementScore?.awayScore ?? null,
-    settlementHomeScore: settlementScore?.homeScore ?? null,
-    settlementAwayScore: settlementScore?.awayScore ?? null,
-    homeNormaltimeScore: periodCode === "FT" && validScore(status.home_normaltime_score) ? status.home_normaltime_score : null,
-    awayNormaltimeScore: periodCode === "FT" && validScore(status.away_normaltime_score) ? status.away_normaltime_score : null,
-    halftimeHomeScore: periodCode === "HT" ? halftimeScore?.homeScore ?? null : null,
-    halftimeAwayScore: periodCode === "HT" ? halftimeScore?.awayScore ?? null : null,
-    scorePeriod: periodCode === "FT" ? soccer.score_period ?? null : null,
-    matchStatus: String(status.match_status ?? "").toLowerCase() || null,
-    verified: result?.verified === true,
-    validationRequired: soccer.validation_required === true,
-    decidedByFederation: soccer.decided_by_fed === true,
-    scoutAbandoned: soccer.scout_abandoned === true,
-    receivedAt: result?.received_at ?? result?.receivedAt ?? null
-  };
-}
-
-function comparableResultSnapshot(value) {
-  const periodCode = String(value?.periodCode ?? value?.period_code ?? "FT").toUpperCase();
-  const homeScore = periodCode === "HT"
-    ? validScore(value?.settlementHomeScore) ? value.settlementHomeScore
-      : validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null
-    : validScore(value?.homeScore) ? value.homeScore : null;
-  const awayScore = periodCode === "HT"
-    ? validScore(value?.settlementAwayScore) ? value.settlementAwayScore
-      : validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null
-    : validScore(value?.awayScore) ? value.awayScore : null;
-  return {
-    resultSource: value?.resultSource ?? value?.result_source ?? null,
-    eventStatus: String(value?.eventStatus ?? value?.event_status ?? "").toLowerCase(),
-    periodCode,
-    homeScore,
-    awayScore,
-    homeNormaltimeScore: periodCode === "FT" && validScore(value?.homeNormaltimeScore) ? value.homeNormaltimeScore : null,
-    awayNormaltimeScore: periodCode === "FT" && validScore(value?.awayNormaltimeScore) ? value.awayNormaltimeScore : null,
-    halftimeHomeScore: periodCode === "HT" && validScore(value?.halftimeHomeScore) ? value.halftimeHomeScore : null,
-    halftimeAwayScore: periodCode === "HT" && validScore(value?.halftimeAwayScore) ? value.halftimeAwayScore : null,
-    scorePeriod: periodCode === "FT" ? value?.scorePeriod ?? null : null,
-    matchStatus: String(value?.matchStatus ?? "").toLowerCase() || null,
-    verified: value?.verified === true,
-    validationRequired: value?.validationRequired === true,
-    decidedByFederation: value?.decidedByFederation === true,
-    scoutAbandoned: value?.scoutAbandoned === true
-  };
-}
-
-export function hasSettledSoccerResultChanged(settledSnapshot, currentSnapshot) {
-  if (!settledSnapshot || !currentSnapshot) return false;
-  const before = comparableResultSnapshot(settledSnapshot);
-  const current = comparableResultSnapshot(currentSnapshot);
-  return Object.keys(before).some(key => before[key] !== current[key]);
 }
 
 export function evaluateSportsbookTicketResults(legs, results) {
@@ -136,7 +67,15 @@ export function evaluateSportsbookTicketResults(legs, results) {
     if (!["FT", "HT"].includes(periodCode)) {
       return { ready: false, reason: "SETTLEMENT_PERIOD_UNSUPPORTED", legStatuses: [] };
     }
-    const providerConfirmedVoid = ["cancelled", "abandoned", "postponed"].includes(status);
+    if (["abandoned", "postponed"].includes(status)) {
+      return {
+        ready: false,
+        reason: status === "abandoned" ? "PROVIDER_EVENT_ABANDONED" : "PROVIDER_EVENT_POSTPONED",
+        legStatuses: [],
+        manualReview: true
+      };
+    }
+    const providerConfirmedVoid = status === "cancelled";
     const halftimeScore = regularPeriodScore(providerStatus, 1);
     if (!providerConfirmedVoid && periodCode === "FT" && scorePeriod !== "NORMAL_TIME") {
       return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [] };
@@ -233,7 +172,8 @@ async function detectSettledResultCorrections(client) {
       FROM sportsbook_v2_settlement_revisions
       ORDER BY ticket_id,revision_no DESC
     )
-    SELECT t.id AS ticket_id,ls.metadata,l.provider_event_id,l.period_code,
+    SELECT t.id AS ticket_id,t.reviewed_result_snapshot,ls.metadata,
+           l.provider_event_id,l.period_code,
            r.result_source,r.event_status,r.home_score,r.away_score,
            r.received_at,r.verified,r.provider_payload
     FROM sportsbook_v2_tickets t
@@ -243,6 +183,7 @@ async function detectSettledResultCorrections(client) {
     WHERE t.status <> 'OPEN'
       AND t.settled_at IS NOT NULL
       AND r.received_at > t.settled_at
+    FOR UPDATE OF t
   `);
 
   const changedTicketIds = new Set();
@@ -251,12 +192,37 @@ async function detectSettledResultCorrections(client) {
     const settledRows = Array.isArray(metadata.resultPayloads) ? metadata.resultPayloads : [];
     const settled = settledRows.find(item => item.providerEventId === row.provider_event_id);
     if (!settled) continue;
+    const reviewedRows = Array.isArray(row.reviewed_result_snapshot)
+      ? row.reviewed_result_snapshot
+      : parseProviderPayload(row.reviewed_result_snapshot);
+    const reviewed = Array.isArray(reviewedRows)
+      ? reviewedRows.find(item => item.providerEventId === row.provider_event_id)
+      : null;
     const current = buildSoccerResultSnapshot(row);
-    if (hasSettledSoccerResultChanged(settled, current)) {
+    if (hasSettledSoccerResultChanged(reviewed || settled, current)) {
       changedTicketIds.add(row.ticket_id);
     }
   }
-  return { correctionsDetected: changedTicketIds.size };
+
+  if (changedTicketIds.size) {
+    await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET review_required=TRUE,
+          review_reason='PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
+          review_detected_at=COALESCE(review_detected_at,now())
+      WHERE id = ANY($1::uuid[])
+    `, [[...changedTicketIds]]);
+  }
+
+  const pending = await client.query(`
+    SELECT COUNT(*)::int AS count
+    FROM sportsbook_v2_tickets
+    WHERE review_required=TRUE
+  `);
+  return {
+    correctionsDetected: changedTicketIds.size,
+    reviewPending: Number(pending.rows[0]?.count || 0)
+  };
 }
 export async function settleReadySportsbookTickets({ limit = 50, actorId = null } = {}) {
   assert(Number.isInteger(limit) && limit >= 1 && limit <= 250, 400,
@@ -267,6 +233,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       SELECT t.id,t.invoice,t.member_id,t.stake,t.status,t.potential_payout
       FROM sportsbook_v2_tickets t
       WHERE t.status = 'OPEN'
+        AND t.review_required=FALSE
         AND EXISTS (
           SELECT 1
           FROM sportsbook_v2_ticket_legs candidate_leg
@@ -283,10 +250,12 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
 
     const summary = {
       scanned: candidates.rows.length, settled: 0, won: 0, lost: 0, void: 0, push: 0,
-      waiting: 0, liquidityBlocked: 0, correctionsDetected: 0
+      waiting: 0, liquidityBlocked: 0, correctionsDetected: 0,
+      reviewPending: 0, manualReview: 0
     };
     const correctionStatus = await detectSettledResultCorrections(client);
     summary.correctionsDetected = correctionStatus.correctionsDetected;
+    summary.reviewPending = correctionStatus.reviewPending;
 
     await ensureSystemAccounts(client);
     for (const ticket of candidates.rows) {
@@ -316,6 +285,21 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       const evaluation = evaluateSportsbookTicketResults(legs, providerResults.rows);
       if (!evaluation.ready) {
         summary.waiting += 1;
+        if (evaluation.manualReview === true) {
+          const reviewReason = evaluation.reason || "PROVIDER_RESULT_REQUIRES_OWNER_REVIEW";
+          const flagged = await client.query(`
+            UPDATE sportsbook_v2_tickets
+            SET review_required=TRUE,
+                review_reason=$2,
+                review_detected_at=COALESCE(review_detected_at,now())
+            WHERE id=$1 AND status='OPEN' AND review_required=FALSE
+            RETURNING id
+          `, [ticket.id, reviewReason]);
+          if (flagged.rowCount) {
+            summary.manualReview += 1;
+            summary.reviewPending += 1;
+          }
+        }
         continue;
       }
 
@@ -465,6 +449,332 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
   });
 }
 
+
+
+export async function listSportsbookResultCorrectionReviews({ limit = 50 } = {}) {
+  assert(Number.isInteger(limit) && limit >= 1 && limit <= 200, 400,
+    "Batas antrean review tidak valid.", "SPORTSBOOK_REVIEW_LIMIT_INVALID");
+  const result = await query(`
+    SELECT t.id,t.invoice,t.member_id,t.stake,t.potential_payout,t.status,
+           t.review_reason,t.review_detected_at,t.settled_at,
+           jsonb_agg(jsonb_build_object(
+             'legId',l.id,'providerEventId',l.provider_event_id,
+             'periodCode',l.period_code,'marketCode',l.market_code,
+             'outcomeCode',l.outcome_code,'acceptedOdds',l.accepted_odds::text,
+             'resultStatus',l.result_status,
+             'settledResultSnapshot',settled.value,
+             'providerStatus',r.event_status,
+             'providerHomeScore',r.home_score,'providerAwayScore',r.away_score,
+             'providerReceivedAt',r.received_at,'providerVerified',r.verified,
+             'matchStatus',r.provider_payload #>> '{sport_event_status,match_status}',
+             'normalTimeHomeScore',r.provider_payload #>> '{sport_event_status,home_normaltime_score}',
+             'normalTimeAwayScore',r.provider_payload #>> '{sport_event_status,away_normaltime_score}',
+             'halfTimePeriods',r.provider_payload #> '{sport_event_status,period_scores}'
+           ) ORDER BY l.leg_no) FILTER (WHERE l.id IS NOT NULL) AS legs
+    FROM sportsbook_v2_tickets t
+    LEFT JOIN LATERAL (
+      SELECT metadata
+      FROM sportsbook_v2_settlement_revisions sr
+      WHERE sr.ticket_id=t.id
+      ORDER BY sr.revision_no DESC
+      LIMIT 1
+    ) settled_revision ON TRUE
+    LEFT JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+    LEFT JOIN LATERAL jsonb_array_elements(
+      COALESCE(settled_revision.metadata->'resultPayloads','[]'::jsonb)
+    ) AS settled(value)
+      ON settled.value->>'providerEventId'=l.provider_event_id
+    LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+    WHERE t.review_required=TRUE
+    GROUP BY t.id
+    ORDER BY t.review_detected_at ASC NULLS LAST,t.accepted_at ASC
+    LIMIT $1
+  `, [limit]);
+  return { reviews: result.rows, limit };
+}
+
+export async function acknowledgeSportsbookResultCorrection({
+  ticketId, actorId, note, evidenceReference
+}) {
+  assert(typeof ticketId === "string" && /^[0-9a-f-]{36}$/i.test(ticketId), 400,
+    "ID tiket tidak valid.", "SPORTSBOOK_REVIEW_TICKET_ID_INVALID");
+  const cleanNote = String(note || "").trim();
+  const cleanEvidence = String(evidenceReference || "").trim();
+  assert(cleanNote.length >= 30 && cleanNote.length <= 1000, 400,
+    "Catatan review wajib 30–1000 karakter.", "SPORTSBOOK_REVIEW_NOTE_INVALID");
+  assert(cleanEvidence.length >= 5 && cleanEvidence.length <= 500, 400,
+    "Referensi bukti wajib 5–500 karakter.", "SPORTSBOOK_REVIEW_EVIDENCE_INVALID");
+
+  return tx(async client => {
+    const ticketResult = await client.query(`
+      SELECT t.id,t.invoice,t.stake,t.status,t.review_required,t.review_reason,
+             t.settled_at,t.settlement_ledger_transaction_id,
+             latest.new_status AS settlement_status,
+             latest.payout_amount AS settlement_payout,
+             latest.metadata AS settlement_metadata
+      FROM sportsbook_v2_tickets t
+      JOIN LATERAL (
+        SELECT new_status,payout_amount,metadata
+        FROM sportsbook_v2_settlement_revisions
+        WHERE ticket_id=t.id
+        ORDER BY revision_no DESC
+        LIMIT 1
+      ) latest ON TRUE
+      WHERE t.id=$1
+      FOR UPDATE OF t
+    `, [ticketId]);
+    const ticket = ticketResult.rows[0];
+    assert(ticket, 404, "Tiket settlement tidak ditemukan.", "SPORTSBOOK_REVIEW_TICKET_NOT_FOUND");
+    assert(ticket.review_required === true && ticket.status !== "OPEN" && ticket.settled_at,
+      409, "Tiket tidak berada dalam antrean koreksi hasil settlement.", "SPORTSBOOK_REVIEW_NOT_PENDING");
+
+    const legsResult = await client.query(`
+      SELECT l.id,l.provider_event_id,l.provider_market_key,l.market_code,l.outcome_code,
+             l.settlement_rule,l.line_value,l.period_code,l.accepted_odds::text AS accepted_odds,
+             l.result_status,
+             r.result_source,r.event_status,r.home_score,r.away_score,
+             r.source_updated_at,r.received_at,r.verified,r.provider_payload
+      FROM sportsbook_v2_ticket_legs l
+      LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+      WHERE l.ticket_id=$1
+      ORDER BY l.leg_no
+      FOR UPDATE OF l
+    `, [ticketId]);
+    assert(legsResult.rowCount > 0 &&
+      legsResult.rows.every(row => row.result_source && row.verified === true),
+      409, "Hasil provider terverifikasi untuk semua leg belum tersedia.",
+      "SPORTSBOOK_REVIEW_RESULT_SNAPSHOT_INCOMPLETE");
+
+    const legs = legsResult.rows;
+    const eventIds = [...new Set(legs.map(leg => leg.provider_event_id))];
+    const evaluation = evaluateSportsbookTicketResults(legs, legs);
+    assert(evaluation.ready, 409,
+      "Hasil terbaru belum dapat dinilai secara lengkap; review tetap terbuka.",
+      "SPORTSBOOK_REVIEW_RESULT_NOT_SETTLEABLE");
+
+    const settlementLegs = legs.map(leg => ({
+      accepted_odds: leg.accepted_odds,
+      resultStatus: evaluation.legStatuses.find(item => item.legId === leg.id)?.resultStatus
+    }));
+    const stake = Number(ticket.stake);
+    const payout = calculateSportsbookSettlementPayout(stake, settlementLegs);
+    const recalculatedStatus = evaluateTicketStatus(
+      evaluation.legStatuses.map(item => item.resultStatus), { stake, payout }
+    );
+    const storedLegStatusesMatch = legs.every(leg =>
+      evaluation.legStatuses.some(item => item.legId === leg.id && item.resultStatus === leg.result_status)
+    );
+    assert(storedLegStatusesMatch && recalculatedStatus === ticket.settlement_status &&
+      payout === Number(ticket.settlement_payout),
+      409, "Koreksi provider mengubah hasil finansial tiket. Rekonsiliasi ledger wajib dilakukan sebelum review ditutup.",
+      "SPORTSBOOK_REVIEW_FINANCIAL_RECONCILIATION_REQUIRED");
+
+    const reviewedSnapshot = legs.map(row => buildSoccerResultSnapshot(row));
+    const revisionNoResult = await client.query(`
+      SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
+      FROM sportsbook_v2_settlement_revisions
+      WHERE ticket_id=$1
+    `, [ticket.id]);
+    const revisionNo = Number(revisionNoResult.rows[0].revision_no);
+    const resultRevisionIds = await loadResultRevisionIds(client, eventIds);
+    const revisionId = randomUUID();
+    await client.query(`
+      INSERT INTO sportsbook_v2_settlement_revisions(
+        id,ticket_id,revision_no,previous_status,new_status,payout_amount,
+        ledger_transaction_id,result_revision_ids,actor_type,actor_id,reason,metadata
+      ) VALUES($1,$2,$3,$4,$4,$5,$6,$7::jsonb,'OWNER',$8,
+        'OWNER_ACKNOWLEDGED_PROVIDER_CORRECTION_NO_FINANCIAL_CHANGE',$9::jsonb)
+    `, [
+      revisionId,ticket.id,revisionNo,ticket.settlement_status,payout,
+      ticket.settlement_ledger_transaction_id,JSON.stringify(resultRevisionIds),actorId,
+      JSON.stringify({
+        invoice:ticket.invoice,note:cleanNote,evidenceReference:cleanEvidence,
+        reviewedResultSnapshot:reviewedSnapshot,financialImpact:"NONE",
+        previousSettlementMetadata:parseProviderPayload(ticket.settlement_metadata)
+      })
+    ]);
+
+    const updated = await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET review_required=FALSE,reviewed_at=now(),reviewed_by=$2,review_note=$3,
+          reviewed_result_snapshot=$4::jsonb
+      WHERE id=$1 AND review_required=TRUE
+      RETURNING id,invoice,status,reviewed_at
+    `, [ticket.id,actorId,cleanNote,JSON.stringify(reviewedSnapshot)]);
+    assert(updated.rowCount === 1, 409,
+      "Status antrean review berubah selama proses.", "SPORTSBOOK_REVIEW_STATE_CONFLICT");
+    await audit({
+      actorId,actorRole:"OWNER",action:"SPORTSBOOK_RESULT_CORRECTION_ACKNOWLEDGED",
+      targetType:"SPORTSBOOK_TICKET",targetId:ticket.id,
+      details:{
+        invoice:ticket.invoice,settlementRevisionId:revisionId,resultRevisionIds,
+        note:cleanNote,evidenceReference:cleanEvidence,financialImpact:"NONE"
+      },
+      client
+    });
+    return { ...updated.rows[0], settlementRevisionId:revisionId, financialImpact:"NONE" };
+  });
+}
+
+export async function ownerVoidRefundPostponedSportsbookTicket({
+  ticketId, actorId, reason, evidenceReference, confirmFullTicketVoid
+}) {
+  assert(typeof ticketId === "string" && /^[0-9a-f-]{36}$/i.test(ticketId), 400,
+    "ID tiket tidak valid.", "SPORTSBOOK_MANUAL_VOID_TICKET_ID_INVALID");
+  assert(confirmFullTicketVoid === true, 400,
+    "Owner harus mengonfirmasi pembatalan seluruh tiket dan refund penuh.",
+    "SPORTSBOOK_MANUAL_VOID_CONFIRMATION_REQUIRED");
+  const cleanReason = String(reason || "").trim();
+  const cleanEvidence = String(evidenceReference || "").trim();
+  assert(cleanReason.length >= 30 && cleanReason.length <= 1000, 400,
+    "Alasan owner wajib 30–1000 karakter.", "SPORTSBOOK_MANUAL_VOID_REASON_INVALID");
+  assert(cleanEvidence.length >= 5 && cleanEvidence.length <= 500, 400,
+    "Referensi bukti wajib 5–500 karakter.", "SPORTSBOOK_MANUAL_VOID_EVIDENCE_INVALID");
+
+  return tx(async client => {
+    const ticketResult = await client.query(`
+      SELECT id,invoice,member_id,stake,potential_payout,status,review_required,
+             review_reason,settled_at,settlement_ledger_transaction_id,
+             EXISTS (
+               SELECT 1 FROM sportsbook_v2_settlement_revisions sr
+               WHERE sr.ticket_id=sportsbook_v2_tickets.id
+             ) AS has_settlement_revision
+      FROM sportsbook_v2_tickets
+      WHERE id=$1
+      FOR UPDATE
+    `, [ticketId]);
+    const ticket = ticketResult.rows[0];
+    assert(ticket, 404, "Tiket tidak ditemukan.", "SPORTSBOOK_MANUAL_VOID_TICKET_NOT_FOUND");
+    assert(ticket.status === "OPEN" && ticket.settled_at === null &&
+      ticket.settlement_ledger_transaction_id === null && ticket.has_settlement_revision === false, 409,
+    "Hanya tiket OPEN yang belum pernah disettle yang dapat di-void/refund.",
+    "SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED");
+    assert(ticket.review_required === true && [
+      "PROVIDER_EVENT_ABANDONED","PROVIDER_EVENT_POSTPONED"
+    ].includes(ticket.review_reason), 409,
+    "Tiket bukan antrean postponed/abandoned yang memenuhi syarat.",
+    "SPORTSBOOK_MANUAL_VOID_NOT_ELIGIBLE");
+
+    const legsResult = await client.query(`
+      SELECT l.id,l.leg_no,l.provider_event_id,l.result_status,
+             r.result_source,r.event_status,r.home_score,r.away_score,
+             r.received_at,r.verified,r.provider_payload
+      FROM sportsbook_v2_ticket_legs l
+      LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
+      WHERE l.ticket_id=$1
+      ORDER BY l.leg_no
+      FOR UPDATE OF l
+    `, [ticketId]);
+    assert(legsResult.rowCount > 0 &&
+      legsResult.rows.every(row => row.result_status === "PENDING" &&
+        row.result_source === "sportradar-soccer-v4" && row.verified === true &&
+        ["abandoned","postponed"].includes(String(row.event_status || "").toLowerCase())),
+      409, "Seluruh leg harus memiliki hasil provider postponed/abandoned terverifikasi dan masih pending.",
+      "SPORTSBOOK_MANUAL_VOID_RESULT_SNAPSHOT_INCOMPLETE");
+
+    const stake = Number(ticket.stake);
+    const potentialPayout = Number(ticket.potential_payout);
+    const unusedReserve = potentialPayout - stake;
+    assert(Number.isSafeInteger(stake) && stake > 0 &&
+      Number.isSafeInteger(unusedReserve) && unusedReserve >= 0, 500,
+    "Nilai stake atau reserve tiket tidak valid.", "SPORTSBOOK_MANUAL_VOID_FINANCIAL_DATA_INVALID");
+
+    await ensureSystemAccounts(client);
+    const refund = await postTransfer(client, {
+      memberId:ticket.member_id,systemCode:SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+      memberDelta:stake,type:"SPORTSBOOK_BET_MANUAL_VOID_REFUND",
+      referenceType:"SPORTSBOOK_TICKET_MANUAL_VOID_REFUND",referenceId:ticket.id,
+      idempotencyKey:`sportsbook:manual-void-refund:${ticket.id}:v1`,
+      metadata:{
+        invoice:ticket.invoice,reason:cleanReason,evidenceReference:cleanEvidence,
+        providerReviewReason:ticket.review_reason,refundAmount:stake
+      },
+      actorId,requireSystemAvailable:true
+    });
+    assert(refund?.duplicate !== true && refund?.transactionId, 409,
+      "Transaksi refund sudah ada; diperlukan rekonsiliasi owner, bukan pengulangan kredit.",
+      "SPORTSBOOK_MANUAL_VOID_LEDGER_IDEMPOTENCY_CONFLICT");
+
+    let reserveRelease = null;
+    if (unusedReserve > 0) {
+      reserveRelease = await postSystemTransfer(client, {
+        fromCode:SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+        toCode:SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
+        amount:unusedReserve,type:"SPORTSBOOK_MANUAL_VOID_RESERVE_RELEASE",
+        referenceType:"SPORTSBOOK_TICKET_MANUAL_VOID_REFUND",referenceId:ticket.id,
+        idempotencyKey:`sportsbook:manual-void-reserve-release:${ticket.id}:v1`,
+        metadata:{invoice:ticket.invoice,reason:"OWNER_MANUAL_VOID",released:unusedReserve},
+        actorId,requireFromAvailable:true
+      });
+      assert(reserveRelease?.duplicate !== true && reserveRelease?.transactionId, 409,
+        "Pelepasan reserve terdeteksi duplikat; transaksi dibatalkan untuk rekonsiliasi.",
+        "SPORTSBOOK_MANUAL_VOID_RESERVE_IDEMPOTENCY_CONFLICT");
+    }
+
+    for (const leg of legsResult.rows) {
+      await client.query(`
+        UPDATE sportsbook_v2_ticket_legs
+        SET result_status='VOID',result_payload=$1::jsonb
+        WHERE id=$2 AND ticket_id=$3 AND result_status='PENDING'
+      `, [JSON.stringify({
+        status:"VOID",source:"OWNER_MANUAL_REVIEW",reason:cleanReason,
+        evidenceReference:cleanEvidence,providerEventId:leg.provider_event_id
+      }),leg.id,ticket.id]);
+    }
+    const reviewedSnapshot = legsResult.rows.map(row => buildSoccerResultSnapshot(row));
+    const revisionNoResult = await client.query(`
+      SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
+      FROM sportsbook_v2_settlement_revisions
+      WHERE ticket_id=$1
+    `, [ticket.id]);
+    const revisionNo = Number(revisionNoResult.rows[0].revision_no);
+    const resultRevisionIds = await loadResultRevisionIds(client,
+      legsResult.rows.map(row => row.provider_event_id));
+    const revisionId = randomUUID();
+    const ledgerTransactionIds = [refund.transactionId,reserveRelease?.transactionId].filter(Boolean);
+    await client.query(`
+      INSERT INTO sportsbook_v2_settlement_revisions(
+        id,ticket_id,revision_no,previous_status,new_status,payout_amount,
+        ledger_transaction_id,result_revision_ids,actor_type,actor_id,reason,metadata
+      ) VALUES($1,$2,$3,'OPEN','VOID',$4,$5,$6::jsonb,'OWNER',$7,
+        'OWNER_MANUAL_VOID_POSTPONED_ABANDONED',$8::jsonb)
+    `, [
+      revisionId,ticket.id,revisionNo,stake,refund.transactionId,
+      JSON.stringify(resultRevisionIds),actorId,
+      JSON.stringify({
+        invoice:ticket.invoice,refundAmount:stake,unusedReserveReleased:unusedReserve,
+        ledgerTransactionIds,reason:cleanReason,evidenceReference:cleanEvidence,
+        fullTicketVoidConfirmed:true,resultPayloads:reviewedSnapshot
+      })
+    ]);
+    const updated = await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET status='VOID',settled_at=now(),settlement_ledger_transaction_id=$2,
+          review_required=FALSE,reviewed_at=now(),reviewed_by=$3,review_note=$4,
+          reviewed_result_snapshot=$5::jsonb
+      WHERE id=$1 AND status='OPEN' AND review_required=TRUE
+      RETURNING id,invoice,status,stake,settled_at,settlement_ledger_transaction_id
+    `, [ticket.id,refund.transactionId,actorId,cleanReason,JSON.stringify(reviewedSnapshot)]);
+    assert(updated.rowCount === 1, 409,
+      "Status tiket berubah selama proses void/refund.", "SPORTSBOOK_MANUAL_VOID_STATE_CONFLICT");
+    await audit({
+      actorId,actorRole:"OWNER",action:"SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED",
+      targetType:"SPORTSBOOK_TICKET",targetId:ticket.id,
+      details:{
+        invoice:ticket.invoice,previousStatus:"OPEN",newStatus:"VOID",
+        stakeRefunded:stake,unusedReserveReleased:unusedReserve,
+        ledgerTransactionIds,settlementRevisionId:revisionId,
+        reason:cleanReason,evidenceReference:cleanEvidence,
+        fullTicketVoidConfirmed:true
+      },
+      client
+    });
+    return {
+      ...updated.rows[0],refundAmount:stake,reserveReleased:unusedReserve,
+      ledgerTransactionId:refund.transactionId,settlementRevisionId:revisionId
+    };
+  });
+}
 
 export const __sportsbookSettlement = {
   ...__sportsbookSettlementRules

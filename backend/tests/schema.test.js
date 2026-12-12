@@ -133,12 +133,23 @@ test('member read model no longer stores the retired sportsbook result-review fl
   assert.doesNotMatch(supabaseManualReviewRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
-test('runtime sportsbook settlement and owner API no longer expose manual result review',()=>{
-  for(const token of ['buildSoccerResultSnapshot','hasSettledSoccerResultChanged']) assert.ok(sportsbookSettlementService.includes(token),token);
-  assert.doesNotMatch(sportsbookSettlementService,/manualReview|review_required|review_reason|review_detected_at|ownerVoidRefund|acknowledgeSportsbookResultCorrection|listSportsbookResultCorrectionReviews/i);
-  assert.doesNotMatch(sportsbookResultsRepository,/manualReview|review_required|review_reason|review_detected_at/i);
-  assert.doesNotMatch(sportsbookApp,/result-reviews|ownerVoidRefundPostponed|acknowledgeSportsbookResultCorrection|listSportsbookResultCorrectionReviews/i);
-  assert.doesNotMatch(sportsbookBettingService,/SPORTSBOOK_MANUAL_REVIEW_PENDING|manualReviewPending/i);
+test('sportsbook result corrections are persisted, exposed to OWNER and block bet acceptance',()=>{
+  for(const token of [
+    'buildSoccerResultSnapshot','hasSettledSoccerResultChanged',
+    'detectSettledResultCorrections','review_required=TRUE',
+    'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
+    'acknowledgeSportsbookResultCorrection','listSportsbookResultCorrectionReviews',
+    'ownerVoidRefundPostponedSportsbookTicket'
+  ]) assert.ok(sportsbookSettlementService.includes(token),token);
+  for(const token of ['flagSettledResultCorrectionForEvent','flagOpenEventReviewForEvent','review_required=TRUE']) {
+    assert.ok(sportsbookResultsRepository.includes(token),token);
+  }
+  for(const token of ['/result-reviews','ownerVoidRefundPostponedSportsbookTicket','acknowledgeSportsbookResultCorrection']) {
+    assert.ok(sportsbookApp.includes(token),token);
+  }
+  for(const token of ['SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING','SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE','pendingResultCorrectionReviews']) {
+    assert.ok(sportsbookBettingService.includes(token),token);
+  }
 });
 
 test('official Soccer FT 1X2 mapping is seeded only as pending and disabled pending live payload review',()=>{
@@ -169,6 +180,17 @@ test('legacy reviewed-result snapshot migration is retired by migration 060',()=
   assert.ok(sportsbookReviewedResultSnapshot.includes("ADD COLUMN IF NOT EXISTS reviewed_result_snapshot"));
   assert.ok(sportsbookManualReviewRetirementMigration.includes("DROP COLUMN IF EXISTS reviewed_result_snapshot"));
   assert.doesNotMatch(sportsbookManualReviewRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+});
+
+test('migration 061 restores append-only result correction review without deleting financial history',async()=>{
+  const migration = await readFile(new URL('../migrations/061_sportsbook_v2_restore_result_correction_review.sql',import.meta.url),'utf8');
+  const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  for(const token of ['review_required','review_reason','review_detected_at','reviewed_at','reviewed_by','review_note','reviewed_result_snapshot','sportsbook_v2_ticket_review_queue_idx']) {
+    assert.ok(migration.includes(token),token);
+    assert.ok(verifier.includes(token),token);
+  }
+  assert.ok(verifier.includes('"061_sportsbook_v2_restore_result_correction_review.sql"'));
+  assert.doesNotMatch(migration,/\bDROP\s+(?:TABLE|COLUMN|INDEX)\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
@@ -229,7 +251,7 @@ test('Regular v1 HT migration and go-live verifier require ticket leg provider_p
   const migration = await readFile(new URL('../migrations/059_sportsbook_regular_v1_ht_1x2_mapping.sql',import.meta.url),'utf8');
   assert.ok(verifier.includes('"059_sportsbook_regular_v1_ht_1x2_mapping.sql"'));
   assert.ok(verifier.includes("('sportsbook_v2_ticket_legs','provider_product')"));
-  assert.ok(verifier.includes('columns: 18'));
+  assert.ok(verifier.includes('columns: 25'));
   assert.ok(verifier.includes("pm.provider_product='oddscomparison-regular-v1'"));
   assert.ok(verifier.includes("pm.provider_market_id='102'"));
   assert.ok(verifier.includes("pm.provider_market_name='1x2_half_time'"));
