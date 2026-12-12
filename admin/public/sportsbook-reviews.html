@@ -38,12 +38,17 @@ function money(v){return 'IDR '+Number(v||0).toLocaleString('id-ID');}
 function field(parent,title,id,tag){const label=el('label','',title);const input=document.createElement(tag||'input');input.id=id;input.name=id;if(tag==='textarea')input.maxLength=1000;label.append(input);parent.append(label);return input;}
 function renderLegs(card,legs){
  const table=el('table','legs'),head=el('thead'),row=el('tr');
- ['Event','Periode','Market','Pilihan','Status provider','Skor FT','Skor HT','Hasil tiket'].forEach(x=>row.append(el('th','',x)));
+ ['Event','Periode','Market','Pilihan','Hasil saat settle','Hasil provider terbaru','Skor FT terbaru','Skor HT terbaru','Status tiket'].forEach(x=>row.append(el('th','',x)));
  head.append(row);table.append(head);const body=el('tbody');
  (Array.isArray(legs)?legs:[]).forEach(leg=>{
-  const r=el('tr'),periods=Array.isArray(leg.halfTimePeriods)?leg.halfTimePeriods:[];
+  const r=el('tr'),periods=Array.isArray(leg.halfTimePeriods)?leg.halfTimePeriods:[],baseline=leg.settledResultSnapshot||{};
   const ht=periods.filter(p=>p.type==='regular_period'&&Number(p.number)===1).map(p=>String(p.home_score)+' - '+String(p.away_score)).join(', ')||'-';
-  const vals=[leg.providerEventId,leg.periodCode,leg.marketCode,leg.outcomeCode,leg.providerStatus,
+  const oldScore=baseline.settlementHomeScore==null||baseline.settlementAwayScore==null
+    ? '-' : String(baseline.settlementHomeScore)+' - '+String(baseline.settlementAwayScore);
+  const oldPeriod=baseline.periodCode||leg.periodCode;
+  const oldResult=baseline.eventStatus?String(baseline.eventStatus)+' • '+oldPeriod+' • '+oldScore:'Belum ada snapshot settlement';
+  const latestStatus=leg.providerStatus||'-';
+  const vals=[leg.providerEventId,leg.periodCode,leg.marketCode,leg.outcomeCode,oldResult,latestStatus,
    String(leg.normalTimeHomeScore??'-')+' - '+String(leg.normalTimeAwayScore??'-'),ht,leg.resultStatus];
   vals.forEach(v=>r.append(el('td','',v??'-')));body.append(r);
  });
@@ -51,7 +56,7 @@ function renderLegs(card,legs){
 }
 async function perform(button,action){
  button.disabled=true;clearMessage();
- try{await action();showMessage('Tindakan berhasil. Status antrean diperbarui.','ok');await load();}
+ try{await action();await load();showMessage('Tindakan berhasil. Status antrean diperbarui.','ok');}
  catch(error){showMessage(error.message||String(error),'error');}
  finally{button.disabled=false;}
 }
