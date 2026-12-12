@@ -12,6 +12,7 @@ import {
 import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import { shouldRefreshRegularV1Date } from "../src/sportsbook-next/regular-v1-worker.js";
+import { runRegularV1TournamentScheduleProbe, __regularV1TournamentProbe } from "../src/sportsbook-next/regular-v1-tournament-probe.js";
 
 const enabledEnv = {
   SPORTRADAR_API_KEY: "test-key",
@@ -894,6 +895,93 @@ test("Regular v1 worker 480-call cap and ticket 160-call reserve are enforced in
   assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,640);
 });
 
+
+
+test("Regular v1 tournament schedule probe makes one quota-guarded read and reports only market coverage metadata", async () => {
+  const stored=new Map();
+  const redisCalls=[];
+  const redis={
+    async set(key,value,options) {
+      redisCalls.push({key,value,options});
+      if(options?.NX && stored.has(key)) return null;
+      stored.set(key,value);
+      return "OK";
+    }
+  };
+  const logs=[];
+  const logger={
+    info:(message,details)=>logs.push({level:"info",message,details}),
+    warn:(message,details)=>logs.push({level:"warn",message,details})
+  };
+  let providerCalls=0;
+  const client={
+    async getRegularTournamentSchedule(tournamentId,options) {
+      providerCalls+=1;
+      assert.equal(tournamentId,"sr:tournament:27092");
+      assert.deepEqual(options,{start:0,limit:100});
+      return {
+        generated_at:"2026-12-12T00:00:00Z",
+        sport_events:[
+          {
+            id:"sr:match:77367786",scheduled:"2026-12-12T12:00:00Z",
+            markets:[
+              {odds_type_id:102,name:"1x2_half_time",books:[
+                {id:"sr:book:6",outcomes:[{type:"home",odds:"1.95"},{type:"draw",odds:"3.10"},{type:"away",odds:"4.00"}]}
+              ]},
+              {odds_type_id:2,name:"3way",books:[]}
+            ]
+          },
+          {
+            sport_event:{id:"sr:match:77367787",scheduled:"2026-12-12T13:00:00Z"},
+            markets:[{odds_type_id:102,name:"1x2_half_time",books:[{id:"sr:book:7",outcomes:[]}]}]
+          },
+          {id:"sr:match:77367788",markets:[{odds_type_id:2,name:"3way",books:[]}]}
+        ]
+      };
+    }
+  };
+  const first=await runRegularV1TournamentScheduleProbe({
+    redisClient:redis,client,logger,tournamentId:"sr:tournament:27092",now:Date.parse("2026-12-12T00:00:00Z")
+  });
+  const second=await runRegularV1TournamentScheduleProbe({
+    redisClient:redis,client,logger,tournamentId:"sr:tournament:27092",now:Date.parse("2026-12-12T00:01:00Z")
+  });
+  assert.equal(providerCalls,1);
+  assert.equal(first.completeProbe,true);
+  assert.equal(first.returnedEvents,3);
+  assert.equal(first.htMarketCount,2);
+  assert.equal(first.htEvents,2);
+  assert.equal(first.htBookCount,2);
+  assert.equal(first.firstEventId,"sr:match:77367786");
+  assert.equal(second.skipped,"already_attempted");
+  assert.equal(redisCalls.length,2);
+  assert.equal(redisCalls[0].key,__regularV1TournamentProbe.PROBE_KEY_PREFIX+"sr:tournament:27092");
+  assert.deepEqual(redisCalls[0].options,{NX:true,EX:__regularV1TournamentProbe.PROBE_TTL_SECONDS});
+  assert.equal(logs.filter(item=>item.level==="info").length,1);
+  assert.equal(JSON.stringify(logs).includes('"1.95"'),false);
+});
+
+test("Regular v1 tournament schedule probe is disabled by default and rejects malformed IDs before requests", async () => {
+  let providerCalls=0,redisCalls=0;
+  const redis={async set(){redisCalls+=1;return "OK";}};
+  const client={async getRegularTournamentSchedule(){providerCalls+=1;return {sport_events:[]};}};
+  const logs=[];
+  const logger={info:(message,details)=>logs.push({level:"info",message,details}),warn:(message,details)=>logs.push({level:"warn",message,details})};
+  assert.deepEqual(await runRegularV1TournamentScheduleProbe({redisClient:redis,client,logger}),{skipped:"not_configured"});
+  assert.deepEqual(await runRegularV1TournamentScheduleProbe({redisClient:redis,client,logger,tournamentId:"sr:tournament:bad"}),{skipped:"invalid_tournament_id"});
+  assert.equal(providerCalls,0);
+  assert.equal(redisCalls,0);
+  assert.equal(logs.length,1);
+});
+
+test("Regular v1 worker runs the one-time tournament probe only when an explicit tournament ID is configured", async () => {
+  const { readFile }=await import("node:fs/promises");
+  const path=fileURLToPath(new URL("../src/sportsbook-next/regular-v1-worker.js",import.meta.url));
+  const source=await readFile(path,"utf8");
+  assert.match(source,/SPORTRADAR_REGULAR_TOURNAMENT_PROBE_ID/);
+  assert.match(source,/runRegularV1TournamentScheduleProbe\(/);
+  assert.match(source,/runRegularV1TournamentScheduleProbe\(\{[\s\S]*?redisClient:redis,client,tournamentId:tournamentProbeId,logger/);
+});
 
 test("Regular v1 ticket lookup restores the persisted outcome field ID before live revalidation", async () => {
   const { readFile } = await import("node:fs/promises");
