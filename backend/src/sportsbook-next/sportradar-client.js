@@ -241,10 +241,16 @@ export class SportradarClient {
     return this.request(this.config.prematchBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/sport_event_markets`, { live });
   }
   getRegularSportEventMarkets(eventId) {
-    if (typeof eventId !== "string" || !/^sr:sport_event:\d+$/.test(eventId)) {
-      throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID", "Regular v1 requires a sr:sport_event event identifier");
+    const match = typeof eventId === "string"
+      ? eventId.match(/^sr:(?:sport_event|match):(\d+)$/)
+      : null;
+    if (!match) {
+      throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID", "Regular v1 requires a valid Sportradar match or sport_event identifier");
     }
-    return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/markets`);
+    // GASTERUS stores the canonical sr:sport_event URN internally.
+    // Regular V1's event-markets feed uses the provider sr:match URN.
+    const providerEventId = `sr:match:${match[1]}`;
+    return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(providerEventId)}/markets`);
   }
 
   async requestXmlProbe(baseUrl, path, query = {}) {
