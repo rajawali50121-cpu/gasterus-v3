@@ -289,7 +289,7 @@ export class SportradarClient {
       const totalHeader = getHeader("x-max-results");
       const resultHeader = getHeader("x-result");
       const total = totalHeader == null ? null : Number(totalHeader);
-      const returned = resultHeader == null ? rows.length : Number(resultHeader);
+      let returned = resultHeader == null ? rows.length : Number(resultHeader);
       if ((totalHeader != null && (!Number.isSafeInteger(total) || total < 0)) ||
           (resultHeader != null && (!Number.isSafeInteger(returned) || returned < 0))) {
         throw providerError("SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID",
@@ -343,7 +343,7 @@ export class SportradarClient {
 
       for (let index = 0; index < rows.length; index += 1) {
         const rawEventId = rows[index]?.sport_event?.id;
-        if (typeof rawEventId !== "string" || !/^sr:(?:sport_event|match):\\d+$/.test(rawEventId)) {
+        if (typeof rawEventId !== "string" || !/^sr:(?:sport_event|match):\d+$/.test(rawEventId)) {
           throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID",
             "Regular v1 page contains an event without a canonical provider identity",
             { offset:start, pageItemIndex:index });
