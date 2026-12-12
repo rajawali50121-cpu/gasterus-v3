@@ -20,14 +20,14 @@ const requiredMigrations = [
   "056_sportsbook_v2_observed_soccer_ht_mappings.sql",
   "057_sportsbook_v2_ht_market_name_reconciliation.sql",
   "058_sportsbook_v2_retire_oc_core_ht_candidates.sql",
-  "059_sportsbook_regular_v1_ht_1x2_mapping.sql"
+  "059_sportsbook_regular_v1_ht_1x2_mapping.sql",
+  "060_sportsbook_v2_remove_manual_result_review.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
   "sportsbook_v2_result_revisions_receipt_version_uq",
   "sportsbook_v2_prices_bet_freshness_idx",
   "sportsbook_v2_open_tickets_idx",
-  "sportsbook_v2_ticket_review_queue_idx"
 ];
 
 try {
@@ -37,13 +37,6 @@ try {
       ('sportsbook_v2_event_results','received_at'),
       ('sportsbook_v2_prices','received_at'),
       ('sportsbook_v2_tickets','settlement_ledger_transaction_id'),
-      ('sportsbook_v2_tickets','review_required'),
-      ('sportsbook_v2_tickets','review_reason'),
-      ('sportsbook_v2_tickets','review_detected_at'),
-      ('sportsbook_v2_tickets','reviewed_at'),
-      ('sportsbook_v2_tickets','reviewed_by'),
-      ('sportsbook_v2_tickets','review_note'),
-      ('sportsbook_v2_tickets','reviewed_result_snapshot'),
       ('sportsbook_v2_ticket_legs','provider_market_name'),
       ('sportsbook_v2_ticket_legs','provider_book_name'),
       ('sportsbook_v2_ticket_legs','provider_outcome_name'),
@@ -245,7 +238,7 @@ try {
       AND verified=TRUE
       AND (
         COALESCE(provider_payload->'soccer_v4'->>'score_period','') <> 'NORMAL_TIME'
-        OR COALESCE(provider_payload->'soccer_v4'->>'review_required','false') = 'true'
+        OR COALESCE(provider_payload->'soccer_v4'->>'validation_required','false') = 'true'
         OR COALESCE(provider_payload->'soccer_v4'->>'decided_by_fed','false') = 'true'
         OR COALESCE(provider_payload->'soccer_v4'->>'scout_abandoned','false') = 'true'
       )
@@ -257,7 +250,7 @@ try {
   console.log(JSON.stringify({
     status: regularV1HtMappingCount === 1 ? "verified" : "ft_verified_ht_pending_regular_v1",
     migrations: requiredMigrations.length,
-    columns: 25,
+    columns: 18,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMappings: { FT: 3, HT: regularV1HtMappingCount },
