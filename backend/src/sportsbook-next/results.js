@@ -38,18 +38,18 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
   const scoreComplete = eventStatus === "cancelled" || (homeScore !== null && awayScore !== null);
   const decidedByFederation = status?.decided_by_fed === true;
   const scoutAbandoned = status?.scout_abandoned === true;
-  const reviewReason = decidedByFederation ? "result_decided_by_federation"
+  const validationReason = decidedByFederation ? "result_decided_by_federation"
     : scoutAbandoned ? "result_scout_abandoned"
-      : eventStatus === "abandoned" ? "provider_event_abandoned"
-        : eventStatus === "postponed" ? (replacedBy ? "provider_event_postponed_replaced" : "provider_event_postponed")
-          : eventStatus === "closed" && !scoreComplete ? "normal_time_score_unavailable" : null;
-  // Every postponed/abandoned event is quarantined, whether or not a replacement ID exists.
-  const reviewRequired = eventStatus === "abandoned" || eventStatus === "postponed" || reviewReason !== null;
+      : eventStatus === "closed" && !scoreComplete ? "normal_time_score_unavailable" : null;
+  const providerConfirmedVoid = ["cancelled", "abandoned", "postponed"].includes(eventStatus) &&
+    !decidedByFederation && !scoutAbandoned;
+  const verifiedFinal = providerConfirmedVoid ||
+    (eventStatus === "closed" && scoreComplete && validationReason === null);
 
   return {
     eventId,
     replacedBy,
-    reviewRequired,
+    validationRequired: !verifiedFinal,
     source: "sportradar-soccer-v4",
     status: eventStatus,
     homeScore,
@@ -59,14 +59,14 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
     scorePeriod: "NORMAL_TIME",
     decidedByFederation,
     scoutAbandoned,
-    reviewReason,
+    validationReason,
     providerGeneratedAt,
     receivedAt: validTimestamp(receivedAt) || new Date().toISOString(),
     isFinal,
     // "closed" is Sportradar's confirmed-result state. FT 1X2 requires the
     // normal-time score fields; a missing normal-time score is quarantined.
     // A provider-reported cancellation is terminal for void.
-    verified: eventStatus === "cancelled" || (eventStatus === "closed" && scoreComplete && !reviewRequired),
+    verified: verifiedFinal,
     payload: item
   };
 }
