@@ -11,6 +11,7 @@ const sportsbookOfficialMappingVerified=await readFile(new URL('../migrations/04
 const sportsbookRegulationTimeResults=await readFile(new URL('../migrations/050_sportsbook_v2_regulation_time_results.sql',import.meta.url),'utf8');
 const sportsbookReviewedResultSnapshot=await readFile(new URL('../migrations/051_sportsbook_v2_reviewed_result_snapshot.sql',import.meta.url),'utf8');
 const sportsbookManualReviewRetirementMigration=await readFile(new URL('../migrations/060_sportsbook_v2_remove_manual_result_review.sql',import.meta.url),'utf8');
+const supabaseManualReviewRetirementMigration=await readFile(new URL('../../supabase/migrations/20261212003000_gasterus_member_betting_history_remove_review_flag.sql',import.meta.url),'utf8');
 const sportsbookLineSettlementSchema=await readFile(new URL('../migrations/052_sportsbook_v2_asian_handicap_totals_settlement.sql',import.meta.url),'utf8');
 const sportsbookSettlementCatalogSchema=await readFile(new URL('../migrations/053_sportsbook_v2_asian_handicap_totals_catalog.sql',import.meta.url),'utf8');
 const sportsbookHtMappingSchema=await readFile(new URL('../migrations/056_sportsbook_v2_observed_soccer_ht_mappings.sql',import.meta.url),'utf8');
@@ -124,6 +125,12 @@ test('manual sportsbook result-review schema is retired while legacy migrations 
     'DROP COLUMN IF EXISTS reviewed_result_snapshot'
   ]) assert.ok(sportsbookManualReviewRetirementMigration.includes(token),token);
   assert.doesNotMatch(sportsbookManualReviewRetirementMigration,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+});
+
+test('member read model no longer stores the retired sportsbook result-review flag',()=>{
+  assert.ok(supabaseManualReviewRetirementMigration.includes('ALTER TABLE public.member_betting_history'));
+  assert.ok(supabaseManualReviewRetirementMigration.includes('DROP COLUMN IF EXISTS review_required'));
+  assert.doesNotMatch(supabaseManualReviewRetirementMigration,/\\bDROP\\s+TABLE\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
 });
 
 test('runtime sportsbook settlement and owner API no longer expose manual result review',()=>{
