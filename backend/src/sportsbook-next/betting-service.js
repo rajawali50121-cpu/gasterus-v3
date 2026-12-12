@@ -408,6 +408,15 @@ export async function getSportsbookBetAcceptanceReadiness({
       if (quotaUsage.workerRemaining < minimumCalls) {
         reasons.push("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT");
       }
+      // The global rolling monthly ceiling also counts calls that are not
+      // attributed to the current worker bucket. Preserve the remaining
+      // ticket-time revalidation reserve before declaring worker capacity.
+      const totalWorkerRemaining = Math.max(
+        0, quotaUsage.monthlyRemaining - quotaUsage.betRevalidationRemaining
+      );
+      if (totalWorkerRemaining < minimumCalls) {
+        reasons.push("ODDS_COMPARISON_LIVE_TOTAL_BUDGET_INSUFFICIENT");
+      }
       if (String(env.SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED || "").toLowerCase() === "true" &&
           quotaUsage.betRevalidationRemaining < 1) {
         reasons.push("PROVIDER_REVALIDATION_LIVE_BUDGET_EXHAUSTED");
