@@ -108,6 +108,8 @@ export class SportradarClient {
       try {
         this.onResponse?.({
           httpStatus: response.status,
+          requestPath: path,
+          requestPagination: { start: query.start ?? null, limit: query.limit ?? null },
           contentType: response.headers.get("content-type"),
           contentLength: response.headers.get("content-length"),
           providerMessage,
@@ -290,8 +292,17 @@ export class SportradarClient {
           "Regular v1 returned invalid pagination headers");
       }
       if (rows.length > pageSize || returned !== rows.length || returned > pageSize) {
-        throw providerError("SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-          "Regular v1 page count does not match its event array or requested limit");
+        throw providerError(
+          "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
+          "Regular v1 page count does not match its event array or requested limit",
+          {
+            offset:start,
+            limit:pageSize,
+            pageEventCount:rows.length,
+            resultHeader:returned,
+            maxResultsHeader:total
+          }
+        );
       }
       if (total != null) {
         if (reportedTotal != null && reportedTotal !== total) {
