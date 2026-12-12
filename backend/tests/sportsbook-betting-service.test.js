@@ -437,7 +437,7 @@ test("quota readiness does not double-count current rolling worker and ticket us
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, {
       monthlyUsed: 527,
-      workerRemaining: 399,
+      workerRemaining: 300,
       betRevalidationRemaining: 87,
       maxCalls: 800,
       betLimit: 90
@@ -459,8 +459,8 @@ test("quota readiness fails closed when projected non-worker usage exceeds the g
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, {
-      monthlyUsed: 700,
-      workerRemaining: 399,
+      monthlyUsed: 740,
+      workerRemaining: 300,
       betRevalidationRemaining: 87,
       maxCalls: 800,
       betLimit: 90
