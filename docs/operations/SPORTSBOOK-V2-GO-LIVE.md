@@ -110,6 +110,11 @@ Member endpoints:
 
 ## Release checklist
 
+- [ ] PostgreSQL has a verified restore point and a tested restore path before any production schema migration.
+- [ ] The Railway-managed PostgreSQL image is on a patched release for CVE-2026-116328 (18.7 or later within major version 18); verify the managed auto-update completed.
+- [ ] Live quota readiness checks the global rolling monthly balance after preserving the remaining ticket-time revalidation reserve, not only the worker-specific counter.
+- [ ] The live FT polling/horizon projection fits the actual remaining rolling budget without changing the confirmed provider baseline or exceeding the 800-call internal ceiling.
+- [ ] Regular v1 pagination is complete and provider-confirmed before enabling HT. If the provider discrepancy remains, HT stays disabled and must not be represented as available.
 - [ ] All GitHub Actions workflows pass on the exact release commit, including a build of `deploy/Dockerfile.sportsbook-v2-worker`.
 - [ ] Migrations 045–061 apply cleanly and schema readiness passes; migration 058 keeps all OC Core-derived v2 HT mappings disabled, migration 059 leaves Regular v1 HT pending until a complete observed market is verified, and migration 061 restores the Owner correction-review queue.
 - [ ] Settlement regression verifies FT normal-time scores and HT `regular_period/1` scores are used for the correct ticket period; extra-time totals are never substituted.
