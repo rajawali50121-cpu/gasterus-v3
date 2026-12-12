@@ -1,5 +1,5 @@
 import { normalizeSportEventId } from "./results.js";
-import { buildSoccerResultSnapshot, hasSettledSoccerResultChanged } from "./settlement-service.js";
+import { buildSoccerResultSnapshot, hasSettledSoccerResultChanged } from "./result-snapshots.js";
 
 function validDate(value) {
   const time = value instanceof Date
