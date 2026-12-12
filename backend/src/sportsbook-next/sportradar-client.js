@@ -308,6 +308,7 @@ export class SportradarClient {
           }
         );
       }
+      let pageCountHeaderMismatch = false;
       if (returned !== rows.length) {
         const isExactlyOneShort = returned === pageSize && rows.length === pageSize - 1;
         if (!isExactlyOneShort) {
@@ -332,6 +333,7 @@ export class SportradarClient {
         // still require every advertised event to be present exactly once.
         returned = rows.length;
         headerCountMismatches += 1;
+        pageCountHeaderMismatch = true;
       }
       if (total != null) {
         if (reportedTotal != null && reportedTotal !== total) {
@@ -367,7 +369,7 @@ export class SportradarClient {
       const hasMore = reportedTotal != null
         ? nextStart < reportedTotal
         : returned >= pageSize;
-      if (reportedTotal != null && hasMore && returned < pageSize) {
+      if (reportedTotal != null && hasMore && returned < pageSize && !pageCountHeaderMismatch) {
         throw providerError("SPORTRADAR_REGULAR_PAGINATION_SHORT_PAGE",
           "Regular v1 ended a page before X-Max-Results was reached");
       }
