@@ -187,7 +187,9 @@ async function main() {
     },
     onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter),
     onResponse:details=>logger.info("Sportradar Regular v1 response",{
-      httpStatus:details.httpStatus,pagination:details.pagination,topLevelKeys:details.topLevelKeys
+      httpStatus:details.httpStatus,requestPath:details.requestPath,
+      requestPagination:details.requestPagination,pagination:details.pagination,
+      arrayCounts:details.arrayCounts,topLevelKeys:details.topLevelKeys
     })
   });
 
@@ -209,7 +211,15 @@ async function main() {
       const quota = await getRegularV1QuotaUsage(redis,config).catch(()=>null);
       const status = {
         healthy:false,attemptedAt:new Date().toISOString(),
-        code:error?.code || "REGULAR_V1_SYNC_FAILED",quota
+        code:error?.code || "REGULAR_V1_SYNC_FAILED",
+        paginationDiagnostics:error?.code === "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" ? {
+          offset:error.offset ?? null,
+          limit:error.limit ?? null,
+          pageEventCount:error.pageEventCount ?? null,
+          resultHeader:error.resultHeader ?? null,
+          maxResultsHeader:error.maxResultsHeader ?? null
+        } : null,
+        quota
       };
       await redis.set(STATUS_KEY,JSON.stringify(status),{EX:900}).catch(()=>{});
       logger.warn("Sportradar Regular v1 HT sync stopped safely",status);
