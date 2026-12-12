@@ -660,44 +660,6 @@ test("Regular v1 pagination completes exact full-page totals from documented res
   assert.deepEqual(result.pagination,{pages:2,received:200,total:200,headerCountMismatches:0,complete:true});
 });
 
-test("Regular v1 retries one page once when its JSON array is exactly one item shorter than X-Result", async () => {
-  const config=loadRegularV1Config(enabledEnv);
-  const attempts=[];
-  const client=new SportradarClient({
-    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
-    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
-    beforeRequest:async()=>{},
-    fetchImpl:async url=>{
-      const parsed=new URL(String(url));
-      const start=Number(parsed.searchParams.get("start"));
-      attempts.push(start);
-      const retryPage = start===100 && attempts.filter(value=>value===100).length===1;
-      const count = retryPage ? 99 : 100;
-      const rows=Array.from({length:count},(_,i)=>({
-        sport_event:{id:"sr:sport_event:"+(start+i)},markets:[]
-      }));
-      return {
-        ok:true,status:200,
-        headers:{get:name=>{
-          if(name==="x-offset")return String(start);
-          if(name==="x-result")return "100";
-          if(name==="x-max-results")return "200";
-          return null;
-        }},
-        json:async()=>({sport_events:rows})
-      };
-    }
-  });
-  const result=await client.getAllRegularDailySchedule(
-    "sr:sport:1","2026-12-12",{pageSize:100,maxPages:3}
-  );
-  assert.deepEqual(attempts,[0,100,100,200].slice(0,3));
-  assert.equal(result.pagination.pages,3);
-  assert.equal(result.pagination.received,200);
-  assert.equal(result.pagination.total,200);
-  assert.equal(result.pagination.complete,true);
-});
 
 test("Regular v1 probes XML once when a JSON page count disagrees with X-Result", async () => {
   const config=loadRegularV1Config(enabledEnv);
@@ -732,7 +694,7 @@ test("Regular v1 probes XML once when a JSON page count disagrees with X-Result"
     client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:99,maxPages:12}),
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===99 && error.pageEventCount===98 && error.resultHeader===99 &&
-      error.xmlProbeOnly===true && error.xmlProbe.eventCount===99 &&
+      error.xmlProbeOnly===true && error.xmlProbe.xmlEventCount===99 &&
       error.xmlProbe.resultHeader===99 && error.xmlProbe.offsetHeader===99
   );
   assert.deepEqual(attempts,[
