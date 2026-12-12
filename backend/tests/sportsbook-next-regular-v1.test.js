@@ -610,7 +610,7 @@ test("Regular v1 pagination completes exact full-page totals from documented res
   });
   const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-11",{pageSize:100,maxPages:2});
   assert.deepEqual(offsets,[0,100]);
-  assert.deepEqual(result.pagination,{pages:2,received:200,total:200,complete:true});
+  assert.deepEqual(result.pagination,{pages:2,received:200,total:200,headerCountMismatches:0,complete:true});
 });
 
 test("Regular v1 retries one page once when its JSON array is exactly one item shorter than X-Result", async () => {
