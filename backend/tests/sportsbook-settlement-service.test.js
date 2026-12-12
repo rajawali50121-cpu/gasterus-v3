@@ -118,13 +118,15 @@ test("cancelled is a provider-confirmed VOID even without scores", () => {
   ]), 10_000);
 });
 
-test("provider-confirmed abandoned and postponed events are automatically voided", () => {
+test("abandoned and postponed events require owner review and are never auto-refunded", () => {
   for (const status of ["abandoned", "postponed"]) {
     const evaluation = evaluateSportsbookTicketResults([leg()], [result({
       event_status: status, home_score: null, away_score: null
     })]);
-    assert.equal(evaluation.ready, true, status);
-    assert.deepEqual(evaluation.legStatuses, [{ legId: "leg-1", resultStatus: "VOID" }]);
+    assert.equal(evaluation.ready, false, status);
+    assert.equal(evaluation.manualReview, true, status);
+    assert.equal(evaluation.reason, "PROVIDER_EVENT_REQUIRES_OWNER_REVIEW", status);
+    assert.deepEqual(evaluation.legStatuses, [], status);
   }
 });
 
