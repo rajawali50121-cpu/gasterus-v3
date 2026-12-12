@@ -265,7 +265,7 @@ export class SportradarClient {
     let reportedTotal = null;
     let headerCountMismatches = 0;
     const retriedOffsets = new Set();
-    const seenEventIds = new Set();
+    const seenEventIds = new Map();
 
     for (let page = 0; page < maxPages; page += 1) {
       const response = await this.getRegularDailySchedule(sportId, date, { start, limit: pageSize });
@@ -351,12 +351,19 @@ export class SportradarClient {
             { offset:start, pageItemIndex:index });
         }
         const canonicalEventId = rawEventId.replace(/^sr:match:/, "sr:sport_event:");
-        if (seenEventIds.has(canonicalEventId)) {
+        const firstSeen = seenEventIds.get(canonicalEventId);
+        if (firstSeen) {
           throw providerError("SPORTRADAR_REGULAR_PAGINATION_DUPLICATE_EVENT",
             "Regular v1 pagination returned a duplicate event identity",
-            { offset:start, pageItemIndex:index });
+            {
+              offset:start,
+              pageItemIndex:index,
+              duplicateEventId:canonicalEventId,
+              firstOffset:firstSeen.offset,
+              firstPageItemIndex:firstSeen.pageItemIndex
+            });
         }
-        seenEventIds.add(canonicalEventId);
+        seenEventIds.set(canonicalEventId,{offset:start,pageItemIndex:index});
       }
 
       const nextStart = start + returned;
