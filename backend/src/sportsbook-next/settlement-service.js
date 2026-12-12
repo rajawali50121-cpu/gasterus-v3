@@ -461,7 +461,9 @@ export async function listSportsbookResultCorrectionReviews({ limit = 50 } = {})
              'legId',l.id,'providerEventId',l.provider_event_id,
              'periodCode',l.period_code,'marketCode',l.market_code,
              'outcomeCode',l.outcome_code,'acceptedOdds',l.accepted_odds::text,
-             'resultStatus',l.result_status,'providerStatus',r.event_status,
+             'resultStatus',l.result_status,
+             'settledResultSnapshot',settled.value,
+             'providerStatus',r.event_status,
              'providerHomeScore',r.home_score,'providerAwayScore',r.away_score,
              'providerReceivedAt',r.received_at,'providerVerified',r.verified,
              'matchStatus',r.provider_payload #>> '{sport_event_status,match_status}',
@@ -470,7 +472,18 @@ export async function listSportsbookResultCorrectionReviews({ limit = 50 } = {})
              'halfTimePeriods',r.provider_payload #> '{sport_event_status,period_scores}'
            ) ORDER BY l.leg_no) FILTER (WHERE l.id IS NOT NULL) AS legs
     FROM sportsbook_v2_tickets t
+    LEFT JOIN LATERAL (
+      SELECT metadata
+      FROM sportsbook_v2_settlement_revisions sr
+      WHERE sr.ticket_id=t.id
+      ORDER BY sr.revision_no DESC
+      LIMIT 1
+    ) settled_revision ON TRUE
     LEFT JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+    LEFT JOIN LATERAL jsonb_array_elements(
+      COALESCE(settled_revision.metadata->'resultPayloads','[]'::jsonb)
+    ) AS settled(value)
+      ON settled.value->>'providerEventId'=l.provider_event_id
     LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
     WHERE t.review_required=TRUE
     GROUP BY t.id
