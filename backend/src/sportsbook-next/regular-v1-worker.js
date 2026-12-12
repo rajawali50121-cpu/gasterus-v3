@@ -212,8 +212,13 @@ async function main() {
       const status = {
         healthy:false,attemptedAt:new Date().toISOString(),
         code:error?.code || "REGULAR_V1_SYNC_FAILED",
-        paginationDiagnostics:error?.code === "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" ? {
+        paginationDiagnostics:error?.code?.startsWith("SPORTRADAR_REGULAR_PAGINATION_") ||
+          error?.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID" ? {
           offset:error.offset ?? null,
+          pageItemIndex:error.pageItemIndex ?? null,
+          duplicateEventId:error.duplicateEventId ?? null,
+          firstOffset:error.firstOffset ?? null,
+          firstPageItemIndex:error.firstPageItemIndex ?? null,
           limit:error.limit ?? null,
           pageEventCount:error.pageEventCount ?? null,
           resultHeader:error.resultHeader ?? null,

@@ -481,6 +481,35 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
 
 
 
+test("Regular v1 duplicate pagination diagnostics identify both page positions and event ID", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const start=Number(parsed.searchParams.get("start"));
+      const rows=start===0
+        ? [{id:"sr:sport_event:700",scheduled:"2026-12-12T12:00:00Z",markets:[]}]
+        : [{id:"sr:sport_event:700",scheduled:"2026-12-12T12:00:00Z",markets:[]}];
+      return {
+        ok:true,status:200,
+        headers:{get:name=>name==="x-offset"?String(start):name==="x-result"?"1":name==="x-max-results"?"2":null},
+        json:async()=>({sport_events:rows})
+      };
+    }
+  });
+  await assert.rejects(
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:1,maxPages:3}),
+    error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_DUPLICATE_EVENT" &&
+      error.offset===1 && error.pageItemIndex===0 &&
+      error.duplicateEventId==="sr:sport_event:700" &&
+      error.firstOffset===0 && error.firstPageItemIndex===0
+  );
+});
+
 test("Regular v1 schedule pagination continues after a full 100-event page and reports capped results incomplete", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const offsets=[];
