@@ -112,7 +112,7 @@ Member endpoints:
 
 - [ ] PostgreSQL has a verified restore point and a tested restore path before any production schema migration.
 - [ ] The Railway-managed PostgreSQL image is on a patched release for CVE-2026-116328 (18.7 or later within major version 18); verify the managed auto-update completed.
-- [ ] Live quota readiness checks the global rolling monthly balance after preserving the remaining ticket-time revalidation reserve, not only the worker-specific counter.
+- [ ] Live quota readiness projects the next 30-day workload against the global cap: current unclassified usage + projected worker demand + the full ticket-time revalidation reserve. Current rolling worker and ticket calls must not be counted twice; runtime reservations still enforce the global ceiling and preserve the live revalidation reserve.
 - [ ] The live FT polling/horizon projection fits the actual remaining rolling budget without changing the confirmed provider baseline or exceeding the 800-call internal ceiling.
 - [ ] Regular v1 pagination is complete and provider-confirmed before enabling HT. If the provider discrepancy remains, HT stays disabled and must not be represented as available.
 - [ ] All GitHub Actions workflows pass on the exact release commit, including a build of `deploy/Dockerfile.sportsbook-v2-worker`.
