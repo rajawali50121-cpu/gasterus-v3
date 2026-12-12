@@ -136,7 +136,15 @@ export function evaluateSportsbookTicketResults(legs, results) {
     if (!["FT", "HT"].includes(periodCode)) {
       return { ready: false, reason: "SETTLEMENT_PERIOD_UNSUPPORTED", legStatuses: [] };
     }
-    const providerConfirmedVoid = ["cancelled", "abandoned", "postponed"].includes(status);
+    if (["abandoned", "postponed"].includes(status)) {
+      return {
+        ready: false,
+        reason: "PROVIDER_EVENT_REQUIRES_OWNER_REVIEW",
+        legStatuses: [],
+        manualReview: true
+      };
+    }
+    const providerConfirmedVoid = status === "cancelled";
     const halftimeScore = regularPeriodScore(providerStatus, 1);
     if (!providerConfirmedVoid && periodCode === "FT" && scorePeriod !== "NORMAL_TIME") {
       return { ready: false, reason: "RESULT_SCORE_PERIOD_UNVERIFIED", legStatuses: [] };
@@ -233,7 +241,8 @@ async function detectSettledResultCorrections(client) {
       FROM sportsbook_v2_settlement_revisions
       ORDER BY ticket_id,revision_no DESC
     )
-    SELECT t.id AS ticket_id,ls.metadata,l.provider_event_id,l.period_code,
+    SELECT t.id AS ticket_id,t.reviewed_result_snapshot,ls.metadata,
+           l.provider_event_id,l.period_code,
            r.result_source,r.event_status,r.home_score,r.away_score,
            r.received_at,r.verified,r.provider_payload
     FROM sportsbook_v2_tickets t
@@ -243,6 +252,7 @@ async function detectSettledResultCorrections(client) {
     WHERE t.status <> 'OPEN'
       AND t.settled_at IS NOT NULL
       AND r.received_at > t.settled_at
+    FOR UPDATE OF t
   `);
 
   const changedTicketIds = new Set();
@@ -251,12 +261,37 @@ async function detectSettledResultCorrections(client) {
     const settledRows = Array.isArray(metadata.resultPayloads) ? metadata.resultPayloads : [];
     const settled = settledRows.find(item => item.providerEventId === row.provider_event_id);
     if (!settled) continue;
+    const reviewedRows = Array.isArray(row.reviewed_result_snapshot)
+      ? row.reviewed_result_snapshot
+      : parseProviderPayload(row.reviewed_result_snapshot);
+    const reviewed = Array.isArray(reviewedRows)
+      ? reviewedRows.find(item => item.providerEventId === row.provider_event_id)
+      : null;
     const current = buildSoccerResultSnapshot(row);
-    if (hasSettledSoccerResultChanged(settled, current)) {
+    if (hasSettledSoccerResultChanged(reviewed || settled, current)) {
       changedTicketIds.add(row.ticket_id);
     }
   }
-  return { correctionsDetected: changedTicketIds.size };
+
+  if (changedTicketIds.size) {
+    await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET review_required=TRUE,
+          review_reason='PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
+          review_detected_at=COALESCE(review_detected_at,now())
+      WHERE id = ANY($1::uuid[])
+    `, [[...changedTicketIds]]);
+  }
+
+  const pending = await client.query(`
+    SELECT COUNT(*)::int AS count
+    FROM sportsbook_v2_tickets
+    WHERE review_required=TRUE
+  `);
+  return {
+    correctionsDetected: changedTicketIds.size,
+    reviewPending: Number(pending.rows[0]?.count || 0)
+  };
 }
 export async function settleReadySportsbookTickets({ limit = 50, actorId = null } = {}) {
   assert(Number.isInteger(limit) && limit >= 1 && limit <= 250, 400,
@@ -267,6 +302,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       SELECT t.id,t.invoice,t.member_id,t.stake,t.status,t.potential_payout
       FROM sportsbook_v2_tickets t
       WHERE t.status = 'OPEN'
+        AND t.review_required=FALSE
         AND EXISTS (
           SELECT 1
           FROM sportsbook_v2_ticket_legs candidate_leg
@@ -283,10 +319,12 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
 
     const summary = {
       scanned: candidates.rows.length, settled: 0, won: 0, lost: 0, void: 0, push: 0,
-      waiting: 0, liquidityBlocked: 0, correctionsDetected: 0
+      waiting: 0, liquidityBlocked: 0, correctionsDetected: 0,
+      reviewPending: 0, manualReview: 0
     };
     const correctionStatus = await detectSettledResultCorrections(client);
     summary.correctionsDetected = correctionStatus.correctionsDetected;
+    summary.reviewPending = correctionStatus.reviewPending;
 
     await ensureSystemAccounts(client);
     for (const ticket of candidates.rows) {
@@ -316,6 +354,21 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       const evaluation = evaluateSportsbookTicketResults(legs, providerResults.rows);
       if (!evaluation.ready) {
         summary.waiting += 1;
+        if (evaluation.manualReview === true) {
+          const reviewReason = evaluation.reason || "PROVIDER_RESULT_REQUIRES_OWNER_REVIEW";
+          const flagged = await client.query(`
+            UPDATE sportsbook_v2_tickets
+            SET review_required=TRUE,
+                review_reason=$2,
+                review_detected_at=COALESCE(review_detected_at,now())
+            WHERE id=$1 AND status='OPEN' AND review_required=FALSE
+            RETURNING id
+          `, [ticket.id, reviewReason]);
+          if (flagged.rowCount) {
+            summary.manualReview += 1;
+            summary.reviewPending += 1;
+          }
+        }
         continue;
       }
 
