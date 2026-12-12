@@ -38,9 +38,11 @@ async function main() {
       // Liquidity blocks remain a separate financial readiness condition.
       const healthy = true;
       const liquidityBlocked = summary.liquidityBlocked > 0;
+      const reviewPending = Number(summary.reviewPending || 0) > 0;
       await redis.set(STATUS_KEY, JSON.stringify({
         healthy, completedAt, summary,
-        state: liquidityBlocked ? "liquidity_blocked" : "ready",
+        state: liquidityBlocked ? "liquidity_blocked"
+          : reviewPending ? "result_correction_review_required" : "ready",
         resultAuthority: "sportradar-soccer-v4-closed"
       }), { EX: 900 });
       await redis.set(HEARTBEAT_KEY, completedAt, { EX: 600 });
