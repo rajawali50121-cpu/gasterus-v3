@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 const env = { DATABASE_URL: 'postgresql://user:pass@localhost/db', REDIS_URL: 'redis://localhost:6379', MEMBER_PROXY_SECRET: 'm'.repeat(48), ADMIN_PROXY_SECRET: 'a'.repeat(48), OPS_INTERNAL_SECRET: 'o'.repeat(48), SESSION_HMAC_KEY: 'y'.repeat(48), API_KEY_PEPPER: 'z'.repeat(48), MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'), RAPIDAPI_CASINO_KEY: 'test-rapidapi-key' };
 Object.assign(process.env, env);
 const casino = await import('../src/casino-rapidapi.js');
@@ -51,6 +54,35 @@ test('demo launch payload uses the member-bound alias and never sends wallet bal
   assert.equal(request.currency, 'IDR');
   assert.equal('balance' in request, false);
 });
+test('real-money requested but unconfigured never silently falls back to a RapidAPI demo session', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    ...process.env,
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://user:pass@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 'y'.repeat(48),
+    API_KEY_PEPPER: 'z'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_API_KEY: 'test-betnex-key',
+    BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
+    BETNEX_REAL_MONEY_ENABLED: 'true',
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
+    BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino',
+    RAPIDAPI_CASINO_KEY: 'test-rapidapi-key'
+  };
+  const script = `const {launchCasinoGame}=await import('./src/casino-rapidapi.js');
+    globalThis.fetch=async()=>new Response(JSON.stringify({code:0,payload:{game_launch_url:'https://example.invalid/demo'}}),{status:200});
+    try { const result=await launchCasinoGame({id:'550e8400-e29b-41d4-a716-446655440000'},{gameId:'1189baca'}); console.log(result.mode); }
+    catch(error) { console.log(error.code); }`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /CASINO_REAL_WALLET_NOT_READY/);
+});
+
 test('demo launch accepts only successful HTTPS game URLs', () => {
   assert.deepEqual(casino.normalizeCasinoDemoLaunch({ code: 0, payload: { game_launch_url: 'https://livecasinoapi.betnex.co/session/demo', expires_in: 300 } }), {
     gameUrl: 'https://livecasinoapi.betnex.co/session/demo', mode: 'DEMO', expiresIn: 300
