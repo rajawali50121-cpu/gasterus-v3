@@ -39,10 +39,13 @@ export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, p
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
   }
   const interval = pollIntervalMs;
+  const hasRecentAttempt = Number.isFinite(lastAttempt) && lastAttempt > 0 &&
+    lastAttempt <= now && now - lastAttempt < interval;
+  if (hasRecentAttempt) return false;
+
   const hasSuccessfulSnapshot = Number.isFinite(lastSuccess) && lastSuccess > 0;
   if (!hasSuccessfulSnapshot) return true;
-  return now - lastSuccess >= interval &&
-    (!Number.isFinite(lastAttempt) || lastAttempt <= 0 || now - lastAttempt >= interval);
+  return now - lastSuccess >= interval;
 }
 
 async function readDateCache(date) {
