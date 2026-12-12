@@ -102,6 +102,11 @@ export class SportradarClient {
       const arrayCounts = Object.fromEntries(topLevelKeys
         .filter(key => Array.isArray(body[key]))
         .map(key => [key, body[key].length]));
+      const scheduleRows = Array.isArray(body?.sport_events) ? body.sport_events : [];
+      const scheduleEventId = event => event?.sport_event?.id ?? event?.id ?? null;
+      const eventBoundaryIds = scheduleRows.length
+        ? { first: scheduleEventId(scheduleRows[0]), last: scheduleEventId(scheduleRows[scheduleRows.length - 1]) }
+        : null;
       const providerMessage = response.ok ? null : safeProviderMessage(body, this.config.apiKey);
       const originId = response.headers.get("x-origin-id");
       const retryAfterHeader = response.headers.get("retry-after");
@@ -118,6 +123,8 @@ export class SportradarClient {
           cacheControl: response.headers.get("cache-control"),
           topLevelKeys,
           arrayCounts,
+          providerGeneratedAt: typeof body?.generated_at === "string" ? body.generated_at : null,
+          eventBoundaryIds,
           marketIdCounts: summarizeMarketIds(body),
           marketNameCounts: summarizeMarketNames(body),
           pagination: {
@@ -308,7 +315,6 @@ export class SportradarClient {
           }
         );
       }
-      let pageCountHeaderMismatch = false;
       if (returned !== rows.length) {
         const isExactlyOneShort = returned === pageSize && rows.length === pageSize - 1;
         if (!isExactlyOneShort) {
@@ -328,12 +334,18 @@ export class SportradarClient {
           retriedOffsets.add(start);
           continue;
         }
-        // The provider repeatedly reports one more result than the JSON array.
-        // Advance using the actual array length; final total and unique-ID checks
-        // still require every advertised event to be present exactly once.
-        returned = rows.length;
-        headerCountMismatches += 1;
-        pageCountHeaderMismatch = true;
+        throw providerError(
+          "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
+          "Regular v1 X-Result still does not match the JSON event array after one retry",
+          {
+            offset:start,
+            limit:pageSize,
+            pageEventCount:rows.length,
+            resultHeader:returned,
+            maxResultsHeader:total,
+            retryAttempted:true
+          }
+        );
       }
       if (total != null) {
         if (reportedTotal != null && reportedTotal !== total) {
@@ -376,7 +388,7 @@ export class SportradarClient {
       const hasMore = reportedTotal != null
         ? nextStart < reportedTotal
         : returned >= pageSize;
-      if (reportedTotal != null && hasMore && returned < pageSize && !pageCountHeaderMismatch) {
+      if (reportedTotal != null && hasMore && returned < pageSize) {
         throw providerError("SPORTRADAR_REGULAR_PAGINATION_SHORT_PAGE",
           "Regular v1 ended a page before X-Max-Results was reached");
       }
