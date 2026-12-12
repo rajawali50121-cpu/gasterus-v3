@@ -20,6 +20,7 @@ const COVERAGE_TTL_SECONDS = 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const shutdownController = new AbortController();
 let stopping = false;
+const shutdownController = new AbortController();
 
 export function assertSportradarCycleBudget(client, config) {
   const limit = config?.maxCallsPerCycle;
