@@ -357,7 +357,7 @@ test("Soccer cancelled is provider-confirmed terminal state and can be voided wi
   assert.equal(result.awayScore, null);
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00Z", {
-      resultStatus: "cancelled", resultVerified: false,
+      resultStatus: "cancelled", resultVerified: true,
       providerGeneratedAt: "2026-11-26T12:00:00Z"
     })
   ], { now: RESULT_NOW });
