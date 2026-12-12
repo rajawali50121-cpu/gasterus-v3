@@ -85,7 +85,6 @@ function healthyRedis(now, {
       }
       if (malformedQuotaUsage) return null;
       const baseline = Number(args[2] || 0);
-      const used = monthlyUsed ?? baseline;
       const workerLimit = maxCalls - betLimit;
       const workerUsed = workerRemaining === null
         ? baseline
@@ -93,6 +92,7 @@ function healthyRedis(now, {
       const betUsed = betRevalidationRemaining === null
         ? 0
         : Math.max(0, betLimit - betRevalidationRemaining);
+      const used = monthlyUsed ?? workerUsed + betUsed;
       return [0, used, workerUsed, betUsed];
     }
   };
@@ -523,16 +523,31 @@ test("readiness fails closed when live Soccer v4 rolling usage cannot fund the r
   assert.ok(readiness.reasons.includes("SOCCER_LIVE_QUOTA_BUDGET_INSUFFICIENT"));
 });
 
-test("readiness fails closed when live Redis quota counters consume worker or ticket reserve", async () => {
+test("readiness projects worker demand against its rolling cap and preserves ticket reserve", async () => {
   const now = 1_800_000_000_000;
-  const workerExhausted = await getReadiness({
+  const healthyProjection = await getReadiness({
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, { workerRemaining: 100, betRevalidationRemaining: 120 }),
     env: readyEnv, now
   });
-  assert.equal(workerExhausted.enabled, false);
-  assert.ok(workerExhausted.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
+  assert.equal(healthyProjection.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"), false);
+
+  const workerBudgetTooSmall = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, {
+      monthlyUsed: 500, workerRemaining: 0, betRevalidationRemaining: 300,
+      maxCalls: 800, betLimit: 300
+    }),
+    env: {
+      ...readyEnv,
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "300"
+    },
+    now
+  });
+  assert.equal(workerBudgetTooSmall.enabled, false);
+  assert.ok(workerBudgetTooSmall.reasons.includes("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT"));
 
   const ticketReserveExhausted = await getReadiness({
     loadMappingCount: async () => 3,
