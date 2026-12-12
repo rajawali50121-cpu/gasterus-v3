@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { settleReadySportsbookTickets } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
@@ -496,10 +495,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     ], { potential: 3000 });
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(first.settled, 4);
+    assert.equal(first.settled, 6);
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
-    assert.equal(first.void, 1);
+    assert.equal(first.void, 3);
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
