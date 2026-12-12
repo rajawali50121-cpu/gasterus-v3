@@ -405,7 +405,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         maxCallsPerHour: Number(env.SPORTRADAR_MAX_CALLS_PER_HOUR ?? 0),
         betRevalidationCallsPer30Days: betRevalidationBudget || 0
       });
-      if (quotaUsage.workerRemaining < minimumCalls) {
+      if (minimumCalls > quotaUsage.workerLimit) {
         reasons.push("ODDS_COMPARISON_LIVE_WORKER_BUDGET_INSUFFICIENT");
       }
       // Project the next rolling 30-day workload without counting current
