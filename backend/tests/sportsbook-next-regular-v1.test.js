@@ -63,7 +63,7 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   assert.equal(config.enabled,true);
   assert.equal(config.regularBaseUrl,"https://api.sportradar.com/oddscomparison-rowt1/en/eu");
   assert.equal(config.pageSize,100);
-  assert.equal(config.maxPagesPerDate,2);
+  assert.equal(config.maxPagesPerDate,12);
   assert.equal(config.providerQuotaPer30Days,1000);
   assert.equal(config.internalMaxCallsPer30Days,800);
   assert.equal(config.providerRemainingAtBaseline,1000);
@@ -72,7 +72,7 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   assert.equal(config.headroomCallsPer30Days,160);
   assert.equal(config.betRevalidationCallsPer30Days,160);
   assert.equal(config.minimumWorkerCalls30Days,480);
-  assert.equal(config.pollIntervalMs,12*60*60*1000);
+  assert.equal(config.pollIntervalMs,72*60*60*1000);
 });
 
 test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
@@ -91,12 +91,13 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
 
 test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle ceilings", () => {
   for (const [name, value] of [
+    ["SPORTRADAR_REGULAR_POLL_MINUTES","720"],
     ["SPORTRADAR_REGULAR_POLL_MINUTES","60"],
     ["SPORTRADAR_REGULAR_DAYS_AHEAD","2"],
     ["SPORTRADAR_REGULAR_PAGE_SIZE","101"],
-    ["SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE","3"],
-    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","17"],
-    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","7"],
+    ["SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE","13"],
+    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","49"],
+    ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","47"],
     ["SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS","121"]
   ]) {
     assert.throws(
@@ -111,10 +112,10 @@ test("Regular v1 worker restart defers a recent date attempt instead of repeatin
   const day=24*60*60*1000;
   for (let offset=0;offset<=3;offset+=1) {
     assert.equal(shouldRefreshRegularV1Date(offset,now,0,0),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-12*60*60*1000+1),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-12*60*60*1000),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-72*60*60*1000+1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-72*60*60*1000),true);
   }
-  assert.equal(shouldRefreshRegularV1Date(0,now,now-12*60*60*1000,0),true);
+  assert.equal(shouldRefreshRegularV1Date(0,now,now-72*60*60*1000,0),true);
 });
 
 test("Regular v1 aggregate publication requires all four complete, fresh UTC dates", () => {
@@ -152,7 +153,7 @@ test("Regular v1 aggregate publication requires all four complete, fresh UTC dat
   assert.throws(
     ()=>buildRegularV1AggregateSnapshot({
       sportId:"sr:sport:1",daysAhead:3,
-      caches:caches.map((cache,index)=>index===1?{...cache,fetchedAt:new Date(now-27*60*60*1000).toISOString()}:cache),now
+      caches:caches.map((cache,index)=>index===1?{...cache,fetchedAt:new Date(now-79*60*60*1000).toISOString()}:cache),now
     }),
     /SPORTRADAR_REGULAR_V1_DATE_CACHE_INVALID/
   );
