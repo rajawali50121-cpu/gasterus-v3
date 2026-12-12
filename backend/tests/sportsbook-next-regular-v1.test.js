@@ -695,12 +695,15 @@ test("Regular v1 probes XML once when a JSON page count disagrees with X-Result"
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===99 && error.pageEventCount===98 && error.resultHeader===99 &&
       error.xmlProbeOnly===true && error.xmlProbe.xmlEventCount===99 &&
-      error.xmlProbe.resultHeader===99 && error.xmlProbe.offsetHeader===99
+      error.xmlProbe.requestStart===98 && error.xmlProbe.offsetHeader===98 &&
+      error.xmlProbe.priorLastEventId==="sr:sport_event:98" &&
+      error.xmlProbe.xmlBoundaryIds.first==="sr:match:98" &&
+      error.xmlProbe.resultHeader===99
   );
   assert.deepEqual(attempts,[
     {start:0,format:"json"},
     {start:99,format:"json"},
-    {start:99,format:"xml"}
+    {start:98,format:"xml"}
   ]);
 });
 
