@@ -43,6 +43,9 @@ end
 if hourlyLimit > 0 and hourly >= hourlyLimit then return {2, hourly, used, retryAfter} end
 if used >= monthlyLimit then return {0, hourly, used, 0} end
 if purpose == 'bet' and (betLimit < 1 or betUsed >= betLimit) then return {3, betUsed, used, 0} end
+local monthlyRemaining = monthlyLimit - used
+local betRemaining = math.max(0, betLimit - betUsed)
+if purpose ~= 'bet' and monthlyRemaining <= betRemaining then return {4, hourly, used, 0} end
 if purpose ~= 'bet' and workerUsed >= workerLimit then return {0, hourly, workerUsed, 0} end
 
 redis.call('ZADD', KEYS[1], now, ARGV[7])
@@ -78,15 +81,18 @@ export async function reserveSportradarCall(redis, config, now = Date.now(), { p
   if (allowed === 1) return;
   const hourly = allowed === 2;
   const betBudget = allowed === 3;
+  const protectedBetReserve = allowed === 4;
   const errorCode = hourly ? "SPORTRADAR_HOURLY_QUOTA_EXHAUSTED"
     : betBudget ? "SPORTRADAR_BET_REVALIDATION_BUDGET_EXHAUSTED" : "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED";
   const error = new Error(errorCode);
   error.code = errorCode;
-  error.quotaScope = hourly ? "hour" : betBudget ? "bet_revalidation_30_days" : "30_days";
+  error.quotaScope = hourly ? "hour" : betBudget ? "bet_revalidation_30_days"
+    : protectedBetReserve ? "30_days_total_bet_reserve" : "30_days";
   error.quotaUsed = hourly || betBudget ? hourlyUsed : monthlyUsed;
   error.quotaLimit = hourly ? config.maxCallsPerHour : betBudget
     ? (config.betRevalidationCallsPer30Days || 0)
-    : purpose === "bet" ? config.maxCallsPer30Days : config.maxCallsPer30Days - (config.betRevalidationCallsPer30Days || 0);
+    : protectedBetReserve ? config.maxCallsPer30Days
+      : purpose === "bet" ? config.maxCallsPer30Days : config.maxCallsPer30Days - (config.betRevalidationCallsPer30Days || 0);
   error.retryAfter = hourly && retryAfterMs > 0 ? String(Math.ceil(retryAfterMs / 1000)) : null;
   throw error;
 }
