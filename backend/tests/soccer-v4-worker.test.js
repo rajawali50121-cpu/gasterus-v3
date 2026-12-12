@@ -236,14 +236,13 @@ test("Soccer result worker makes zero requests when there are no eligible candid
   assert.equal(selectOldestDueSoccerResultDate(groups.dates, {}, RESULT_NOW), null);
 });
 
-test("Soccer result candidates outside the configured lookback are skipped for manual review", () => {
+test("Soccer result candidates beyond the ordinary lookback remain on automatic polling", () => {
   const groups = buildSoccerResultCandidateGroups([
-    resultEvent("2026-11-18T08:00:00.000Z", { providerEventId: "sr:sport_event:manual-review", resultStatus: "ended", resultVerified: false })
+    resultEvent("2026-11-18T08:00:00.000Z", { providerEventId: "sr:sport_event:old-ticket", resultStatus: "ended", resultVerified: false })
   ], { now: RESULT_NOW, maxLookbackDays: 7 });
-  assert.deepEqual(groups.dates, []);
-  assert.equal(groups.candidateCount, 0);
-  assert.equal(groups.manualReviewCount, 1);
-  assert.deepEqual(groups.manualReviewEventIds, ["sr:sport_event:manual-review"]);
+  assert.deepEqual(groups.dates, ["2026-11-18"]);
+  assert.equal(groups.candidateCount, 1);
+  assert.equal(groups.correctionWatchCount, 0);
 });
 
 test("Soccer ended remains pending while provider-confirmed closed is final without generated_at", () => {
@@ -321,25 +320,23 @@ test("Soccer 381-event date paginates 200 then 181 and completes from X-Result h
   ), "2026-11-24");
 });
 
-test("Soccer postponed event with replaced_by is excluded and replacement ID is retained for review", () => {
+test("Soccer postponed event with replaced_by becomes an automatic full-leg void", () => {
   const normalized = normalizeSoccerResult({
     sport_event: { id: "sr:match:7001", replaced_by: { id: "sr:sport_event:8001" } },
     sport_event_status: { status: "postponed" }
   }, { generatedAt: "2026-11-26T12:00:00Z", receivedAt: "2026-11-27T12:00:00Z" });
   assert.equal(normalized.eventId, "sr:sport_event:7001");
   assert.equal(normalized.replacedBy, "sr:sport_event:8001");
-  assert.equal(normalized.reviewRequired, true);
+  assert.equal(normalized.validationRequired, false);
+  assert.equal(normalized.verified, true);
+  assert.equal(normalized.isFinal, true);
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00Z", {
-      resultStatus: "postponed", providerPayload: normalized.payload
+      resultStatus: "postponed", resultVerified: true, providerPayload: normalized.payload
     })
   ], { now: RESULT_NOW });
   assert.deepEqual(groups.dates, []);
-  assert.deepEqual(groups.manualReviewEvents, [{
-    eventId: "sr:sport_event:7001",
-    replacedBy: "sr:sport_event:8001",
-    reason: "postponed_replaced"
-  }]);
+  assert.equal(groups.candidateCount, 0);
 });
 
 test("Soccer suspended remains a result candidate", () => {
@@ -367,23 +364,30 @@ test("Soccer cancelled is provider-confirmed terminal state and can be voided wi
   assert.deepEqual(groups.dates, []);
 });
 
-test("closed result without verified normal-time scores enters manual review", () => {
+test("closed result without verified normal-time scores stays in automatic polling", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00Z", {
       resultStatus: "closed",
-      providerPayload: { soccer_v4: { review_required: true, review_reason: "normal_time_score_unavailable" } }
+      resultVerified: false,
+      providerPayload: { soccer_v4: { validation_required: true, validation_reason: "normal_time_score_unavailable" } }
     })
   ], { now: RESULT_NOW });
-  assert.deepEqual(groups.dates, []);
-  assert.equal(groups.manualReviewEvents[0].reason, "normal_time_score_unavailable");
+  assert.deepEqual(groups.dates, ["2026-11-26"]);
+  assert.equal(groups.candidateCount, 1);
 });
 
-test("Soccer abandoned is excluded from polling and flagged for manual review", () => {
+test("provider-confirmed abandoned event is automatically finalized without another poll", () => {
+  const normalized = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:7010" },
+    sport_event_status: { status: "abandoned" }
+  });
+  assert.equal(normalized.verified, true);
+  assert.equal(normalized.isFinal, true);
   const groups = buildSoccerResultCandidateGroups([
-    resultEvent("2026-11-26T08:00:00Z", { resultStatus: "abandoned" })
+    resultEvent("2026-11-26T08:00:00Z", { resultStatus: "abandoned", resultVerified: true })
   ], { now: RESULT_NOW });
   assert.deepEqual(groups.dates, []);
-  assert.equal(groups.manualReviewEvents[0].reason, "abandoned");
+  assert.equal(groups.candidateCount, 0);
 });
 
 test("Soccer match and sport_event prefixes normalize to one ID and duplicate summaries", () => {
@@ -448,7 +452,7 @@ test("Soccer FT 1X2 uses normal-time scores and preserves extra-time totals only
   assert.equal(result.scorePeriod, "NORMAL_TIME");
 });
 
-test("federation-decided and scout-abandoned results are quarantined for manual review", () => {
+test("federation-decided and scout-abandoned results remain unverified for automatic retry", () => {
   for (const patch of [{ decided_by_fed: true }, { scout_abandoned: true }]) {
     const result = normalizeSoccerResult({
       sport_event: { id: "sr:sport_event:9005" },
@@ -458,12 +462,12 @@ test("federation-decided and scout-abandoned results are quarantined for manual 
       }
     });
     assert.equal(result.verified, false);
-    assert.equal(result.reviewRequired, true);
-    assert.equal(result.reviewReason, patch.decided_by_fed ? "result_decided_by_federation" : "result_scout_abandoned");
+    assert.equal(result.validationRequired, true);
+    assert.equal(result.validationReason, patch.decided_by_fed ? "result_decided_by_federation" : "result_scout_abandoned");
   }
 });
 
-test("Soccer closed result without normal-time scores is quarantined, never graded from total score", () => {
+test("Soccer closed result without normal-time scores stays unverified for automatic retry", () => {
   const result = normalizeSoccerResult({
     sport_event: { id: "sr:sport_event:9004" },
     sport_event_status: { status: "closed", home_score: 3, away_score: 2 }
@@ -471,8 +475,8 @@ test("Soccer closed result without normal-time scores is quarantined, never grad
   assert.equal(result.homeScore, null);
   assert.equal(result.awayScore, null);
   assert.equal(result.verified, false);
-  assert.equal(result.reviewRequired, true);
-  assert.equal(result.reviewReason, "normal_time_score_unavailable");
+  assert.equal(result.validationRequired, true);
+  assert.equal(result.validationReason, "normal_time_score_unavailable");
 });
 
 test("Soccer v4 rejects a polling cadence that exceeds remaining rolling quota", () => {
