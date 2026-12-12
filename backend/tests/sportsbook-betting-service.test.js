@@ -537,12 +537,12 @@ test("readiness projects worker demand against its rolling cap and preserves tic
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
     redis: healthyRedis(now, {
-      monthlyUsed: 500, workerRemaining: 0, betRevalidationRemaining: 300,
-      maxCalls: 800, betLimit: 300
+      monthlyUsed: 350, workerRemaining: 0, betRevalidationRemaining: 450,
+      maxCalls: 800, betLimit: 450
     }),
     env: {
       ...readyEnv,
-      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "300"
+      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "450"
     },
     now
   });
