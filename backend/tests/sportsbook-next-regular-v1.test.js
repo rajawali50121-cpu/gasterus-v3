@@ -160,6 +160,24 @@ test("Regular v1 aggregate publication requires all four complete, fresh UTC dat
   );
 });
 
+test("Regular v1 Daily Sport Schedule accepts documented direct sport_events entries", () => {
+  const directPayload = {
+    generated_at: payload.generated_at,
+    sport_events: payload.sport_events.map(({ sport_event, markets }) => ({
+      ...sport_event,
+      markets
+    }))
+  };
+  const events = normalizeRegularV1DailySchedule(
+    directPayload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  assert.equal(events.length,1);
+  assert.equal(events[0].id,"sr:sport_event:77367786");
+  assert.equal(events[0].home,"Home");
+  assert.equal(events[0].away,"Away");
+  assert.equal(events[0].markets[0].books[0].outcomes.length,3);
+});
+
 test("Regular v1 canonicalizes legacy event IDs to the Soccer v4 SR event ID", () => {
   const events = normalizeRegularV1DailySchedule(
     payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
@@ -475,7 +493,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
       const parsed=new URL(String(url));
       offsets.push(Number(parsed.searchParams.get("start")));
       const rows=offsets.length===1
-        ? Array.from({length:100},(_,i)=>({sport_event:{id:"sr:sport_event:"+i},markets:[]}))
+        ? Array.from({length:100},(_,i)=>({id:"sr:sport_event:"+i,scheduled:"2026-12-11T12:00:00Z",markets:[]}))
         : [];
       return {ok:true,status:200,headers:{get:()=>null},json:async()=>({sport_events:rows})};
     }

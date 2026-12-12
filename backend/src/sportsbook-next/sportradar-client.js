@@ -344,7 +344,7 @@ export class SportradarClient {
       }
 
       for (let index = 0; index < rows.length; index += 1) {
-        const rawEventId = rows[index]?.sport_event?.id;
+        const rawEventId = rows[index]?.sport_event?.id ?? rows[index]?.id;
         if (typeof rawEventId !== "string" || !/^sr:(?:sport_event|match):\d+$/.test(rawEventId)) {
           throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID",
             "Regular v1 page contains an event without a canonical provider identity",
