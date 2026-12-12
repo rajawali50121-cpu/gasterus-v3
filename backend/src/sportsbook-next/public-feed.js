@@ -3,7 +3,7 @@ import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
 const MAX_PREMATCH_ODDS_AGE_MS = 3 * 60 * 60 * 1000;
-const MAX_REGULAR_V1_BULK_AGE_MS = 26 * 60 * 60 * 1000;
+const MAX_REGULAR_V1_BULK_AGE_MS = 78 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 function normalizeProviderMarketName(value) {
