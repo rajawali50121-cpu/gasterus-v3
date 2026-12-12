@@ -32,7 +32,7 @@ local betLimit = tonumber(ARGV[9])
 local purpose = ARGV[10]
 local hourly = redis.call('ZCOUNT', KEYS[1], now - hourlyWindow, '+inf')
 local used = tonumber(baselineCount) + redis.call('ZCARD', KEYS[1])
-local workerUsed = tonumber(baselineCount) + redis.call('ZCARD', KEYS[3])
+local workerUsed = redis.call('ZCARD', KEYS[3])
 local betUsed = redis.call('ZCARD', KEYS[4])
 local oldest = redis.call('ZRANGEBYSCORE', KEYS[1], now - hourlyWindow, '+inf', 'WITHSCORES', 'LIMIT', 0, 1)
 local retryAfter = 0
@@ -105,7 +105,7 @@ local baselineAt = tonumber(redis.call('HGET', KEYS[2], 'captured_at') or now)
 if baselineAt < cutoff then baselineCount = 0 end
 local hourly = redis.call('ZCOUNT', KEYS[1], now - tonumber(ARGV[4]), '+inf')
 local rolling = redis.call('ZCOUNT', KEYS[1], cutoff, '+inf')
-local worker = baselineCount + redis.call('ZCOUNT', KEYS[3], cutoff, '+inf')
+local worker = redis.call('ZCOUNT', KEYS[3], cutoff, '+inf')
 local bet = redis.call('ZCOUNT', KEYS[4], cutoff, '+inf')
 return {hourly, baselineCount + rolling, worker, bet}
 `;
