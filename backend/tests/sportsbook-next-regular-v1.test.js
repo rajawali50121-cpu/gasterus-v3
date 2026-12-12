@@ -107,15 +107,16 @@ test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle
   }
 });
 
-test("Regular v1 worker restart defers a recent date attempt instead of repeating provider calls", () => {
+test("Regular v1 retries an incomplete first snapshot after worker restart and throttles successful snapshots for 72 hours", () => {
   const now=Date.parse("2026-12-11T12:00:00.000Z");
-  const day=24*60*60*1000;
+  const interval=72*60*60*1000;
   for (let offset=0;offset<=3;offset+=1) {
     assert.equal(shouldRefreshRegularV1Date(offset,now,0,0),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-72*60*60*1000+1),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-72*60*60*1000),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-1),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-1,now-1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval,0),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval+1,0),false);
   }
-  assert.equal(shouldRefreshRegularV1Date(0,now,now-72*60*60*1000,0),true);
 });
 
 test("Regular v1 aggregate publication requires all four complete, fresh UTC dates", () => {
