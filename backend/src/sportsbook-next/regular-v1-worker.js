@@ -33,13 +33,15 @@ function utcDate(offset, now = Date.now()) {
   return new Date(now + offset * DAY_MS).toISOString().slice(0, 10);
 }
 
-export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, pollIntervalMs = 12 * 60 * 60 * 1000) {
+export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, pollIntervalMs = 72 * 60 * 60 * 1000) {
   if (!Number.isSafeInteger(day) || day < 0 || day > 3 ||
       !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) {
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
   }
   const interval = pollIntervalMs;
-  return (!Number.isFinite(lastSuccess) || lastSuccess <= 0 || now - lastSuccess >= interval) &&
+  const hasSuccessfulSnapshot = Number.isFinite(lastSuccess) && lastSuccess > 0;
+  if (!hasSuccessfulSnapshot) return true;
+  return now - lastSuccess >= interval &&
     (!Number.isFinite(lastAttempt) || lastAttempt <= 0 || now - lastAttempt >= interval);
 }
 

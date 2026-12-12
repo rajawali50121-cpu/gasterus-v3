@@ -249,7 +249,7 @@ export class SportradarClient {
       { start, limit });
   }
 
-  async getAllRegularDailySchedule(sportId, date, { pageSize = 100, maxPages = 2 } = {}) {
+  async getAllRegularDailySchedule(sportId, date, { pageSize = 100, maxPages = 12 } = {}) {
     if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
         !Number.isSafeInteger(maxPages) || maxPages < 1) {
       throw new TypeError("SPORTRADAR_REGULAR_PAGINATION_CONFIG_INVALID");

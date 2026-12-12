@@ -59,7 +59,7 @@ Regular v1 Sport Event Markets responses are revalidated synchronously before an
 
 The actual Trial payload captured on 2026-12-11 was from the Daily Sport Schedule endpoint, not the per-event `markets.json` endpoint. That schedule sample contained root `generated_at` and omitted market-level `last_updated`; it does not prove that the per-event response exposes root `generated_at`. Ticket-time `markets.json` revalidation requires a parseable response-level `generated_at`, no older than 120 seconds and no more than 60 seconds in the future. If it is absent, invalid, or stale, the code fails closed. Never substitute local receipt time or use `generated_at` for FT freshness. A sanitized live `markets.json` response must confirm this field before HT ticket acceptance is considered production-proven. Event ID, scheduled time, confirmed prematch status, market ID/name, bookmaker, outcome field ID/type and unchanged decimal odds must all match the stored selection.
 
-Public HT odds come from the daily bulk snapshot and may be up to 26 hours old; they are eligible for display/selection only while the bulk snapshot and worker status remain within that window. This does not authorize acceptance at the displayed price: ticket creation always performs a separate on-demand `markets.json` revalidation with the 120-second `generated_at` gate. FT freshness and ticket-time checks remain unchanged.
+Public HT odds come from the complete four-date bulk snapshot and may be up to 78 hours old. The cache remains selectable only while the complete snapshot and worker status remain within that window; ticket creation always revalidates the exact event, market, bookmaker, outcome and unchanged price against a fresh Regular v1 `markets.json` response (`generated_at` no older than 120 seconds). FT freshness and ticket-time checks remain unchanged.
 
 ## Trial quota plan
 
@@ -67,11 +67,11 @@ Regular v1 quota accounting is independent from Prematch v2 and Soccer v4. Its r
 
 Approved planning envelope:
 
-- Bulk refresh interval: every 12 hours for the current UTC date and all 3 future dates.
-- Future date horizon: 3 dates; all four dates are refreshed twice daily.
+- Bulk refresh interval: every 72 hours for the current UTC date and all 3 future dates.
+- Future date horizon: 3 dates; all four dates are refreshed together once per 72-hour cycle.
 - Page size: 100 events, maximum documented.
-- Safety limit: 2 pages per date; incomplete results are never published.
-- Worker cycle cap: 8 requests (four dates × two pages), with two cycles per day.
+- Safety limit: 12 pages per date (up to 1,200 events/date); incomplete results are never persisted or published.
+- Worker cycle cap: 48 requests (four dates × up to 12 pages), one cycle every 72 hours.
 - Ticket-time `markets.json` revalidation reserve: 160 calls per rolling 30 days.
 - Worker budget: 480 calls per rolling 30 days.
 - Internal headroom: 160 calls per rolling 30 days.
@@ -79,7 +79,7 @@ Approved planning envelope:
 
 Worst-case worker forecast:
 
-`4 dates × 2 pages × 2 refreshes/day × 30 days = 480 worker calls/30 days`
+`4 dates × 12 pages × 1 refresh/72 hours × 10 cycles/30 days = 480 worker calls/30 days` (the observed production date returned 1,036 events, requiring 11 pages/date and 44 requests per full horizon sweep).
 
 Including the 160-call ticket reserve and 160-call headroom gives the 800-call internal envelope. The worker is hard-capped at 480 calls and ticket revalidation at 160; neither may consume the 160-call headroom.
 
@@ -93,7 +93,7 @@ Required Railway sealed variables are listed in `backend/.env.sportsbook-v2.exam
 2. Apply migration 059 through the existing numeric migration runner only after approval.
 3. Record actual Regular v1 Trial quota and usage in Railway sealed variables; keep \`SPORTRADAR_REGULAR_ENABLED=false\` until that evidence exists.
 4. Enable the Regular v1 worker only after the quota baseline is confirmed. This does not enable betting by itself.
-5. Verify twice-daily Regular v1 bulk heartbeat, complete schedule pagination, HT mapping count, and on-demand ticket-time `generated_at <= 120 seconds` revalidation.
+5. Verify each 72-hour Regular v1 bulk heartbeat, complete pagination for all four dates, HT mapping count, and on-demand ticket-time `generated_at <= 120 seconds` revalidation.
 6. Verify FT remains unchanged; verify HT bet revalidation and Soccer v4 HT settlement end-to-end.
 7. Only then consider changing the production betting switches under the normal financial readiness gate.
 
