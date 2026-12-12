@@ -18,6 +18,7 @@ import {
 const getReadiness = options => getSportsbookBetAcceptanceReadiness({
   loadResultPollingDemand: async () => ({ openDateCount: 0, correctionDateCount: 0 }),
   loadRegularV1MappingCount: async () => 0,
+  loadPendingResultCorrectionCount: async () => 0,
   ...options
 });
 
@@ -376,6 +377,7 @@ test("readiness reserves Soccer quota for current ticket demand instead of assum
   const options = {
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
+    loadPendingResultCorrectionCount: async () => 0,
     loadResultPollingDemand: async () => ({ openDateCount: 2, correctionDateCount: 1 }),
     loadRegularV1MappingCount: async () => 0,
     redis: healthyRedis(now, { soccerRemaining: 106 }),
@@ -401,6 +403,31 @@ test("bet acceptance readiness requires explicit synchronous provider revalidati
   assert.equal(readiness.enabled, false);
   assert.ok(readiness.reasons.includes("PROVIDER_PRICE_REVALIDATION_DISABLED"));
   assert.deepEqual(readiness.reasons, ["PROVIDER_PRICE_REVALIDATION_DISABLED"]);
+});
+
+test("bet acceptance fails closed while settled result corrections await owner review", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    loadPendingResultCorrectionCount: async () => 2,
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.equal(readiness.pendingResultCorrectionReviews, 2);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING"));
+});
+
+test("bet acceptance fails closed when result review state cannot be read", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCount: async () => 3,
+    loadRiskReserveBalance: async () => 500_000_000,
+    loadPendingResultCorrectionCount: async () => { throw new Error("database unavailable"); },
+    redis: healthyRedis(now), env: readyEnv, now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE"));
 });
 
 test("quota readiness budgets a three-day Trial horizon using one daily future-date refresh", async () => {
