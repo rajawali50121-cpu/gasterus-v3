@@ -238,7 +238,7 @@ test("Soccer result worker makes zero requests when there are no eligible candid
 
 test("Soccer result candidates beyond the ordinary lookback remain on automatic polling", () => {
   const groups = buildSoccerResultCandidateGroups([
-    resultEvent("2026-11-18T08:00:00.000Z", { providerEventId: "sr:sport_event:old-ticket", resultStatus: "ended", resultVerified: false })
+    resultEvent("2026-11-18T08:00:00.000Z", { providerEventId: "sr:sport_event:9100040", resultStatus: "ended", resultVerified: false })
   ], { now: RESULT_NOW, maxLookbackDays: 7 });
   assert.deepEqual(groups.dates, ["2026-11-18"]);
   assert.equal(groups.candidateCount, 1);
