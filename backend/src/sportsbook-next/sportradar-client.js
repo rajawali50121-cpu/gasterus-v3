@@ -253,6 +253,21 @@ export class SportradarClient {
     return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(providerEventId)}/markets`);
   }
 
+  getRegularTournamentSchedule(tournamentId, { start = 0, limit = 100 } = {}) {
+    if (typeof tournamentId !== "string" || !/^sr:tournament:\d+$/.test(tournamentId)) {
+      throw providerError("SPORTRADAR_REGULAR_TOURNAMENT_ID_INVALID", "Regular v1 requires a valid tournament URN");
+    }
+    if (!Number.isSafeInteger(start) || start < 0 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw providerError("SPORTRADAR_REGULAR_TOURNAMENT_PAGINATION_INVALID", "Regular v1 tournament schedule requires start >= 0 and limit 1..100");
+    }
+    return this.request(
+      this.config.regularBaseUrl,
+      `tournaments/${encodeUrnPathSegment(tournamentId)}/schedule`,
+      { start, limit }
+    );
+  }
+
   async requestXmlProbe(baseUrl, path, query = {}) {
     if (!this.beforeRequest && this.callsUsed30Days >= this.config.maxCallsPer30Days) {
       throw providerError("SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", {
