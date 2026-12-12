@@ -139,7 +139,7 @@ export function evaluateSportsbookTicketResults(legs, results) {
     if (["abandoned", "postponed"].includes(status)) {
       return {
         ready: false,
-        reason: "PROVIDER_EVENT_REQUIRES_OWNER_REVIEW",
+        reason: status === "abandoned" ? "PROVIDER_EVENT_ABANDONED" : "PROVIDER_EVENT_POSTPONED",
         legStatuses: [],
         manualReview: true
       };
