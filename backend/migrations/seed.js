@@ -19,16 +19,11 @@ await tx(async client => {
         slug = EXCLUDED.slug,
         code = EXCLUDED.code,
         name = EXCLUDED.name,
-        result = EXCLUDED.result,
-        period = COALESCE(EXCLUDED.period, markets.period),
-        draw_date = COALESCE(EXCLUDED.draw_date, markets.draw_date),
+        period = EXCLUDED.period,
         category = EXCLUDED.category,
         tags = EXCLUDED.tags,
-        status = EXCLUDED.status,
         source_key = EXCLUDED.source_key,
-        sort_order = EXCLUDED.sort_order,
-        verification_status = 'VERIFIED',
-        source_updated_at = now()
+        sort_order = EXCLUDED.sort_order
     `, [
       m.slug, m.code, m.name, m.result || '0000', m.period || '1001',
       m.drawDate || '2026-09-07', m.category, JSON.stringify(m.tags || []),
