@@ -6,7 +6,7 @@ const MARKET_NAME = "1x2_half_time";
 const PROVIDER_PRODUCT = "oddscomparison-regular-v1";
 const MARKET_KEY = "regular-v1:102|1x2_half_time";
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_SNAPSHOT_AGE_MS = 26 * 60 * 60 * 1000;
+const MAX_SNAPSHOT_AGE_MS = 78 * 60 * 60 * 1000;
 
 function validTimestamp(value) {
   if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return null;
