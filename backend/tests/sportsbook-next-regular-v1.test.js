@@ -645,7 +645,7 @@ test("Regular v1 pagination mismatch exposes only numeric diagnostics", async ()
     fetchImpl:async()=>({
       ok:true,status:200,
       headers:{get:name=>{
-        if(name==="x-offset")return "100";
+        if(name==="x-offset")return "0";
         if(name==="x-result")return "100";
         if(name==="x-max-results")return "1036";
         return null;
