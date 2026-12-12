@@ -39,7 +39,7 @@ export function loadRegularV1Config(env = process.env) {
   const providerRemainingAtBaseline = providerQuotaPer30Days - initialCallsUsed30Days;
   const managedBudgetPer30Days = Math.min(INTERNAL_MAX_CALLS_PER_30_DAYS, providerRemainingAtBaseline);
 
-  const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 720);
+  const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 4320);
   if (pollMinutes !== 4320) {
     throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 4320 for the approved rolling-quota-safe full-schedule refresh");
   }
@@ -49,7 +49,7 @@ export function loadRegularV1Config(env = process.env) {
   }
   const pageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 100);
   if (pageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
-  const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 2);
+  const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 12);
   if (maxPagesPerDate > 12) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 12");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
   if (maxCallsPerCycle > 48) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 48");
