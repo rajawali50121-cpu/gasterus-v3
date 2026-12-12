@@ -699,7 +699,7 @@ test("Regular v1 retries one page once when its JSON array is exactly one item s
   assert.equal(result.pagination.complete,true);
 });
 
-test("Regular v1 fails closed after a persistent one-item X-Result mismatch without advancing to an overlapping offset", async () => {
+test("Regular v1 probes XML once when a JSON page count disagrees with X-Result", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const attempts=[];
   const client=new SportradarClient({
@@ -710,31 +710,36 @@ test("Regular v1 fails closed after a persistent one-item X-Result mismatch with
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
       const start=Number(parsed.searchParams.get("start"));
-      attempts.push(start);
-      const count=start===0?100:99;
-      const rows=Array.from({length:count},(_,i)=>({
-        sport_event:{id:"sr:sport_event:"+(start+i)},markets:[]
-      }));
-      return {
-        ok:true,status:200,
-        headers:{get:name=>{
-          if(name==="x-offset")return String(start);
-          if(name==="x-result")return String(start===100?100:count);
-          if(name==="x-max-results")return "200";
-          return null;
-        }},
-        json:async()=>({sport_events:rows})
-      };
+      const format=parsed.pathname.endsWith(".xml")?"xml":"json";
+      attempts.push({start,format});
+      const headers={get:name=>{
+        if(name==="x-offset")return String(start);
+        if(name==="x-result")return "99";
+        if(name==="x-max-results")return "1114";
+        if(name==="content-type")return format==="xml"?"application/xml":"application/json";
+        return null;
+      }};
+      if(format==="xml"){
+        const rows=Array.from({length:99},(_,i)=>'<sport_event id="sr:match:'+(start+i)+'"/>').join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule>'+rows+'</schedule>'};
+      }
+      const count=start===0?99:98;
+      const rows=Array.from({length:count},(_,i)=>({sport_event:{id:"sr:sport_event:"+(start+i)},markets:[]}));
+      return {ok:true,status:200,headers,json:async()=>({sport_events:rows})};
     }
   });
   await assert.rejects(
-    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:4}),
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:99,maxPages:12}),
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
-      error.offset===100 && error.pageEventCount===99 && error.resultHeader===100 &&
-      error.maxResultsHeader===200 && error.retryAttempted===true
+      error.offset===99 && error.pageEventCount===98 && error.resultHeader===99 &&
+      error.xmlProbeOnly===true && error.xmlProbe.eventCount===99 &&
+      error.xmlProbe.resultHeader===99 && error.xmlProbe.offsetHeader===99
   );
-  assert.deepEqual(attempts,[0,100,100]);
-  assert.equal(attempts.includes(199),false);
+  assert.deepEqual(attempts,[
+    {start:0,format:"json"},
+    {start:99,format:"json"},
+    {start:99,format:"xml"}
+  ]);
 });
 
 test("Regular v1 rejects a short page before the advertised pagination total", async () => {
