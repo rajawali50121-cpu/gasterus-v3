@@ -125,7 +125,7 @@ test("abandoned and postponed events require owner review and are never auto-ref
     })]);
     assert.equal(evaluation.ready, false, status);
     assert.equal(evaluation.manualReview, true, status);
-    assert.equal(evaluation.reason, "PROVIDER_EVENT_REQUIRES_OWNER_REVIEW", status);
+    assert.equal(evaluation.reason, status === "abandoned" ? "PROVIDER_EVENT_ABANDONED" : "PROVIDER_EVENT_POSTPONED", status);
     assert.deepEqual(evaluation.legStatuses, [], status);
   }
 });
