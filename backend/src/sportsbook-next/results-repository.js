@@ -1,7 +1,5 @@
 import { normalizeSportEventId } from "./results.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function validDate(value) {
   const time = value instanceof Date
     ? value.getTime()
@@ -25,12 +23,6 @@ function providerEventIdFrom(event) {
     normalizeSportEventId(event.providerEventId ?? event.provider_event_id);
 }
 
-function replacedByFrom(event) {
-  const payload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
-  const value = event.replacedBy ?? event.replaced_by ?? payload?.sport_event?.replaced_by;
-  const id = typeof value === "string" ? value : value?.id;
-  return normalizeSportEventId(id);
-}
 
 export function buildSoccerResultCandidateGroups(events, {
   now = Date.now(), bufferMinutes = 150, maxLookbackDays = 7
