@@ -18,7 +18,7 @@ function isRemoved(value) {
 }
 
 function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, fetchedAt }) {
-  const event = item?.sport_event;
+  const event = item?.sport_event ?? item;
   if (!event || typeof event !== "object" || Array.isArray(event)) {
     throw new Error("SPORTRADAR_REGULAR_V1_EVENT_SHAPE_INVALID");
   }
