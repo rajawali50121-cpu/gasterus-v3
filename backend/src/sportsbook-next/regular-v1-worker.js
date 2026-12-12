@@ -219,6 +219,16 @@ async function main() {
           resultHeader:error.resultHeader ?? null,
           maxResultsHeader:error.maxResultsHeader ?? null
         } : null,
+        eventIdentityDiagnostics:error?.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID" ? {
+          offset:error.offset ?? null,
+          pageItemIndex:error.pageItemIndex ?? null,
+          eventRowKeys:error.eventRowKeys ?? [],
+          sportEventType:error.sportEventType ?? null,
+          sportEventKeys:error.sportEventKeys ?? [],
+          sportEventIdType:error.sportEventIdType ?? null,
+          sportEventIdPreview:error.sportEventIdPreview ?? null,
+          sportEventIdLength:error.sportEventIdLength ?? null
+        } : null,
         quota
       };
       await redis.set(STATUS_KEY,JSON.stringify(status),{EX:900}).catch(()=>{});
