@@ -274,7 +274,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
             ON candidate_result.provider_event_id = candidate_leg.provider_event_id
           WHERE candidate_leg.ticket_id = t.id
             AND candidate_result.verified = TRUE
-            AND candidate_result.event_status IN ('closed','cancelled')
+            AND candidate_result.event_status IN ('closed','cancelled','abandoned','postponed')
         )
       ORDER BY t.accepted_at ASC
       LIMIT $1
