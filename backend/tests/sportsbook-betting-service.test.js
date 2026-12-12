@@ -59,8 +59,6 @@ function healthyRedis(now, {
   malformedQuotaUsage = false, settlementSummary = {}
 } = {}) {
   const completeSettlementSummary = {
-    manualReviewPending: 0,
-    manualReview: 0,
     liquidityBlocked: 0,
     ...settlementSummary
   };
@@ -658,10 +656,10 @@ test("missing settlement summary blocks bet acceptance", async () => {
 test("incomplete or malformed settlement summary blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   for (const settlementSummary of [
-    { manualReviewPending: undefined, manualReview: 0, liquidityBlocked: 0 },
-    { manualReviewPending: "0", manualReview: 0, liquidityBlocked: 0 },
-    { manualReviewPending: 0, manualReview: -1, liquidityBlocked: 0 },
-    { manualReviewPending: 0, manualReview: 0, liquidityBlocked: Number.NaN }
+    {},
+    { liquidityBlocked: "0" },
+    { liquidityBlocked: -1 },
+    { liquidityBlocked: Number.NaN }
   ]) {
     const readiness = await getReadiness({
       loadMappingCount: async () => 3,
@@ -674,29 +672,18 @@ test("incomplete or malformed settlement summary blocks bet acceptance", async (
   }
 });
 
-test("pending manual reviews block acceptance without marking the worker unhealthy", async () => {
+test("legacy review counters do not block automatic bet acceptance", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
-    redis: healthyRedis(now, { settlementSummary: { manualReviewPending: 2 } }),
+    redis: healthyRedis(now, {
+      settlementSummary: { manualReviewPending: 2, manualReview: 1, liquidityBlocked: 0 }
+    }),
     env: readyEnv, now
   });
-  assert.equal(readiness.enabled, false);
-  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
-  assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
-});
-
-test("current-cycle manual reviews block acceptance immediately", async () => {
-  const now = 1_800_000_000_000;
-  const readiness = await getReadiness({
-    loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 500_000_000,
-    redis: healthyRedis(now, { settlementSummary: { manualReview: 1, manualReviewPending: 0 } }),
-    env: readyEnv, now
-  });
-  assert.equal(readiness.enabled, false);
-  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
+  assert.equal(readiness.enabled, true);
+  assert.equal(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"), false);
   assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
 });
 
