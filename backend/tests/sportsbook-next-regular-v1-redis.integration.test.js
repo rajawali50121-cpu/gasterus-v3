@@ -6,8 +6,63 @@ import {
   getRegularV1QuotaUsage,
   __regularV1Quota
 } from "../src/sportsbook-next/regular-v1-quota.js";
+import {
+  reserveSportradarCall,
+  getSportradarQuotaUsage,
+  __quota
+} from "../src/sportsbook-next/quota.js";
 
 const redisUrl = process.env.REDIS_URL;
+
+test("Prematch v2 worker preserves ticket-time reserve against unclassified global monthly usage", {
+  skip: !redisUrl
+}, async () => {
+  const redis = createClient({ url: redisUrl });
+  await redis.connect();
+  const keys = [__quota.KEY, __quota.BASELINE_KEY, __quota.WORKER_KEY, __quota.BET_KEY];
+  const config = {
+    initialCallsUsed30Days: 0,
+    maxCallsPer30Days: 800,
+    maxCallsPerHour: 0,
+    betRevalidationCallsPer30Days: 90
+  };
+  const now = Date.now();
+  try {
+    await redis.del(keys);
+    const globalEntries = Array.from({ length: 713 }, (_, i) => ({
+      score: now - 10_000 + i,
+      value: `global-${i}`
+    }));
+    const workerEntries = Array.from({ length: 307 }, (_, i) => ({
+      score: now - 10_000 + i,
+      value: `worker-${i}`
+    }));
+    const betEntries = Array.from({ length: 3 }, (_, i) => ({
+      score: now - 10_000 + i,
+      value: `bet-${i}`
+    }));
+    await redis.zAdd(__quota.KEY, globalEntries);
+    await redis.zAdd(__quota.WORKER_KEY, workerEntries);
+    await redis.zAdd(__quota.BET_KEY, betEntries);
+
+    await assert.rejects(
+      reserveSportradarCall(redis, config, now + 1, { purpose: "worker" }),
+      error => error.code === "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED" &&
+        error.quotaScope === "30_days_total_bet_reserve" &&
+        error.quotaUsed === 713 &&
+        error.quotaLimit === 800
+    );
+
+    await reserveSportradarCall(redis, config, now + 2, { purpose: "bet" });
+    const usage = await getSportradarQuotaUsage(redis, config, now + 3);
+    assert.equal(usage.monthlyRemaining, 86);
+    assert.equal(usage.workerRemaining, 403);
+    assert.equal(usage.betRevalidationRemaining, 86);
+  } finally {
+    await redis.del(keys).catch(() => {});
+    await redis.quit();
+  }
+});
 
 test("Regular v1 quota Lua enforces independent worker and ticket caps in real Redis", {
   skip: !redisUrl
