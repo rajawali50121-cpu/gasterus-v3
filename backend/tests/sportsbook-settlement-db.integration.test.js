@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { settleReadySportsbookTickets } from "../src/sportsbook-next/settlement-service.js";
+import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
@@ -453,7 +453,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       return ticketId;
     }
 
-    // Provider-confirmed terminal statuses are settled automatically as VOID.
+    // Provider-confirmed postponed/abandoned statuses require an audited Owner action.
     const abandonedEvent = await addEvent("automatic-abandoned", {
       status: "abandoned", home: null, away: null, matchStatus: null
     });
@@ -495,10 +495,12 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     ], { potential: 3000 });
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(first.settled, 6);
+    assert.equal(first.settled, 4);
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
-    assert.equal(first.void, 3);
+    assert.equal(first.void, 1);
+    assert.equal(first.manualReview, 2);
+    assert.equal(first.reviewPending, 2);
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
@@ -574,13 +576,45 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(unmappedState.rows[0].status, "OPEN");
     const autoTerminalStates = await pool.query(
-      "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
+      "SELECT id,status,review_required,review_reason FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
       [[abandonedTicket, postponedTicket, unverifiedTicket]]
     );
-    const autoStatusById = new Map(autoTerminalStates.rows.map(row => [row.id, row.status]));
-    assert.equal(autoStatusById.get(abandonedTicket), "VOID");
-    assert.equal(autoStatusById.get(postponedTicket), "VOID");
-    assert.equal(autoStatusById.get(unverifiedTicket), "OPEN");
+    const autoStatusById = new Map(autoTerminalStates.rows.map(row => [row.id, row]));
+    assert.equal(autoStatusById.get(abandonedTicket).status, "OPEN");
+    assert.equal(autoStatusById.get(postponedTicket).status, "OPEN");
+    assert.equal(autoStatusById.get(unverifiedTicket).status, "OPEN");
+    assert.equal(autoStatusById.get(abandonedTicket).review_required, true);
+    assert.equal(autoStatusById.get(postponedTicket).review_required, true);
+    assert.equal(autoStatusById.get(unverifiedTicket).review_required, false);
+    assert.equal(autoStatusById.get(abandonedTicket).review_reason, "PROVIDER_EVENT_ABANDONED");
+    assert.equal(autoStatusById.get(postponedTicket).review_reason, "PROVIDER_EVENT_POSTPONED");
+    const abandonedRefund = await ownerVoidRefundPostponedSportsbookTicket({
+      ticketId: abandonedTicket, actorId: memberId,
+      reason: "Provider mengonfirmasi pertandingan abandoned dan seluruh leg tiket tetap pending.",
+      evidenceReference: "soccer-v4:abandoned:" + abandonedEvent.eventId,
+      confirmFullTicketVoid: true
+    });
+    const postponedRefund = await ownerVoidRefundPostponedSportsbookTicket({
+      ticketId: postponedTicket, actorId: memberId,
+      reason: "Provider mengonfirmasi pertandingan postponed dan seluruh leg tiket tetap pending.",
+      evidenceReference: "soccer-v4:postponed:" + postponedEvent.eventId,
+      confirmFullTicketVoid: true
+    });
+    assert.equal(abandonedRefund.status, "VOID");
+    assert.equal(postponedRefund.status, "VOID");
+    assert.equal(Number(abandonedRefund.refundAmount), 1000);
+    assert.equal(Number(postponedRefund.refundAmount), 1000);
+    const voidReviewStates = await pool.query(
+      "SELECT id,status,review_required,reviewed_by,reviewed_at FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
+      [[abandonedTicket, postponedTicket]]
+    );
+    assert.ok(voidReviewStates.rows.every(row =>
+      row.status === "VOID" && row.review_required === false &&
+      row.reviewed_by === memberId && row.reviewed_at
+    ));
+    const postReviewLedger = await verifyLedger(pool);
+    assert.equal(postReviewLedger.balanced, true, JSON.stringify(postReviewLedger));
+
     const halfLegs = await pool.query(
       "SELECT ticket_id,result_status,result_payload->>'lineValue' AS line_value,result_payload->>'periodCode' AS period_code,result_payload->>'settlementHomeScore' AS settlement_home_score FROM sportsbook_v2_ticket_legs WHERE ticket_id=ANY($1::uuid[])",
       [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]
