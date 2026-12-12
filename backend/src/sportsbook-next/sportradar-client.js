@@ -394,10 +394,14 @@ export class SportradarClient {
         }
         if (!retriedOffsets.has(start) && pages < maxPages) {
           retriedOffsets.add(start);
+          const probeStart = Math.max(0,start - 1);
           const xmlProbe = await this.requestXmlProbe(this.config.regularBaseUrl,
             "sports/" + encodeUrnPathSegment(sportId) + "/" + encodeURIComponent(date) + "/schedule",
-            {start,limit:pageSize});
+            {start:probeStart,limit:pageSize});
           const xmlHeaders = xmlProbe.headers;
+          const priorLastEventId = sportEvents.length
+            ? (sportEvents[sportEvents.length - 1]?.sport_event?.id ?? sportEvents[sportEvents.length - 1]?.id ?? null)
+            : null;
           throw providerError(
             "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
             "Regular v1 JSON page count mismatch; XML representation was probed but not ingested",
@@ -409,6 +413,8 @@ export class SportradarClient {
               maxResultsHeader:total,
               xmlProbe:{
                 ...xmlProbe.diagnostics,
+                requestStart:probeStart,
+                priorLastEventId:typeof priorLastEventId === "string" ? priorLastEventId.replace(/^sr:match:/,"sr:sport_event:") : null,
                 resultHeader:xmlHeaders.get("x-result") == null ? null : Number(xmlHeaders.get("x-result")),
                 offsetHeader:xmlHeaders.get("x-offset") == null ? null : Number(xmlHeaders.get("x-offset")),
                 maxResultsHeader:xmlHeaders.get("x-max-results") == null ? null : Number(xmlHeaders.get("x-max-results"))
