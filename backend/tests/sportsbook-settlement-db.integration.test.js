@@ -1,20 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import {
-  acknowledgeSportsbookResultCorrection,
-  ownerVoidRefundPostponedSportsbookTicket,
-  settleReadySportsbookTickets
-} from "../src/sportsbook-next/settlement-service.js";
+import { settleReadySportsbookTickets } from "../src/sportsbook-next/settlement-service.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
   Boolean(process.env.DATABASE_URL || process.env.DATABASE_URL_OVERRIDE);
 
-test("PostgreSQL executes correction review and ticket settlement transactions", { skip: !enabled }, async () => {
+test("PostgreSQL executes automatic result verification and ticket settlement transactions", { skip: !enabled }, async () => {
   const suffix = randomUUID().replaceAll("-", "");
   const memberId = randomUUID();
   const actorId = null;
@@ -130,6 +125,75 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
                      mapping_version=1`,
     );
 
+    // Exercise the real migration promoter: two outcomes must not activate
+    // HT; only a complete home/draw/away bookmaker market may verify it.
+    const regularV1Probe = await pool.connect();
+    try {
+      await regularV1Probe.query("BEGIN");
+      const probeEventId = "sr:sport_event:" + Date.now() +
+        String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
+      const probeScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+      await regularV1Probe.query(
+        `INSERT INTO sportsbook_v2_events(
+           provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+           snapshot_at,provider_payload
+         ) VALUES($1,'sr:sport:1',$2,'not_started','Regular HT Probe Home','Regular HT Probe Away',now(),$3::jsonb)`,
+        [probeEventId, probeScheduledAt, JSON.stringify({
+          regularV1: {
+            scheduled: probeScheduledAt, eventStatus: "not_started",
+            startTimeConfirmed: true, replacedBy: null
+          }
+        })]
+      );
+      await regularV1Probe.query(
+        `INSERT INTO sportsbook_v2_markets(
+           provider_event_id,provider_market_key,provider_market_id,market_name,
+           is_live,is_active,snapshot_at,provider_generated_at,provider_payload
+         ) VALUES($1,'regular-v1:102|1x2_half_time','102','1x2_half_time',
+                  FALSE,TRUE,now(),now(),'{"specifiers":""}'::jsonb)`,
+        [probeEventId]
+      );
+      const insertProbePrice = async (fieldId, type, name, odds) => regularV1Probe.query(
+        `INSERT INTO sportsbook_v2_prices(
+           provider_event_id,provider_market_key,provider_market_id,provider_book_id,
+           provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
+           outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
+         ) VALUES($1,'regular-v1:102|1x2_half_time','102','sr:book:regular-v1-probe',
+                  'Regular v1 Probe Book',$2,$3,$4,$5,$6,NULL,TRUE,now(),now(),'{}'::jsonb)`,
+        [probeEventId, `field:${fieldId}|${type}`, String(fieldId), type, name, odds]
+      );
+      await insertProbePrice(3, "home", "Home", "2.100000");
+      await insertProbePrice(4, "draw", "Draw", "3.200000");
+      const incompletePromotion = await regularV1Probe.query(
+        "SELECT public.activate_observed_regular_v1_ht_mappings() AS promoted"
+      );
+      assert.equal(Number(incompletePromotion.rows[0].promoted), 0);
+      await insertProbePrice(5, "away", "Away", "3.500000");
+      const completePromotion = await regularV1Probe.query(
+        "SELECT public.activate_observed_regular_v1_ht_mappings() AS promoted"
+      );
+      assert.equal(Number(completePromotion.rows[0].promoted), 1);
+      const promotedMapping = await regularV1Probe.query(
+        `SELECT mapping_status,enabled,mapping_version,outcomes,
+                provider_definition->>'verification_source' AS verification_source
+         FROM sportsbook_v2_provider_market_mappings
+         WHERE provider_product='oddscomparison-regular-v1'
+           AND sport_id='sr:sport:1' AND provider_market_id='102'
+           AND provider_market_name='1x2_half_time' AND period_code='HT'`
+      );
+      assert.equal(promotedMapping.rows[0].mapping_status, "VERIFIED");
+      assert.equal(promotedMapping.rows[0].enabled, true);
+      assert.ok(Number(promotedMapping.rows[0].mapping_version) >= 2);
+      assert.deepEqual(promotedMapping.rows[0].outcomes, {
+        HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY"
+      });
+      assert.equal(promotedMapping.rows[0].verification_source,
+        "observed_regular_v1_schedule_payload");
+    } finally {
+      await regularV1Probe.query("ROLLBACK").catch(() => {});
+      regularV1Probe.release();
+    }
+
     const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
     const acceptanceMarketKey = "sr:market:1|Match Winner";
     const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
@@ -179,7 +243,7 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true })],
       [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ complete: true, pagination: { complete: true } })],
       [__sportsbookBetting.SOCCER_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()],
-      [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true, summary: { manualReviewPending: 0, manualReview: 0, liquidityBlocked: 0 } })],
+      [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true, summary: { liquidityBlocked: 0 } })],
       [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()]
     ]);
     const fakeRedis = {
@@ -334,17 +398,17 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     }
 
     async function addTicket(label, legs, {
-      review = false, reviewReason = "TEST_REVIEW", stake = 1000, potential = 2000, status = "OPEN"
+      stake = 1000, potential = 2000, status = "OPEN"
     } = {}) {
       const ticketId = randomUUID();
       fixtureTickets.push(ticketId);
       await pool.query(
         `INSERT INTO sportsbook_v2_tickets(
           id,invoice,member_id,stake,total_odds,potential_payout,status,idempotency_key,
-          balance_before,balance_after,review_required,review_reason
-        ) VALUES($1,$2,$3,$4,$5,$6,$10,$7,0,0,$8,$9)`,
+          balance_before,balance_after
+        ) VALUES($1,$2,$3,$4,$5,$6,$8,$7,0,0)`,
         [ticketId, `DB-${suffix}-${label}`, memberId, stake, potential / stake,
-          potential, `key-${suffix}-${label}`, review, review ? reviewReason : null, status]
+          potential, `key-${suffix}-${label}`, status]
       );
       for (let i = 0; i < legs.length; i++) {
         const leg = legs[i];
@@ -366,9 +430,10 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
             `INSERT INTO sportsbook_v2_event_results(
               provider_event_id,result_source,event_status,home_score,away_score,
               source_updated_at,received_at,verified,provider_payload
-            ) VALUES($1,'sportradar-soccer-v4',$2,$3,$4,now(),now(),TRUE,$5::jsonb)`,
-            [leg.eventId, leg.result.status, leg.result.status === "cancelled" ? null : leg.result.home,
-              leg.result.status === "cancelled" ? null : leg.result.away,
+            ) VALUES($1,'sportradar-soccer-v4',$2,$3,$4,now(),now(),$5,$6::jsonb)`,
+            [leg.eventId, leg.result.status, ["cancelled", "abandoned", "postponed"].includes(leg.result.status) ? null : leg.result.home,
+              ["cancelled", "abandoned", "postponed"].includes(leg.result.status) ? null : leg.result.away,
+              leg.result.verified !== false,
               JSON.stringify({
                 sport_event_status: {
                   status: leg.result.status, match_status: leg.result.matchStatus || null,
@@ -378,7 +443,8 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
                 soccer_v4: {
                   replaced_by: leg.result.replacedBy || null,
                   score_period: "NORMAL_TIME",
-                  review_required: leg.result.reviewRequired === true
+                  validation_required: leg.result.validationRequired === true,
+                  validation_reason: leg.result.validationReason || null
                 }
               })]
           );
@@ -387,259 +453,29 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
       return ticketId;
     }
 
-    // Correction review: successful acknowledgement executes SELECT/UPDATE/INSERT against PostgreSQL.
-    const ackEvent = await addEvent("ack");
-    const ackTicket = await addTicket("ack", [{
-      ...ackEvent, result: { status: "closed", home: 2, away: 1, matchStatus: "ended" }
-    }], { review: true, status: "WON" });
-    await pool.query("UPDATE sportsbook_v2_tickets SET settled_at=now() WHERE id=$1", [ackTicket]);
-    const ack = await acknowledgeSportsbookResultCorrection({
-      ticketId: ackTicket, actorId, note: "Verified current provider revision and reconciled ledger for this integration test.",
-      financiallyReconciled: true
+    // Provider-confirmed terminal statuses are settled automatically as VOID.
+    const abandonedEvent = await addEvent("automatic-abandoned", {
+      status: "abandoned", home: null, away: null, matchStatus: null
     });
-    assert.equal(ack.id, ackTicket);
-    const storedBaseline = await pool.query(
-      "SELECT jsonb_array_length(reviewed_result_snapshot)::int AS count,review_required FROM sportsbook_v2_tickets WHERE id=$1",
-      [ackTicket]
-    );
-    assert.equal(storedBaseline.rows[0].count, 1);
-    assert.equal(storedBaseline.rows[0].review_required, false);
-
-    const notReviewEvent = await addEvent("not-review");
-    const notReviewTicket = await addTicket("not-review", [notReviewEvent], { review: false });
-    await assert.rejects(
-      acknowledgeSportsbookResultCorrection({
-        ticketId: notReviewTicket, actorId, note: "A valid note long enough for this database test.",
-        financiallyReconciled: true
-      }),
-      assertCode("SPORTSBOOK_REVIEW_NOT_PENDING")
-    );
-
-    const incompleteEvent = await addEvent("incomplete");
-    const incompleteTicket = await addTicket("incomplete", [incompleteEvent], { review: true });
-    await assert.rejects(
-      acknowledgeSportsbookResultCorrection({
-        ticketId: incompleteTicket, actorId, note: "A valid note long enough for this database test.",
-        financiallyReconciled: true
-      }),
-      assertCode("SPORTSBOOK_REVIEW_RESULT_SNAPSHOT_INCOMPLETE")
-    );
-
-    const conflictEvent = await addEvent("conflict");
-    await pool.query(
-      `INSERT INTO sportsbook_v2_event_results(
-        provider_event_id,result_source,event_status,home_score,away_score,
-        source_updated_at,received_at,verified,provider_payload
-      ) VALUES($1,'sportradar-soccer-v4','closed',2,1,now(),now(),TRUE,'{"sport_event_status":{"match_status":"ended"}}'::jsonb)`,
-      [conflictEvent.eventId]
-    );
-    const conflictTicket = await addTicket("conflict", [conflictEvent], { review: true, status: "WON" });
-    await pool.query("UPDATE sportsbook_v2_tickets SET settled_at=now() WHERE id=$1", [conflictTicket]);
-    const conflictFunction = `test_suppress_sportsbook_review_update_${suffix}`;
-    const conflictTrigger = `test_suppress_sportsbook_review_update_${suffix}`;
-    await pool.query(`
-      CREATE FUNCTION public.${conflictFunction}() RETURNS trigger
-      LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'
-    `);
-    await pool.query(`
-      CREATE TRIGGER ${conflictTrigger}
-      BEFORE UPDATE ON sportsbook_v2_tickets
-      FOR EACH ROW WHEN (OLD.id = '${conflictTicket}'::uuid)
-      EXECUTE FUNCTION public.${conflictFunction}()
-    `);
-    await assert.rejects(
-      acknowledgeSportsbookResultCorrection({
-        ticketId: conflictTicket, actorId, note: "A valid note long enough for this database test.",
-        financiallyReconciled: true
-      }),
-      assertCode("SPORTSBOOK_REVIEW_STATE_CONFLICT")
-    );
-    await pool.query(`DROP TRIGGER ${conflictTrigger} ON sportsbook_v2_tickets`);
-    await pool.query(`DROP FUNCTION public.${conflictFunction}()`);
-
-    // Owner manual void/refund: abandoned event, full audit + ledger reconciliation + idempotency.
-    const abandoned = await addEvent("manual-abandoned", { status: "abandoned", home: null, away: null, matchStatus: null });
-    const manualOtherLeg = await addEvent("manual-parlay-other", { status: "scheduled", home: null, away: null, matchStatus: null });
-    const manualTicket = await addTicket("manual-abandoned-parlay", [
-      { ...abandoned }, { ...manualOtherLeg, odds: "1.500000" }
-    ], { review: false });
-    await persistSoccerResultRevisions([{
-      eventId: abandoned.eventId,
-      source: "sportradar-soccer-v4",
-      status: "abandoned",
-      homeScore: null,
-      awayScore: null,
-      providerGeneratedAt: new Date().toISOString(),
-      verified: false,
-      reviewRequired: true,
-      replacedBy: null,
-      payload: {
-        sport_event: { id: abandoned.eventId },
-        sport_event_status: { status: "abandoned" }
-      }
+    const abandonedTicket = await addTicket("automatic-abandoned", [{
+      ...abandonedEvent, result: { status: "abandoned", home: null, away: null }
     }]);
-    const queuedManual = await pool.query(
-      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
-      [manualTicket]
-    );
-    assert.equal(queuedManual.rows[0].review_required, true);
-    assert.equal(queuedManual.rows[0].review_reason, "PROVIDER_EVENT_ABANDONED");
-    const postponed = await addEvent("manual-postponed", { status: "postponed", home: null, away: null, matchStatus: null });
-    const postponedTicket = await addTicket("manual-postponed", [postponed], { review: false });
-    await persistSoccerResultRevisions([{
-      eventId: postponed.eventId,
-      source: "sportradar-soccer-v4",
-      status: "postponed",
-      homeScore: null,
-      awayScore: null,
-      providerGeneratedAt: new Date().toISOString(),
-      verified: false,
-      reviewRequired: true,
-      replacedBy: `sr:sport_event:${Date.now()}${eventCounter + 1000}`,
-      payload: {
-        sport_event: {
-          id: postponed.eventId,
-          replaced_by: { id: `sr:sport_event:${Date.now()}${eventCounter + 1000}` }
-        },
-        sport_event_status: { status: "postponed" }
-      }
-    }]);
-    const queuedPostponed = await pool.query(
-      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
-      [postponedTicket]
-    );
-    assert.equal(queuedPostponed.rows[0].review_required, true);
-    assert.equal(queuedPostponed.rows[0].review_reason, "PROVIDER_EVENT_POSTPONED_REPLACED");
-    const postponedRefund = await ownerVoidRefundPostponedSportsbookTicket({
-      ticketId: postponedTicket, actorId,
-      reason: "Provider postponed and replaced this event; owner verified the replacement schedule evidence.",
-      evidenceReference: "sportradar-event-review:manual-postponed",
-      confirmFullTicketVoid: true
-    });
-    assert.equal(postponedRefund.status, "VOID");
-    assert.equal(Number(postponedRefund.refundAmount), 1000);
-
-    const postponedNoReplacement = await addEvent("manual-postponed-no-replacement", {
+    const postponedEvent = await addEvent("automatic-postponed", {
       status: "postponed", home: null, away: null, matchStatus: null
     });
-    const postponedNoReplacementTicket = await addTicket(
-      "manual-postponed-no-replacement", [postponedNoReplacement], { review: false }
-    );
-    await persistSoccerResultRevisions([{
-      eventId: postponedNoReplacement.eventId,
-      source: "sportradar-soccer-v4",
-      status: "postponed",
-      homeScore: null,
-      awayScore: null,
-      providerGeneratedAt: new Date().toISOString(),
-      verified: false,
-      reviewRequired: true,
-      replacedBy: null,
-      payload: {
-        sport_event: { id: postponedNoReplacement.eventId },
-        sport_event_status: { status: "postponed" }
+    const postponedTicket = await addTicket("automatic-postponed", [{
+      ...postponedEvent, result: { status: "postponed", home: null, away: null }
+    }]);
+    const unverifiedEvent = await addEvent("automatic-unverified", {
+      status: "closed", home: 2, away: 1, matchStatus: "ended"
+    });
+    const unverifiedTicket = await addTicket("automatic-unverified", [{
+      ...unverifiedEvent,
+      result: {
+        status: "closed", home: 2, away: 1, verified: false,
+        validationRequired: true, validationReason: "normal_time_score_unavailable"
       }
     }]);
-    const queuedPostponedNoReplacement = await pool.query(
-      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
-      [postponedNoReplacementTicket]
-    );
-    assert.equal(queuedPostponedNoReplacement.rows[0].review_required, true);
-    assert.equal(queuedPostponedNoReplacement.rows[0].review_reason, "PROVIDER_EVENT_POSTPONED");
-    const postponedNoReplacementRefund = await ownerVoidRefundPostponedSportsbookTicket({
-      ticketId: postponedNoReplacementTicket, actorId,
-      reason: "Provider postponed the match without publishing a replacement event; owner verified official status.",
-      evidenceReference: "sportradar-event-review:manual-postponed-no-replacement",
-      confirmFullTicketVoid: true
-    });
-    assert.equal(postponedNoReplacementRefund.status, "VOID");
-    assert.equal(Number(postponedNoReplacementRefund.refundAmount), 1000);
-
-    const ambiguousClosed = await addEvent("closed-missing-match-status");
-    const ambiguousTicket = await addTicket("closed-missing-match-status", [ambiguousClosed], { review: false });
-    await persistSoccerResultRevisions([{
-      eventId: ambiguousClosed.eventId,
-      source: "sportradar-soccer-v4",
-      status: "closed",
-      homeScore: 2,
-      awayScore: 1,
-      providerGeneratedAt: new Date().toISOString(),
-      verified: false,
-      reviewRequired: true,
-      replacedBy: null,
-      payload: {
-        sport_event: { id: ambiguousClosed.eventId },
-        sport_event_status: { status: "closed", home_score: 2, away_score: 1 }
-      }
-    }]);
-    const queuedAmbiguous = await pool.query(
-      "SELECT review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
-      [ambiguousTicket]
-    );
-    assert.equal(queuedAmbiguous.rows[0].review_required, true);
-    assert.equal(queuedAmbiguous.rows[0].review_reason, "PROVIDER_RESULT_REQUIRES_MANUAL_REVIEW");
-    // Even if a provider projection later flips verified, owner-review tickets stay out of auto settlement.
-    await pool.query("UPDATE sportsbook_v2_event_results SET verified=TRUE WHERE provider_event_id=$1", [ambiguousClosed.eventId]);
-
-    const manualBefore = await pool.query(
-      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
-      [memberId]
-    );
-    const manualRefund = await ownerVoidRefundPostponedSportsbookTicket({
-      ticketId: manualTicket, actorId, reason: "Provider marked the event abandoned and owner verified official evidence.",
-      evidenceReference: "sportradar-event-review:manual-abandoned",
-      confirmFullTicketVoid: true
-    });
-    assert.equal(manualRefund.status, "VOID");
-    const manualLegStates = await pool.query(
-      "SELECT result_status FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1 ORDER BY leg_no",
-      [manualTicket]
-    );
-    assert.deepEqual(manualLegStates.rows.map(row => row.result_status), ["VOID", "VOID"]);
-    assert.equal(Number(manualRefund.refundAmount), 1000);
-    assert.equal(Number(manualRefund.reserveReleased), 1000);
-    const manualAfter = await pool.query(
-      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
-      [memberId]
-    );
-    assert.equal(Number(manualAfter.rows[0].current_balance) - Number(manualBefore.rows[0].current_balance), 1000);
-    const manualLedger = await pool.query(
-      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' AND reference_id=$1",
-      [manualTicket]
-    );
-    assert.equal(manualLedger.rows[0].count, 2);
-    const manualAudit = await pool.query(
-      "SELECT COUNT(*)::int AS count FROM audit_logs WHERE target_type='SPORTSBOOK_TICKET' AND target_id=$1 AND action='SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED'",
-      [manualTicket]
-    );
-    assert.equal(manualAudit.rows[0].count, 1);
-    await assert.rejects(
-      ownerVoidRefundPostponedSportsbookTicket({
-        ticketId: manualTicket, actorId, reason: "Repeat request should not issue another refund transaction.",
-        evidenceReference: "sportradar-event-review:manual-abandoned",
-        confirmFullTicketVoid: true
-      }),
-      assertCode("SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED")
-    );
-    const manualLedgerAfterDuplicate = await pool.query(
-      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_MANUAL_VOID_REFUND' AND reference_id=$1",
-      [manualTicket]
-    );
-    assert.equal(manualLedgerAfterDuplicate.rows[0].count, 2);
-
-    const historicalEvent = await addEvent("manual-historical", { status: "abandoned", home: null, away: null, matchStatus: null });
-    const historicalTicket = await addTicket("manual-historical", [{
-      ...historicalEvent,
-      result: { status: "abandoned", home: null, away: null, reviewRequired: true }
-    }], { review: true, reviewReason: "PROVIDER_EVENT_ABANDONED", status: "WON" });
-    await assert.rejects(
-      ownerVoidRefundPostponedSportsbookTicket({
-        ticketId: historicalTicket, actorId, reason: "Historical settled ticket must never be reversed by this path.",
-        evidenceReference: "sportradar-event-review:historical",
-        confirmFullTicketVoid: true
-      }),
-      assertCode("SPORTSBOOK_MANUAL_VOID_HISTORICAL_TICKET_BLOCKED")
-    );
 
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
@@ -659,10 +495,10 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     ], { potential: 3000 });
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(first.settled, 4);
+    assert.equal(first.settled, 6);
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
-    assert.equal(first.void, 1);
+    assert.equal(first.void, 3);
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
@@ -721,7 +557,6 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
 
     const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
     assert.equal(halfSummary.settled, 4, JSON.stringify(halfSummary));
-    assert.equal(halfSummary.manualReview, 1, JSON.stringify(halfSummary));
     assert.equal(halfSummary.lost, 1);
     assert.equal(halfSummary.won, 3);
     const halfStates = await pool.query(
@@ -734,12 +569,18 @@ test("PostgreSQL executes correction review and ticket settlement transactions",
     assert.equal(halfStatusById.get(totalsHalfWonTicket), "WON");
     assert.equal(halfStatusById.get(halftimeWinTicket), "WON");
     const unmappedState = await pool.query(
-      "SELECT status,review_required,review_reason FROM sportsbook_v2_tickets WHERE id=$1",
+      "SELECT status FROM sportsbook_v2_tickets WHERE id=$1",
       [unmappedTicket]
     );
     assert.equal(unmappedState.rows[0].status, "OPEN");
-    assert.equal(unmappedState.rows[0].review_required, true);
-    assert.equal(unmappedState.rows[0].review_reason, "SETTLEMENT_MAPPING_UNSUPPORTED");
+    const autoTerminalStates = await pool.query(
+      "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
+      [[abandonedTicket, postponedTicket, unverifiedTicket]]
+    );
+    const autoStatusById = new Map(autoTerminalStates.rows.map(row => [row.id, row.status]));
+    assert.equal(autoStatusById.get(abandonedTicket), "VOID");
+    assert.equal(autoStatusById.get(postponedTicket), "VOID");
+    assert.equal(autoStatusById.get(unverifiedTicket), "OPEN");
     const halfLegs = await pool.query(
       "SELECT ticket_id,result_status,result_payload->>'lineValue' AS line_value,result_payload->>'periodCode' AS period_code,result_payload->>'settlementHomeScore' AS settlement_home_score FROM sportsbook_v2_ticket_legs WHERE ticket_id=ANY($1::uuid[])",
       [[ahHalfLostTicket, ahHalfWonTicket, totalsHalfWonTicket, halftimeWinTicket]]

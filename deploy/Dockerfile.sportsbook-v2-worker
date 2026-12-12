@@ -4,5 +4,9 @@ WORKDIR /app
 COPY backend/package*.json ./backend/
 RUN cd backend && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY backend/src ./backend/src
-RUN node --check backend/src/sportsbook-next/worker.js && node --check backend/src/sportsbook-next/repository.js
+RUN node --check backend/src/sportsbook-next/worker.js \
+ && node --check backend/src/sportsbook-next/repository.js \
+ && node --check backend/src/sportsbook-next/worker-supervisor.js \
+ && node --check backend/src/sportsbook-next/regular-v1-worker.js \
+ && node --check backend/src/sportsbook-next/regular-v1-normalize.js
 CMD ["node", "backend/src/sportsbook-next/worker-supervisor.js"]

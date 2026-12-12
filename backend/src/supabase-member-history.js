@@ -254,7 +254,6 @@ async function syncSportsbookTicket(ticketId) {
   const result = await query(`
     SELECT t.id,t.invoice,t.member_id,t.stake,t.total_odds::text AS total_odds,
            t.potential_payout,t.status,t.accepted_at,t.settled_at,
-           COALESCE(t.review_required,FALSE) AS review_required,
            COALESCE((
              SELECT SUM(e.amount_signed)
              FROM ledger_transactions lt
@@ -281,7 +280,7 @@ async function syncSportsbookTicket(ticketId) {
              LEFT JOIN sportsbook_v2_events e ON e.provider_event_id=l.provider_event_id
              WHERE l.ticket_id=t.id
            ),'[]'::jsonb) AS legs,
-           COALESCE(t.reviewed_at,t.review_detected_at,t.settled_at,t.accepted_at) AS source_updated_at
+           COALESCE(t.settled_at,t.accepted_at) AS source_updated_at
     FROM sportsbook_v2_tickets t
     WHERE t.id=$1
   `, [ticketId, SPORTSBOOK_PAYOUT_TYPES]);
@@ -299,7 +298,6 @@ async function syncSportsbookTicket(ticketId) {
     status: row.status,
     accepted_at: row.accepted_at,
     settled_at: row.settled_at,
-    review_required: row.review_required,
     legs: row.legs,
     source_updated_at: row.source_updated_at
   }], "source_type,source_id");
@@ -350,7 +348,6 @@ async function syncLegacyBetOrder(orderId) {
     status: row.status,
     accepted_at: row.accepted_at,
     settled_at: row.settled_at,
-    review_required: false,
     legs: row.legs,
     details: {
       marketId: row.market_id,

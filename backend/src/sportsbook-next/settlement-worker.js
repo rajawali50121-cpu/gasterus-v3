@@ -26,7 +26,7 @@ async function main() {
   await connectRedis();
   await redis.set(STATUS_KEY, JSON.stringify({ healthy: false, state: "starting", attemptedAt: new Date().toISOString() }), { EX: 900 });
   logger.info("Sportsbook settlement worker started", {
-    pollSeconds, batchSize, resultAuthority: "sportradar-soccer-v4-closed",
+    pollSeconds, batchSize, resultAuthority: "sportradar-soccer-v4-verified-final",
     supportedMarket: "SOCCER_1X2_3WAY"
   });
 
@@ -34,19 +34,17 @@ async function main() {
     const completedAt = new Date().toISOString();
     try {
       const summary = await settleReadySportsbookTickets({ limit: batchSize });
-      // A successful cycle means the worker executed correctly. Pending operator
-      // reviews and liquidity blocks are separate business gates, not worker crashes.
+      // Pending provider results are retried by the automatic result worker.
+      // Liquidity blocks remain a separate financial readiness condition.
       const healthy = true;
-      const operatorAttentionRequired = summary.manualReviewPending > 0 ||
-        summary.manualReview > 0 || summary.liquidityBlocked > 0;
+      const liquidityBlocked = summary.liquidityBlocked > 0;
       await redis.set(STATUS_KEY, JSON.stringify({
         healthy, completedAt, summary,
-        state: operatorAttentionRequired ? "operator_attention_required" : "ready",
+        state: liquidityBlocked ? "liquidity_blocked" : "ready",
         resultAuthority: "sportradar-soccer-v4-closed"
       }), { EX: 900 });
       await redis.set(HEARTBEAT_KEY, completedAt, { EX: 600 });
-      if (summary.scanned || summary.manualReview || summary.manualReviewPending ||
-          summary.liquidityBlocked || summary.correctionsDetected) {
+      if (summary.scanned || summary.waiting || summary.liquidityBlocked || summary.correctionsDetected) {
         logger.info("Sportsbook settlement cycle", summary);
       }
     } catch (error) {

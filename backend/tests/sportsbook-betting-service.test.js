@@ -17,6 +17,7 @@ import {
 
 const getReadiness = options => getSportsbookBetAcceptanceReadiness({
   loadResultPollingDemand: async () => ({ openDateCount: 0, correctionDateCount: 0 }),
+  loadRegularV1MappingCount: async () => 0,
   ...options
 });
 
@@ -58,8 +59,6 @@ function healthyRedis(now, {
   malformedQuotaUsage = false, settlementSummary = {}
 } = {}) {
   const completeSettlementSummary = {
-    manualReviewPending: 0,
-    manualReview: 0,
     liquidityBlocked: 0,
     ...settlementSummary
   };
@@ -342,9 +341,9 @@ test("member readiness response never discloses global reserve or provider quota
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
     verifiedMappingCount: 3,
     requiredMappingCount: 3,
-    verifiedHtMappingCount: 2,
-    requiredHtMappingCount: 3,
-    mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    verifiedHtMappingCount: 1,
+    requiredHtMappingCount: 1,
+    mappingWarnings: [],
     riskReserveBalance: 123456,
     requiredRiskReserveBalance: 5000000000,
     soccerQuota: { used: 700, limit: 800, remaining: 100, requiredCalls: 33 },
@@ -361,9 +360,9 @@ test("member readiness response never discloses global reserve or provider quota
     reasons: ["RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT"],
     marketMappings: {
       FT: { verified: 3, required: 3, ready: true },
-      HT: { verified: 2, required: 3, ready: false }
+      HT: { verified: 1, required: 1, ready: true }
     },
-    mappingWarnings: ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    mappingWarnings: [],
     kickoffCutoffMinutes: 5,
     bettingLimits: {
       single: { minStakeIdr: 10000, maxStakeIdr: 10000000, maxPayoutIdr: 100000000 },
@@ -378,6 +377,7 @@ test("readiness reserves Soccer quota for current ticket demand instead of assum
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
     loadResultPollingDemand: async () => ({ openDateCount: 2, correctionDateCount: 1 }),
+    loadRegularV1MappingCount: async () => 0,
     redis: healthyRedis(now, { soccerRemaining: 106 }),
     env: readyEnv, now
   };
@@ -656,10 +656,9 @@ test("missing settlement summary blocks bet acceptance", async () => {
 test("incomplete or malformed settlement summary blocks bet acceptance", async () => {
   const now = 1_800_000_000_000;
   for (const settlementSummary of [
-    { manualReviewPending: undefined, manualReview: 0, liquidityBlocked: 0 },
-    { manualReviewPending: "0", manualReview: 0, liquidityBlocked: 0 },
-    { manualReviewPending: 0, manualReview: -1, liquidityBlocked: 0 },
-    { manualReviewPending: 0, manualReview: 0, liquidityBlocked: Number.NaN }
+    { liquidityBlocked: "0" },
+    { liquidityBlocked: -1 },
+    { liquidityBlocked: Number.NaN }
   ]) {
     const readiness = await getReadiness({
       loadMappingCount: async () => 3,
@@ -672,29 +671,15 @@ test("incomplete or malformed settlement summary blocks bet acceptance", async (
   }
 });
 
-test("pending manual reviews block acceptance without marking the worker unhealthy", async () => {
+test("automatic result handling does not add an operator-review readiness gate", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
-    redis: healthyRedis(now, { settlementSummary: { manualReviewPending: 2 } }),
+    redis: healthyRedis(now, { settlementSummary: { liquidityBlocked: 0 } }),
     env: readyEnv, now
   });
-  assert.equal(readiness.enabled, false);
-  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
-  assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
-});
-
-test("current-cycle manual reviews block acceptance immediately", async () => {
-  const now = 1_800_000_000_000;
-  const readiness = await getReadiness({
-    loadMappingCount: async () => 3,
-    loadRiskReserveBalance: async () => 500_000_000,
-    redis: healthyRedis(now, { settlementSummary: { manualReview: 1, manualReviewPending: 0 } }),
-    env: readyEnv, now
-  });
-  assert.equal(readiness.enabled, false);
-  assert.ok(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"));
+  assert.equal(readiness.enabled, true);
   assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
 });
 
@@ -822,4 +807,30 @@ test("readiness never counts OC Core-derived v2 Soccer HT mappings", async () =>
   assert.equal(complete.verifiedHtMappingCount, 0);
   assert.equal(complete.htMappingsReady, false);
   assert.deepEqual(complete.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
+});
+
+
+test("Regular v1 mapping readiness is counted independently from retired Prematch v2 HT mappings", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadMappingCounts: async () => ({ FT:3, HT:3 }),
+    loadRegularV1MappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now),
+    env: {
+      ...readyEnv,
+      SPORTRADAR_REGULAR_ENABLED: "true",
+      SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
+      SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
+      SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
+      SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120"
+    },
+    now
+  });
+  assert.equal(readiness.enabled,true);
+  assert.equal(readiness.verifiedMappingCount,3);
+  assert.equal(readiness.verifiedHtMappingCount,1);
+  assert.equal(readiness.requiredHtMappingCount,1);
+  assert.equal(readiness.htMappingsReady,true);
+  assert.deepEqual(readiness.mappingWarnings,[]);
 });

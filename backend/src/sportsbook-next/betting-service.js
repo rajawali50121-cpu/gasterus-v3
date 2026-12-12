@@ -9,6 +9,9 @@ import { loadSportsbookConfig } from "./config.js";
 import { normalizeEventMarkets } from "./normalize.js";
 import { getSportradarQuotaUsage, reserveSportradarCall, waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { loadRegularV1Config } from "./regular-v1-config.js";
+import { normalizeRegularV1SportEventMarkets } from "./regular-v1-normalize.js";
+import { reserveRegularV1Call, getRegularV1QuotaUsage, waitForRegularV1Request, applyRegularV1RateLimitCooldown } from "./regular-v1-quota.js";
 
 const FEED_STATUS_KEY = "sportsbook:next:feed-status:v1";
 const SNAPSHOT_KEY = "sportsbook:next:snapshot:v1";
@@ -16,6 +19,8 @@ const SOCCER_STATUS_KEY = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT_KEY = "sportsbook:soccer-v4:worker-heartbeat:v1";
 const SETTLEMENT_STATUS_KEY = "sportsbook:settlement:status:v1";
 const SETTLEMENT_HEARTBEAT_KEY = "sportsbook:settlement:heartbeat:v1";
+const REGULAR_V1_TICKET_VALIDATION_PREFIX = "sportsbook:regular-v1:ticket-validation:v1:";
+const REGULAR_V1_TICKET_VALIDATION_TTL_SECONDS = 60;
 const KICKOFF_CUTOFF_MINUTES = 5;
 const ODDS_SCALE = 1_000_000n;
 const MAX_LEGS = 10;
@@ -204,6 +209,26 @@ export async function getSportsbookBetAcceptanceReadiness({
     `);
     return Object.fromEntries(result.rows.map(row => [row.period_code, Number(row.count || 0)]));
   },
+  loadRegularV1MappingCount = async () => {
+    const result = await query(`
+      SELECT COUNT(*)::int AS count
+      FROM sportsbook_v2_provider_market_mappings pm
+      JOIN sportsbook_v2_market_catalog catalog
+        ON catalog.market_code=pm.market_code AND catalog.enabled=TRUE
+      WHERE pm.provider_product='oddscomparison-regular-v1'
+        AND pm.sport_id='sr:sport:1'
+        AND pm.provider_market_id='102'
+        AND pm.provider_market_name='1x2_half_time'
+        AND pm.period_code='HT'
+        AND pm.market_code='SOCCER_1X2_3WAY'
+        AND pm.mapping_status='VERIFIED'
+        AND pm.enabled=TRUE
+        AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
+        AND pm.provider_definition->>'verification_source'='observed_regular_v1_schedule_payload'
+        AND catalog.settlement_rule=pm.market_code
+    `);
+    return Number(result.rows[0]?.count || 0);
+  },
   // Backward-compatible test seam; production uses period-separated counts.
   loadMappingCount = null,
   loadRiskReserveBalance = async () => {
@@ -220,15 +245,11 @@ export async function getSportsbookBetAcceptanceReadiness({
         SELECT (e.scheduled_at AT TIME ZONE 'UTC')::date AS event_date,
                BOOL_OR(
                  t.status='OPEN'
-                 AND NOT (r.verified=TRUE AND r.event_status IN ('closed','cancelled'))
-                 AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
-                 AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
+                 AND NOT (r.verified=TRUE AND r.event_status IN ('closed','cancelled','abandoned','postponed'))
                ) AS has_open_ticket,
                BOOL_OR(
                  t.status <> 'OPEN'
                  AND t.settled_at >= $1::timestamptz - ($3::text || ' days')::interval
-                 AND COALESCE(r.event_status,'') NOT IN ('abandoned','postponed')
-                 AND COALESCE((r.provider_payload->'soccer_v4'->>'review_required')::boolean,FALSE)=FALSE
                ) AS correction_watch
         FROM sportsbook_v2_events e
         JOIN sportsbook_v2_ticket_legs l
@@ -405,8 +426,10 @@ export async function getSportsbookBetAcceptanceReadiness({
     } else {
       const counts = await loadMappingCounts();
       verifiedMappingCount = Number(counts?.FT || 0);
-      verifiedHtMappingCount = 0; // OC US v2 has no supported Soccer HT odds source.
     }
+    verifiedHtMappingCount = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true"
+      ? await loadRegularV1MappingCount()
+      : 0;
     if (!Number.isSafeInteger(verifiedMappingCount) || verifiedMappingCount < 1) {
       reasons.push("NO_VERIFIED_MARKET_MAPPINGS");
     } else if (verifiedMappingCount !== 3) {
@@ -420,21 +443,28 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
   let feedStatus = null;
   let snapshot = null;
+  let regularV1Status = null;
+  let regularV1Quota = null;
   let soccerStatus = null;
   let settlementStatus = null;
   let soccerHeartbeatAt = null;
   let settlementHeartbeatAt = null;
   try {
     const [
-      statusRaw, snapshotRaw, soccerStatusRaw,
+      statusRaw, snapshotRaw, regularV1StatusRaw, soccerStatusRaw,
       soccerHeartbeatRaw, settlementStatusRaw, settlementHeartbeatRaw
     ] = await Promise.all([
       redis.get(FEED_STATUS_KEY), redis.get(SNAPSHOT_KEY),
+      String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true"
+        ? redis.get("sportsbook:regular-v1:status:v1").catch(() => null) : Promise.resolve(null),
       redis.get(SOCCER_STATUS_KEY), redis.get(SOCCER_HEARTBEAT_KEY),
       redis.get(SETTLEMENT_STATUS_KEY), redis.get(SETTLEMENT_HEARTBEAT_KEY)
     ]);
     feedStatus = parseRedisJson(statusRaw, "SPORTSBOOK_FEED_STATUS_INVALID");
     snapshot = parseRedisJson(snapshotRaw, "SPORTSBOOK_SNAPSHOT_INVALID");
+    if (regularV1StatusRaw) {
+      try { regularV1Status = JSON.parse(regularV1StatusRaw); } catch {}
+    }
     soccerStatus = parseRedisJson(soccerStatusRaw, "SOCCER_RESULTS_STATUS_INVALID");
     settlementStatus = parseRedisJson(settlementStatusRaw, "SPORTSBOOK_SETTLEMENT_STATUS_INVALID");
     const soccerTime = Date.parse(String(soccerHeartbeatRaw || ""));
@@ -459,27 +489,14 @@ export async function getSportsbookBetAcceptanceReadiness({
   }
   if (settlementStatus?.healthy !== true) reasons.push("SETTLEMENT_WORKER_UNHEALTHY");
   const settlementSummary = settlementStatus?.summary;
-  const settlementSummaryFields = ["manualReviewPending", "manualReview", "liquidityBlocked"];
+  const liquidityBlockedTickets = settlementSummary?.liquidityBlocked;
   const settlementSummaryValid = settlementSummary !== null &&
     typeof settlementSummary === "object" && !Array.isArray(settlementSummary) &&
-    settlementSummaryFields.every(field =>
-      Number.isSafeInteger(settlementSummary[field]) && settlementSummary[field] >= 0
-    );
+    Number.isSafeInteger(liquidityBlockedTickets) && liquidityBlockedTickets >= 0;
   if (!settlementSummaryValid) {
-    // Missing or malformed operator-attention state must never open bet acceptance.
     reasons.push("SETTLEMENT_WORKER_SUMMARY_INVALID");
-  } else {
-    const pendingManualReviews = settlementSummary.manualReviewPending;
-    const currentManualReviews = settlementSummary.manualReview;
-    const liquidityBlockedTickets = settlementSummary.liquidityBlocked;
-    if (pendingManualReviews > 0 || currentManualReviews > 0) {
-      // Block immediately in the cycle that first flags an open ticket for review;
-      // manualReviewPending is refreshed from the database on the next cycle.
-      reasons.push("SPORTSBOOK_MANUAL_REVIEW_PENDING");
-    }
-    if (liquidityBlockedTickets > 0) {
-      reasons.push("SPORTSBOOK_SETTLEMENT_LIQUIDITY_BLOCKED");
-    }
+  } else if (liquidityBlockedTickets > 0) {
+    reasons.push("SPORTSBOOK_SETTLEMENT_LIQUIDITY_BLOCKED");
   }
   const settlementPollSeconds = Number(env.SPORTSBOOK_SETTLEMENT_POLL_SECONDS ?? 15);
   const maxSettlementHeartbeatAgeMs = Math.max(10 * settlementPollSeconds * 1000, 5 * 60_000);
@@ -488,15 +505,31 @@ export async function getSportsbookBetAcceptanceReadiness({
     reasons.push("SETTLEMENT_HEARTBEAT_STALE");
   }
 
+  if (String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true") {
+    try {
+      const regularConfig = loadRegularV1Config(env);
+      regularV1Quota = await getRegularV1QuotaUsage(redis,regularConfig,now);
+    } catch {
+      // Regular v1 remains an optional HT source; do not take healthy FT offline.
+      regularV1Quota = null;
+    }
+  }
+
   return {
     enabled: reasons.length === 0,
     reasons: [...new Set(reasons)],
     verifiedMappingCount,
     requiredMappingCount: 3,
     verifiedHtMappingCount,
-    requiredHtMappingCount: 3,
-    htMappingsReady: verifiedHtMappingCount === 3,
-    mappingWarnings: verifiedHtMappingCount === 3 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    requiredHtMappingCount: 1,
+    htMappingsReady: verifiedHtMappingCount >= 1,
+    mappingWarnings: verifiedHtMappingCount >= 1 ? [] : ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"],
+    regularV1: {
+      enabled: String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true",
+      workerHealthy: regularV1Status?.healthy === true && regularV1Status?.complete === true,
+      completedAt: regularV1Status?.completedAt ?? null,
+      quota: regularV1Quota
+    },
     bettingLimits: {
       single: {
         minStakeIdr: bettingLimits.single.minStakeIdr,
@@ -543,7 +576,7 @@ export function toMemberSportsbookReadiness(readiness) {
   const requiredFt = Number.isSafeInteger(readiness?.requiredMappingCount)
     ? readiness.requiredMappingCount : 3;
   const requiredHt = Number.isSafeInteger(readiness?.requiredHtMappingCount)
-    ? readiness.requiredHtMappingCount : 3;
+    ? readiness.requiredHtMappingCount : 1;
   return {
     enabled: readiness?.enabled === true,
     reasons: Array.isArray(readiness?.reasons) ? readiness.reasons : [],
@@ -600,19 +633,39 @@ function mapExistingTicket(row, fingerprint) {
 }
 
 async function loadBettablePrice(client, leg, nowMs, env) {
+  const regularV1 = leg.providerMarketKey.startsWith("regular-v1:");
+  const providerProduct = regularV1 ? "oddscomparison-regular-v1" : PROVIDER_PRODUCT;
+  const periodCode = regularV1 ? "HT" : "FT";
   const executeQuery = typeof client === "function" ? client : client?.query?.bind(client);
   assert(typeof executeQuery === "function", 500,
     "Koneksi database untuk validasi harga tidak tersedia.", "SPORTSBOOK_DATABASE_CLIENT_INVALID");
   const result = await executeQuery(`
-    SELECT e.provider_event_id, e.sport_id, e.scheduled_at, e.event_status,
-           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
-           NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
+    SELECT e.provider_event_id, e.sport_id,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
+             ELSE e.scheduled_at END AS scheduled_at,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN COALESCE(e.provider_payload->'regularV1'->>'eventStatus',e.event_status)
+             ELSE e.event_status END AS event_status,
+           mapped.provider_product,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN COALESCE((e.provider_payload->'regularV1'->>'startTimeConfirmed')::boolean,FALSE)
+             ELSE COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)
+           END AS start_time_confirmed,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             THEN NULLIF(e.provider_payload->'regularV1'->>'replacedBy','')
+             ELSE NULLIF(e.provider_payload->>'replacedBy','')
+           END AS replaced_by,
            m.provider_market_key, m.provider_market_id, m.market_name,
            m.is_live, m.is_active AS market_active, m.provider_payload AS market_payload,
            p.provider_book_id, p.provider_book_name, p.provider_selection_key,
+           CASE WHEN $5='oddscomparison-regular-v1'
+             AND p.provider_selection_key ~ '^field:[0-9]+[|][a-z]+$'
+             THEN split_part(split_part(p.provider_selection_key,'|',1),':',2)
+             ELSE NULL END AS field_id,
            p.outcome_type, p.outcome_name,
            p.odds_decimal::text AS odds_decimal, p.line_value, p.is_active AS price_active,
-           p.source_updated_at, p.received_at,
+           COALESCE(p.source_updated_at,m.provider_generated_at) AS source_updated_at, p.received_at,
            mapped.market_code, mapped.settlement_rule, mapped.mapping_status,
            mapped.mapping_version, mapped.period_code, mapped.outcomes,
            mapped.mapping_count
@@ -623,7 +676,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
       ON p.provider_event_id = m.provider_event_id
      AND p.provider_market_key = m.provider_market_key
     LEFT JOIN LATERAL (
-      SELECT pm.market_code, catalog.settlement_rule, pm.mapping_status,
+      SELECT pm.provider_product, pm.market_code, catalog.settlement_rule, pm.mapping_status,
              pm.mapping_version, pm.period_code, pm.outcomes,
              COUNT(*) OVER() AS mapping_count
       FROM sportsbook_v2_provider_market_mappings pm
@@ -635,7 +688,7 @@ async function loadBettablePrice(client, leg, nowMs, env) {
         AND pm.provider_market_id = m.provider_market_id
         AND regexp_replace(lower(pm.provider_market_name),'[^a-z0-9]+','','g') =
             regexp_replace(lower(m.market_name),'[^a-z0-9]+','','g')
-        AND pm.period_code='FT'
+        AND pm.period_code=$6
         AND pm.mapping_status = 'VERIFIED'
         AND pm.enabled = TRUE
         AND COALESCE(pm.provider_definition->>'specifiers', '') =
@@ -648,11 +701,19 @@ async function loadBettablePrice(client, leg, nowMs, env) {
     FOR SHARE OF e, m, p
   `, [
     leg.providerEventId, leg.providerMarketKey, leg.providerBookId,
-    leg.providerSelectionKey, PROVIDER_PRODUCT
+    leg.providerSelectionKey, providerProduct, periodCode
   ]);
   assert(result.rows.length >= 1, 409,
     "Harga pilihan sudah berubah atau tidak tersedia. Muat ulang odds.", "SPORTSBOOK_PRICE_UNAVAILABLE");
   const row = result.rows[0];
+  if (regularV1) {
+    assert(row.provider_market_id === "102" && row.market_name === "1x2_half_time" &&
+      row.provider_market_key === "regular-v1:102|1x2_half_time" &&
+      row.period_code === "HT" && row.provider_product === "oddscomparison-regular-v1",
+    409, "Identitas market Regular v1 HT tidak cocok.", "SPORTSBOOK_REGULAR_V1_MARKET_IDENTITY_INVALID");
+    assert(row.source_updated_at != null, 409,
+      "Timestamp provider Regular v1 tidak tersedia; HT tidak dapat diterima.", "SPORTSBOOK_REGULAR_V1_TIMESTAMP_MISSING");
+  }
   if (Number(row.mapping_count || 0) > 1 || result.rows.length > 1) {
     throw new AppError(409, "Mapping market ambigu; taruhan ditahan untuk pemeriksaan operator.", "SPORTSBOOK_MARKET_MAPPING_AMBIGUOUS");
   }
@@ -693,7 +754,176 @@ async function loadBettablePrice(client, leg, nowMs, env) {
     "Harga odds berubah. Periksa harga terbaru sebelum mengirim tiket.", "SPORTSBOOK_PRICE_CHANGED");
 
 
-  return { row, outcomeCode, odds: row.odds_decimal, lineValue, periodCode: row.period_code };
+  return { row, outcomeCode, odds: row.odds_decimal, lineValue, periodCode: row.period_code, providerProduct };
+}
+
+
+export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs = Date.now()) {
+  let normalized;
+  try {
+    normalized = normalizeRegularV1SportEventMarkets(providerPayload, new Date(nowMs).toISOString());
+  } catch {
+    throw new AppError(503, "Respons revalidasi Regular v1 tidak valid.", "SPORTSBOOK_PROVIDER_RESPONSE_INVALID");
+  }
+  const event = normalized;
+  const market = event.markets.find(item =>
+    item.providerProduct === "oddscomparison-regular-v1" &&
+    item.id === "102" && item.name === "1x2_half_time"
+  );
+  const providerTimestampMs = Date.parse(String(market?.providerGeneratedAt || ""));
+  if (!market || market.providerGeneratedAtInvalid === true ||
+      !Number.isFinite(providerTimestampMs) ||
+      providerTimestampMs > nowMs + 60_000 || nowMs - providerTimestampMs > 120_000) {
+    throw new AppError(503, "generated_at Regular v1 tidak tersedia atau lebih lama dari batas 120 detik.", "SPORTSBOOK_REGULAR_V1_DATA_STALE");
+  }
+  assert(event.id === leg.providerEventId, 503,
+    "Regular v1 mengembalikan pertandingan yang berbeda.", "SPORTSBOOK_PROVIDER_EVENT_MISMATCH");
+  assert(event.startTimeConfirmed === true && !event.replacedBy, 409,
+    "Jadwal Regular v1 belum dikonfirmasi atau event telah diganti.", "SPORTSBOOK_SCHEDULE_UNCONFIRMED");
+  assert(String(event.status || "").toLowerCase() === "not_started", 409,
+    "Pertandingan tidak lagi berstatus prematch menurut Regular v1.", "SPORTSBOOK_EVENT_NOT_PREMATCH");
+  const providerStart = Date.parse(String(event.scheduled || ""));
+  const storedStart = new Date(storedRow.scheduled_at).getTime();
+  assert(Number.isFinite(providerStart) && providerStart === storedStart, 409,
+    "Jadwal Regular v1 berubah. Muat ulang pilihan.", "SPORTSBOOK_PROVIDER_SCHEDULE_CHANGED");
+  assert(providerStart - nowMs > KICKOFF_CUTOFF_MINUTES * 60_000, 409,
+    "Taruhan ditutup lima menit sebelum kick-off.", "SPORTSBOOK_KICKOFF_CUTOFF");
+  assert(market.key === leg.providerMarketKey && market.live === false, 409,
+    "Market HT Regular v1 tidak tersedia atau sudah live.", "SPORTSBOOK_PROVIDER_MARKET_CLOSED");
+
+  const book = market.books.find(item => item.id === leg.providerBookId && item.removed !== true);
+  assert(book, 409, "Bookmaker Regular v1 sudah tidak menyediakan market HT.", "SPORTSBOOK_PROVIDER_BOOK_REMOVED");
+  const outcome = book.outcomes.find(item => item.selectionKey === leg.providerSelectionKey);
+  assert(outcome && Number.isFinite(outcome.oddsDecimal) && outcome.oddsDecimal > 1, 409,
+    "Outcome HT Regular v1 tidak tersedia.", "SPORTSBOOK_PROVIDER_OUTCOME_REMOVED");
+  assert(String(outcome.type || "").toUpperCase() === String(storedRow.outcome_type || "").toUpperCase() &&
+    String(outcome.fieldId) === String(storedRow.field_id), 409,
+    "Identitas outcome HT Regular v1 berubah.", "SPORTSBOOK_PROVIDER_OUTCOME_TYPE_CHANGED");
+  const providerOddsMicros = decimalOddsToMicros(String(outcome.oddsDecimal));
+  const storedOddsMicros = decimalOddsToMicros(storedRow.odds_decimal);
+  assert(providerOddsMicros === leg.expectedOddsMicros && providerOddsMicros === storedOddsMicros, 409,
+    "Odds HT Regular v1 berubah atau tidak cocok dengan snapshot.", "SPORTSBOOK_PRICE_CHANGED");
+
+  return {
+    odds:String(outcome.oddsDecimal),
+    lineValue:null,
+    providerGeneratedAt:market.providerGeneratedAt,
+    providerTimestampSource:"response.generated_at",
+    verifiedAt:new Date(nowMs).toISOString()
+  };
+}
+
+function regularV1TicketValidationKey(leg, storedRow) {
+  const identity = JSON.stringify({
+    eventId:leg.providerEventId,
+    scheduledAt:String(storedRow.scheduled_at),
+    marketKey:leg.providerMarketKey,
+    bookmakerId:leg.providerBookId,
+    selectionKey:leg.providerSelectionKey,
+    fieldId:String(storedRow.field_id),
+    outcomeType:String(storedRow.outcome_type),
+    odds:String(storedRow.odds_decimal),
+    expectedOddsMicros:String(leg.expectedOddsMicros),
+    mappingVersion:String(storedRow.mapping_version ?? "")
+  });
+  return REGULAR_V1_TICKET_VALIDATION_PREFIX +
+    createHash("sha256").update(identity).digest("hex");
+}
+
+function isFreshRegularV1TicketValidation(value, leg, now) {
+  const verifiedAt = Date.parse(String(value?.verifiedAt || ""));
+  const generatedAt = Date.parse(String(value?.providerGeneratedAt || ""));
+  if (value?.state !== "verified" ||
+      !Number.isFinite(verifiedAt) || verifiedAt > now + 60_000 || now - verifiedAt > REGULAR_V1_TICKET_VALIDATION_TTL_SECONDS * 1000 ||
+      !Number.isFinite(generatedAt) || generatedAt > now + 60_000 || now - generatedAt > 120_000) {
+    return false;
+  }
+  try {
+    return decimalOddsToMicros(String(value.odds)) === leg.expectedOddsMicros;
+  } catch {
+    return false;
+  }
+}
+
+export async function withRegularV1TicketValidationCache(
+  redisClient, leg, storedRow, validate, { requestTimeoutMs = 15_000 } = {}
+) {
+  if (!redisClient || typeof redisClient.get !== "function" ||
+      typeof redisClient.set !== "function" || typeof redisClient.eval !== "function" ||
+      typeof validate !== "function" || !Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1) {
+    throw new AppError(503, "Cache validasi HT tidak tersedia; taruhan ditolak.", "SPORTSBOOK_REGULAR_V1_CACHE_UNAVAILABLE");
+  }
+
+  const cacheKey = regularV1TicketValidationKey(leg, storedRow);
+  const lockKey = cacheKey + ":lock";
+  const lockTtlMs = Math.max(30_000, requestTimeoutMs + 5_000);
+  const readCached = async () => {
+    let raw;
+    try {
+      raw = await redisClient.get(cacheKey);
+    } catch {
+      throw new AppError(503, "Cache validasi HT tidak dapat dibaca; taruhan ditolak.", "SPORTSBOOK_REGULAR_V1_CACHE_UNAVAILABLE");
+    }
+    if (!raw) return null;
+    let value;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    if (value?.state === "failed") {
+      const code = typeof value.code === "string" && /^SPORTSBOOK_(?:PROVIDER|REGULAR_V1)_[A-Z0-9_]+$/.test(value.code)
+        ? value.code : "SPORTSBOOK_PROVIDER_UNAVAILABLE";
+      throw new AppError(503, "Harga HT tidak dapat diverifikasi langsung. Coba kembali setelah jeda aman.", code);
+    }
+    return isFreshRegularV1TicketValidation(value, leg, Date.now()) ? value : null;
+  };
+
+  const deadline = Date.now() + lockTtlMs + 1_000;
+  while (true) {
+    const cached = await readCached();
+    if (cached) return cached;
+    const token = randomUUID();
+    let acquired;
+    try {
+      acquired = await redisClient.set(lockKey, token, { NX:true, PX:lockTtlMs });
+    } catch {
+      throw new AppError(503, "Lock validasi HT tidak tersedia; taruhan ditolak.", "SPORTSBOOK_REGULAR_V1_CACHE_UNAVAILABLE");
+    }
+    if (acquired) {
+      try {
+        const secondCheck = await readCached();
+        if (secondCheck) return secondCheck;
+        let value;
+        try {
+          value = { state:"verified", ...await validate() };
+        } catch (error) {
+          const code = typeof error?.code === "string" && /^SPORTSBOOK_(?:PROVIDER|REGULAR_V1)_[A-Z0-9_]+$/.test(error.code)
+            ? error.code : "SPORTSBOOK_PROVIDER_UNAVAILABLE";
+          await redisClient.set(cacheKey, JSON.stringify({ state:"failed", code }), { EX:60 });
+          throw error;
+        }
+        if (!isFreshRegularV1TicketValidation(value, leg, Date.now())) {
+          throw new AppError(503, "Respons validasi HT kedaluwarsa; taruhan ditolak.", "SPORTSBOOK_REGULAR_V1_DATA_STALE");
+        }
+        try {
+          await redisClient.set(cacheKey, JSON.stringify(value), { EX:REGULAR_V1_TICKET_VALIDATION_TTL_SECONDS });
+        } catch {
+          throw new AppError(503, "Hasil validasi HT tidak dapat disimpan dengan aman.", "SPORTSBOOK_REGULAR_V1_CACHE_UNAVAILABLE");
+        }
+        return value;
+      } finally {
+        await redisClient.eval(
+          "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",
+          { keys:[lockKey], arguments:[token] }
+        );
+      }
+    }
+    if (Date.now() >= deadline) {
+      throw new AppError(503, "Validasi HT lain masih berjalan; taruhan ditolak dengan aman.", "SPORTSBOOK_REGULAR_V1_VALIDATION_BUSY");
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
 }
 
 export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = Date.now(), maxProviderAgeSeconds = 300) {
@@ -754,6 +984,7 @@ export function verifyProviderBetPrice(providerPayload, leg, storedRow, nowMs = 
     odds: String(outcome.oddsDecimal),
     lineValue: outcome.line == null ? null : String(outcome.line),
     providerGeneratedAt: normalized.providerGeneratedAt,
+    providerTimestampSource: "response.generated_at",
     verifiedAt: new Date(nowMs).toISOString()
   };
 }
@@ -774,7 +1005,47 @@ function createTicketProviderClient(redis, env) {
   });
 }
 
-async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, nowMs, env) {
+function createRegularV1TicketProviderClient(redis, env) {
+  let config;
+  try {
+    config = loadRegularV1Config(env);
+  } catch {
+    throw new AppError(503, "Konfigurasi kuota dan akses Regular v1 Trial tidak valid.", "SPORTSBOOK_REGULAR_V1_CONFIG_INVALID");
+  }
+  if (!config.enabled) {
+    throw new AppError(503, "Feed HT Regular v1 belum diaktifkan dengan baseline kuota terverifikasi.", "SPORTSBOOK_REGULAR_V1_DISABLED");
+  }
+  return new SportradarClient({
+    apiKey:config.apiKey,
+    regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:config.providerQuotaPer30Days,
+    initialCallsUsed30Days:config.initialCallsUsed30Days,
+    requestTimeoutMs:config.requestTimeoutMs
+  },{
+    beforeRequest:async()=>{
+      await waitForRegularV1Request(redis);
+      await reserveRegularV1Call(redis,config,Date.now(),{purpose:"bet"});
+    },
+    onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter)
+  });
+}
+
+async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, nowMs, env, redisClient) {
+  if (leg.providerMarketKey.startsWith("regular-v1:")) {
+    return withRegularV1TicketValidationCache(redisClient, leg, storedRow, async () => {
+      let result;
+      try {
+        result = await providerClient.getRegularSportEventMarkets(leg.providerEventId);
+      } catch (error) {
+        const code = error?.code === "SPORTRADAR_RATE_LIMITED" ? "SPORTSBOOK_PROVIDER_RATE_LIMITED"
+          : error?.code === "REGULAR_V1_BET_REVALIDATION_QUOTA_EXHAUSTED" ||
+            error?.code === "REGULAR_V1_30_DAY_QUOTA_EXHAUSTED"
+            ? "SPORTSBOOK_PROVIDER_QUOTA_EXHAUSTED" : "SPORTSBOOK_PROVIDER_UNAVAILABLE";
+        throw new AppError(503, "Harga HT tidak dapat diverifikasi langsung oleh Regular v1. Taruhan ditolak.", code);
+      }
+      return verifyRegularV1BetPrice(result.body,leg,storedRow,Date.now());
+    }, { requestTimeoutMs:providerClient?.config?.requestTimeoutMs ?? 15_000 });
+  }
   let result;
   try {
     result = await providerClient.getSportEventMarkets(leg.providerEventId, { live: false });
@@ -824,10 +1095,20 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
   const preflightNowMs = Number(dbClock.rows[0].now_ms);
   const preflight = [];
   for (const leg of legs) preflight.push(await loadBettablePrice(query, leg, preflightNowMs, env));
-  const liveClient = providerClient || createTicketProviderClient(redis, env);
+  let v2Client = providerClient && typeof providerClient.getSportEventMarkets === "function"
+    ? providerClient : null;
+  let regularV1Client = providerClient && typeof providerClient.getRegularSportEventMarkets === "function"
+    ? providerClient : null;
   const providerChecks = [];
   for (let index = 0; index < legs.length; index += 1) {
-    providerChecks.push(await revalidateBetPriceWithProvider(liveClient, legs[index], preflight[index].row, Date.now(), env));
+    const leg = legs[index];
+    const isRegularV1 = leg.providerMarketKey.startsWith("regular-v1:");
+    if (isRegularV1 && !regularV1Client) regularV1Client = createRegularV1TicketProviderClient(redis,env);
+    if (!isRegularV1 && !v2Client) v2Client = createTicketProviderClient(redis,env);
+    providerChecks.push(await revalidateBetPriceWithProvider(
+      isRegularV1 ? regularV1Client : v2Client,
+      leg,preflight[index].row,Date.now(),env,redis
+    ));
   }
 
   const ticketId = randomUUID();
@@ -876,10 +1157,13 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
     const amounts = calculateSportsbookBetAmounts(stake, resolved.map(item => item.odds), maxPayout, ticketLimits.label);
     const metadata = {
       requestFingerprint: fingerprint,
-      provider: PROVIDER_PRODUCT,
-      priceVerifiedBy: "sportradar-synchronous-sport-event-markets",
+      provider: [...new Set(resolved.map(item => item.providerProduct))].length === 1
+        ? resolved[0].providerProduct : "mixed-sportradar-products",
+      providerProducts: [...new Set(resolved.map(item => item.providerProduct))],
+      priceVerifiedBy: "sportradar-synchronous-source-specific-sport-event-markets",
       providerVerifiedAt: providerChecks.map(check => check.verifiedAt),
       providerGeneratedAt: providerChecks.map(check => check.providerGeneratedAt),
+      providerTimestampProvenance: providerChecks.map(check => check.providerTimestampSource ?? null),
       acceptedIp: String(ip || "").slice(0, 64),
       acceptedLegCount: resolved.length
     };
@@ -916,14 +1200,14 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
         INSERT INTO sportsbook_v2_ticket_legs(
           id,ticket_id,leg_no,provider_event_id,provider_market_key,provider_market_id,
           provider_market_name,provider_book_id,provider_book_name,provider_selection_key,
-          provider_outcome_name,provider_outcome_type,accepted_odds,source_updated_at,
+          provider_outcome_name,provider_outcome_type,provider_product,accepted_odds,source_updated_at,
           price_received_at,market_code,outcome_code,settlement_rule,mapping_version,line_value,period_code
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
       `, [
         randomUUID(), ticketId, index + 1, row.provider_event_id, row.provider_market_key,
         row.provider_market_id, row.market_name, row.provider_book_id, row.provider_book_name,
         row.provider_selection_key, row.outcome_name, row.outcome_type,
-        row.odds_decimal, row.source_updated_at, row.received_at, row.market_code,
+        row.provider_product, row.odds_decimal, row.source_updated_at, row.received_at, row.market_code,
         outcomeCode, row.settlement_rule, row.mapping_version, row.line_value,
         row.period_code
       ]);
@@ -1009,7 +1293,6 @@ export async function listMemberSportsbookTickets(memberId, { limit = 20, offset
   const result = await query(`
     SELECT t.id,t.invoice,t.stake,t.total_odds::text AS total_odds,
            t.potential_payout,t.status,t.accepted_at,t.settled_at,
-           t.review_required,t.review_reason,
            COALESCE(jsonb_agg(jsonb_build_object(
              'eventId',l.provider_event_id,
              'home',e.home_name,

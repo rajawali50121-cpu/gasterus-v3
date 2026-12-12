@@ -30,7 +30,6 @@ import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
 import { combineSportsbookReadinessWithFeed, createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets, toMemberSportsbookReadiness } from './sportsbook-next/betting-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
-import { acknowledgeSportsbookResultCorrection, listSportsbookResultCorrectionReviews, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
 const route=(method,pattern,handler,options={})=>({method,pattern,handler,...options});
@@ -100,36 +99,6 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
   ok(res,{...readiness,feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null});
 });
-add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
-  await ownerSession(req);
-  const limit=asInt(url.searchParams.get('limit'),50,1,100);
-  ok(res,await listSportsbookResultCorrectionReviews({limit}));
-});
-add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/[^/]+\/acknowledge$/,async({req,res,url})=>{
-  const owner=await ownerSession(req);
-  requireCsrf(req,owner);
-  const segments=url.pathname.split('/');
-  const ticketId=segments[6];
-  const payload=await body(req,8192);
-  const result=await acknowledgeSportsbookResultCorrection({
-    ticketId,actorId:owner.userId,note:payload.note,
-    financiallyReconciled:payload.financiallyReconciled
-  });
-  ok(res,result);
-});
-add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/[^/]+\/void-refund$/,async({req,res,url})=>{
-  const owner=await ownerSession(req);
-  requireCsrf(req,owner);
-  const segments=url.pathname.split('/');
-  const ticketId=segments[6];
-  const payload=await body(req,8192);
-  const result=await ownerVoidRefundPostponedSportsbookTicket({
-    ticketId,actorId:owner.userId,reason:payload.reason,
-    evidenceReference:payload.evidenceReference,
-    confirmFullTicketVoid:payload.confirmFullTicketVoid
-  });
-  ok(res,result);
-});
 add('GET',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,url})=>{
   const member=await memberSession(req);
   const limit=asInt(url.searchParams.get('limit'),20,1,100);
@@ -140,7 +109,7 @@ add('GET',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,url})=>{
       id:row.source_id,invoice:row.ticket_reference,stake:row.stake_amount,
       total_odds:row.total_odds,potential_payout:row.potential_payout,
       actual_payout:row.actual_payout,status:row.status,accepted_at:row.accepted_at,
-      settled_at:row.settled_at,review_required:row.review_required,legs:row.legs
+      settled_at:row.settled_at,legs:row.legs
     })),limit:page.limit,offset:page.offset,total:page.total});
     return;
   }

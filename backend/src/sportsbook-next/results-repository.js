@@ -1,7 +1,5 @@
 import { normalizeSportEventId } from "./results.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function validDate(value) {
   const time = value instanceof Date
     ? value.getTime()
@@ -25,12 +23,6 @@ function providerEventIdFrom(event) {
     normalizeSportEventId(event.providerEventId ?? event.provider_event_id);
 }
 
-function replacedByFrom(event) {
-  const payload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
-  const value = event.replacedBy ?? event.replaced_by ?? payload?.sport_event?.replaced_by;
-  const id = typeof value === "string" ? value : value?.id;
-  return normalizeSportEventId(id);
-}
 
 export function buildSoccerResultCandidateGroups(events, {
   now = Date.now(), bufferMinutes = 150, maxLookbackDays = 7
@@ -41,78 +33,48 @@ export function buildSoccerResultCandidateGroups(events, {
     throw new TypeError("SOCCER_V4_RESULT_CANDIDATE_CONFIG_INVALID");
   }
   const cutoff = nowMs - bufferMinutes * 60_000;
-  const oldestAllowed = nowMs - maxLookbackDays * DAY_MS;
   const groups = new Map();
   const uniqueEvents = new Map();
-  const manualReviewEventIds = [];
-  const manualReviewEvents = [];
   let candidateCount = 0;
   let correctionWatchCount = 0;
 
   for (const event of Array.isArray(events) ? events : []) {
-    const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket;
+    const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket ?? true;
     const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
-    if (hasOpenTicket === false && !correctionWatch) continue;
+    if (hasOpenTicket !== true && !correctionWatch) continue;
     const eventId = providerEventIdFrom(event);
-    if (!eventId) {
-      const rawId = event.providerEventId ?? event.provider_event_id;
-      const kickoff = validDate(event.scheduledAt ?? event.scheduled_at);
-      if (typeof rawId === "string" && kickoff !== null &&
-          kickoff <= cutoff && kickoff < oldestAllowed) {
-        manualReviewEventIds.push(rawId);
-        manualReviewEvents.push({ eventId: rawId, replacedBy: null, reason: "lookback_exceeded" });
-      }
-      continue;
-    }
+    if (!eventId) continue;
     const existing = uniqueEvents.get(eventId);
     const rank = value => {
       const state = String(value.resultStatus ?? value.result_status ?? value.event_status ?? "").toLowerCase();
-      const providerAt = validDate(value.providerGeneratedAt ?? value.provider_generated_at ?? value.source_updated_at);
       const verified = (value.resultVerified ?? value.result_verified ?? value.verified) === true;
-      if (state === "cancelled" || (state === "closed" && verified)) return 3;
-      if (state === "abandoned" || state === "postponed") return 2;
+      if (["cancelled", "abandoned", "postponed"].includes(state) && verified) return 4;
+      if (state === "closed" && verified) return 3;
+      if (["abandoned", "postponed"].includes(state)) return 2;
       return 1;
     };
     if (!existing || rank(event) > rank(existing)) uniqueEvents.set(eventId, { ...event, providerEventId: eventId });
   }
 
   for (const event of uniqueEvents.values()) {
-    const eventId = event.providerEventId;
     const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
     const kickoff = validDate(event.scheduledAt ?? event.scheduled_at);
     if (kickoff === null || kickoff > cutoff) continue;
     const status = String(event.resultStatus ?? event.result_status ?? event.event_status ?? "").toLowerCase();
-    const providerAt = validDate(event.providerGeneratedAt ?? event.provider_generated_at ?? event.source_updated_at);
     const verified = (event.resultVerified ?? event.result_verified ?? event.verified) === true;
-    const isVerifiedFinal = status === "cancelled" || (status === "closed" && verified);
-    const replacedBy = replacedByFrom(event);
-    const providerPayload = parsePayload(event.providerPayload ?? event.provider_payload ?? event.payload);
-    const reviewRequired = event.reviewRequired === true || providerPayload?.soccer_v4?.review_required === true;
-    const reviewReason = providerPayload?.soccer_v4?.review_reason;
-    if (reviewRequired || status === "abandoned" || status === "postponed") {
-      manualReviewEventIds.push(eventId);
-      manualReviewEvents.push({
-        eventId, replacedBy,
-        reason: typeof reviewReason === "string" && reviewReason
-          ? reviewReason
-          : status === "abandoned" ? "abandoned" : status === "postponed" ? "postponed_replaced" : "provider_result_requires_manual_review"
-      });
-      continue;
-    }
+    const isVerifiedFinal = (["cancelled", "abandoned", "postponed"].includes(status) && verified) ||
+      (status === "closed" && verified);
+    const date = new Date(kickoff).toISOString().slice(0, 10);
+
     if (correctionWatch) {
-      const date = new Date(kickoff).toISOString().slice(0, 10);
       groups.set(date, (groups.get(date) || 0) + 1);
       correctionWatchCount += 1;
       continue;
     }
     if (isVerifiedFinal) continue;
-    if (kickoff < oldestAllowed) {
-      manualReviewEventIds.push(eventId);
-      manualReviewEvents.push({ eventId, replacedBy: null, reason: "lookback_exceeded" });
-      continue;
-    }
 
-    const date = new Date(kickoff).toISOString().slice(0, 10);
+    // Keep every unresolved ticket in automatic result polling, even beyond the ordinary lookback.
+    // The worker's provider quota guard remains authoritative for every request.
     groups.set(date, (groups.get(date) || 0) + 1);
     candidateCount += 1;
   }
@@ -120,10 +82,7 @@ export function buildSoccerResultCandidateGroups(events, {
   return {
     dates: [...groups.keys()].sort(),
     candidateCount,
-    correctionWatchCount,
-    manualReviewCount: manualReviewEvents.length,
-    manualReviewEventIds,
-    manualReviewEvents
+    correctionWatchCount
   };
 }
 
@@ -215,8 +174,8 @@ export async function persistSoccerResultRevisions(results) {
         ...(result.payload ?? {}),
         soccer_v4: {
           replaced_by: result.replacedBy ?? null,
-          review_required: result.reviewRequired === true,
-          review_reason: result.reviewReason ?? null,
+          validation_required: result.validationRequired === true,
+          validation_reason: result.validationReason ?? null,
           score_period: result.scorePeriod ?? "NORMAL_TIME",
           decided_by_fed: result.decidedByFederation === true,
           scout_abandoned: result.scoutAbandoned === true,
@@ -268,32 +227,6 @@ export async function persistSoccerResultRevisions(results) {
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) projected += 1;
       if (result.verified === true) verified += 1;
-      if (projection.rowCount && result.reviewRequired === true &&
-          (result.status === "abandoned" || result.status === "postponed" || result.status === "closed")) {
-        const reviewReason = result.status === "abandoned"
-          ? "PROVIDER_EVENT_ABANDONED"
-          : result.status === "postponed"
-            ? (typeof result.replacedBy === "string" && result.replacedBy
-              ? "PROVIDER_EVENT_POSTPONED_REPLACED"
-              : "PROVIDER_EVENT_POSTPONED")
-            : result.decidedByFederation
-              ? "PROVIDER_RESULT_DECIDED_BY_FEDERATION"
-              : result.scoutAbandoned
-                ? "PROVIDER_RESULT_SCOUT_ABANDONED"
-                : "PROVIDER_RESULT_REQUIRES_MANUAL_REVIEW";
-        await client.query(`
-          UPDATE sportsbook_v2_tickets t
-          SET review_required=TRUE,
-              review_reason=$2,
-              review_detected_at=COALESCE(review_detected_at,now())
-          WHERE t.status='OPEN'
-            AND EXISTS (
-              SELECT 1 FROM sportsbook_v2_ticket_legs l
-              WHERE l.ticket_id=t.id AND l.provider_event_id=$1
-            )
-            AND t.review_required=FALSE
-        `, [storageEventId, reviewReason]);
-      }
     }
     return { received: results.length, inserted, duplicates, projected, verified };
   });

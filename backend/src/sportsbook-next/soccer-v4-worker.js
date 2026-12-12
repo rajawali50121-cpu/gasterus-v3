@@ -74,8 +74,7 @@ async function runCycle(config, client) {
     const status = { attemptedAt: completedAt, cycleComplete: true, dates: cycleResults.length,
       date: cycleResults[0]?.date || null, candidates: candidateResult.candidateCount,
       correctionWatchRequired: candidateResult.correctionWatchCount,
-      manualReviewRequired: candidateResult.manualReviewCount, manualReviewEventIds: candidateResult.manualReviewEventIds,
-      manualReviewEvents: candidateResult.manualReviewEvents, cycleResults,
+      cycleResults,
       pagination: { complete: cycleResults.every(item => item.pagination.complete) },
       calls: client.cycleCalls, received: receivedTotal, projected: projectedTotal,
       revisionInserted: insertedTotal, revisionDuplicates: duplicateTotal, verified: verifiedTotal };

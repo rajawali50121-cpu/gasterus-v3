@@ -82,6 +82,7 @@ jobs:
           node backend/migrations/verify-sportsbook-v2-go-live.js
       - name: Build isolated sportsbook worker images
         run: |
+          docker build --pull -f deploy/Dockerfile.sportsbook-v2-worker -t gasterus-sportsbook-v2-worker:ci .
           docker build --pull -f deploy/Dockerfile.soccer-v4-worker -t gasterus-soccer-v4-worker:ci .
           docker build --pull -f deploy/Dockerfile.sportsbook-settlement-worker -t gasterus-sportsbook-settlement-worker:ci .
       - name: Check backend source syntax
@@ -99,6 +100,10 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           WORKER_SHUTDOWN_DB_INTEGRATION: "true"
         run: node --test backend/tests/worker-shutdown.integration.test.js
+      - name: Run Regular v1 Redis quota Lua integration
+        env:
+          REDIS_URL: redis://localhost:6379/0
+        run: node --test backend/tests/sportsbook-next-regular-v1-redis.integration.test.js
       - name: Run PostgreSQL sportsbook settlement integration
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test

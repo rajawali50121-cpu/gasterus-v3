@@ -56,7 +56,7 @@ export function evaluateSoccerMarketLeg({ marketCode, settlementRule, outcomeCod
   }
 
   const status = String(result.status || "").toLowerCase();
-  if (status === "cancelled") return "VOID";
+  if (["cancelled", "abandoned", "postponed"].includes(status)) return "VOID";
   if (!Number.isInteger(result.homeScore) || result.homeScore < 0 ||
       !Number.isInteger(result.awayScore) || result.awayScore < 0) return null;
 

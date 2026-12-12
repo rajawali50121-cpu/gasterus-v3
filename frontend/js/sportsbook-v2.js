@@ -185,6 +185,7 @@ function formatOdds(value){
 }
 function marketTitle(market){
   const id=String(market?.id||"");
+  if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT")return "1X2";
   if(id==="sr:market:16")return "VOOR";
   if(id==="sr:market:18")return "ATAS / BAWAH";
   if(id==="sr:market:1")return "1X2";
@@ -193,6 +194,7 @@ function marketTitle(market){
 function marketSubtitle(market){
   const id=String(market?.id||"");
   const period=market?.periodCode==="HT"||/first half|1st half|1x2_half_time/i.test(String(market?.name||""))?"HT":"FT";
+  if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&period==="HT")return "HASIL BABAK PERTAMA · HT";
   if(id==="sr:market:16")return `HANDICAP · ${period}`;
   if(id==="sr:market:18")return `TOTAL GOL · ${period}`;
   if(id==="sr:market:1")return period==="HT"?"HASIL BABAK PERTAMA · HT":"HASIL AKHIR · FT";
@@ -421,7 +423,7 @@ function makeLeg(event,market,book,outcome){
 function renderEvent(event){
   const card=el("article","event");
   const markets=(event.markets||[]).filter(market=>marketFilterSelect?.value!=="verified"||marketHasVerifiedOutcome(market)).slice().sort((a,b)=>{
-    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2};
+    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
     return (order[String(a.id)]??9)-(order[String(b.id)]??9);
   });
   const top=el("div","event-top");
@@ -442,7 +444,10 @@ function renderEvent(event){
   meta.append(el("strong","match-time",scheduleLabel(event.scheduled)));
   body.append(meta);card.append(body);
 
-  const preferred=markets.filter(market=>["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)));
+  const preferred=markets.filter(market=>
+    ["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)) ||
+    (String(market.id)==="102" && market.providerProduct === "oddscomparison-regular-v1" && market.periodCode === "HT")
+  );
   const primary=preferred.length?preferred:markets.slice(0,3);
   const extras=markets.filter(market=>!primary.includes(market));
   const grid=el("div","market-grid");
@@ -469,9 +474,7 @@ function renderTicket(ticket){
   header.append(el("strong","",ticket.invoice));
   const status=el("span",`ticket-status status-${String(ticket.status||"").toLowerCase()}`,ticket.status);
   header.append(status);
-  if(ticket.review_required===true)header.append(el("span","ticket-status status-review","REVIEW"));
   card.append(header);
-  if(ticket.review_required===true)card.append(el("div","ticket-review-note","Hasil pertandingan mengalami pembaruan dari provider dan sedang diperiksa operator. Tidak ada perubahan saldo otomatis selama pemeriksaan."));
   card.append(el("div","ticket-meta",`Dipasang ${new Date(ticket.accepted_at).toLocaleString("id-ID")} · Taruhan ${money(Number(ticket.stake))}`));
   card.append(el("div","ticket-meta",`Total odds ${Number(ticket.total_odds).toFixed(4)} · Potensi payout ${money(Number(ticket.potential_payout))}`));
   for(const leg of (ticket.legs||[])){
