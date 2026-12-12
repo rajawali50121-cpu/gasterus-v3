@@ -493,7 +493,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
       const parsed=new URL(String(url));
       offsets.push(Number(parsed.searchParams.get("start")));
       const rows=offsets.length===1
-        ? Array.from({length:100},(_,i)=>({sport_event:{id:"sr:sport_event:"+i},markets:[]}))
+        ? Array.from({length:100},(_,i)=>({id:"sr:sport_event:"+i,scheduled:"2026-12-11T12:00:00Z",markets:[]}))
         : [];
       return {ok:true,status:200,headers:{get:()=>null},json:async()=>({sport_events:rows})};
     }
