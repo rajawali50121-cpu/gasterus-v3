@@ -247,6 +247,68 @@ export class SportradarClient {
     return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/markets`);
   }
 
+  async requestXmlProbe(baseUrl, path, query = {}) {
+    if (!this.beforeRequest && this.callsUsed30Days >= this.config.maxCallsPer30Days) {
+      throw providerError("SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", {
+        quotaScope:"30_days",quotaUsed:this.callsUsed30Days,quotaLimit:this.config.maxCallsPer30Days
+      });
+    }
+    const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
+    for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
+    if (this.beforeRequest) await this.beforeRequest();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),this.config.requestTimeoutMs);
+    this.calls.push(this.now());
+    try {
+      const response = await this.fetch(url,{
+        method:"GET",
+        headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
+        signal:controller.signal
+      });
+      const body = await response.text().catch(()=>null);
+      const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\s/>])[^>]*>/gi)].map(match => match[0]) : [];
+      const ids = tags.map(tag => tag.match(/\bid=["\x27]([^"\x27]+)["\x27]/i)?.[1] ?? null);
+      const headers = response.headers;
+      const diagnostics = {
+        responseFormat:"xml",
+        xmlEventCount:tags.length,
+        xmlBoundaryIds:{first:ids.find(Boolean) ?? null,last:[...ids].reverse().find(Boolean) ?? null},
+        rawTextLength:typeof body === "string" ? body.length : null,
+        contentType:headers.get("content-type"),
+        cacheControl:headers.get("cache-control"),
+        etag:headers.get("etag"),
+        responseDate:headers.get("date"),
+        xCache:headers.get("x-cache"),
+        pagination:{
+          maxResults:headers.get("x-max-results"),
+          offset:headers.get("x-offset"),
+          result:headers.get("x-result")
+        }
+      };
+      try {
+        this.onResponse?.({
+          httpStatus:response.status,requestPath:path,
+          requestPagination:{start:query.start ?? null,limit:query.limit ?? null},
+          ...diagnostics
+        });
+      } catch { /* diagnostics must not alter request behavior */ }
+      if (response.status === 429) {
+        const retryAfter = headers.get("retry-after");
+        try { await this.onRateLimit?.({retryAfter,httpStatus:429}); } catch { /* retain original error */ }
+        throw providerError("SPORTRADAR_RATE_LIMITED","Sportradar rate limit reached (HTTP 429)",{
+          httpStatus:429,retryAfter,originId:headers.get("x-origin-id")
+        });
+      }
+      if (!response.ok) throw safeProviderError(response.status,{originId:headers.get("x-origin-id")});
+      if (typeof body !== "string" || body.length === 0) {
+        throw providerError("SPORTRADAR_INVALID_XML","Sportradar returned an empty or unreadable XML response");
+      }
+      return {body,headers,diagnostics};
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   getRegularDailySchedule(sportId, date, { start = 0, limit = 100 } = {}) {
     if (typeof sportId !== "string" || !/^sr:sport:\d+$/.test(sportId) ||
         typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -332,19 +394,33 @@ export class SportradarClient {
         }
         if (!retriedOffsets.has(start) && pages < maxPages) {
           retriedOffsets.add(start);
-          continue;
+          const xmlProbe = await this.requestXmlProbe(this.config.regularBaseUrl,
+            "sports/" + encodeUrnPathSegment(sportId) + "/" + encodeURIComponent(date) + "/schedule",
+            {start,limit:pageSize});
+          const xmlHeaders = xmlProbe.headers;
+          throw providerError(
+            "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
+            "Regular v1 JSON page count mismatch; XML representation was probed but not ingested",
+            {
+              offset:start,
+              limit:pageSize,
+              pageEventCount:rows.length,
+              resultHeader:returned,
+              maxResultsHeader:total,
+              xmlProbe:{
+                ...xmlProbe.diagnostics,
+                resultHeader:xmlHeaders.get("x-result") == null ? null : Number(xmlHeaders.get("x-result")),
+                offsetHeader:xmlHeaders.get("x-offset") == null ? null : Number(xmlHeaders.get("x-offset")),
+                maxResultsHeader:xmlHeaders.get("x-max-results") == null ? null : Number(xmlHeaders.get("x-max-results"))
+              },
+              xmlProbeOnly:true
+            }
+          );
         }
         throw providerError(
           "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-          "Regular v1 X-Result still does not match the JSON event array after one retry",
-          {
-            offset:start,
-            limit:pageSize,
-            pageEventCount:rows.length,
-            resultHeader:returned,
-            maxResultsHeader:total,
-            retryAttempted:true
-          }
+          "Regular v1 X-Result does not match the JSON event array after the XML diagnostic probe",
+          {offset:start,limit:pageSize,pageEventCount:rows.length,resultHeader:returned,maxResultsHeader:total}
         );
       }
       if (total != null) {
