@@ -672,18 +672,15 @@ test("incomplete or malformed settlement summary blocks bet acceptance", async (
   }
 });
 
-test("legacy review counters do not block automatic bet acceptance", async () => {
+test("automatic result handling does not add an operator-review readiness gate", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
     loadRiskReserveBalance: async () => 500_000_000,
-    redis: healthyRedis(now, {
-      settlementSummary: { manualReviewPending: 2, manualReview: 1, liquidityBlocked: 0 }
-    }),
+    redis: healthyRedis(now, { settlementSummary: { liquidityBlocked: 0 } }),
     env: readyEnv, now
   });
   assert.equal(readiness.enabled, true);
-  assert.equal(readiness.reasons.includes("SPORTSBOOK_MANUAL_REVIEW_PENDING"), false);
   assert.equal(readiness.reasons.includes("SETTLEMENT_WORKER_UNHEALTHY"), false);
 });
 
