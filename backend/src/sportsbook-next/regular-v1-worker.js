@@ -26,6 +26,7 @@ const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const FAILED_ATTEMPT_BACKOFF_MS = 12 * 60 * 60 * 1000;
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -38,14 +39,13 @@ export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, p
       !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) {
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
   }
-  const interval = pollIntervalMs;
-  const hasRecentAttempt = Number.isFinite(lastAttempt) && lastAttempt > 0 &&
-    lastAttempt <= now && now - lastAttempt < interval;
-  if (hasRecentAttempt) return false;
-
   const hasSuccessfulSnapshot = Number.isFinite(lastSuccess) && lastSuccess > 0;
+  const hasAttempt = Number.isFinite(lastAttempt) && lastAttempt > 0;
+  if (hasAttempt && lastAttempt > now) return false;
+  const failedSinceSuccess = hasAttempt && (!hasSuccessfulSnapshot || lastAttempt > lastSuccess);
+  if (failedSinceSuccess) return now - lastAttempt >= FAILED_ATTEMPT_BACKOFF_MS;
   if (!hasSuccessfulSnapshot) return true;
-  return now - lastSuccess >= interval;
+  return now - lastSuccess >= pollIntervalMs;
 }
 
 async function readDateCache(date) {
@@ -193,6 +193,7 @@ async function main() {
       httpStatus:details.httpStatus,requestPath:details.requestPath,
       requestPagination:details.requestPagination,pagination:details.pagination,
       providerGeneratedAt:details.providerGeneratedAt,eventBoundaryIds:details.eventBoundaryIds,
+      regularMarketCoverage:details.regularMarketCoverage,
       responseFormat:details.responseFormat,xmlEventCount:details.xmlEventCount,
       xmlBoundaryIds:details.xmlBoundaryIds,rawTextLength:details.rawTextLength,
       cacheControl:details.cacheControl,etag:details.etag,responseDate:details.responseDate,xCache:details.xCache,
@@ -211,10 +212,12 @@ async function main() {
   });
 
   while (!stopping) {
+    let nextPollDelayMs = config.pollIntervalMs;
     try {
       const result = await runCycle(config,client);
       logger.info("Sportradar Regular v1 HT sync completed",result);
     } catch (error) {
+      nextPollDelayMs = FAILED_ATTEMPT_BACKOFF_MS;
       const quota = await getRegularV1QuotaUsage(redis,config).catch(()=>null);
       const status = {
         healthy:false,attemptedAt:new Date().toISOString(),
@@ -238,7 +241,7 @@ async function main() {
       await redis.set(STATUS_KEY,JSON.stringify(status),{EX:900}).catch(()=>{});
       logger.warn("Sportradar Regular v1 HT sync stopped safely",status);
     }
-    await sleep(config.pollIntervalMs,undefined,{signal:shutdown.signal}).catch(()=>{});
+    await sleep(nextPollDelayMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
 }
 
