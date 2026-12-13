@@ -594,6 +594,7 @@ export async function acknowledgeSportsbookResultCorrection({
       "SPORTSBOOK_REVIEW_FINANCIAL_RECONCILIATION_REQUIRED");
 
     const reviewedSnapshot = legs.map(row => buildSoccerResultSnapshot(row));
+    const settlementMetadata = parseProviderPayload(ticket.settlement_metadata);
     const revisionNoResult = await client.query(`
       SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
       FROM sportsbook_v2_settlement_revisions
@@ -612,9 +613,10 @@ export async function acknowledgeSportsbookResultCorrection({
       revisionId,ticket.id,revisionNo,ticket.settlement_status,payout,
       ticket.settlement_ledger_transaction_id,JSON.stringify(resultRevisionIds),actorId,
       JSON.stringify({
+        ...settlementMetadata,
         invoice:ticket.invoice,note:cleanNote,evidenceReference:cleanEvidence,
         reviewedResultSnapshot:reviewedSnapshot,financialImpact:"NONE",
-        previousSettlementMetadata:parseProviderPayload(ticket.settlement_metadata)
+        previousSettlementMetadata:settlementMetadata
       })
     ]);
 
