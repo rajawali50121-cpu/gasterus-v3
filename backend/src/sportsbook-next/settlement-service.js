@@ -191,13 +191,13 @@ async function detectSettledResultCorrections(client) {
     const metadata = parseProviderPayload(row.metadata);
     const settledRows = Array.isArray(metadata.resultPayloads) ? metadata.resultPayloads : [];
     const settled = settledRows.find(item => item.providerEventId === row.provider_event_id);
-    if (!settled) continue;
     const reviewedRows = Array.isArray(row.reviewed_result_snapshot)
       ? row.reviewed_result_snapshot
       : parseProviderPayload(row.reviewed_result_snapshot);
     const reviewed = Array.isArray(reviewedRows)
       ? reviewedRows.find(item => item.providerEventId === row.provider_event_id)
       : null;
+    if (!settled && !reviewed) continue;
     const current = buildSoccerResultSnapshot(row);
     if (hasSettledSoccerResultChanged(reviewed || settled, current)) {
       const eventIds = changedEventsByTicket.get(row.ticket_id) || new Set();
