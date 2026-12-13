@@ -197,7 +197,7 @@ async function flagSettledResultCorrectionForEvent(client, eventId, result, payl
     await client.query(`
       INSERT INTO sportsbook_v2_result_review_events(
         ticket_id,provider_event_id,review_reason,review_detected_at
-      ) VALUES($1,$2,'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',$3)
+      ) VALUES($1,regexp_replace($2,'^sr:match:','sr:sport_event:'),'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',$3)
       ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
       SET review_reason=EXCLUDED.review_reason,
           review_detected_at=LEAST(
@@ -234,7 +234,7 @@ async function flagOpenEventReviewForEvent(client, eventId, status) {
     INSERT INTO sportsbook_v2_result_review_events(
       ticket_id,provider_event_id,review_reason,review_detected_at
     )
-    SELECT affected.id,$1,$2,now()
+    SELECT affected.id,regexp_replace($1,'^sr:match:','sr:sport_event:'),$2,now()
     FROM affected
     ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
     SET review_reason=EXCLUDED.review_reason
