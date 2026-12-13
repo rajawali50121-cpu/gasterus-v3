@@ -4,7 +4,11 @@ import { randomUUID } from "node:crypto";
 import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection } from "../src/sportsbook-next/settlement-service.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import { createSportsbookTicket, __sportsbookBetting } from "../src/sportsbook-next/betting-service.js";
+import {
+  createSportsbookTicket,
+  assertNoPendingSportsbookEventReview,
+  __sportsbookBetting
+} from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
@@ -503,6 +507,12 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(first.manualReview, 2);
     assert.equal(first.reviewPending, 2);
 
+    await assert.rejects(
+      assertNoPendingSportsbookEventReview(pool,[abandonedEvent.eventId]),
+      error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING"
+    );
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[win.eventId]),true);
+
     const sameOutcomeCorrection = await persistSoccerResultRevisions([{
       eventId: win.eventId,
       source: "sportradar-soccer-v4",
@@ -519,6 +529,11 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }
     }]);
     assert.equal(sameOutcomeCorrection.correctionReviewsFlagged, 1);
+    await assert.rejects(
+      assertNoPendingSportsbookEventReview(pool,[win.eventId]),
+      error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING"
+    );
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[parlayWin.eventId]),true);
     const pendingReviewList = await listSportsbookResultCorrectionReviews({ limit: 20 });
     assert.ok(pendingReviewList.reviews.some(row => row.id === winTicket));
     const sameOutcomeAcknowledgement = await acknowledgeSportsbookResultCorrection({
