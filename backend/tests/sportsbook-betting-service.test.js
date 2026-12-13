@@ -424,24 +424,30 @@ test("event-scoped result review guard blocks only matching events and fails clo
   let databaseUnavailable = false;
   const client = {
     async query(sql, params) {
-      assert.match(sql, /provider_event_id=ANY\(\$1::text\[\]\)/);
       assert.deepEqual(params, [[blockedEventId]]);
       if (databaseUnavailable) throw new Error("database unavailable");
-      return {
-        rows: blockedEventId === params[0][0]
-          ? [{ provider_event_id:blockedEventId,review_reason:"PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT" }]
-          : []
-      };
+      if (sql.includes("FROM sportsbook_v2_events")) return { rows:[{provider_event_id:blockedEventId}] };
+      assert.match(sql, /FROM sportsbook_v2_result_review_events/);
+      assert.match(sql, /provider_event_id=ANY\(\$1::text\[\]\)/);
+      return { rows:[{provider_event_id:blockedEventId,review_reason:"PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT"}] };
     }
   };
   const healthyClient = {
     async query(sql, params) {
-      assert.match(sql, /provider_event_id=ANY\(\$1::text\[\]\)/);
       assert.deepEqual(params, [[healthyEventId]]);
+      if (sql.includes("FROM sportsbook_v2_events")) return { rows:[{provider_event_id:healthyEventId}] };
+      assert.match(sql, /FROM sportsbook_v2_result_review_events/);
+      assert.match(sql, /provider_event_id=ANY\(\$1::text\[\]\)/);
       return { rows:[] };
     }
   };
+  const preflightQuery = async (sql, params) => {
+    assert.match(sql, /FROM sportsbook_v2_result_review_events/);
+    assert.deepEqual(params, [[healthyEventId]]);
+    return { rows:[] };
+  };
   assert.equal(await assertNoPendingSportsbookEventReview(healthyClient,[healthyEventId]),true);
+  assert.equal(await assertNoPendingSportsbookEventReview(preflightQuery,[healthyEventId]),true);
   await assert.rejects(
     assertNoPendingSportsbookEventReview(client,[blockedEventId]),
     error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING" &&
