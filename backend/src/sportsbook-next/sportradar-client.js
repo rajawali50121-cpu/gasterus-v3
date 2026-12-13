@@ -477,7 +477,7 @@ export class SportradarClient {
     }
   }
 
-  getRegularDailySchedule(sportId, date, { start = 0, limit = 100 } = {}) {
+  getRegularDailySchedule(sportId, date, { start = 0, limit = 99 } = {}) {
     if (typeof sportId !== "string" || !/^sr:sport:\d+$/.test(sportId) ||
         typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
         !Number.isSafeInteger(start) || start < 0 ||
