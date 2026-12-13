@@ -21,13 +21,14 @@ const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v1";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
 const HEARTBEAT_KEY = "sportsbook:regular-v1:heartbeat:v1";
 const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:";
-const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:";
+const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v2:";
 const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
+const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
 const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v2:";
 const shutdown = new AbortController();
 let stopping = false;
@@ -136,6 +137,15 @@ async function readDateCache(date) {
   }
 }
 
+export function isRegularV1DateCacheReady(cache, date, now = Date.now()) {
+  if (!cache || cache.date !== date || cache.complete !== true ||
+      cache.persisted !== true || cache.pagination?.complete !== true ||
+      !Array.isArray(cache.events) || !Number.isFinite(now)) return false;
+  const fetchedAt = Date.parse(String(cache.fetchedAt || ""));
+  return Number.isFinite(fetchedAt) && fetchedAt <= now + 60_000 &&
+    now - fetchedAt <= MAX_DATE_CACHE_AGE_MS;
+}
+
 async function persistDateCache(date, cache, { recovered = false } = {}) {
   const fetchedAt = new Date(cache.fetchedAt);
   if (!Number.isFinite(fetchedAt.getTime())) throw new Error("REGULAR_V1_DATE_CACHE_TIMESTAMP_INVALID");
@@ -216,26 +226,43 @@ async function runCycle(config, client) {
   try {
     const now = Date.now();
     const candidates = [];
+    const blockedDates = [];
     for (let day=0;day<=config.daysAhead;day+=1) {
       const date = utcDate(day,now);
       const cache = await readDateCache(date);
       let lastSuccess = Number(await redis.get(SUCCESS_PREFIX + date) || 0);
       const lastAttempt = Number(await redis.get(ATTEMPT_PREFIX + date) || 0);
       const fetchedAt = Date.parse(String(cache?.fetchedAt || ""));
+      let cacheReady = isRegularV1DateCacheReady(cache,date,now);
       if (cache && cache.persisted !== true && Number.isFinite(fetchedAt) &&
           fetchedAt <= now + 60_000 && now - fetchedAt <= 26 * 60 * 60 * 1000) {
         await persistDateCache(date,cache,{ recovered:true });
+        cacheReady = true;
         lastSuccess = fetchedAt;
       } else if (cache?.persisted === true && (!lastSuccess || lastSuccess <= 0) &&
           Number.isFinite(fetchedAt) && fetchedAt <= now + 60_000) {
         await redis.set(SUCCESS_PREFIX + date,String(fetchedAt),{EX:CACHE_TTL_SECONDS});
         lastSuccess = fetchedAt;
       }
-      if (await shouldRefreshRegularV1Date(
+      const failureState = await readRegularV1FailureState(redis,date);
+      const failureBackoffActive = failureState?.consecutiveFailures > 0 &&
+        now < failureState.nextEligibleAt;
+      if (failureBackoffActive) {
+        if (!cacheReady) blockedDates.push({date,nextEligibleAt:failureState.nextEligibleAt});
+        continue;
+      }
+      if (!cacheReady || await shouldRefreshRegularV1Date(
         day,now,lastSuccess,lastAttempt,config.pollIntervalMs,date,redis
       )) {
         candidates.push({date,day});
       }
+    }
+
+    if (blockedDates.length) {
+      const error = new Error("REGULAR_V1_REQUIRED_DATE_CACHE_BLOCKED_BY_BACKOFF");
+      error.code = error.message;
+      error.blockedDates = blockedDates;
+      throw error;
     }
 
     const results = [];
@@ -343,6 +370,7 @@ async function main() {
         errorName:String(error?.name || "Error").slice(0,80),
         errorMessage:String(error?.message || "").slice(0,240),
         cacheDiagnostics:Array.isArray(error?.cacheDiagnostics) ? error.cacheDiagnostics : null,
+        blockedDates:Array.isArray(error?.blockedDates) ? error.blockedDates : null,
         paginationDiagnostics:error?.code?.startsWith("SPORTRADAR_REGULAR_PAGINATION_") ||
           error?.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID" ? {
           offset:error.offset ?? null,
