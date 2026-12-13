@@ -62,7 +62,8 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   const config = loadRegularV1Config(enabledEnv);
   assert.equal(config.enabled,true);
   assert.equal(config.regularBaseUrl,"https://api.sportradar.com/oddscomparison-rowt1/en/eu");
-  assert.equal(config.pageSize,100);
+  assert.equal(config.pageSize,99);
+  assert.equal(loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_PAGE_SIZE:"100" }).pageSize,99);
   assert.equal(config.maxPagesPerDate,12);
   assert.equal(config.providerQuotaPer30Days,1000);
   assert.equal(config.internalMaxCallsPer30Days,800);
@@ -107,17 +108,20 @@ test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle
   }
 });
 
-test("Regular v1 throttles failed first snapshots across worker restarts and successful snapshots for 72 hours", () => {
+test("Regular v1 throttles failed attempts for 12 hours and successful snapshots for 72 hours", () => {
   const now=Date.parse("2026-12-11T12:00:00.000Z");
-  const interval=72*60*60*1000;
+  const failedBackoff=12*60*60*1000;
+  const pollInterval=72*60*60*1000;
   for (let offset=0;offset<=3;offset+=1) {
     assert.equal(shouldRefreshRegularV1Date(offset,now,0,0),true);
     assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-1),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-interval),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-1,0),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval,0),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval+1,0),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval,now-1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-failedBackoff+1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-failedBackoff),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-1,now-1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-pollInterval,0),true);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-pollInterval+1,0),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-pollInterval,now-failedBackoff+1),false);
+    assert.equal(shouldRefreshRegularV1Date(offset,now,now-pollInterval,now-failedBackoff),true);
   }
 });
 
@@ -278,7 +282,7 @@ test("Regular v1 schedule client uses the official sport/date schedule.json endp
   const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-11");
   assert.equal(result.pagination.complete,true);
   assert.equal(requestedUrl,
-    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sports/sr:sport:1/2026-12-11/schedule.json?start=0&limit=100");
+    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sports/sr:sport:1/2026-12-11/schedule.json?start=0&limit=99");
 });
 
 test("Regular v1 does not retry HTTP 429 and applies the shared provider cooldown once", async () => {
