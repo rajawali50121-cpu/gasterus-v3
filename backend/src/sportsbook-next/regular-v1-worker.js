@@ -26,7 +26,9 @@ const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const FAILED_ATTEMPT_BACKOFF_MS = 12 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:";
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -34,18 +36,92 @@ function utcDate(offset, now = Date.now()) {
   return new Date(now + offset * DAY_MS).toISOString().slice(0, 10);
 }
 
-export function shouldRefreshRegularV1Date(day, now, lastSuccess, lastAttempt, pollIntervalMs = 72 * 60 * 60 * 1000) {
+function parseRegularV1FailureState(raw) {
+  if (!raw) return null;
+  try {
+    const state = JSON.parse(raw);
+    const consecutiveFailures = Number(state?.consecutiveFailures);
+    const nextEligibleAt = Number(state?.nextEligibleAt);
+    if (!Number.isSafeInteger(consecutiveFailures) || consecutiveFailures < 0 ||
+        !Number.isFinite(nextEligibleAt) || nextEligibleAt < 0) return null;
+    return { consecutiveFailures, nextEligibleAt };
+  } catch {
+    return null;
+  }
+}
+
+async function readRegularV1FailureState(redisClient, date) {
+  return parseRegularV1FailureState(await redisClient.get(FAILURE_STATE_PREFIX + date));
+}
+
+export function regularV1FailureBackoffMs(consecutiveFailures) {
+  if (!Number.isSafeInteger(consecutiveFailures) || consecutiveFailures < 1) {
+    throw new TypeError("REGULAR_V1_FAILURE_COUNT_INVALID");
+  }
+  return Math.min(MAX_FAILURE_BACKOFF_MS, HOUR_MS * (2 ** Math.min(consecutiveFailures - 1, 16)));
+}
+
+export async function recordRegularV1Failure(redisClient, date, error, now = Date.now()) {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(date)) || !Number.isFinite(now)) {
+    throw new TypeError("REGULAR_V1_FAILURE_STATE_ARGS_INVALID");
+  }
+  const previous = await readRegularV1FailureState(redisClient, date);
+  const consecutiveFailures = (previous?.consecutiveFailures ?? 0) + 1;
+  const nextEligibleAt = now + regularV1FailureBackoffMs(consecutiveFailures);
+  const state = {
+    consecutiveFailures,
+    nextEligibleAt,
+    lastFailureAt: now,
+    lastErrorCode: String(error?.code || "REGULAR_V1_SYNC_FAILED").slice(0, 100)
+  };
+  await redisClient.set(FAILURE_STATE_PREFIX + date, JSON.stringify(state), { EX:CACHE_TTL_SECONDS });
+  return state;
+}
+
+async function resetRegularV1FailureState(redisClient, date, now = Date.now()) {
+  await redisClient.set(FAILURE_STATE_PREFIX + date, JSON.stringify({
+    consecutiveFailures:0,
+    nextEligibleAt:0,
+    lastSuccessAt:now
+  }), { EX:CACHE_TTL_SECONDS });
+}
+
+export async function shouldRefreshRegularV1Date(
+  day, now, lastSuccess, lastAttempt,
+  pollIntervalMs = 72 * 60 * 60 * 1000,
+  date = null, redisClient = redis
+) {
   if (!Number.isSafeInteger(day) || day < 0 || day > 3 ||
-      !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) {
+      !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 ||
+      (date !== null && !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(date)))) {
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
+  }
+  const failureState = date ? await readRegularV1FailureState(redisClient, date) : null;
+  if (failureState?.consecutiveFailures > 0) {
+    return now >= failureState.nextEligibleAt;
   }
   const hasSuccessfulSnapshot = Number.isFinite(lastSuccess) && lastSuccess > 0;
   const hasAttempt = Number.isFinite(lastAttempt) && lastAttempt > 0;
   if (hasAttempt && lastAttempt > now) return false;
   const failedSinceSuccess = hasAttempt && (!hasSuccessfulSnapshot || lastAttempt > lastSuccess);
-  if (failedSinceSuccess) return now - lastAttempt >= FAILED_ATTEMPT_BACKOFF_MS;
+  // Legacy attempt keys created before persistent failure state get a conservative
+  // one-hour cooldown so a deployment/restart cannot immediately repeat a failed call.
+  if (failedSinceSuccess) return now - lastAttempt >= HOUR_MS;
   if (!hasSuccessfulSnapshot) return true;
   return now - lastSuccess >= pollIntervalMs;
+}
+
+async function getNextRegularV1RetryAt(config, now = Date.now()) {
+  let earliest = null;
+  for (let day = 0; day <= config.daysAhead; day += 1) {
+    const date = utcDate(day, now);
+    const state = await readRegularV1FailureState(redis, date);
+    if (state?.consecutiveFailures > 0 && state.nextEligibleAt > now &&
+        (earliest === null || state.nextEligibleAt < earliest)) {
+      earliest = state.nextEligibleAt;
+    }
+  }
+  return earliest;
 }
 
 async function readDateCache(date) {
@@ -137,7 +213,9 @@ async function runCycle(config, client) {
         await redis.set(SUCCESS_PREFIX + date,String(fetchedAt),{EX:CACHE_TTL_SECONDS});
         lastSuccess = fetchedAt;
       }
-      if (shouldRefreshRegularV1Date(day,now,lastSuccess,lastAttempt,config.pollIntervalMs)) {
+      if (await shouldRefreshRegularV1Date(
+        day,now,lastSuccess,lastAttempt,config.pollIntervalMs,date,redis
+      )) {
         candidates.push({date,day});
       }
     }
@@ -146,13 +224,24 @@ async function runCycle(config, client) {
     for (const candidate of candidates) {
       if (client.calls.length >= config.maxCallsPerCycle) break;
       await redis.set(ATTEMPT_PREFIX + candidate.date,String(now),{EX:CACHE_TTL_SECONDS});
-      results.push(await fetchDate(config,client,candidate.date));
+      try {
+        results.push(await fetchDate(config,client,candidate.date));
+      } catch (error) {
+        await recordRegularV1Failure(redis,candidate.date,error,Date.now());
+        throw error;
+      }
     }
     const snapshot = await buildAggregateSnapshot(config,now);
+    // Reset failures only after the date's PostgreSQL transaction and Redis date
+    // cache have succeeded, and the aggregate HT snapshot has been published.
+    for (const result of results) {
+      await resetRegularV1FailureState(redis,result.date,Date.now());
+    }
     const quota = await getRegularV1QuotaUsage(redis,config);
     const completedAt = new Date().toISOString();
     const status = {
       healthy:true,complete:snapshot.complete,completedAt,
+      nextEligibleAt:await getNextRegularV1RetryAt(config,Date.now()),
       calls:client.calls.length,processedDates:results,
       pendingDates:snapshot.pendingDates,eventCount:snapshot.events.length,
       marketCount:snapshot.events.reduce((sum,event)=>sum+event.markets.length,0),
@@ -216,11 +305,21 @@ async function main() {
     try {
       const result = await runCycle(config,client);
       logger.info("Sportradar Regular v1 HT sync completed",result);
+      if (Number.isFinite(result.nextEligibleAt)) {
+        nextPollDelayMs = Math.min(
+          config.pollIntervalMs,
+          Math.max(1000,result.nextEligibleAt - Date.now())
+        );
+      }
     } catch (error) {
-      nextPollDelayMs = FAILED_ATTEMPT_BACKOFF_MS;
+      const nextEligibleAt = await getNextRegularV1RetryAt(config,Date.now()).catch(()=>null);
+      nextPollDelayMs = Number.isFinite(nextEligibleAt)
+        ? Math.min(config.pollIntervalMs,Math.max(1000,nextEligibleAt-Date.now()))
+        : Math.min(config.pollIntervalMs,HOUR_MS);
       const quota = await getRegularV1QuotaUsage(redis,config).catch(()=>null);
       const status = {
         healthy:false,attemptedAt:new Date().toISOString(),
+        nextEligibleAt,
         code:error?.code || "REGULAR_V1_SYNC_FAILED",
         paginationDiagnostics:error?.code?.startsWith("SPORTRADAR_REGULAR_PAGINATION_") ||
           error?.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID" ? {
