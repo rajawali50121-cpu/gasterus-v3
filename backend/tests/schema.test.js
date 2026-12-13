@@ -191,7 +191,22 @@ test('migration 061 restores append-only result correction review without deleti
   }
   assert.ok(verifier.includes('"061_sportsbook_v2_restore_result_correction_review.sql"'));
   assert.doesNotMatch(migration,/\bDROP\s+(?:TABLE|COLUMN|INDEX)\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
-});
+})
+ 
+test('migration 062 adds event-scoped review blocking without destructive schema changes',async()=>{
+  const migration = await readFile(new URL('../migrations/062_sportsbook_v2_event_scoped_result_review.sql',import.meta.url),'utf8');
+  const verifier = await readFile(new URL('../migrations/verify-sportsbook-v2-go-live.js',import.meta.url),'utf8');
+  for(const token of [
+    'sportsbook_v2_result_review_events','ticket_id','provider_event_id',
+    'review_reason','review_detected_at','sportsbook_v2_result_review_events_event_idx'
+  ]) {
+    assert.ok(migration.includes(token),token);
+    assert.ok(verifier.includes(token),token);
+  }
+  assert.ok(verifier.includes('"062_sportsbook_v2_event_scoped_result_review.sql"'));
+  assert.match(migration,/ON DELETE CASCADE/i);
+  assert.doesNotMatch(migration,/\\bDROP\\s+(?:TABLE|COLUMN|INDEX)\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+});;
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
   assert.ok(sportsbookResultReceiptSchema.includes('MAX(revision.received_at)'));
