@@ -17,7 +17,7 @@ CREATE INDEX IF NOT EXISTS sportsbook_v2_result_review_events_event_idx
 INSERT INTO sportsbook_v2_result_review_events(
   ticket_id,provider_event_id,review_reason,review_detected_at
 )
-SELECT DISTINCT t.id,l.provider_event_id,
+SELECT DISTINCT t.id,regexp_replace(l.provider_event_id,'^sr:match:','sr:sport_event:'),
        COALESCE(t.review_reason,'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT'),
        COALESCE(t.review_detected_at,now())
 FROM sportsbook_v2_tickets t
@@ -33,7 +33,7 @@ ON CONFLICT(ticket_id,provider_event_id) DO NOTHING;
 INSERT INTO sportsbook_v2_result_review_events(
   ticket_id,provider_event_id,review_reason,review_detected_at
 )
-SELECT DISTINCT t.id,l.provider_event_id,t.review_reason,COALESCE(t.review_detected_at,now())
+SELECT DISTINCT t.id,regexp_replace(l.provider_event_id,'^sr:match:','sr:sport_event:'),t.review_reason,COALESCE(t.review_detected_at,now())
 FROM sportsbook_v2_tickets t
 JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
 JOIN sportsbook_v2_event_results r ON r.provider_event_id=l.provider_event_id
