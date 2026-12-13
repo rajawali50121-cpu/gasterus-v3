@@ -14,7 +14,8 @@ import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repo
 import {
   shouldRefreshRegularV1Date,
   regularV1FailureBackoffMs,
-  recordRegularV1Failure
+  recordRegularV1Failure,
+  isRegularV1DateCacheReady
 } from "../src/sportsbook-next/regular-v1-worker.js";
 
 const enabledEnv = {
@@ -110,6 +111,23 @@ test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle
       new RegExp(name)
     );
   }
+});
+
+test("Regular v1 aggregate only accepts persisted, complete, fresh date caches", () => {
+  const now=Date.parse("2026-12-13T12:00:00.000Z");
+  const date="2026-12-13";
+  const cache={
+    date,fetchedAt:new Date(now-60*60*1000).toISOString(),
+    complete:true,persisted:true,pagination:{complete:true},events:[]
+  };
+  assert.equal(isRegularV1DateCacheReady(cache,date,now),true);
+  assert.equal(isRegularV1DateCacheReady(null,date,now),false);
+  assert.equal(isRegularV1DateCacheReady({...cache,persisted:false},date,now),false);
+  assert.equal(isRegularV1DateCacheReady({...cache,pagination:{complete:false}},date,now),false);
+  assert.equal(isRegularV1DateCacheReady({...cache,date:"2026-12-14"},date,now),false);
+  assert.equal(isRegularV1DateCacheReady({
+    ...cache,fetchedAt:new Date(now-79*60*60*1000).toISOString()
+  },date,now),false);
 });
 
 test("Regular v1 persists per-date exponential failure backoff across a worker restart", async () => {
