@@ -233,10 +233,18 @@ export async function getSportsbookBetAcceptanceReadiness({
   loadMappingCount = null,
   loadPendingResultCorrectionCount = async () => {
     const result = await query(`
-      SELECT COUNT(*)::int AS count
-      FROM sportsbook_v2_tickets
-      WHERE review_required=TRUE
+      SELECT COUNT(*)::int AS count,
+             COUNT(*) FILTER (WHERE NOT EXISTS (
+               SELECT 1
+               FROM sportsbook_v2_result_review_events re
+               WHERE re.ticket_id=t.id
+             ))::int AS unscoped_count
+      FROM sportsbook_v2_tickets t
+      WHERE t.review_required=TRUE
     `);
+    if (Number(result.rows[0]?.unscoped_count || 0) > 0) {
+      throw new Error("SPORTSBOOK_RESULT_REVIEW_EVENT_SCOPE_INCOMPLETE");
+    }
     return Number(result.rows[0]?.count || 0);
   },
   loadRiskReserveBalance = async () => {
