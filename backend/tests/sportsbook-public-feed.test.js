@@ -538,10 +538,11 @@ test("Regular v1 HT merges by canonical SR event ID and is bettable only with a 
   assert.ok(calls.includes("sportsbook:regular-v1:status:v1"));
 });
 
-test("Regular v1 partial horizons and events without an exact FT event match are not published", async () => {
+test("Regular v1 requires a complete horizon and publishes unmatched HT-only events", async () => {
   const generatedAt=new Date(now-15_000).toISOString();
   const regularEvent={
     id:"sr:sport_event:999",sportId:"sr:sport:1",
+    home:"HT Home",away:"HT Away",competition:"HT League",
     scheduled:"2026-11-25T10:00:00.000Z",status:"not_started",
     startTimeConfirmed:true,replacedBy:null,marketSnapshotAt:generatedAt,
     markets:[{
@@ -585,10 +586,15 @@ test("Regular v1 partial horizons and events without an exact FT event match are
   const unmatched=await readPublicSportsbookSnapshot({
     redis,now,regularV1Enabled:true,loadMappings:async()=>({rows:[]})
   });
-  assert.deepEqual(unmatched.events.map(event=>event.id),["sr:sport_event:123"]);
-  assert.ok(unmatched.events[0].markets.every(market=>
-    market.providerProduct!=="oddscomparison-regular-v1"
-  ));
+  assert.deepEqual(unmatched.events.map(event=>event.id),["sr:sport_event:123","sr:sport_event:999"]);
+  const standaloneHtEvent=unmatched.events[1];
+  assert.equal(standaloneHtEvent.home,"HT Home");
+  assert.equal(standaloneHtEvent.away,"HT Away");
+  assert.equal(standaloneHtEvent.competition,"HT League");
+  assert.equal(standaloneHtEvent.markets.length,1);
+  assert.equal(standaloneHtEvent.markets[0].providerProduct,"oddscomparison-regular-v1");
+  assert.equal(standaloneHtEvent.markets[0].periodCode,"HT");
+  assert.equal(standaloneHtEvent.markets[0].bettable,false);
 
   regularEvent.id="sr:sport_event:123";
   regularEvent.scheduled="2026-11-25T10:01:00.000Z";
