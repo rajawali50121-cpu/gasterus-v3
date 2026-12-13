@@ -595,7 +595,7 @@ export class SportradarClient {
         const providerFiltered = xmlResult === returned &&
           !duplicateIdsPresent &&
           missingCount > 0 &&
-          missingCount <= 5 &&
+          missingCount <= Math.ceil(returned * 0.1) &&
           uniqueIds.size >= Math.floor(returned * 0.9);
         if (duplicateIdsPresent || uniqueIds.size > returned || (!providerFiltered && uniqueIds.size !== returned)) {
           throw providerError(
