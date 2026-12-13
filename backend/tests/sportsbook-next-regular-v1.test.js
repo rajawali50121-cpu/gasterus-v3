@@ -838,7 +838,7 @@ test("Regular v1 tolerates provider-filtered events when JSON and XML agree and 
       const headers={get:name=>{
         if(name==="x-offset")return String(start);
         if(name==="x-result")return "99";
-        if(name==="x-max-results")return "198";
+        if(name==="x-max-results")return "297";
         return null;
       }};
       if(format==="xml") {
@@ -847,8 +847,8 @@ test("Regular v1 tolerates provider-filtered events when JSON and XML agree and 
         ).join("");
         return {ok:true,status:200,headers,text:async()=>'<schedule>'+xmlRows+'</schedule>'};
       }
-      const count=start===0?99:97;
-      const firstId=start===0?1:1000;
+      const count=start===99?97:99;
+      const firstId=start===0?1:start===99?1000:2000;
       const rows=Array.from({length:count},(_,i)=>({
         sport_event:{id:"sr:sport_event:"+(firstId+i),scheduled:"2026-12-12T12:00:00Z"},
         markets:[]
@@ -864,12 +864,13 @@ test("Regular v1 tolerates provider-filtered events when JSON and XML agree and 
   assert.deepEqual(attempts,[
     {start:0,format:"json"},
     {start:99,format:"json"},
-    {start:99,format:"xml"}
+    {start:99,format:"xml"},
+    {start:198,format:"json"}
   ]);
   assert.equal(result.pagination.complete,true);
-  assert.equal(result.pagination.pages,2);
-  assert.equal(result.pagination.received,196);
-  assert.equal(result.pagination.total,198);
+  assert.equal(result.pagination.pages,3);
+  assert.equal(result.pagination.received,295);
+  assert.equal(result.pagination.total,297);
   assert.equal(result.pagination.headerCountMismatches,1);
   assert.deepEqual(warnings,[{
     code:"SPORTRADAR_REGULAR_PAGINATION_PROVIDER_FILTERED",
