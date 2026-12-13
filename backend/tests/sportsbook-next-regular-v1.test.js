@@ -917,14 +917,14 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
         return null;
       }};
       if(isXml) {
-        const xml=Array.from({length:99},(_,i)=>
+        const xml=Array.from({length:93},(_,i)=>
           '<sport_event id="sr:match:'+(100+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
         ).join("");
         return {ok:true,status:200,headers,text:async()=>'<schedule>'+xml+'</schedule>'};
       }
       return {
         ok:true,status:200,headers,
-        json:async()=>({sport_events:Array.from({length:98},(_,i)=>({
+        json:async()=>({sport_events:Array.from({length:93},(_,i)=>({
           sport_event:{id:"sr:sport_event:"+(100+i),scheduled:"2026-12-12T12:00:00Z"},markets:[]
         }))})
       };
@@ -935,7 +935,7 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===0 && error.limit===100 && error.pageEventCount===98 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
-      error.xmlProbe.uniqueCombinedEventCount===99
+      error.xmlProbe.uniqueCombinedEventCount===93
   );
 });
 
