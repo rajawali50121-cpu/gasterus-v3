@@ -72,6 +72,18 @@ test("selects HT total lines and ignores incomplete or invalid pairs", () => {
   assert.equal(result.alternativeLines.length, 0);
 });
 
+test("ignores outcomes without a line and accepts normalized home/away aliases", () => {
+  const result = selectMainAndAlternativeLines({ id: "sr:market:66" }, {
+    outcomes: [
+      { type: "home", line: null, oddsDecimal: 2 },
+      { type: "home", line: -0.25, oddsDecimal: 2 },
+      { type: "away", line: 0.25, oddsDecimal: 2 }
+    ]
+  });
+  assert.equal(result.mainLine.line, 0.25);
+  assert.equal(result.mainLine.outcomes.length, 2);
+});
+
 test("does not classify non-Asian markets as line markets", () => {
   const result = selectMainAndAlternativeLines({ id: "sr:market:1" }, {
     outcomes: [
