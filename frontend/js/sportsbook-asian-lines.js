@@ -43,8 +43,11 @@ export function formatAsianLine(value, { signed = true } = {}) {
   return number < 0 ? `-${magnitude}` : `+${magnitude}`;
 }
 
-function outcomeType(outcome) {
-  return normalizedToken(outcome?.type);
+function outcomeType(outcome, handicap) {
+  const type = normalizedToken(outcome?.type);
+  if (handicap && type === "home") return "home_handicap";
+  if (handicap && type === "away") return "away_handicap";
+  return type;
 }
 
 export function selectMainAndAlternativeLines(market, book) {
@@ -55,9 +58,10 @@ export function selectMainAndAlternativeLines(market, book) {
   const groups = new Map();
 
   for (const outcome of Array.isArray(book?.outcomes) ? book.outcomes : []) {
-    const type = outcomeType(outcome);
+    const type = outcomeType(outcome, handicap);
     const odds = Number(outcome?.oddsDecimal);
-    const line = Number(outcome?.line);
+    if (outcome?.line == null || String(outcome.line).trim() === "") continue;
+    const line = Number(outcome.line);
     if (!types.includes(type) || !Number.isFinite(odds) || odds <= 1 || !Number.isFinite(line)) continue;
 
     const key = (Math.round(Math.abs(line) * 1e6) / 1e6).toFixed(6);
