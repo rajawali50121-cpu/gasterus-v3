@@ -32,7 +32,7 @@ local betLimit = tonumber(ARGV[9])
 local purpose = ARGV[10]
 local hourly = redis.call('ZCOUNT', KEYS[1], now - hourlyWindow, '+inf')
 local used = tonumber(baselineCount) + redis.call('ZCARD', KEYS[1])
-local workerUsed = tonumber(baselineCount) + redis.call('ZCARD', KEYS[3])
+local workerUsed = redis.call('ZCARD', KEYS[3])
 local betUsed = redis.call('ZCARD', KEYS[4])
 local oldest = redis.call('ZRANGEBYSCORE', KEYS[1], now - hourlyWindow, '+inf', 'WITHSCORES', 'LIMIT', 0, 1)
 local retryAfter = 0
@@ -43,6 +43,9 @@ end
 if hourlyLimit > 0 and hourly >= hourlyLimit then return {2, hourly, used, retryAfter} end
 if used >= monthlyLimit then return {0, hourly, used, 0} end
 if purpose == 'bet' and (betLimit < 1 or betUsed >= betLimit) then return {3, betUsed, used, 0} end
+local monthlyRemaining = monthlyLimit - used
+local betRemaining = math.max(0, betLimit - betUsed)
+if purpose ~= 'bet' and monthlyRemaining <= betRemaining then return {4, hourly, used, 0} end
 if purpose ~= 'bet' and workerUsed >= workerLimit then return {0, hourly, workerUsed, 0} end
 
 redis.call('ZADD', KEYS[1], now, ARGV[7])
@@ -78,15 +81,18 @@ export async function reserveSportradarCall(redis, config, now = Date.now(), { p
   if (allowed === 1) return;
   const hourly = allowed === 2;
   const betBudget = allowed === 3;
+  const protectedBetReserve = allowed === 4;
   const errorCode = hourly ? "SPORTRADAR_HOURLY_QUOTA_EXHAUSTED"
     : betBudget ? "SPORTRADAR_BET_REVALIDATION_BUDGET_EXHAUSTED" : "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED";
   const error = new Error(errorCode);
   error.code = errorCode;
-  error.quotaScope = hourly ? "hour" : betBudget ? "bet_revalidation_30_days" : "30_days";
+  error.quotaScope = hourly ? "hour" : betBudget ? "bet_revalidation_30_days"
+    : protectedBetReserve ? "30_days_total_bet_reserve" : "30_days";
   error.quotaUsed = hourly || betBudget ? hourlyUsed : monthlyUsed;
   error.quotaLimit = hourly ? config.maxCallsPerHour : betBudget
     ? (config.betRevalidationCallsPer30Days || 0)
-    : purpose === "bet" ? config.maxCallsPer30Days : config.maxCallsPer30Days - (config.betRevalidationCallsPer30Days || 0);
+    : protectedBetReserve ? config.maxCallsPer30Days
+      : purpose === "bet" ? config.maxCallsPer30Days : config.maxCallsPer30Days - (config.betRevalidationCallsPer30Days || 0);
   error.retryAfter = hourly && retryAfterMs > 0 ? String(Math.ceil(retryAfterMs / 1000)) : null;
   throw error;
 }
@@ -99,7 +105,7 @@ local baselineAt = tonumber(redis.call('HGET', KEYS[2], 'captured_at') or now)
 if baselineAt < cutoff then baselineCount = 0 end
 local hourly = redis.call('ZCOUNT', KEYS[1], now - tonumber(ARGV[4]), '+inf')
 local rolling = redis.call('ZCOUNT', KEYS[1], cutoff, '+inf')
-local worker = baselineCount + redis.call('ZCOUNT', KEYS[3], cutoff, '+inf')
+local worker = redis.call('ZCOUNT', KEYS[3], cutoff, '+inf')
 local bet = redis.call('ZCOUNT', KEYS[4], cutoff, '+inf')
 return {hourly, baselineCount + rolling, worker, bet}
 `;

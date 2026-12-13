@@ -29,6 +29,7 @@ import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, 
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { readPublicSportsbookSnapshot } from './sportsbook-next/public-feed.js';
 import { combineSportsbookReadinessWithFeed, createSportsbookTicket, getSportsbookBetAcceptanceReadiness, listMemberSportsbookTickets, toMemberSportsbookReadiness } from './sportsbook-next/betting-service.js';
+import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
@@ -98,6 +99,33 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   await ownerSession(req);
   const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
   ok(res,{...readiness,feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null});
+});
+
+add('GET',/^\/api\/owner\/sportsbook\/v2\/result-reviews$/,async({req,res,url})=>{
+  await ownerSession(req);
+  ok(res,await listSportsbookResultCorrectionReviews({
+    limit:asInt(url.searchParams.get('limit'),50,1,200)
+  }));
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/acknowledge$/,async({req,res,params,ip})=>{
+  const s=await ownerSession(req);
+  requireCsrf(req,s);
+  await rateLimit(req,'sportsbook-result-review',10,60);
+  const payload=await body(req);
+  ok(res,await acknowledgeSportsbookResultCorrection({
+    ticketId:params.id,actorId:s.userId,note:payload.note,evidenceReference:payload.evidenceReference
+  }));
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/void-refund$/,async({req,res,params,ip})=>{
+  const s=await ownerSession(req);
+  requireCsrf(req,s);
+  await rateLimit(req,'sportsbook-result-review',10,60);
+  const payload=await body(req);
+  ok(res,await ownerVoidRefundPostponedSportsbookTicket({
+    ticketId:params.id,actorId:s.userId,reason:payload.reason,
+    evidenceReference:payload.evidenceReference,
+    confirmFullTicketVoid:payload.confirmFullTicketVoid
+  }));
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,url})=>{
   const member=await memberSession(req);

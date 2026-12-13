@@ -1,4 +1,5 @@
 import { normalizeSportEventId } from "./results.js";
+import { buildSoccerResultSnapshot, hasSettledSoccerResultChanged } from "./result-snapshots.js";
 
 function validDate(value) {
   const time = value instanceof Date
@@ -143,6 +144,105 @@ export async function listResultCandidateDates({
   });
 }
 
+async function flagSettledResultCorrectionForEvent(client, eventId, result, payload, receivedAt) {
+  const settledTickets = await client.query(`
+    WITH latest_settlement AS (
+      SELECT DISTINCT ON (ticket_id) ticket_id,metadata
+      FROM sportsbook_v2_settlement_revisions
+      ORDER BY ticket_id,revision_no DESC
+    )
+    SELECT t.id AS ticket_id,t.reviewed_result_snapshot,ls.metadata,
+           l.provider_event_id,l.period_code
+    FROM sportsbook_v2_tickets t
+    JOIN latest_settlement ls ON ls.ticket_id=t.id
+    JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+    WHERE t.status <> 'OPEN'
+      AND t.settled_at IS NOT NULL
+      AND l.provider_event_id=$1
+    FOR UPDATE OF t
+  `, [eventId]);
+
+  let flagged = 0;
+  for (const row of settledTickets.rows) {
+    const metadata = parsePayload(row.metadata);
+    const settledRows = Array.isArray(metadata.resultPayloads) ? metadata.resultPayloads : [];
+    const settled = settledRows.find(item => item.providerEventId === row.provider_event_id);
+    const reviewedRows = Array.isArray(row.reviewed_result_snapshot)
+      ? row.reviewed_result_snapshot
+      : parsePayload(row.reviewed_result_snapshot);
+    const reviewed = Array.isArray(reviewedRows)
+      ? reviewedRows.find(item => item.providerEventId === row.provider_event_id)
+      : null;
+    if (!settled && !reviewed) continue;
+    const current = buildSoccerResultSnapshot({
+      provider_event_id: eventId,
+      period_code: row.period_code,
+      result_source: result.source,
+      event_status: result.status,
+      home_score: result.homeScore,
+      away_score: result.awayScore,
+      received_at: receivedAt,
+      verified: result.verified === true,
+      provider_payload: payload
+    });
+    if (!hasSettledSoccerResultChanged(reviewed || settled, current)) continue;
+    const updated = await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET review_required=TRUE,
+          review_reason='PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
+          review_detected_at=COALESCE(review_detected_at,now())
+      WHERE id=$1 AND review_required=FALSE
+      RETURNING id
+    `, [row.ticket_id]);
+    await client.query(`
+      INSERT INTO sportsbook_v2_result_review_events(
+        ticket_id,provider_event_id,review_reason,review_detected_at
+      ) VALUES($1,regexp_replace($2,'^sr:match:','sr:sport_event:'),'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',$3)
+      ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
+      SET review_reason=EXCLUDED.review_reason,
+          review_detected_at=LEAST(
+            sportsbook_v2_result_review_events.review_detected_at,
+            EXCLUDED.review_detected_at
+          )
+    `, [row.ticket_id,eventId,receivedAt]);
+    flagged += updated.rowCount;
+  }
+  return flagged;
+}
+
+async function flagOpenEventReviewForEvent(client, eventId, status) {
+  const normalizedStatus = String(status || "").toLowerCase();
+  if (!["abandoned", "postponed"].includes(normalizedStatus)) return 0;
+  const reason = normalizedStatus === "abandoned"
+    ? "PROVIDER_EVENT_ABANDONED"
+    : "PROVIDER_EVENT_POSTPONED";
+  const updated = await client.query(`
+    WITH affected AS (
+      SELECT DISTINCT t.id
+      FROM sportsbook_v2_tickets t
+      JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+      WHERE t.status='OPEN' AND l.provider_event_id=$1
+    ), flagged AS (
+      UPDATE sportsbook_v2_tickets t
+      SET review_required=TRUE,
+          review_reason=CASE WHEN t.review_required=FALSE THEN $2 ELSE t.review_reason END,
+          review_detected_at=COALESCE(t.review_detected_at,now())
+      FROM affected
+      WHERE t.id=affected.id AND t.review_required=FALSE
+      RETURNING t.id
+    )
+    INSERT INTO sportsbook_v2_result_review_events(
+      ticket_id,provider_event_id,review_reason,review_detected_at
+    )
+    SELECT affected.id,regexp_replace($1,'^sr:match:','sr:sport_event:'),$2,now()
+    FROM affected
+    ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
+    SET review_reason=EXCLUDED.review_reason
+    RETURNING ticket_id
+  `, [eventId, reason]);
+  return updated.rowCount;
+}
+
 export async function persistSoccerResultRevisions(results) {
   if (!Array.isArray(results)) throw new TypeError("SPORTSBOOK_RESULTS_INVALID");
   const { tx } = await import("./db.js");
@@ -153,6 +253,8 @@ export async function persistSoccerResultRevisions(results) {
     let duplicates = 0;
     let projected = 0;
     let verified = 0;
+    let correctionReviewsFlagged = 0;
+    let openEventReviewsFlagged = 0;
     for (const result of results) {
       // Provider generation time may be absent from Daily Summaries. Keep it NULL;
       // record local receipt time separately and never substitute it as provider time.
@@ -162,6 +264,7 @@ export async function persistSoccerResultRevisions(results) {
         SELECT provider_event_id FROM sportsbook_v2_events
         WHERE regexp_replace(provider_event_id, '^sr:match:', 'sr:sport_event:') = $1
         ORDER BY provider_event_id LIMIT 1
+        FOR UPDATE
       `, [eventId]);
       if (!trackedEvent.rowCount) continue;
       const storageEventId = trackedEvent.rows[0].provider_event_id;
@@ -225,9 +328,22 @@ export async function persistSoccerResultRevisions(results) {
         WHERE sportsbook_v2_event_results.received_at <= excluded.received_at
         RETURNING provider_event_id
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
-      if (projection.rowCount) projected += 1;
+      if (projection.rowCount) {
+        projected += 1;
+        // Any post-settlement provider revision that changes the captured
+        // snapshot enters Owner review, even while the new result is unverified.
+        // Owner acknowledgement remains blocked until every leg is verified.
+        correctionReviewsFlagged += await flagSettledResultCorrectionForEvent(
+          client, storageEventId, result, payload, receivedAt
+        );
+        if (result.verified === true) {
+          openEventReviewsFlagged += await flagOpenEventReviewForEvent(
+            client, storageEventId, result.status
+          );
+        }
+      }
       if (result.verified === true) verified += 1;
     }
-    return { received: results.length, inserted, duplicates, projected, verified };
+    return { received: results.length, inserted, duplicates, projected, verified, correctionReviewsFlagged, openEventReviewsFlagged };
   });
 }
