@@ -549,6 +549,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(acknowledgedState.rows[0].review_required, false);
     assert.equal(acknowledgedState.rows[0].reviewed_by, memberId);
     assert.equal(Array.isArray(acknowledgedState.rows[0].reviewed_result_snapshot), true);
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[win.eventId]),true);
 
     const changedOutcomeCorrection = await persistSoccerResultRevisions([{
       eventId: loss.eventId,
@@ -692,6 +693,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       row.status === "VOID" && row.review_required === false &&
       row.reviewed_by === memberId && row.reviewed_at
     ));
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[abandonedEvent.eventId]),true);
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[postponedEvent.eventId]),true);
     const postReviewLedger = await verifyLedger(pool);
     assert.equal(postReviewLedger.balanced, true, JSON.stringify(postReviewLedger));
 
