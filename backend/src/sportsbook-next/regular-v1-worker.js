@@ -159,12 +159,30 @@ async function persistDateCache(date, cache, { recovered = false } = {}) {
 async function buildAggregateSnapshot(config, now = Date.now()) {
   const dates = Array.from({ length: config.daysAhead + 1 }, (_, index) => utcDate(index, now));
   const caches = await Promise.all(dates.map(readDateCache));
-  const snapshot = buildRegularV1AggregateSnapshot({
-    sportId: config.sportId,
-    daysAhead: config.daysAhead,
-    caches: caches.filter(Boolean),
-    now
+  const cacheDiagnostics = dates.map((date,index) => {
+    const cache = caches[index];
+    const fetchedAtMs = Date.parse(String(cache?.fetchedAt || ""));
+    return {
+      date,
+      present: Boolean(cache),
+      persisted: cache?.persisted === true,
+      complete: cache?.complete === true,
+      paginationComplete: cache?.pagination?.complete === true,
+      ageMs: Number.isFinite(fetchedAtMs) ? now - fetchedAtMs : null
+    };
   });
+  let snapshot;
+  try {
+    snapshot = buildRegularV1AggregateSnapshot({
+      sportId: config.sportId,
+      daysAhead: config.daysAhead,
+      caches: caches.filter(Boolean),
+      now
+    });
+  } catch (error) {
+    error.cacheDiagnostics = cacheDiagnostics;
+    throw error;
+  }
   await redis.set(SNAPSHOT_KEY, JSON.stringify(snapshot), { EX:CACHE_TTL_SECONDS });
   return snapshot;
 }
@@ -322,6 +340,9 @@ async function main() {
         healthy:false,attemptedAt:new Date().toISOString(),
         nextEligibleAt,
         code:error?.code || "REGULAR_V1_SYNC_FAILED",
+        errorName:String(error?.name || "Error").slice(0,80),
+        errorMessage:String(error?.message || "").slice(0,240),
+        cacheDiagnostics:Array.isArray(error?.cacheDiagnostics) ? error.cacheDiagnostics : null,
         paginationDiagnostics:error?.code?.startsWith("SPORTRADAR_REGULAR_PAGINATION_") ||
           error?.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID" ? {
           offset:error.offset ?? null,
