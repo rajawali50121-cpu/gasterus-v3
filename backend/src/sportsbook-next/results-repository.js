@@ -264,6 +264,7 @@ export async function persistSoccerResultRevisions(results) {
         SELECT provider_event_id FROM sportsbook_v2_events
         WHERE regexp_replace(provider_event_id, '^sr:match:', 'sr:sport_event:') = $1
         ORDER BY provider_event_id LIMIT 1
+        FOR UPDATE
       `, [eventId]);
       if (!trackedEvent.rowCount) continue;
       const storageEventId = trackedEvent.rows[0].provider_event_id;
