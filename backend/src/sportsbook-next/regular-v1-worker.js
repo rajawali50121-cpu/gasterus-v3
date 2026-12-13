@@ -28,7 +28,7 @@ const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
-const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:";
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v2:";
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -278,6 +278,7 @@ async function main() {
       await reserveRegularV1Call(redis,config,Date.now(),{purpose:"worker"});
     },
     onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter),
+    onWarning:details=>logger.warn(details.code,details),
     onResponse:details=>logger.info("Sportradar Regular v1 response",{
       httpStatus:details.httpStatus,requestPath:details.requestPath,
       requestPagination:details.requestPagination,pagination:details.pagination,
