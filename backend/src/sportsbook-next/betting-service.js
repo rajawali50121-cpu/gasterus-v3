@@ -1120,7 +1120,7 @@ export async function assertNoPendingSportsbookEventReview(client, eventIds) {
       await runQuery(`
         SELECT provider_event_id
         FROM sportsbook_v2_events
-        WHERE provider_event_id=ANY($1::text[])
+        WHERE regexp_replace(provider_event_id,'^sr:match:','sr:sport_event:')=ANY($1::text[])
         FOR SHARE
       `, [eventIds]);
     }
