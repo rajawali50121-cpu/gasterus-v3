@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
-import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketCoverage } from "../src/sportsbook-next/sportradar-client.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
@@ -487,6 +487,20 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
 
 
 
+test("Regular v1 diagnostics count HT markets and complete outcomes without recording prices or bookmaker identities", () => {
+  const summary=summarizeRegularV1MarketCoverage({
+    sport_events: [payload.sport_events[0], { markets:[] }]
+  });
+  assert.deepEqual(summary,{
+    eventCount:2,
+    htEventCount:1,
+    htMarketCount:1,
+    htBookCount:1,
+    htCompleteBookCount:1,
+    htOutcomeCounts:{home:1,draw:1,away:1}
+  });
+});
+
 test("Regular v1 duplicate pagination diagnostics identify both page positions and event ID", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const client=new SportradarClient({
@@ -633,6 +647,38 @@ test("Regular v1 usage script initializes and rolls the baseline like the reserv
   assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
 });
 
+
+test("Regular v1 retrieves a 1,142-event daily schedule with 99-item pages inside the 12-page limit", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const requests=[];
+  const total=1142;
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const start=Number(parsed.searchParams.get("start"));
+      const limit=Number(parsed.searchParams.get("limit"));
+      requests.push({start,limit});
+      const count=Math.max(0,Math.min(limit,total-start));
+      const rows=Array.from({length:count},(_,index)=>({
+        sport_event:{id:"sr:sport_event:"+(start+index+1)},markets:[]
+      }));
+      return {
+        ok:true,status:200,
+        headers:{get:name=>name==="x-offset"?String(start):name==="x-result"?String(count):name==="x-max-results"?String(total):null},
+        json:async()=>({generated_at:"2026-12-12T00:00:00Z",sport_events:rows})
+      };
+    }
+  });
+  const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:config.pageSize,maxPages:config.maxPagesPerDate});
+  assert.equal(result.pagination.complete,true);
+  assert.deepEqual(result.pagination,{pages:12,received:1142,total:1142,headerCountMismatches:0,complete:true});
+  assert.deepEqual(requests.map(request=>request.start),[0,99,198,297,396,495,594,693,792,891,990,1089]);
+  assert.ok(requests.every(request=>request.limit===99));
+});
 
 test("Regular v1 pagination completes exact full-page totals from documented response headers", async () => {
   const config=loadRegularV1Config(enabledEnv);
