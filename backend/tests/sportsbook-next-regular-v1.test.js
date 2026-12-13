@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
-import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketCoverage } from "../src/sportsbook-next/sportradar-client.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
@@ -11,7 +11,11 @@ import {
 } from "../src/sportsbook-next/regular-v1-normalize.js";
 import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
-import { shouldRefreshRegularV1Date } from "../src/sportsbook-next/regular-v1-worker.js";
+import {
+  shouldRefreshRegularV1Date,
+  regularV1FailureBackoffMs,
+  recordRegularV1Failure
+} from "../src/sportsbook-next/regular-v1-worker.js";
 
 const enabledEnv = {
   SPORTRADAR_API_KEY: "test-key",
@@ -62,7 +66,8 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   const config = loadRegularV1Config(enabledEnv);
   assert.equal(config.enabled,true);
   assert.equal(config.regularBaseUrl,"https://api.sportradar.com/oddscomparison-rowt1/en/eu");
-  assert.equal(config.pageSize,100);
+  assert.equal(config.pageSize,99);
+  assert.equal(loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_PAGE_SIZE:"100" }).pageSize,99);
   assert.equal(config.maxPagesPerDate,12);
   assert.equal(config.providerQuotaPer30Days,1000);
   assert.equal(config.internalMaxCallsPer30Days,800);
@@ -107,15 +112,53 @@ test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle
   }
 });
 
-test("Regular v1 retries an incomplete first snapshot after worker restart and throttles successful snapshots for 72 hours", () => {
+test("Regular v1 persists per-date exponential failure backoff across a worker restart", async () => {
   const now=Date.parse("2026-12-11T12:00:00.000Z");
-  const interval=72*60*60*1000;
-  for (let offset=0;offset<=3;offset+=1) {
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,0),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,0,now-1),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-1,now-1),false);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval,0),true);
-    assert.equal(shouldRefreshRegularV1Date(offset,now,now-interval+1,0),false);
+  const hour=60*60*1000;
+  const pollInterval=72*hour;
+  const values=new Map();
+  const redisBeforeRestart={
+    async get(key){return values.get(key) ?? null;},
+    async set(key,value){values.set(key,String(value));return "OK";}
+  };
+  assert.equal(regularV1FailureBackoffMs(1),hour);
+  assert.equal(regularV1FailureBackoffMs(2),2*hour);
+  assert.equal(regularV1FailureBackoffMs(3),4*hour);
+  assert.equal(regularV1FailureBackoffMs(8),72*hour);
+  assert.equal(regularV1FailureBackoffMs(12),72*hour);
+
+  const date="2026-12-11";
+  const first=await recordRegularV1Failure(redisBeforeRestart,date,{code:"FIRST_FAILURE"},now);
+  assert.equal(first.consecutiveFailures,1);
+  assert.equal(first.nextEligibleAt,now+hour);
+  const second=await recordRegularV1Failure(redisBeforeRestart,date,{code:"SECOND_FAILURE"},now+hour);
+  assert.equal(second.consecutiveFailures,2);
+  assert.equal(second.nextEligibleAt,now+hour+2*hour);
+
+  // A new Redis client represents the restarted worker reading the same persisted key.
+  const redisAfterRestart={
+    async get(key){return values.get(key) ?? null;},
+    async set(key,value){values.set(key,String(value));return "OK";}
+  };
+  let providerCalls=0;
+  const blocked=await shouldRefreshRegularV1Date(
+    0,now+2*hour,0,now+hour,pollInterval,date,redisAfterRestart
+  );
+  if(blocked) providerCalls+=1;
+  assert.equal(blocked,false);
+  assert.equal(providerCalls,0);
+
+  const eligible=await shouldRefreshRegularV1Date(
+    0,second.nextEligibleAt,0,now+hour,pollInterval,date,redisAfterRestart
+  );
+  assert.equal(eligible,true);
+
+  const emptyRedis={async get(){return null;}};
+  for(let offset=0;offset<=3;offset+=1) {
+    assert.equal(await shouldRefreshRegularV1Date(offset,now,0,0,pollInterval,date,emptyRedis),true);
+    assert.equal(await shouldRefreshRegularV1Date(offset,now,now-1,now-1,pollInterval,date,emptyRedis),false);
+    assert.equal(await shouldRefreshRegularV1Date(offset,now,now-pollInterval,0,pollInterval,date,emptyRedis),true);
+    assert.equal(await shouldRefreshRegularV1Date(offset,now,now-pollInterval+1,0,pollInterval,date,emptyRedis),false);
   }
 });
 
@@ -276,7 +319,7 @@ test("Regular v1 schedule client uses the official sport/date schedule.json endp
   const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-11");
   assert.equal(result.pagination.complete,true);
   assert.equal(requestedUrl,
-    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sports/sr:sport:1/2026-12-11/schedule.json?start=0&limit=100");
+    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sports/sr:sport:1/2026-12-11/schedule.json?start=0&limit=99");
 });
 
 test("Regular v1 does not retry HTTP 429 and applies the shared provider cooldown once", async () => {
@@ -481,6 +524,20 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
 
 
 
+test("Regular v1 diagnostics count HT markets and complete outcomes without recording prices or bookmaker identities", () => {
+  const summary=summarizeRegularV1MarketCoverage({
+    sport_events: [payload.sport_events[0], { markets:[] }]
+  });
+  assert.deepEqual(summary,{
+    eventCount:2,
+    htEventCount:1,
+    htMarketCount:1,
+    htBookCount:1,
+    htCompleteBookCount:1,
+    htOutcomeCounts:{home:1,draw:1,away:1}
+  });
+});
+
 test("Regular v1 duplicate pagination diagnostics identify both page positions and event ID", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const client=new SportradarClient({
@@ -628,6 +685,38 @@ test("Regular v1 usage script initializes and rolls the baseline like the reserv
 });
 
 
+test("Regular v1 retrieves a 1,142-event daily schedule with 99-item pages inside the 12-page limit", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const requests=[];
+  const total=1142;
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const start=Number(parsed.searchParams.get("start"));
+      const limit=Number(parsed.searchParams.get("limit"));
+      requests.push({start,limit});
+      const count=Math.max(0,Math.min(limit,total-start));
+      const rows=Array.from({length:count},(_,index)=>({
+        sport_event:{id:"sr:sport_event:"+(start+index+1)},markets:[]
+      }));
+      return {
+        ok:true,status:200,
+        headers:{get:name=>name==="x-offset"?String(start):name==="x-result"?String(count):name==="x-max-results"?String(total):null},
+        json:async()=>({generated_at:"2026-12-12T00:00:00Z",sport_events:rows})
+      };
+    }
+  });
+  const result=await client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:config.pageSize,maxPages:config.maxPagesPerDate});
+  assert.equal(result.pagination.complete,true);
+  assert.deepEqual(result.pagination,{pages:12,received:1142,total:1142,headerCountMismatches:0,complete:true});
+  assert.deepEqual(requests.map(request=>request.start),[0,99,198,297,396,495,594,693,792,891,990,1089]);
+  assert.ok(requests.every(request=>request.limit===99));
+});
+
 test("Regular v1 pagination completes exact full-page totals from documented response headers", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const offsets=[];
@@ -661,7 +750,7 @@ test("Regular v1 pagination completes exact full-page totals from documented res
 });
 
 
-test("Regular v1 probes XML once when a JSON page count disagrees with X-Result", async () => {
+test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, including HT market 102", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const attempts=[];
   const client=new SportradarClient({
@@ -677,34 +766,51 @@ test("Regular v1 probes XML once when a JSON page count disagrees with X-Result"
       const headers={get:name=>{
         if(name==="x-offset")return String(start);
         if(name==="x-result")return "99";
-        if(name==="x-max-results")return "1114";
+        if(name==="x-max-results")return "198";
         if(name==="content-type")return format==="xml"?"application/xml":"application/json";
         return null;
       }};
       if(format==="xml"){
-        const rows=Array.from({length:99},(_,i)=>'<sport_event id="sr:match:'+(start+i)+'"/>').join("");
-        return {ok:true,status:200,headers,text:async()=>'<schedule>'+rows+'</schedule>'};
+        const rows=Array.from({length:99},(_,i)=>{
+          const id=start+i+1;
+          return '<sport_event id="sr:match:'+id+'" scheduled="2026-12-12T12:00:00Z">' +
+            '<markets><market odds_type_id="102" name="1x2_half_time">' +
+            '<books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="3" type="home" odds="2.0"/>' +
+            '<outcome odds_field_id="4" type="draw" odds="3.0"/>' +
+            '<outcome odds_field_id="5" type="away" odds="4.0"/>' +
+            '</outcomes></book></books></market></markets></sport_event>';
+        }).join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule generated_at="2026-12-12T00:00:00Z">'+rows+'</schedule>'};
       }
       const count=start===0?99:98;
-      const rows=Array.from({length:count},(_,i)=>({sport_event:{id:"sr:sport_event:"+(start+i)},markets:[]}));
-      return {ok:true,status:200,headers,json:async()=>({sport_events:rows})};
+      const rows=Array.from({length:count},(_,i)=>({
+        sport_event:{id:"sr:sport_event:"+(start+i+1),scheduled:"2026-12-12T12:00:00Z"},
+        markets:[]
+      }));
+      return {ok:true,status:200,headers,json:async()=>({
+        generated_at:"2026-12-12T00:00:00Z",sport_events:rows
+      })};
     }
   });
-  await assert.rejects(
-    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:99,maxPages:12}),
-    error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
-      error.offset===99 && error.pageEventCount===98 && error.resultHeader===99 &&
-      error.xmlProbeOnly===true && error.xmlProbe.xmlEventCount===99 &&
-      error.xmlProbe.requestStart===98 && error.xmlProbe.offsetHeader===98 &&
-      error.xmlProbe.priorLastEventId==="sr:sport_event:98" &&
-      error.xmlProbe.xmlBoundaryIds.first==="sr:match:98" &&
-      error.xmlProbe.resultHeader===99
+  const result=await client.getAllRegularDailySchedule(
+    "sr:sport:1","2026-12-12",{pageSize:99,maxPages:12}
   );
   assert.deepEqual(attempts,[
     {start:0,format:"json"},
     {start:99,format:"json"},
-    {start:98,format:"xml"}
+    {start:99,format:"xml"}
   ]);
+  assert.equal(result.pagination.complete,true);
+  assert.equal(result.pagination.received,198);
+  assert.equal(result.pagination.headerCountMismatches,1);
+  const recovered=result.body.sport_events.find(item=>
+    (item.sport_event?.id ?? item.id)==="sr:sport_event:198"
+  );
+  assert.ok(recovered);
+  assert.equal(recovered.sport_event.scheduled,"2026-12-12T12:00:00Z");
+  assert.equal(recovered.markets[0].odds_type_id,102);
+  assert.equal(recovered.markets[0].books[0].outcomes.length,3);
 });
 
 test("Regular v1 rejects a short page before the advertised pagination total", async () => {
@@ -729,31 +835,42 @@ test("Regular v1 rejects a short page before the advertised pagination total", a
 });
 
 
-test("Regular v1 pagination mismatch exposes only numeric diagnostics", async () => {
+test("Regular v1 fails closed when JSON and XML unique event counts still disagree with X-Result", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
   },{
     beforeRequest:async()=>{},
-    fetchImpl:async()=>({
-      ok:true,status:200,
-      headers:{get:name=>{
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const isXml=parsed.pathname.endsWith(".xml");
+      const headers={get:name=>{
         if(name==="x-offset")return "0";
         if(name==="x-result")return "100";
         if(name==="x-max-results")return "1036";
         return null;
-      }},
-      json:async()=>({sport_events:Array.from({length:98},(_,i)=>({
-        sport_event:{id:"sr:sport_event:"+(100+i)},markets:[]
-      }))})
-    })
+      }};
+      if(isXml) {
+        const xml=Array.from({length:99},(_,i)=>
+          '<sport_event id="sr:match:'+(100+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
+        ).join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule>'+xml+'</schedule>'};
+      }
+      return {
+        ok:true,status:200,headers,
+        json:async()=>({sport_events:Array.from({length:98},(_,i)=>({
+          sport_event:{id:"sr:sport_event:"+(100+i),scheduled:"2026-12-12T12:00:00Z"},markets:[]
+        }))})
+      };
+    }
   });
   await assert.rejects(
     client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:12}),
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===0 && error.limit===100 && error.pageEventCount===98 &&
-      error.resultHeader===100 && error.maxResultsHeader===1036
+      error.resultHeader===100 && error.maxResultsHeader===1036 &&
+      error.xmlProbe.uniqueCombinedEventCount===99
   );
 });
 

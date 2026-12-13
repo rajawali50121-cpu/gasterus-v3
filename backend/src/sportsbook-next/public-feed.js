@@ -209,7 +209,13 @@ export async function readPublicSportsbookSnapshot({
           });
           if (!markets.length) continue;
           const existing = byEventId.get(regularEvent.id);
-          if (!existing || existing.sportId !== regularEvent.sportId ||
+          if (!existing) {
+            // Regular v1 may cover an HT event that has no matching FT odds feed.
+            // Publish that event with HT markets instead of silently discarding its prices.
+            byEventId.set(regularEvent.id,{ ...regularEvent, markets });
+            continue;
+          }
+          if (existing.sportId !== regularEvent.sportId ||
               Date.parse(String(existing.scheduled || "")) !== scheduledAt) continue;
           byEventId.set(regularEvent.id, {
             ...existing,
