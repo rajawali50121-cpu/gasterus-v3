@@ -1096,7 +1096,7 @@ async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, no
 export async function assertNoPendingSportsbookEventReview(client, eventIds) {
   assert(client && typeof client.query === "function" &&
     Array.isArray(eventIds) && eventIds.length > 0 &&
-    eventIds.every(id => typeof id === "string" && /^sr:sport_event:\\d+$/.test(id)),
+    eventIds.every(id => typeof id === "string" && /^sr:sport_event:\d+$/.test(id)),
   500, "Identitas event untuk pemeriksaan review tidak valid.", "SPORTSBOOK_REVIEW_EVENT_IDS_INVALID");
   let result;
   try {
