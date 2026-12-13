@@ -471,6 +471,13 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const postponedTicket = await addTicket("automatic-postponed", [{
       ...postponedEvent, result: { status: "postponed", home: null, away: null }
     }]);
+    const mixedHealthyEvent = await addEvent("mixed-healthy-leg", {
+      status:"closed",home:2,away:1,matchStatus:"ended"
+    });
+    const mixedReviewTicket = await addTicket("mixed-review-ticket", [
+      {...abandonedEvent,result:{status:"abandoned",home:null,away:null}},
+      {...mixedHealthyEvent,result:{status:"closed",home:2,away:1,matchStatus:"ended"}}
+    ], {potential:3000});
     const unverifiedEvent = await addEvent("automatic-unverified", {
       status: "closed", home: 2, away: 1, matchStatus: "ended"
     });
@@ -504,14 +511,15 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(first.won, 2);
     assert.equal(first.lost, 1);
     assert.equal(first.void, 1);
-    assert.equal(first.manualReview, 2);
-    assert.equal(first.reviewPending, 2);
+    assert.equal(first.manualReview, 3);
+    assert.equal(first.reviewPending, 3);
 
     await assert.rejects(
       assertNoPendingSportsbookEventReview(pool,[abandonedEvent.eventId]),
       error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING"
     );
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[win.eventId]),true);
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[mixedHealthyEvent.eventId]),true);
 
     const sameOutcomeCorrection = await persistSoccerResultRevisions([{
       eventId: win.eventId,
@@ -658,7 +666,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(unmappedState.rows[0].status, "OPEN");
     const autoTerminalStates = await pool.query(
       "SELECT id,status,review_required,review_reason FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[])",
-      [[abandonedTicket, postponedTicket, unverifiedTicket]]
+      [[abandonedTicket, postponedTicket, mixedReviewTicket, unverifiedTicket]]
     );
     const autoStatusById = new Map(autoTerminalStates.rows.map(row => [row.id, row]));
     assert.equal(autoStatusById.get(abandonedTicket).status, "OPEN");
@@ -669,6 +677,17 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(autoStatusById.get(unverifiedTicket).review_required, false);
     assert.equal(autoStatusById.get(abandonedTicket).review_reason, "PROVIDER_EVENT_ABANDONED");
     assert.equal(autoStatusById.get(postponedTicket).review_reason, "PROVIDER_EVENT_POSTPONED");
+    assert.equal(autoStatusById.get(mixedReviewTicket).status, "OPEN");
+    assert.equal(autoStatusById.get(mixedReviewTicket).review_required, true);
+    await assert.rejects(
+      ownerVoidRefundPostponedSportsbookTicket({
+        ticketId:mixedReviewTicket,actorId:memberId,
+        reason:"Tidak semua leg tiket memiliki hasil postponed atau abandoned terverifikasi.",
+        evidenceReference:"soccer-v4:mixed-review:" + mixedHealthyEvent.eventId,
+        confirmFullTicketVoid:true
+      }),
+      error => error.code === "SPORTSBOOK_MANUAL_VOID_RESULT_SNAPSHOT_INCOMPLETE"
+    );
     const abandonedRefund = await ownerVoidRefundPostponedSportsbookTicket({
       ticketId: abandonedTicket, actorId: memberId,
       reason: "Provider mengonfirmasi pertandingan abandoned dan seluruh leg tiket tetap pending.",
