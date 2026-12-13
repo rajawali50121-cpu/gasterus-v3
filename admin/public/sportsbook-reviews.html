@@ -80,7 +80,7 @@ function renderReview(review){
   const label=el('label');const check=el('input');check.type='checkbox';check.style.width='auto';check.style.marginRight='8px';
   label.append(check,document.createTextNode('Saya mengonfirmasi pembatalan seluruh tiket dan refund penuh kepada member.'));
   label.style.gridColumn='1/-1';form.append(label);section.append(form);
-  const button=el('button','danger','VOID + REFUND FULL');
+  const button=el('button','danger','MANUAL REFUND + VOID FULL TICKET');
   button.onclick=()=>perform(button,async()=>{
    if(!check.checked)throw new Error('Konfirmasi pembatalan seluruh tiket wajib dicentang.');
    if(reason.value.trim().length<30)throw new Error('Alasan Owner minimal 30 karakter.');
