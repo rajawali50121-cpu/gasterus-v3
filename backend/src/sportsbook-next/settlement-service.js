@@ -10,6 +10,7 @@ import {
 } from "../ledger.js";
 import { evaluateSoccerMarketLeg, evaluateTicketStatus, calculateTicketPayout, __sportsbookSettlementRules } from "./settlement-rules.js";
 import { buildSoccerResultSnapshot, hasSettledSoccerResultChanged } from "./result-snapshots.js";
+import { normalizeSportEventId } from "./results.js";
 export { buildSoccerResultSnapshot, hasSettledSoccerResultChanged };
 
 
@@ -220,7 +221,7 @@ async function detectSettledResultCorrections(client) {
         await client.query(`
           INSERT INTO sportsbook_v2_result_review_events(
             ticket_id,provider_event_id,review_reason,review_detected_at
-          ) VALUES($1,$2,'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',now())
+          ) VALUES($1,regexp_replace($2,'^sr:match:','sr:sport_event:'),'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',now())
           ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
           SET review_reason=EXCLUDED.review_reason
         `, [ticketId,eventId]);
@@ -319,7 +320,7 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
             await client.query(`
               INSERT INTO sportsbook_v2_result_review_events(
                 ticket_id,provider_event_id,review_reason,review_detected_at
-              ) VALUES($1,$2,$3,now())
+              ) VALUES($1,regexp_replace($2,'^sr:match:','sr:sport_event:'),$3,now())
               ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
               SET review_reason=EXCLUDED.review_reason
             `, [ticket.id,providerResult.provider_event_id,
