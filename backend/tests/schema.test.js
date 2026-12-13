@@ -154,7 +154,8 @@ test('sportsbook result corrections are persisted, exposed to OWNER and scoped t
   ]) {
     assert.ok(sportsbookBettingService.includes(token),token);
   }
-  assert.ok(sportsbookBettingService.includes('review elsewhere must not disable healthy fixtures'));
+  assert.ok(sportsbookBettingService.includes('A review elsewhere'));
+  assert.ok(sportsbookBettingService.includes('must not disable healthy fixtures'));
 });
 
 test('official Soccer FT 1X2 mapping is seeded only as pending and disabled pending live payload review',()=>{
