@@ -294,9 +294,10 @@ export async function getSportsbookBetAcceptanceReadiness({
     if (!Number.isSafeInteger(pendingResultCorrectionReviews) || pendingResultCorrectionReviews < 0) {
       throw new Error("SPORTSBOOK_RESULT_REVIEW_COUNT_INVALID");
     }
-    if (pendingResultCorrectionReviews > 0) {
-      reasons.push("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING");
-    }
+    // Pending reviews are event-scoped at ticket placement. A review elsewhere
+    // must not disable healthy fixtures; this count only proves the review table
+    // is readable. The event-scoped guard below blocks matching provider events.
+
   } catch {
     reasons.push("SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE");
   }
@@ -1092,6 +1093,38 @@ async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, no
   return verifyProviderBetPrice(result.body, leg, storedRow, Date.now(), safeIntegerEnv(env, "SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS"));
 }
 
+export async function assertNoPendingSportsbookEventReview(client, eventIds) {
+  assert(client && typeof client.query === "function" &&
+    Array.isArray(eventIds) && eventIds.length > 0 &&
+    eventIds.every(id => typeof id === "string" && /^sr:sport_event:\\d+$/.test(id)),
+  500, "Identitas event untuk pemeriksaan review tidak valid.", "SPORTSBOOK_REVIEW_EVENT_IDS_INVALID");
+  let result;
+  try {
+    result = await client.query(`
+      SELECT provider_event_id,review_reason
+      FROM sportsbook_v2_result_review_events
+      WHERE provider_event_id=ANY($1::text[])
+      ORDER BY review_detected_at ASC
+      LIMIT 1
+    `, [eventIds]);
+  } catch (error) {
+    throw new AppError(503,
+      "Status review hasil tidak dapat dibaca. Penerimaan taruhan dihentikan demi keamanan.",
+      "SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE",
+      {cause:error?.code || "DATABASE_READ_FAILED"}
+    );
+  }
+  const pending = result.rows[0];
+  if (pending) {
+    throw new AppError(409,
+      "Pertandingan ini sedang menunggu pemeriksaan Owner dan belum dapat menerima taruhan.",
+      "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING",
+      {providerEventId:pending.provider_event_id,reviewReason:pending.review_reason}
+    );
+  }
+  return true;
+}
+
 export async function createSportsbookTicket(session, input, { redis, env = process.env, ip = "", providerClient = null } = {}) {
   const stake = input?.stake;
   assert(Array.isArray(input?.legs) && input.legs.length >= 1 && input.legs.length <= MAX_LEGS,
@@ -1121,6 +1154,10 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
   if (!readiness.enabled) {
     throw new AppError(503, "Penerimaan taruhan sportsbook belum siap atau sedang dihentikan demi keamanan.", "SPORTSBOOK_BET_ACCEPTANCE_NOT_READY", readiness);
   }
+
+  // A review blocks only the event(s) named in the new ticket. A failed
+  // review-state read is fail-closed, but unrelated events remain available.
+  await assertNoPendingSportsbookEventReview(query,eventIds);
 
   // Read the exact stored selection, then verify it directly against Sportradar
   // before opening the financial transaction. Provider latency never holds DB locks.
@@ -1156,6 +1193,10 @@ export async function createSportsbookTicket(session, input, { redis, env = proc
       FOR UPDATE
     `, [session.userId, idempotencyKey]);
     if (existing.rows[0]) return mapExistingTicket(existing.rows[0], fingerprint);
+
+    // Recheck under the acceptance transaction to close the race with a result
+    // correction or postponed/abandoned review arriving during provider validation.
+    await assertNoPendingSportsbookEventReview(client,eventIds);
 
     const account = await memberAccount(client, session.userId, true);
     const dbTime = await client.query("SELECT (EXTRACT(EPOCH FROM now()) * 1000)::bigint AS now_ms");
@@ -1316,7 +1357,8 @@ export const __sportsbookBetting = {
   FEED_STATUS_KEY, SNAPSHOT_KEY,
   SOCCER_STATUS_KEY, SOCCER_HEARTBEAT_KEY,
   SETTLEMENT_STATUS_KEY, SETTLEMENT_HEARTBEAT_KEY,
-  ODDS_SCALE, MAX_LEGS, PROVIDER_PRODUCT, KICKOFF_CUTOFF_MINUTES, validateStakeBounds, getSportsbookBetAcceptanceReadiness, getSportsbookTicketLimits
+  ODDS_SCALE, MAX_LEGS, PROVIDER_PRODUCT, KICKOFF_CUTOFF_MINUTES, validateStakeBounds,
+  getSportsbookBetAcceptanceReadiness, getSportsbookTicketLimits, assertNoPendingSportsbookEventReview
 };
 
 
