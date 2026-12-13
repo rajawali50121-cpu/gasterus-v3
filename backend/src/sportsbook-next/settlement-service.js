@@ -587,10 +587,7 @@ export async function acknowledgeSportsbookResultCorrection({
     const recalculatedStatus = evaluateTicketStatus(
       evaluation.legStatuses.map(item => item.resultStatus), { stake, payout }
     );
-    const storedLegStatusesMatch = legs.every(leg =>
-      evaluation.legStatuses.some(item => item.legId === leg.id && item.resultStatus === leg.result_status)
-    );
-    assert(storedLegStatusesMatch && recalculatedStatus === ticket.settlement_status &&
+    assert(recalculatedStatus === ticket.settlement_status &&
       payout === Number(ticket.settlement_payout),
       409, "Koreksi provider mengubah hasil finansial tiket. Rekonsiliasi ledger wajib dilakukan sebelum review ditutup.",
       "SPORTSBOOK_REVIEW_FINANCIAL_RECONCILIATION_REQUIRED");
