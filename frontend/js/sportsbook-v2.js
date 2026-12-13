@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { decimalOddsToMicros } from "./sportsbook-odds.js";
+import { formatAsianLine, isAsianLineMarket, selectMainAndAlternativeLines } from "./sportsbook-asian-lines.js";
 
 const root=document.querySelector("#events");
 const statusEl=document.querySelector("#feed-status");
@@ -160,18 +161,14 @@ function scheduleLabel(value){
   if(!Number.isFinite(date.getTime()))return "Jadwal belum tersedia";
   return new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",weekday:"short",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}).format(date);
 }
-function isHandicapMarket(market,outcome){
-  return String(market?.id||"")==="sr:market:16"||/handicap/i.test(`${market?.name||""} ${outcome?.type||""}`);
-}
 function linePresentation(outcome,market){
   if(outcome?.line==null||String(outcome.line).trim()==="")return null;
-  let text=String(outcome.line).trim();
-  const numeric=Number(text);
-  if(isHandicapMarket(market,outcome)&&Number.isFinite(numeric)){
-    if(numeric>0){if(!text.startsWith("+"))text=`+${text}`;return {text,className:"is-positive"};}
-    if(numeric<0)return {text,className:"is-negative"};
-  }
-  return {text,className:"is-neutral"};
+  const handicap=isAsianLineMarket(market,"handicap");
+  const text=formatAsianLine(outcome.line,{signed:handicap});
+  if(text==null)return null;
+  const numeric=Number(outcome.line);
+  const className=handicap&&numeric<0?"is-negative":handicap&&numeric>0?"is-positive":"is-neutral";
+  return {text,className};
 }
 function formatOdds(value){
   const decimal=Number(value);
@@ -218,31 +215,50 @@ function renderMarketPanel(event,market){
   books.forEach((book,index)=>{
     const block=el("div","book-block");
     block.append(el("div","book-label",book.name||book.id||`PASAR ${index+1}`));
-    const outcomes=el("div","outcomes");
-    (book.outcomes||[]).filter(outcome=>Number(outcome.oddsDecimal)>1).forEach(outcome=>{
-      const selectable=outcome.bettable===true;
-      const item=selectable?el("button","outcome outcome-select"):el("span","outcome is-display-only");
-      if(selectable){
-        item.type="button";
-        item.dataset.eventId=event.id;
-        item.dataset.marketKey=market.key;
-        item.dataset.bookId=book.id;
-        item.dataset.selectionKey=outcome.selectionKey;
-        const selected=selectedLegs.get(event.id);
-        item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));
-        if(item.dataset.selected==="true")item.classList.add("selected");
-        item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
+    const grouped=isAsianLineMarket(market)?selectMainAndAlternativeLines(market,book):null;
+    const renderOutcomes=outcomesList=>{
+      const outcomes=el("div","outcomes");
+      (outcomesList||[]).filter(outcome=>Number(outcome.oddsDecimal)>1).forEach(outcome=>{
+        const selectable=outcome.bettable===true;
+        const item=selectable?el("button","outcome outcome-select"):el("span","outcome is-display-only");
+        if(selectable){
+          item.type="button";
+          item.dataset.eventId=event.id;
+          item.dataset.marketKey=market.key;
+          item.dataset.bookId=book.id;
+          item.dataset.selectionKey=outcome.selectionKey;
+          const selected=selectedLegs.get(event.id);
+          item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));
+          if(item.dataset.selected==="true")item.classList.add("selected");
+          item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
+        }
+        const copy=el("span","outcome-copy");
+        copy.append(el("span","outcome-label",outcomeDisplayName(outcome,event)));
+        const line=linePresentation(outcome,market);
+        if(line)copy.append(el("span",`line-value ${line.className}`,line.text));
+        const price=el("b","",formatOdds(outcome.oddsDecimal));
+        item.setAttribute("aria-label",`${outcomeDisplayName(outcome,event)} ${line?.text||""} odds ${Number(outcome.oddsDecimal).toFixed(2)}`.trim());
+        item.append(copy,price);outcomes.append(item);
+      });
+      if(!outcomes.childElementCount)outcomes.append(el("span","book-label","Belum ada outcome berodds"));
+      return outcomes;
+    };
+    if(grouped?.mainLine){
+      block.append(el("div","book-label line-group-label","MAIN LINE"));
+      block.append(renderOutcomes(grouped.mainLine.outcomes));
+      if(grouped.alternativeLines.length){
+        block.append(el("div","book-label line-group-label","ALTERNATIVE LINES"));
+        grouped.alternativeLines.forEach(line=>{
+          const lineGroup=el("div","line-alternative");
+          lineGroup.append(el("span","line-group-value",formatAsianLine(line.line,{signed:isAsianLineMarket(market,"handicap")})));
+          lineGroup.append(renderOutcomes(line.outcomes));
+          block.append(lineGroup);
+        });
       }
-      const copy=el("span","outcome-copy");
-      copy.append(el("span","outcome-label",outcomeDisplayName(outcome,event)));
-      const line=linePresentation(outcome,market);
-      if(line)copy.append(el("span",`line-value ${line.className}`,line.text));
-      const price=el("b","",formatOdds(outcome.oddsDecimal));
-      item.setAttribute("aria-label",`${outcomeDisplayName(outcome,event)} ${line?.text||""} odds ${Number(outcome.oddsDecimal).toFixed(2)}`.trim());
-      item.append(copy,price);outcomes.append(item);
-    });
-    if(!outcomes.childElementCount)outcomes.append(el("span","book-label","Belum ada outcome berodds"));
-    block.append(outcomes);panel.append(block);
+    }else{
+      block.append(renderOutcomes(book.outcomes||[]));
+    }
+    panel.append(block);
   });
   return panel;
 }
