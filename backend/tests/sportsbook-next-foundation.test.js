@@ -529,20 +529,20 @@ test("Sportradar 429 propagates Retry-After into shared cooldown callback", asyn
   assert.deepEqual(cooldown,{retryAfter:"12",httpStatus:429});
 });
 
-test("Regular v1 uses its own documented endpoint, product path, decimal odds format, and event URN", async () => {
+test("Regular v1 translates canonical and provider match URNs at the API boundary", async () => {
   const config = loadSportsbookConfig({ ...env, SPORTRADAR_ACCESS_LEVEL: "trial", SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800" });
   assert.equal(config.regularBaseUrl, "https://api.sportradar.com/oddscomparison-rowt1/en/eu");
-  let requestedUrl = null;
+  const requestedUrls = [];
   let requestHeaders = null;
   const client = new SportradarClient(config, {
     fetchImpl: async (url, options) => {
-      requestedUrl = String(url);
+      requestedUrls.push(String(url));
       requestHeaders = options.headers;
       return {
         ok: true, status: 200,
         headers: { get: () => null },
         json: async () => ({
-          sport_event: { id: "sr:sport_event:60574971" },
+          sport_event: { id: "sr:match:60574971" },
           markets: [{
             odds_type_id: 102, name: "1x2_half_time", last_updated: "2026-11-25T12:00:00Z",
             books: [{ id: "sr:book:1", name: "Book", outcomes: [
@@ -555,24 +555,26 @@ test("Regular v1 uses its own documented endpoint, product path, decimal odds fo
       };
     }
   });
-  const result = await client.getRegularSportEventMarkets("sr:sport_event:60574971");
-  assert.equal(requestedUrl,
-    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sport_events/sr:sport_event:60574971/markets.json");
+  const canonical = await client.getRegularSportEventMarkets("sr:sport_event:60574971");
+  const provider = await client.getRegularSportEventMarkets("sr:match:60574971");
+  const providerUrl = "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sport_events/sr:match:60574971/markets.json";
+  assert.deepEqual(requestedUrls, [providerUrl, providerUrl]);
   assert.equal(requestHeaders["x-api-key"], "test-key");
-  assert.equal(result.body.markets[0].odds_type_id, 102);
-  assert.equal(result.body.markets[0].books[0].outcomes[1].odds, "3.20");
+  assert.equal(canonical.body.sport_event.id, "sr:match:60574971");
+  assert.equal(provider.body.markets[0].odds_type_id, 102);
+  assert.equal(provider.body.markets[0].books[0].outcomes[1].odds, "3.20");
 });
 
-test("Regular v1 rejects legacy match URNs and malformed event IDs before making a request", async () => {
+test("Regular v1 rejects malformed event IDs before making a request", async () => {
   const config = loadSportsbookConfig(env);
   let calls = 0;
   const client = new SportradarClient(config, {
     fetchImpl: async () => { calls += 1; throw new Error("unexpected request"); }
   });
-  assert.throws(() => client.getRegularSportEventMarkets("sr:match:60574971"),
-    error => error.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID");
-  assert.throws(() => client.getRegularSportEventMarkets("not-an-event"),
-    error => error.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID");
+  for (const invalid of ["sr:match:x", "sr:sport_event:abc", "not-an-event"]) {
+    assert.throws(() => client.getRegularSportEventMarkets(invalid),
+      error => error.code === "SPORTRADAR_REGULAR_EVENT_ID_INVALID");
+  }
   assert.equal(calls, 0);
 });
 

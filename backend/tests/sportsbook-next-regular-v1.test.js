@@ -252,7 +252,7 @@ test("Regular v1 event markets client uses the documented markets.json endpoint"
   });
   const result=await client.getRegularSportEventMarkets("sr:sport_event:77367786");
   assert.equal(requestedUrl,
-    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sport_events/sr:sport_event:77367786/markets.json");
+    "https://api.sportradar.com/oddscomparison-rowt1/en/eu/sport_events/sr:match:77367786/markets.json");
   const event=normalizeRegularV1SportEventMarkets(result.body,"2026-12-11T02:31:20.000Z");
   assert.equal(event.id,"sr:sport_event:77367786");
 });
