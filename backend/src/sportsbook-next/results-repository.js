@@ -330,10 +330,13 @@ export async function persistSoccerResultRevisions(results) {
       `,[storageEventId,result.source,result.status,result.homeScore,result.awayScore,providerAt,receivedAt,result.verified===true,payload]);
       if (projection.rowCount) {
         projected += 1;
+        // Any post-settlement provider revision that changes the captured
+        // snapshot enters Owner review, even while the new result is unverified.
+        // Owner acknowledgement remains blocked until every leg is verified.
+        correctionReviewsFlagged += await flagSettledResultCorrectionForEvent(
+          client, storageEventId, result, payload, receivedAt
+        );
         if (result.verified === true) {
-          correctionReviewsFlagged += await flagSettledResultCorrectionForEvent(
-            client, storageEventId, result, payload, receivedAt
-          );
           openEventReviewsFlagged += await flagOpenEventReviewForEvent(
             client, storageEventId, result.status
           );
