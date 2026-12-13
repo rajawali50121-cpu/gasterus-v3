@@ -11,6 +11,7 @@ import {
   getSportsbookBetLimits,
   getSportsbookTicketLimits,
   toMemberSportsbookReadiness,
+  assertNoPendingSportsbookEventReview,
   __sportsbookBetting,
   verifyProviderBetPrice
 } from "../src/sportsbook-next/betting-service.js";
@@ -405,7 +406,7 @@ test("bet acceptance readiness requires explicit synchronous provider revalidati
   assert.deepEqual(readiness.reasons, ["PROVIDER_PRICE_REVALIDATION_DISABLED"]);
 });
 
-test("bet acceptance fails closed while settled result corrections await owner review", async () => {
+test("pending result reviews on other events do not globally disable healthy sportsbook acceptance", async () => {
   const now = 1_800_000_000_000;
   const readiness = await getReadiness({
     loadMappingCount: async () => 3,
@@ -413,10 +414,46 @@ test("bet acceptance fails closed while settled result corrections await owner r
     loadPendingResultCorrectionCount: async () => 2,
     redis: healthyRedis(now), env: readyEnv, now
   });
-  assert.equal(readiness.enabled, false);
+  assert.equal(readiness.enabled, true);
   assert.equal(readiness.pendingResultCorrectionReviews, 2);
-  assert.ok(readiness.reasons.includes("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING"));
+  assert.equal(readiness.reasons.includes("SPORTSBOOK_RESULT_CORRECTION_REVIEW_PENDING"), false);
 });
+test("event-scoped result review guard blocks only matching events and fails closed on DB read errors", async () => {
+  const blockedEventId = "sr:sport_event:9001";
+  const healthyEventId = "sr:sport_event:9002";
+  let databaseUnavailable = false;
+  const client = {
+    async query(sql, params) {
+      assert.match(sql, /provider_event_id=ANY\(\$1::text\[\]\)/);
+      assert.deepEqual(params, [[blockedEventId]]);
+      if (databaseUnavailable) throw new Error("database unavailable");
+      return {
+        rows: blockedEventId === params[0][0]
+          ? [{ provider_event_id:blockedEventId,review_reason:"PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT" }]
+          : []
+      };
+    }
+  };
+  const healthyClient = {
+    async query(sql, params) {
+      assert.match(sql, /provider_event_id=ANY\(\$1::text\[\]\)/);
+      assert.deepEqual(params, [[healthyEventId]]);
+      return { rows:[] };
+    }
+  };
+  assert.equal(await assertNoPendingSportsbookEventReview(healthyClient,[healthyEventId]),true);
+  await assert.rejects(
+    assertNoPendingSportsbookEventReview(client,[blockedEventId]),
+    error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING" &&
+      error.details?.providerEventId === blockedEventId
+  );
+  databaseUnavailable = true;
+  await assert.rejects(
+    assertNoPendingSportsbookEventReview(client,[blockedEventId]),
+    error => error.code === "SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE"
+  );
+});
+
 
 test("bet acceptance fails closed when result review state cannot be read", async () => {
   const now = 1_800_000_000_000;
