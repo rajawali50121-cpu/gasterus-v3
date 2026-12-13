@@ -507,6 +507,7 @@ export class SportradarClient {
     let generatedAt = null;
     let reportedTotal = null;
     let headerCountMismatches = 0;
+    let cursorEnd = 0;
     const seenEventIds = new Map();
 
     for (let page = 0; page < maxPages; page += 1) {
@@ -666,6 +667,7 @@ export class SportradarClient {
       }
 
       const nextStart = start + returned;
+      cursorEnd = nextStart;
       if (reportedTotal != null && nextStart > reportedTotal) {
         throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_MISMATCH",
           "Regular v1 returned more events than X-Max-Results");
@@ -690,7 +692,7 @@ export class SportradarClient {
       start = nextStart;
     }
 
-    if (reportedTotal != null && complete && start !== reportedTotal) {
+    if (reportedTotal != null && complete && cursorEnd !== reportedTotal) {
       throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_MISMATCH",
         "Regular v1 completed pages do not match X-Max-Results");
     }
