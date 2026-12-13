@@ -194,6 +194,17 @@ async function flagSettledResultCorrectionForEvent(client, eventId, result, payl
       WHERE id=$1 AND review_required=FALSE
       RETURNING id
     `, [row.ticket_id]);
+    await client.query(`
+      INSERT INTO sportsbook_v2_result_review_events(
+        ticket_id,provider_event_id,review_reason,review_detected_at
+      ) VALUES($1,$2,'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',$3)
+      ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
+      SET review_reason=EXCLUDED.review_reason,
+          review_detected_at=LEAST(
+            sportsbook_v2_result_review_events.review_detected_at,
+            EXCLUDED.review_detected_at
+          )
+    `, [row.ticket_id,eventId,receivedAt]);
     flagged += updated.rowCount;
   }
   return flagged;
@@ -206,17 +217,28 @@ async function flagOpenEventReviewForEvent(client, eventId, status) {
     ? "PROVIDER_EVENT_ABANDONED"
     : "PROVIDER_EVENT_POSTPONED";
   const updated = await client.query(`
-    UPDATE sportsbook_v2_tickets t
-    SET review_required=TRUE,
-        review_reason=$2,
-        review_detected_at=COALESCE(review_detected_at,now())
-    WHERE t.status='OPEN'
-      AND t.review_required=FALSE
-      AND EXISTS (
-        SELECT 1 FROM sportsbook_v2_ticket_legs l
-        WHERE l.ticket_id=t.id AND l.provider_event_id=$1
-      )
-    RETURNING t.id
+    WITH affected AS (
+      SELECT DISTINCT t.id
+      FROM sportsbook_v2_tickets t
+      JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+      WHERE t.status='OPEN' AND l.provider_event_id=$1
+    ), flagged AS (
+      UPDATE sportsbook_v2_tickets t
+      SET review_required=TRUE,
+          review_reason=CASE WHEN t.review_required=FALSE THEN $2 ELSE t.review_reason END,
+          review_detected_at=COALESCE(t.review_detected_at,now())
+      FROM affected
+      WHERE t.id=affected.id AND t.review_required=FALSE
+      RETURNING t.id
+    )
+    INSERT INTO sportsbook_v2_result_review_events(
+      ticket_id,provider_event_id,review_reason,review_detected_at
+    )
+    SELECT affected.id,$1,$2,now()
+    FROM affected
+    ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
+    SET review_reason=EXCLUDED.review_reason
+    RETURNING ticket_id
   `, [eventId, reason]);
   return updated.rowCount;
 }
