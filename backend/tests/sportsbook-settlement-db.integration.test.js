@@ -476,11 +476,14 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const postponedTicket = await addTicket("automatic-postponed", [{
       ...postponedEvent, result: { status: "postponed", home: null, away: null }
     }]);
+    const mixedAbandonedEvent = await addEvent("mixed-abandoned-leg", {
+      status:"abandoned",home:null,away:null,matchStatus:"abandoned"
+    });
     const mixedHealthyEvent = await addEvent("mixed-healthy-leg", {
       status:"closed",home:2,away:1,matchStatus:"ended"
     });
     const mixedReviewTicket = await addTicket("mixed-review-ticket", [
-      {...abandonedEvent,result:{status:"abandoned",home:null,away:null}},
+      {...mixedAbandonedEvent,result:{status:"abandoned",home:null,away:null}},
       {...mixedHealthyEvent,result:{status:"closed",home:2,away:1,matchStatus:"ended"}}
     ], {potential:3000});
     const unverifiedEvent = await addEvent("automatic-unverified", {
@@ -525,6 +528,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[win.eventId]),true);
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[mixedHealthyEvent.eventId]),true);
+    await assert.rejects(
+      assertNoPendingSportsbookEventReview(pool,[mixedAbandonedEvent.eventId]),
+      error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING"
+    );
 
     const sameOutcomeCorrection = await persistSoccerResultRevisions([{
       eventId: win.eventId,
@@ -765,6 +772,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.ok(manualRefundLedger.rows.every(row => row.count === 1));
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[abandonedEvent.eventId]),true);
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[postponedEvent.eventId]),true);
+    await assert.rejects(
+      assertNoPendingSportsbookEventReview(pool,[mixedAbandonedEvent.eventId]),
+      error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING"
+    );
     const postReviewLedger = await verifyLedger(pool);
     assert.equal(postReviewLedger.balanced, true, JSON.stringify(postReviewLedger));
 
