@@ -176,7 +176,10 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
   const seenXmlIds = new Set();
   for (const xmlEvent of xmlRows) {
     const id = canonicalRegularEventId(xmlEvent);
-    if (id && seenXmlIds.has(id)) continue;
+    if (id && seenXmlIds.has(id)) {
+      merged.push(xmlEvent);
+      continue;
+    }
     if (id) seenXmlIds.add(id);
     const existingIndex = id ? jsonIndexes.get(id) : undefined;
     if (existingIndex === undefined) {
@@ -551,15 +554,39 @@ export class SportradarClient {
         const xmlOffset = xmlOffsetHeader == null ? probeStart : Number(xmlOffsetHeader);
         const xmlResultHeader = xmlHeaders?.get?.("x-result");
         const xmlResult = xmlResultHeader == null ? null : Number(xmlResultHeader);
+        const xmlTotalHeader = xmlHeaders?.get?.("x-max-results");
+        const xmlTotal = xmlTotalHeader == null ? null : Number(xmlTotalHeader);
         const xmlPayload = parseRegularScheduleXml(xmlProbe.body, response.body?.generated_at ?? null);
         const combinedRows = mergeRegularXmlEvents(rows, xmlPayload.sport_events);
-        const uniqueIds = new Set(combinedRows.map(canonicalRegularEventId).filter(Boolean));
-        const xmlContractValid = Number.isSafeInteger(xmlOffset) && xmlOffset === probeStart &&
-          (xmlResult == null || (Number.isSafeInteger(xmlResult) && xmlResult === returned));
-        if (!xmlContractValid || combinedRows.length > pageSize || uniqueIds.size !== returned) {
+        if (!Number.isSafeInteger(xmlOffset) || xmlOffset !== probeStart) {
+          throw providerError(
+            "SPORTRADAR_REGULAR_PAGINATION_OFFSET_MISMATCH",
+            "Regular v1 XML fallback X-Offset does not match the requested JSON page offset",
+            {offset:probeStart,xmlOffset}
+          );
+        }
+        if ((xmlResult != null && (!Number.isSafeInteger(xmlResult) || xmlResult !== returned)) ||
+            (xmlTotalHeader != null && (!Number.isSafeInteger(xmlTotal) || (total != null && xmlTotal !== total)))) {
+          throw providerError(
+            "SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID",
+            "Regular v1 XML fallback pagination headers conflict with the JSON page",
+            {offset:probeStart,resultHeader:returned,xmlResultHeader:xmlResult,maxResultsHeader:total,xmlMaxResultsHeader:xmlTotal}
+          );
+        }
+        const eventIds = combinedRows.map(canonicalRegularEventId);
+        if (eventIds.some(id => id === null)) {
+          const invalidIndex = eventIds.findIndex(id => id === null);
+          throw providerError(
+            "SPORTRADAR_REGULAR_EVENT_ID_INVALID",
+            "Regular v1 XML fallback contains an event without a canonical provider identity",
+            {offset:start,pageItemIndex:invalidIndex}
+          );
+        }
+        const uniqueIds = new Set(eventIds);
+        if (uniqueIds.size !== returned) {
           throw providerError(
             "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-            "Regular v1 JSON/XML page did not reconcile to the X-Result event count",
+            "Regular v1 JSON/XML page unique event count does not match X-Result",
             {
               offset:start,
               limit:pageSize,
@@ -571,8 +598,9 @@ export class SportradarClient {
                 requestStart:probeStart,
                 recoveredEventCount:xmlPayload.sport_events.length,
                 uniqueCombinedEventCount:uniqueIds.size,
-                offsetHeader:xmlOffsetHeader == null ? null : xmlOffset,
-                resultHeader:xmlResult
+                offsetHeader:xmlOffset,
+                resultHeader:xmlResult,
+                maxResultsHeader:xmlTotal
               }
             }
           );
