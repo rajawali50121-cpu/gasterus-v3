@@ -712,6 +712,18 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       row.status === "VOID" && row.review_required === false &&
       row.reviewed_by === memberId && row.reviewed_at
     ));
+    const manualRefundKeys = [
+      `sportsbook:manual-void-refund:${abandonedTicket}:v1`,
+      `sportsbook:manual-void-reserve-release:${abandonedTicket}:v1`,
+      `sportsbook:manual-void-refund:${postponedTicket}:v1`,
+      `sportsbook:manual-void-reserve-release:${postponedTicket}:v1`
+    ];
+    const manualRefundLedger = await pool.query(
+      "SELECT idempotency_key,COUNT(*)::int AS count FROM ledger_transactions WHERE idempotency_key=ANY($1::text[]) GROUP BY idempotency_key",
+      [manualRefundKeys]
+    );
+    assert.equal(manualRefundLedger.rows.length,manualRefundKeys.length);
+    assert.ok(manualRefundLedger.rows.every(row => row.count === 1));
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[abandonedEvent.eventId]),true);
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[postponedEvent.eventId]),true);
     const postReviewLedger = await verifyLedger(pool);
