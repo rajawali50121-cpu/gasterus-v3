@@ -47,8 +47,11 @@ export function loadRegularV1Config(env = process.env) {
   if (daysAhead !== 3) {
     throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must be 3");
   }
-  const pageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 100);
-  if (pageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
+  const requestedPageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 99);
+  if (requestedPageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
+  // Regular v1 Trial returned one fewer JSON event than X-Result at limit=100.
+  // Use the documented 99-item page size to keep the response count contract exact.
+  const pageSize = Math.min(requestedPageSize, 99);
   const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 12);
   if (maxPagesPerDate > 12) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 12");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
