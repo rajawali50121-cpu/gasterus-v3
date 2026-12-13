@@ -205,7 +205,7 @@ test('migration 062 adds event-scoped review blocking without destructive schema
   }
   assert.ok(verifier.includes('"062_sportsbook_v2_event_scoped_result_review.sql"'));
   assert.match(migration,/ON DELETE CASCADE/i);
-  assert.doesNotMatch(migration,/\\bDROP\\s+(?:TABLE|COLUMN|INDEX)\\b|\\bTRUNCATE\\b|\\bDELETE\\s+FROM\\b/i);
+  assert.doesNotMatch(migration,/\bDROP\s+(?:TABLE|COLUMN|INDEX)\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
 });
 
 test('sportsbook migration backfills receipt timestamps from local receipt evidence, never provider source time',()=>{
