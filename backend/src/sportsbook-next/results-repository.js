@@ -167,13 +167,13 @@ async function flagSettledResultCorrectionForEvent(client, eventId, result, payl
     const metadata = parsePayload(row.metadata);
     const settledRows = Array.isArray(metadata.resultPayloads) ? metadata.resultPayloads : [];
     const settled = settledRows.find(item => item.providerEventId === row.provider_event_id);
-    if (!settled) continue;
     const reviewedRows = Array.isArray(row.reviewed_result_snapshot)
       ? row.reviewed_result_snapshot
       : parsePayload(row.reviewed_result_snapshot);
     const reviewed = Array.isArray(reviewedRows)
       ? reviewedRows.find(item => item.providerEventId === row.provider_event_id)
       : null;
+    if (!settled && !reviewed) continue;
     const current = buildSoccerResultSnapshot({
       provider_event_id: eventId,
       period_code: row.period_code,
