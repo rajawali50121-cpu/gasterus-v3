@@ -498,7 +498,6 @@ export class SportradarClient {
     let generatedAt = null;
     let reportedTotal = null;
     let headerCountMismatches = 0;
-    const retriedOffsets = new Set();
     const seenEventIds = new Map();
 
     for (let page = 0; page < maxPages; page += 1) {
