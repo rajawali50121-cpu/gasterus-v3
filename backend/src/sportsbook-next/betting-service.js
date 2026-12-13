@@ -1102,13 +1102,29 @@ async function revalidateBetPriceWithProvider(providerClient, leg, storedRow, no
 }
 
 export async function assertNoPendingSportsbookEventReview(client, eventIds) {
-  assert(client && typeof client.query === "function" &&
+  const runQuery = typeof client === "function"
+    ? client
+    : client && typeof client.query === "function"
+      ? client.query.bind(client)
+      : null;
+  assert(typeof runQuery === "function" &&
     Array.isArray(eventIds) && eventIds.length > 0 &&
     eventIds.every(id => typeof id === "string" && /^sr:sport_event:\d+$/.test(id)),
   500, "Identitas event untuk pemeriksaan review tidak valid.", "SPORTSBOOK_REVIEW_EVENT_IDS_INVALID");
   let result;
   try {
-    result = await client.query(`
+    // Inside the acceptance transaction, serialize against result ingestion.
+    // The result worker takes FOR UPDATE on these same event rows before writing
+    // a review event, so the final check cannot race a just-arriving correction.
+    if (typeof client !== "function") {
+      await runQuery(`
+        SELECT provider_event_id
+        FROM sportsbook_v2_events
+        WHERE provider_event_id=ANY($1::text[])
+        FOR SHARE
+      `, [eventIds]);
+    }
+    result = await runQuery(`
       SELECT provider_event_id,review_reason
       FROM sportsbook_v2_result_review_events
       WHERE provider_event_id=ANY($1::text[])
