@@ -10,7 +10,6 @@ import {
 } from "../ledger.js";
 import { evaluateSoccerMarketLeg, evaluateTicketStatus, calculateTicketPayout, __sportsbookSettlementRules } from "./settlement-rules.js";
 import { buildSoccerResultSnapshot, hasSettledSoccerResultChanged } from "./result-snapshots.js";
-import { normalizeSportEventId } from "./results.js";
 export { buildSoccerResultSnapshot, hasSettledSoccerResultChanged };
 
 
