@@ -559,6 +559,40 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(Array.isArray(acknowledgedState.rows[0].reviewed_result_snapshot), true);
     assert.equal(await assertNoPendingSportsbookEventReview(pool,[win.eventId]),true);
 
+    const unverifiedPostSettlementRevision = await persistSoccerResultRevisions([{
+      eventId:win.eventId,source:"sportradar-soccer-v4",status:"closed",
+      homeScore:3,awayScore:1,scorePeriod:"NORMAL_TIME",verified:false,
+      validationRequired:true,validationReason:"normal_time_score_unavailable",
+      payload:{sport_event_status:{status:"closed",match_status:"ended",home_normaltime_score:3,away_normaltime_score:1},
+        soccer_v4:{score_period:"NORMAL_TIME",validation_required:true}}
+    }]);
+    assert.equal(unverifiedPostSettlementRevision.correctionReviewsFlagged,1);
+    await assert.rejects(
+      acknowledgeSportsbookResultCorrection({
+        ticketId:winTicket,actorId:memberId,
+        note:"Koreksi belum terverifikasi sehingga pengakuan Owner harus tetap ditahan.",
+        evidenceReference:"soccer-v4:unverified-correction:" + win.eventId
+      }),
+      error => error.code === "SPORTSBOOK_REVIEW_RESULT_SNAPSHOT_INCOMPLETE"
+    );
+    await assert.rejects(
+      assertNoPendingSportsbookEventReview(pool,[win.eventId]),
+      error => error.code === "SPORTSBOOK_EVENT_RESULT_REVIEW_PENDING"
+    );
+    await persistSoccerResultRevisions([{
+      eventId:win.eventId,source:"sportradar-soccer-v4",status:"closed",
+      homeScore:3,awayScore:1,scorePeriod:"NORMAL_TIME",verified:true,
+      payload:{sport_event_status:{status:"closed",match_status:"ended",home_normaltime_score:3,away_normaltime_score:1},
+        soccer_v4:{score_period:"NORMAL_TIME"}}
+    }]);
+    const verifiedCorrectionAcknowledgement = await acknowledgeSportsbookResultCorrection({
+      ticketId:winTicket,actorId:memberId,
+      note:"Provider mengonfirmasi ulang skor dan status tiket serta payout tetap sama.",
+      evidenceReference:"soccer-v4:verified-correction:" + win.eventId
+    });
+    assert.equal(verifiedCorrectionAcknowledgement.status,"WON");
+    assert.equal(await assertNoPendingSportsbookEventReview(pool,[win.eventId]),true);
+
     const changedOutcomeCorrection = await persistSoccerResultRevisions([{
       eventId: loss.eventId,
       source: "sportradar-soccer-v4",
