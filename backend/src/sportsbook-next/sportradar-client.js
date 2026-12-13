@@ -35,6 +35,47 @@ export function summarizeMarketNames(payload) {
   return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
 }
 
+export function summarizeRegularV1MarketCoverage(payload) {
+  const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
+  const outcomeCounts = { home:0, draw:0, away:0 };
+  let htEventCount = 0;
+  let htMarketCount = 0;
+  let htBookCount = 0;
+  let htCompleteBookCount = 0;
+
+  for (const event of events) {
+    const markets = Array.isArray(event?.markets) ? event.markets : [];
+    let hasHtMarket = false;
+    for (const market of markets) {
+      if (Number(market?.odds_type_id) !== 102 ||
+          market?.name !== "1x2_half_time" ||
+          market?.removed === true ||
+          String(market?.removed || "").trim().toLowerCase() === "true") continue;
+      hasHtMarket = true;
+      htMarketCount += 1;
+      for (const book of Array.isArray(market.books) ? market.books : []) {
+        if (!book || book.removed === true ||
+            String(book.removed || "").trim().toLowerCase() === "true") continue;
+        htBookCount += 1;
+        const validOutcomes = new Set();
+        for (const outcome of Array.isArray(book.outcomes) ? book.outcomes : []) {
+          if (!outcome || outcome.removed === true ||
+              String(outcome.removed || "").trim().toLowerCase() === "true" ||
+              !Number.isFinite(Number(outcome.odds)) || Number(outcome.odds) <= 1) continue;
+          const type = String(outcome.type || "").toLowerCase();
+          if (Object.hasOwn(outcomeCounts, type)) {
+            outcomeCounts[type] += 1;
+            validOutcomes.add(type);
+          }
+        }
+        if (validOutcomes.size === 3) htCompleteBookCount += 1;
+      }
+    }
+    if (hasHtMarket) htEventCount += 1;
+  }
+
+  return { eventCount:events.length, htEventCount, htMarketCount, htBookCount, htCompleteBookCount, htOutcomeCounts:outcomeCounts };
+}
 export function summarizeMarketIds(payload) {
   const counts = {};
   const visit = value => {
@@ -125,6 +166,9 @@ export class SportradarClient {
           arrayCounts,
           providerGeneratedAt: typeof body?.generated_at === "string" ? body.generated_at : null,
           eventBoundaryIds,
+          regularMarketCoverage: path.endsWith("/schedule")
+            ? summarizeRegularV1MarketCoverage(body)
+            : null,
           marketIdCounts: summarizeMarketIds(body),
           marketNameCounts: summarizeMarketNames(body),
           pagination: {
@@ -327,7 +371,7 @@ export class SportradarClient {
       { start, limit });
   }
 
-  async getAllRegularDailySchedule(sportId, date, { pageSize = 100, maxPages = 12 } = {}) {
+  async getAllRegularDailySchedule(sportId, date, { pageSize = 99, maxPages = 12 } = {}) {
     if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
         !Number.isSafeInteger(maxPages) || maxPages < 1) {
       throw new TypeError("SPORTRADAR_REGULAR_PAGINATION_CONFIG_INVALID");
@@ -400,7 +444,7 @@ export class SportradarClient {
         }
         if (!retriedOffsets.has(start) && pages < maxPages) {
           retriedOffsets.add(start);
-          const probeStart = Math.max(0,start - 1);
+          const probeStart = start;
           const xmlProbe = await this.requestXmlProbe(this.config.regularBaseUrl,
             "sports/" + encodeUrnPathSegment(sportId) + "/" + encodeURIComponent(date) + "/schedule",
             {start:probeStart,limit:pageSize});
