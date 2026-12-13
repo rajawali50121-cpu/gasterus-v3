@@ -29,7 +29,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
 const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
-const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v2:";
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v3:";
 const shutdown = new AbortController();
 let stopping = false;
 
