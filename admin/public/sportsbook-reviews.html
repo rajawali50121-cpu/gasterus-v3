@@ -25,7 +25,7 @@ textarea{min-height:76px;resize:vertical}.action{margin-top:12px;padding-top:12p
 </style></head><body>
 <header><div class="brand">GASTERUS • SPORTSBOOK RESULT REVIEW</div><nav class="nav"><a class="btn" href="bets.html">BETTING</a><button id="refresh">MUAT ULANG</button><button id="logout">KELUAR</button></nav></header>
 <main>
-<div class="notice"><strong>PERLINDUNGAN SETTLEMENT.</strong> Antrean ini berisi tiket yang membutuhkan pemeriksaan hasil provider. Pengakuan hanya dapat menutup review bila hasil, status tiket, dan payout tetap sama. Koreksi yang mengubah nilai uang tetap ditahan untuk rekonsiliasi ledger.</div>
+<div class="notice"><strong>PERLINDUNGAN SETTLEMENT.</strong> Antrean ini berisi tiket yang membutuhkan pemeriksaan hasil provider. Pengakuan hanya dapat menutup review bila status tiket dan jumlah payout hasil perhitungan ulang tetap sama. Koreksi yang mengubah nilai uang tetap ditahan untuk rekonsiliasi ledger.</div>
 <div id="message" role="status"></div><div class="toolbar"><div><strong>Antrean review:</strong> <span id="count">0</span></div><div class="small">Tidak ada saldo yang diubah hanya dengan membuka halaman ini.</div></div><section id="reviews"></section>
 </main>
 <script>
@@ -92,7 +92,7 @@ function renderReview(review){
   section.append(button);card.append(section);
  }else if(!isOpen){
   const section=el('section','action');
-  section.append(el('p','small','Pengakuan hanya menutup antrean bila hasil perhitungan ulang menghasilkan status tiket dan payout yang persis sama. Perubahan finansial akan ditolak dan tetap memblokir penerimaan taruhan.'));
+  section.append(el('p','small','Pengakuan hanya menutup antrean bila status tiket dan payout hasil perhitungan ulang persis sama. Perubahan finansial akan ditolak dan tetap memblokir penerimaan taruhan.'));
   const form=el('div','form');
   const note=field(form,'Catatan pemeriksaan Owner (minimal 30 karakter)','note-'+review.id,'textarea');
   const evidence=field(form,'Referensi bukti pemeriksaan','evidence-'+review.id);
