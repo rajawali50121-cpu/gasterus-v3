@@ -93,6 +93,121 @@ export function summarizeMarketIds(payload) {
   return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
 }
 
+
+function decodeXmlValue(value) {
+  return String(value ?? "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_match, entity) => {
+    const normalized = entity.toLowerCase();
+    if (normalized === "amp") return "&";
+    if (normalized === "lt") return "<";
+    if (normalized === "gt") return ">";
+    if (normalized === "quot") return '"';
+    if (normalized === "apos") return "'";
+    const codePoint = normalized.startsWith("#x")
+      ? Number.parseInt(normalized.slice(2), 16)
+      : Number.parseInt(normalized.slice(1), 10);
+    return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+      ? String.fromCodePoint(codePoint) : _match;
+  });
+}
+
+function parseXmlAttributes(source) {
+  const attributes = {};
+  const pattern = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const match of source.matchAll(pattern)) {
+    attributes[match[1]] = decodeXmlValue(match[2] ?? match[3] ?? "");
+  }
+  return attributes;
+}
+
+function extractXmlElements(source, name) {
+  const qualified = "(?:[A-Za-z_][\\w.-]*:)?";
+  const pattern = new RegExp("<" + qualified + name + "\\b([^>]*?)(?:\\/\\s*>|>([\\s\\S]*?)<\\/" + qualified + name + "\\s*>)", "gi");
+  return [...String(source ?? "").matchAll(pattern)].map(match => ({
+    attributes: parseXmlAttributes(match[1] ?? ""),
+    innerXml: match[2] ?? ""
+  }));
+}
+
+function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
+  const rootTag = String(xml).match(/<([A-Za-z_][\w:.-]*)\b([^>]*)>/);
+  const rootAttributes = rootTag ? parseXmlAttributes(rootTag[2]) : {};
+  const generatedAt = rootAttributes.generated_at ?? fallbackGeneratedAt;
+  const sportEvents = extractXmlElements(xml, "sport_event").map(({attributes, innerXml}) => {
+    const event = {...attributes};
+    for (const key of ["start_time_tbd"]) {
+      if (event[key] === "true") event[key] = true;
+      else if (event[key] === "false") event[key] = false;
+    }
+    const markets = extractXmlElements(innerXml, "market").flatMap(({attributes: marketAttributes, innerXml: marketXml}) => {
+      const oddsTypeId = Number(marketAttributes.odds_type_id);
+      if (oddsTypeId !== 102) return [];
+      const books = extractXmlElements(marketXml, "book").map(({attributes: bookAttributes, innerXml: bookXml}) => ({
+        ...bookAttributes,
+        outcomes: extractXmlElements(bookXml, "outcome").map(({attributes: outcomeAttributes}) => ({
+          ...outcomeAttributes,
+          odds_field_id: Number(outcomeAttributes.odds_field_id)
+        }))
+      }));
+      return [{
+        ...marketAttributes,
+        odds_type_id: 102,
+        name: marketAttributes.name ?? "1x2_half_time",
+        books
+      }];
+    });
+    return {sport_event: event, markets};
+  });
+  return {sport_events: sportEvents, generated_at: generatedAt};
+}
+
+function canonicalRegularEventId(item) {
+  const id = item?.sport_event?.id ?? item?.id;
+  return typeof id === "string" && /^sr:(?:sport_event|match):\d+$/.test(id)
+    ? id.replace(/^sr:match:/, "sr:sport_event:") : null;
+}
+
+function mergeRegularXmlEvents(jsonRows, xmlRows) {
+  const merged = [...jsonRows];
+  const jsonIndexes = new Map();
+  for (let index = 0; index < merged.length; index += 1) {
+    const id = canonicalRegularEventId(merged[index]);
+    if (id && !jsonIndexes.has(id)) jsonIndexes.set(id, index);
+  }
+  const seenXmlIds = new Set();
+  for (const xmlEvent of xmlRows) {
+    const id = canonicalRegularEventId(xmlEvent);
+    if (id && seenXmlIds.has(id)) continue;
+    if (id) seenXmlIds.add(id);
+    const existingIndex = id ? jsonIndexes.get(id) : undefined;
+    if (existingIndex === undefined) {
+      if (id) jsonIndexes.set(id, merged.length);
+      merged.push(xmlEvent);
+      continue;
+    }
+    const existing = merged[existingIndex];
+    const existingEvent = existing.sport_event ?? existing;
+    const recoveredEvent = xmlEvent.sport_event ?? xmlEvent;
+    const combinedEvent = {
+      ...existingEvent,
+      scheduled: existingEvent.scheduled ?? recoveredEvent.scheduled
+    };
+    const existingMarkets = Array.isArray(existing.markets) ? [...existing.markets] : [];
+    for (const recoveredMarket of xmlEvent.markets ?? []) {
+      const marketIndex = existingMarkets.findIndex(market =>
+        Number(market?.odds_type_id) === 102 || String(market?.id) === "102"
+      );
+      if (marketIndex < 0) existingMarkets.push(recoveredMarket);
+      else if (!(existingMarkets[marketIndex]?.books?.length) && recoveredMarket.books?.length) {
+        existingMarkets[marketIndex] = recoveredMarket;
+      }
+    }
+    merged[existingIndex] = existing.sport_event
+      ? {...existing, sport_event: combinedEvent, markets: existingMarkets}
+      : {...combinedEvent, markets: existingMarkets};
+  }
+  return merged;
+}
+
 function encodeUrnPathSegment(value) {
   // Sportradar examples use colon-delimited URNs as literal path segments.
   // Keep the separators intact while still escaping any other unsafe chars.
@@ -395,7 +510,7 @@ export class SportradarClient {
           "Regular v1 Daily Sport Schedule must contain the documented sport_events array");
       }
 
-      const rows = response.body.sport_events;
+      let rows = response.body.sport_events;
       const getHeader = name => response.headers && typeof response.headers.get === "function"
         ? response.headers.get(name) : null;
       const offsetHeader = getHeader("x-offset");
@@ -428,33 +543,24 @@ export class SportradarClient {
         );
       }
       if (returned !== rows.length) {
-        const isExactlyOneShort = returned === pageSize && rows.length === pageSize - 1;
-        if (!isExactlyOneShort) {
+        const probeStart = start;
+        const xmlProbe = await this.requestXmlProbe(this.config.regularBaseUrl,
+          "sports/" + encodeUrnPathSegment(sportId) + "/" + encodeURIComponent(date) + "/schedule",
+          {start:probeStart,limit:pageSize});
+        const xmlHeaders = xmlProbe.headers;
+        const xmlOffsetHeader = xmlHeaders?.get?.("x-offset");
+        const xmlOffset = xmlOffsetHeader == null ? probeStart : Number(xmlOffsetHeader);
+        const xmlResultHeader = xmlHeaders?.get?.("x-result");
+        const xmlResult = xmlResultHeader == null ? null : Number(xmlResultHeader);
+        const xmlPayload = parseRegularScheduleXml(xmlProbe.body, response.body?.generated_at ?? null);
+        const combinedRows = mergeRegularXmlEvents(rows, xmlPayload.sport_events);
+        const uniqueIds = new Set(combinedRows.map(canonicalRegularEventId).filter(Boolean));
+        const xmlContractValid = Number.isSafeInteger(xmlOffset) && xmlOffset === probeStart &&
+          (xmlResult == null || (Number.isSafeInteger(xmlResult) && xmlResult === returned));
+        if (!xmlContractValid || combinedRows.length > pageSize || uniqueIds.size !== returned) {
           throw providerError(
             "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-            "Regular v1 X-Result does not match the number of JSON events",
-            {
-              offset:start,
-              limit:pageSize,
-              pageEventCount:rows.length,
-              resultHeader:returned,
-              maxResultsHeader:total
-            }
-          );
-        }
-        if (!retriedOffsets.has(start) && pages < maxPages) {
-          retriedOffsets.add(start);
-          const probeStart = start;
-          const xmlProbe = await this.requestXmlProbe(this.config.regularBaseUrl,
-            "sports/" + encodeUrnPathSegment(sportId) + "/" + encodeURIComponent(date) + "/schedule",
-            {start:probeStart,limit:pageSize});
-          const xmlHeaders = xmlProbe.headers;
-          const priorLastEventId = sportEvents.length
-            ? (sportEvents[sportEvents.length - 1]?.sport_event?.id ?? sportEvents[sportEvents.length - 1]?.id ?? null)
-            : null;
-          throw providerError(
-            "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-            "Regular v1 JSON page count mismatch; XML representation was probed but not ingested",
+            "Regular v1 JSON/XML page did not reconcile to the X-Result event count",
             {
               offset:start,
               limit:pageSize,
@@ -464,20 +570,16 @@ export class SportradarClient {
               xmlProbe:{
                 ...xmlProbe.diagnostics,
                 requestStart:probeStart,
-                priorLastEventId:typeof priorLastEventId === "string" ? priorLastEventId.replace(/^sr:match:/,"sr:sport_event:") : null,
-                resultHeader:xmlHeaders.get("x-result") == null ? null : Number(xmlHeaders.get("x-result")),
-                offsetHeader:xmlHeaders.get("x-offset") == null ? null : Number(xmlHeaders.get("x-offset")),
-                maxResultsHeader:xmlHeaders.get("x-max-results") == null ? null : Number(xmlHeaders.get("x-max-results"))
-              },
-              xmlProbeOnly:true
+                recoveredEventCount:xmlPayload.sport_events.length,
+                uniqueCombinedEventCount:uniqueIds.size,
+                offsetHeader:xmlOffsetHeader == null ? null : xmlOffset,
+                resultHeader:xmlResult
+              }
             }
           );
         }
-        throw providerError(
-          "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
-          "Regular v1 X-Result does not match the JSON event array after the XML diagnostic probe",
-          {offset:start,limit:pageSize,pageEventCount:rows.length,resultHeader:returned,maxResultsHeader:total}
-        );
+        rows = combinedRows;
+        headerCountMismatches += 1;
       }
       if (total != null) {
         if (reportedTotal != null && reportedTotal !== total) {
