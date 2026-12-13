@@ -22,7 +22,8 @@ const requiredMigrations = [
   "058_sportsbook_v2_retire_oc_core_ht_candidates.sql",
   "059_sportsbook_regular_v1_ht_1x2_mapping.sql",
   "060_sportsbook_v2_remove_manual_result_review.sql",
-  "061_sportsbook_v2_restore_result_correction_review.sql"
+  "061_sportsbook_v2_restore_result_correction_review.sql",
+  "062_sportsbook_v2_event_scoped_result_review.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -30,6 +31,7 @@ const requiredIndexes = [
   "sportsbook_v2_prices_bet_freshness_idx",
   "sportsbook_v2_open_tickets_idx",
   "sportsbook_v2_ticket_review_queue_idx",
+  "sportsbook_v2_result_review_events_event_idx",
 ];
 
 try {
@@ -60,7 +62,11 @@ try {
       ('sportsbook_v2_tickets','reviewed_at'),
       ('sportsbook_v2_tickets','reviewed_by'),
       ('sportsbook_v2_tickets','review_note'),
-      ('sportsbook_v2_tickets','reviewed_result_snapshot')
+      ('sportsbook_v2_tickets','reviewed_result_snapshot'),
+      ('sportsbook_v2_result_review_events','ticket_id'),
+      ('sportsbook_v2_result_review_events','provider_event_id'),
+      ('sportsbook_v2_result_review_events','review_reason'),
+      ('sportsbook_v2_result_review_events','review_detected_at')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
@@ -259,7 +265,7 @@ try {
   console.log(JSON.stringify({
     status: regularV1HtMappingCount === 1 ? "verified" : "ft_verified_ht_pending_regular_v1",
     migrations: requiredMigrations.length,
-    columns: 25,
+    columns: 29,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
     officialMappings: { FT: 3, HT: regularV1HtMappingCount },
