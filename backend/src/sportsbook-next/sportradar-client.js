@@ -176,26 +176,31 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
   const seenXmlIds = new Set();
   for (const xmlEvent of xmlRows) {
     const id = canonicalRegularEventId(xmlEvent);
+    const recoveredRow = id
+      ? (xmlEvent.sport_event
+        ? {...xmlEvent, sport_event:{...xmlEvent.sport_event,id}}
+        : {...xmlEvent,id})
+      : xmlEvent;
     if (id && seenXmlIds.has(id)) {
-      merged.push(xmlEvent);
+      merged.push(recoveredRow);
       continue;
     }
     if (id) seenXmlIds.add(id);
     const existingIndex = id ? jsonIndexes.get(id) : undefined;
     if (existingIndex === undefined) {
       if (id) jsonIndexes.set(id, merged.length);
-      merged.push(xmlEvent);
+      merged.push(recoveredRow);
       continue;
     }
     const existing = merged[existingIndex];
     const existingEvent = existing.sport_event ?? existing;
-    const recoveredEvent = xmlEvent.sport_event ?? xmlEvent;
+    const recoveredEvent = recoveredRow.sport_event ?? recoveredRow;
     const combinedEvent = {
       ...existingEvent,
       scheduled: existingEvent.scheduled ?? recoveredEvent.scheduled
     };
     const existingMarkets = Array.isArray(existing.markets) ? [...existing.markets] : [];
-    for (const recoveredMarket of xmlEvent.markets ?? []) {
+    for (const recoveredMarket of recoveredRow.markets ?? []) {
       const marketIndex = existingMarkets.findIndex(market =>
         Number(market?.odds_type_id) === 102 || String(market?.id) === "102"
       );
