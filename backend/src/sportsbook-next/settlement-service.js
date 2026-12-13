@@ -186,7 +186,7 @@ async function detectSettledResultCorrections(client) {
     FOR UPDATE OF t
   `);
 
-  const changedTicketIds = new Set();
+  const changedEventsByTicket = new Map();
   for (const row of result.rows) {
     const metadata = parseProviderPayload(row.metadata);
     const settledRows = Array.isArray(metadata.resultPayloads) ? metadata.resultPayloads : [];
@@ -200,18 +200,32 @@ async function detectSettledResultCorrections(client) {
       : null;
     const current = buildSoccerResultSnapshot(row);
     if (hasSettledSoccerResultChanged(reviewed || settled, current)) {
-      changedTicketIds.add(row.ticket_id);
+      const eventIds = changedEventsByTicket.get(row.ticket_id) || new Set();
+      eventIds.add(row.provider_event_id);
+      changedEventsByTicket.set(row.ticket_id,eventIds);
     }
   }
 
-  if (changedTicketIds.size) {
+  if (changedEventsByTicket.size) {
+    const ticketIds = [...changedEventsByTicket.keys()];
     await client.query(`
       UPDATE sportsbook_v2_tickets
       SET review_required=TRUE,
           review_reason='PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',
           review_detected_at=COALESCE(review_detected_at,now())
       WHERE id = ANY($1::uuid[])
-    `, [[...changedTicketIds]]);
+    `, [ticketIds]);
+    for (const [ticketId,eventIds] of changedEventsByTicket) {
+      for (const eventId of eventIds) {
+        await client.query(`
+          INSERT INTO sportsbook_v2_result_review_events(
+            ticket_id,provider_event_id,review_reason,review_detected_at
+          ) VALUES($1,$2,'PROVIDER_RESULT_CHANGED_AFTER_SETTLEMENT',now())
+          ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
+          SET review_reason=EXCLUDED.review_reason
+        `, [ticketId,eventId]);
+      }
+    }
   }
 
   const pending = await client.query(`
@@ -220,7 +234,7 @@ async function detectSettledResultCorrections(client) {
     WHERE review_required=TRUE
   `);
   return {
-    correctionsDetected: changedTicketIds.size,
+    correctionsDetected: changedEventsByTicket.size,
     reviewPending: Number(pending.rows[0]?.count || 0)
   };
 }
@@ -298,6 +312,18 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
           if (flagged.rowCount) {
             summary.manualReview += 1;
             summary.reviewPending += 1;
+          }
+          for (const providerResult of providerResults.rows) {
+            const eventStatus = String(providerResult.event_status || "").toLowerCase();
+            if (!["abandoned","postponed"].includes(eventStatus)) continue;
+            await client.query(`
+              INSERT INTO sportsbook_v2_result_review_events(
+                ticket_id,provider_event_id,review_reason,review_detected_at
+              ) VALUES($1,$2,$3,now())
+              ON CONFLICT(ticket_id,provider_event_id) DO UPDATE
+              SET review_reason=EXCLUDED.review_reason
+            `, [ticket.id,providerResult.provider_event_id,
+              eventStatus === "abandoned" ? "PROVIDER_EVENT_ABANDONED" : "PROVIDER_EVENT_POSTPONED"]);
           }
         }
         continue;
@@ -603,6 +629,10 @@ export async function acknowledgeSportsbookResultCorrection({
     `, [ticket.id,actorId,cleanNote,JSON.stringify(reviewedSnapshot)]);
     assert(updated.rowCount === 1, 409,
       "Status antrean review berubah selama proses.", "SPORTSBOOK_REVIEW_STATE_CONFLICT");
+    await client.query(
+      "DELETE FROM sportsbook_v2_result_review_events WHERE ticket_id=$1",
+      [ticket.id]
+    );
     await audit({
       actorId,actorRole:"OWNER",action:"SPORTSBOOK_RESULT_CORRECTION_ACKNOWLEDGED",
       targetType:"SPORTSBOOK_TICKET",targetId:ticket.id,
@@ -757,6 +787,10 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
     `, [ticket.id,refund.transactionId,actorId,cleanReason,JSON.stringify(reviewedSnapshot)]);
     assert(updated.rowCount === 1, 409,
       "Status tiket berubah selama proses void/refund.", "SPORTSBOOK_MANUAL_VOID_STATE_CONFLICT");
+    await client.query(
+      "DELETE FROM sportsbook_v2_result_review_events WHERE ticket_id=$1",
+      [ticket.id]
+    );
     await audit({
       actorId,actorRole:"OWNER",action:"SPORTSBOOK_TICKET_MANUALLY_VOIDED_REFUNDED",
       targetType:"SPORTSBOOK_TICKET",targetId:ticket.id,
