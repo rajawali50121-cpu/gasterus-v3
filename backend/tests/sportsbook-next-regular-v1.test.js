@@ -897,6 +897,65 @@ test("Regular v1 tolerates provider-filtered events when JSON and XML agree and 
   }]);
 });
 
+test("Regular v1 tolerates a 7 percent same-offset JSON/XML provider filter gap", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const attempts=[];
+  const warnings=[];
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    onWarning:warning=>warnings.push(warning),
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const start=Number(parsed.searchParams.get("start"));
+      const format=parsed.pathname.endsWith(".xml")?"xml":"json";
+      attempts.push({start,format});
+      const headers={get:name=>{
+        if(name==="x-offset")return String(start);
+        if(name==="x-result")return "99";
+        if(name==="x-max-results")return "297";
+        return null;
+      }};
+      if(format==="xml") {
+        const xmlRows=Array.from({length:92},(_,i)=>
+          '<sport_event id="sr:match:'+(1000+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
+        ).join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule>'+xmlRows+'</schedule>'};
+      }
+      const count=start===99?92:99;
+      const firstId=start===0?1:start===99?1000:2000;
+      const rows=Array.from({length:count},(_,i)=>({
+        sport_event:{id:"sr:sport_event:"+(firstId+i),scheduled:"2026-12-12T12:00:00Z"},
+        markets:[]
+      }));
+      return {ok:true,status:200,headers,json:async()=>({
+        generated_at:"2026-12-12T00:00:00Z",sport_events:rows
+      })};
+    }
+  });
+  const result=await client.getAllRegularDailySchedule(
+    "sr:sport:1","2026-12-12",{pageSize:99,maxPages:12}
+  );
+  assert.deepEqual(attempts,[
+    {start:0,format:"json"},
+    {start:99,format:"json"},
+    {start:99,format:"xml"},
+    {start:198,format:"json"}
+  ]);
+  assert.equal(result.pagination.complete,true);
+  assert.equal(result.pagination.pages,3);
+  assert.equal(result.pagination.received,290);
+  assert.equal(result.pagination.total,297);
+  assert.equal(result.pagination.headerCountMismatches,1);
+  assert.deepEqual(warnings,[{
+    code:"SPORTRADAR_REGULAR_PAGINATION_PROVIDER_FILTERED",
+    offset:99,limit:99,resultHeader:99,mergedUniqueCount:92,
+    filteredCount:7,xmlEventCount:92
+  }]);
+});
+
 test("Regular v1 rejects a short page before the advertised pagination total", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const client=new SportradarClient({
@@ -936,14 +995,14 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
         return null;
       }};
       if(isXml) {
-        const xml=Array.from({length:93},(_,i)=>
+        const xml=Array.from({length:89},(_,i)=>
           '<sport_event id="sr:match:'+(100+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
         ).join("");
         return {ok:true,status:200,headers,text:async()=>'<schedule>'+xml+'</schedule>'};
       }
       return {
         ok:true,status:200,headers,
-        json:async()=>({sport_events:Array.from({length:93},(_,i)=>({
+        json:async()=>({sport_events:Array.from({length:89},(_,i)=>({
           sport_event:{id:"sr:sport_event:"+(100+i),scheduled:"2026-12-12T12:00:00Z"},markets:[]
         }))})
       };
@@ -952,9 +1011,9 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
   await assert.rejects(
     client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:12}),
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
-      error.offset===0 && error.limit===100 && error.pageEventCount===93 &&
+      error.offset===0 && error.limit===100 && error.pageEventCount===89 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
-      error.xmlProbe.uniqueCombinedEventCount===93
+      error.xmlProbe.uniqueCombinedEventCount===89
   );
 });
 
