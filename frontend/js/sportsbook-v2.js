@@ -250,7 +250,7 @@ function renderMarketPanel(event,market){
         block.append(el("div","book-label line-group-label","ALTERNATIVE LINES"));
         grouped.alternativeLines.forEach(line=>{
           const lineGroup=el("div","line-alternative");
-          lineGroup.append(el("span","line-group-value",formatAsianLine(line.line,{signed:isAsianLineMarket(market,"handicap")})));
+          lineGroup.append(el("span","line-group-value",formatAsianLine(line.line,{signed:false})));
           lineGroup.append(renderOutcomes(line.outcomes));
           block.append(lineGroup);
         });
