@@ -595,8 +595,8 @@ export class SportradarClient {
         const providerFiltered = xmlResult === returned &&
           !duplicateIdsPresent &&
           missingCount > 0 &&
-          missingCount <= Math.ceil(returned * 0.1) &&
-          uniqueIds.size >= Math.floor(returned * 0.9);
+          missingCount <= Math.ceil(returned * 0.2) &&
+          uniqueIds.size >= Math.floor(returned * 0.8);
         if (duplicateIdsPresent || uniqueIds.size > returned || (!providerFiltered && uniqueIds.size !== returned)) {
           throw providerError(
             "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
