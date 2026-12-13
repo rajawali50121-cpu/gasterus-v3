@@ -435,7 +435,12 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
             `INSERT INTO sportsbook_v2_event_results(
               provider_event_id,result_source,event_status,home_score,away_score,
               source_updated_at,received_at,verified,provider_payload
-            ) VALUES($1,'sportradar-soccer-v4',$2,$3,$4,now(),now(),$5,$6::jsonb)`,
+            ) VALUES($1,'sportradar-soccer-v4',$2,$3,$4,now(),now(),$5,$6::jsonb)
+            ON CONFLICT(provider_event_id) DO UPDATE SET
+              result_source=EXCLUDED.result_source,event_status=EXCLUDED.event_status,
+              home_score=EXCLUDED.home_score,away_score=EXCLUDED.away_score,
+              source_updated_at=EXCLUDED.source_updated_at,received_at=EXCLUDED.received_at,
+              verified=EXCLUDED.verified,provider_payload=EXCLUDED.provider_payload`,
             [leg.eventId, leg.result.status, ["cancelled", "abandoned", "postponed"].includes(leg.result.status) ? null : leg.result.home,
               ["cancelled", "abandoned", "postponed"].includes(leg.result.status) ? null : leg.result.away,
               leg.result.verified !== false,
