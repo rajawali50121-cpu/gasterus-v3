@@ -234,8 +234,8 @@ async function runCycle(config, client) {
     const snapshot = await buildAggregateSnapshot(config,now);
     // Reset failures only after the date's PostgreSQL transaction and Redis date
     // cache have succeeded, and the aggregate HT snapshot has been published.
-    for (const result of results) {
-      await resetRegularV1FailureState(redis,result.date,Date.now());
+    for (const date of snapshot.dates) {
+      await resetRegularV1FailureState(redis,date,Date.now());
     }
     const quota = await getRegularV1QuotaUsage(redis,config);
     const completedAt = new Date().toISOString();
