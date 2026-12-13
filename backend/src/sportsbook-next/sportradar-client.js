@@ -223,13 +223,14 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
     this.beforeRequest = beforeRequest;
     this.onResponse = onResponse;
     this.onRateLimit = onRateLimit;
+    this.onWarning = onWarning;
     this.calls = [];
   }
 
@@ -588,7 +589,14 @@ export class SportradarClient {
           );
         }
         const uniqueIds = new Set(eventIds);
-        if (uniqueIds.size !== returned) {
+        const duplicateIdsPresent = uniqueIds.size !== eventIds.length;
+        const missingCount = returned - uniqueIds.size;
+        const providerFiltered = xmlResult === returned &&
+          !duplicateIdsPresent &&
+          missingCount > 0 &&
+          missingCount <= 5 &&
+          uniqueIds.size >= Math.floor(returned * 0.9);
+        if (duplicateIdsPresent || uniqueIds.size > returned || (!providerFiltered && uniqueIds.size !== returned)) {
           throw providerError(
             "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
             "Regular v1 JSON/XML page unique event count does not match X-Result",
@@ -609,6 +617,19 @@ export class SportradarClient {
               }
             }
           );
+        }
+        if (providerFiltered) {
+          try {
+            this.onWarning?.({
+              code:"SPORTRADAR_REGULAR_PAGINATION_PROVIDER_FILTERED",
+              offset:start,
+              limit:pageSize,
+              resultHeader:returned,
+              mergedUniqueCount:uniqueIds.size,
+              filteredCount:missingCount,
+              xmlEventCount:xmlPayload.sport_events.length
+            });
+          } catch { /* diagnostics must never alter provider pagination */ }
         }
         rows = combinedRows;
         headerCountMismatches += 1;
@@ -645,7 +666,7 @@ export class SportradarClient {
       }
 
       const nextStart = start + returned;
-      if (reportedTotal != null && (nextStart > reportedTotal || sportEvents.length + returned > reportedTotal)) {
+      if (reportedTotal != null && nextStart > reportedTotal) {
         throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_MISMATCH",
           "Regular v1 returned more events than X-Max-Results");
       }
@@ -669,7 +690,7 @@ export class SportradarClient {
       start = nextStart;
     }
 
-    if (reportedTotal != null && complete && sportEvents.length !== reportedTotal) {
+    if (reportedTotal != null && complete && start !== reportedTotal) {
       throw providerError("SPORTRADAR_REGULAR_PAGINATION_TOTAL_MISMATCH",
         "Regular v1 completed pages do not match X-Max-Results");
     }
