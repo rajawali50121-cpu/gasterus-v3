@@ -152,11 +152,14 @@ test("Regular v1 persists per-date exponential failure backoff across a worker r
   values.set("sportsbook:regular-v1:failure-state:v2:"+date,JSON.stringify({
     consecutiveFailures:12,nextEligibleAt:now+72*hour
   }));
+  values.set("sportsbook:regular-v1:failure-state:v3:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
   assert.equal(await shouldRefreshRegularV1Date(
     0,now,0,0,pollInterval,date,redisBeforeRestart
   ),true,"old failure-state key version must not block the patched worker");
   const first=await recordRegularV1Failure(redisBeforeRestart,date,{code:"FIRST_FAILURE"},now);
-  assert.ok(values.has("sportsbook:regular-v1:failure-state:v3:"+date));
+  assert.ok(values.has("sportsbook:regular-v1:failure-state:v4:"+date));
   assert.equal(first.consecutiveFailures,1);
   assert.equal(first.nextEligibleAt,now+hour);
   const second=await recordRegularV1Failure(redisBeforeRestart,date,{code:"SECOND_FAILURE"},now+hour);
@@ -959,6 +962,57 @@ test("Regular v1 tolerates a 7 percent same-offset JSON/XML provider filter gap"
   }]);
 });
 
+test("Regular v1 tolerates a 20 percent same-offset JSON/XML provider filter gap at the lower coverage bound", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const attempts=[];
+  const warnings=[];
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    onWarning:warning=>warnings.push(warning),
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const format=parsed.pathname.endsWith(".xml")?"xml":"json";
+      attempts.push(format);
+      const headers={get:name=>{
+        if(name==="x-offset")return "0";
+        if(name==="x-result")return "99";
+        if(name==="x-max-results")return "99";
+        return null;
+      }};
+      if(format==="xml") {
+        const xmlRows=Array.from({length:79},(_,i)=>
+          '<sport_event id="sr:match:'+(1000+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
+        ).join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule>'+xmlRows+'</schedule>'};
+      }
+      const rows=Array.from({length:79},(_,i)=>({
+        sport_event:{id:"sr:sport_event:"+(1000+i),scheduled:"2026-12-12T12:00:00Z"},
+        markets:[]
+      }));
+      return {ok:true,status:200,headers,json:async()=>({
+        generated_at:"2026-12-12T00:00:00Z",sport_events:rows
+      })};
+    }
+  });
+  const result=await client.getAllRegularDailySchedule(
+    "sr:sport:1","2026-12-12",{pageSize:99,maxPages:12}
+  );
+  assert.deepEqual(attempts,["json","xml"]);
+  assert.equal(result.pagination.complete,true);
+  assert.equal(result.pagination.pages,1);
+  assert.equal(result.pagination.received,79);
+  assert.equal(result.pagination.total,99);
+  assert.equal(result.pagination.headerCountMismatches,1);
+  assert.deepEqual(warnings,[{
+    code:"SPORTRADAR_REGULAR_PAGINATION_PROVIDER_FILTERED",
+    offset:0,limit:99,resultHeader:99,mergedUniqueCount:79,
+    filteredCount:20,xmlEventCount:79
+  }]);
+});
+
 test("Regular v1 rejects a short page before the advertised pagination total", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const client=new SportradarClient({
@@ -998,14 +1052,14 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
         return null;
       }};
       if(isXml) {
-        const xml=Array.from({length:89},(_,i)=>
+        const xml=Array.from({length:79},(_,i)=>
           '<sport_event id="sr:match:'+(100+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
         ).join("");
         return {ok:true,status:200,headers,text:async()=>'<schedule>'+xml+'</schedule>'};
       }
       return {
         ok:true,status:200,headers,
-        json:async()=>({sport_events:Array.from({length:89},(_,i)=>({
+        json:async()=>({sport_events:Array.from({length:79},(_,i)=>({
           sport_event:{id:"sr:sport_event:"+(100+i),scheduled:"2026-12-12T12:00:00Z"},markets:[]
         }))})
       };
@@ -1014,9 +1068,9 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
   await assert.rejects(
     client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:12}),
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
-      error.offset===0 && error.limit===100 && error.pageEventCount===89 &&
+      error.offset===0 && error.limit===100 && error.pageEventCount===79 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
-      error.xmlProbe.uniqueCombinedEventCount===89
+      error.xmlProbe.uniqueCombinedEventCount===79
   );
 });
 
