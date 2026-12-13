@@ -62,7 +62,7 @@ export function regularV1FailureBackoffMs(consecutiveFailures) {
 }
 
 export async function recordRegularV1Failure(redisClient, date, error, now = Date.now()) {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(date)) || !Number.isFinite(now)) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !Number.isFinite(now)) {
     throw new TypeError("REGULAR_V1_FAILURE_STATE_ARGS_INVALID");
   }
   const previous = await readRegularV1FailureState(redisClient, date);
@@ -93,7 +93,7 @@ export async function shouldRefreshRegularV1Date(
 ) {
   if (!Number.isSafeInteger(day) || day < 0 || day > 3 ||
       !Number.isFinite(now) || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 ||
-      (date !== null && !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(date)))) {
+      (date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(date)))) {
     throw new TypeError("REGULAR_V1_REFRESH_SCHEDULE_INVALID");
   }
   const failureState = date ? await readRegularV1FailureState(redisClient, date) : null;
