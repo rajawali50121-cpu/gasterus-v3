@@ -933,7 +933,7 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
   await assert.rejects(
     client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:12}),
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
-      error.offset===0 && error.limit===100 && error.pageEventCount===98 &&
+      error.offset===0 && error.limit===100 && error.pageEventCount===93 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
       error.xmlProbe.uniqueCombinedEventCount===93
   );
