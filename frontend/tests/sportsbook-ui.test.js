@@ -61,6 +61,8 @@ test("invalid numeric odds are rejected and the next complete priority book is s
   const fallback=book("BET365","valid",[2.05,3.1,3.4]);
   const selected=helpers.selectPrimaryBook({...ft,books:[invalidPreferred,fallback]});
   assert.equal(selected.id,"valid");
+  const firstValid=book("unknown sportsbook","first-valid");
+  assert.equal(helpers.selectPrimaryBook({...ft,books:[firstValid]}).id,"first-valid");
   const incomplete=book("pinnacle","incomplete",[2.05,3.1,NaN]);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
   assert.match(source,/Harga belum lengkap/);

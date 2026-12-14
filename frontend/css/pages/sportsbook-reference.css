@@ -642,7 +642,7 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
   .shell{width:100%;padding-right:5px;padding-left:5px}
   .board-layout{padding:4px}
   .league-events{padding:3px}
-  .market-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .market-card{padding-right:1px;padding-left:1px}
   .outcome{gap:1px;padding:3px 1px}
   .outcome-label{font-size:5px}
