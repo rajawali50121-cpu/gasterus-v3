@@ -46,12 +46,18 @@ test("combined FT+HT and standalone HT events remain in competition groups",()=>
 });
 
 test("bookmaker name matching is normalized but providerBookId remains unchanged",()=>{
-  const market={...ft,books:[book("BET365","provider-id-B",undefined),book("pinnacle","provider-id-P",undefined)]};
+  const market={...ft,books:[
+    book("bwin","provider-id-W",undefined),
+    book("BET365","provider-id-B",undefined),
+    book("bet365","provider-id-b",undefined)
+  ]};
   const selected=helpers.selectPrimaryBook(market);
   assert.equal(helpers.normalizeBookmakerName(" BET365 "),"bet365");
-  assert.equal(selected.id,"provider-id-P");
+  assert.equal(selected.id,"provider-id-B");
+  const pinnacleFirst=helpers.selectPrimaryBook({...ft,books:[book("BET365","bet365-id"),book("pinnacle","pinnacle-id")]});
+  assert.equal(pinnacleFirst.id,"pinnacle-id");
   const leg=makeLeg({id:"event-1",home:"A",away:"B"},ft,selected,{...outcomes("P")[0]});
-  assert.equal(leg.providerBookId,"provider-id-P");
+  assert.equal(leg.providerBookId,"provider-id-B");
 });
 
 test("invalid numeric odds are rejected and the next complete priority book is selected",()=>{
