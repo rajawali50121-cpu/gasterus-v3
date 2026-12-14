@@ -25,6 +25,21 @@ function isValidOdds(value) {
   return Number.isFinite(odds) && odds > 1;
 }
 
+function hasCompetitionName(value) {
+  return typeof value === "string" && value.trim().length > 0 &&
+    value.trim() !== "Kompetisi belum tersedia";
+}
+
+export function mergeRegularV1CompetitionMetadata(existing, regularEvent) {
+  const competition = hasCompetitionName(existing?.competition)
+    ? existing.competition
+    : hasCompetitionName(regularEvent?.competition)
+      ? regularEvent.competition
+      : "Kompetisi belum tersedia";
+  const competitionId = existing?.competitionId ?? regularEvent?.competitionId ?? null;
+  return { ...existing, competition, competitionId };
+}
+
 function parseFreshTimestamp(value, now, maxAgeMs = MAX_PREMATCH_ODDS_AGE_MS) {
   if (typeof value !== "string" || !ISO_TIMESTAMP.test(value)) return null;
   const timestamp = Date.parse(value);
@@ -218,7 +233,7 @@ export async function readPublicSportsbookSnapshot({
           if (existing.sportId !== regularEvent.sportId ||
               Date.parse(String(existing.scheduled || "")) !== scheduledAt) continue;
           byEventId.set(regularEvent.id, {
-            ...existing,
+            ...mergeRegularV1CompetitionMetadata(existing, regularEvent),
             markets: [
               ...existing.markets.filter(market => market.providerProduct !== "oddscomparison-regular-v1"),
               ...markets
