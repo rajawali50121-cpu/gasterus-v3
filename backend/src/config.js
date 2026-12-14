@@ -55,7 +55,7 @@ export const config = Object.freeze({
   balanceUnitName: process.env.BALANCE_UNIT_NAME || 'Saldo',
   resendApiKey: optionalSecret('RESEND_API_KEY'),
   resendFromEmail: text('RESEND_FROM_EMAIL', ''),
-  frontendResetUrl: text('FRONTEND_RESET_URL', 'https://gasterus.fun/reset-password'),
+  frontendResetUrl: text('FRONTEND_RESET_URL', 'https://gasterus-v3.pages.dev/reset-password'),
 
   // Public TOTO result aggregator. URLs are non-secret and can be overridden per environment.
   totoCollectorEnabled: bool('TOTO_COLLECTOR_ENABLED', true),
