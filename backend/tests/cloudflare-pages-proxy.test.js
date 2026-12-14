@@ -40,10 +40,10 @@ test('Cloudflare Pages defaults to the Railway backend when BACKEND_URL is absen
   };
 
   const response = await worker.fetch(
-    new Request('https://gasterus-v3.pages.dev/health'),
+    new Request('https://gasterus-v3.pages.dev/api/health/simple'),
     { ASSETS: { fetch: async () => { throw new Error('health must be proxied'); } } }
   );
 
   assert.equal(response.status, 200);
-  assert.equal(calls[0].url, `${RAILWAY_BACKEND}/health`);
+  assert.equal(calls[0].url, `${RAILWAY_BACKEND}/api/health/simple`);
 });
