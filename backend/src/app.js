@@ -471,9 +471,7 @@ function matchRoute(method,path){for(const r of routes){if(r.method!==method)con
 //     with the fallback (not replacing it).
 //  3. ALLOWED_ADMIN_ORIGIN  — optional admin-side override (merged too).
 const FORCED_MEMBER_ORIGINS = new Set([
-  'https://www.gasterus.fun',
-  'https://gasterus.fun',
-  'https://preview.gasterus.fun',
+  'https://gasterus-v3.pages.dev',
 ]);
 function memberAllowedOrigins(){
   const extra = String(config.allowedMemberOrigin || '')
