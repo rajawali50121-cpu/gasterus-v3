@@ -271,6 +271,7 @@ function verifiedOutcomeCount(event){
 }
 function renderMarketPanel(event,market,{allBooks=false,compact=false}={}){
   const panel=el("section","market-card");
+  panel.dataset.marketId=String(market?.id||"");
   const header=el("div","market-head");
   const title=el("div");
   title.append(el("strong","",compact?marketTitle(market):marketTitle(market)));
