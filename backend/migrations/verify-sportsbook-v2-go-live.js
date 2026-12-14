@@ -98,18 +98,13 @@ try {
     SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
            pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
            catalog.settlement_rule,pm.outcomes,pm.market_code,pm.mapping_version,
-           pm.provider_definition->>'specifiers' AS specifiers,
-           pm.provider_definition->>'verification_source' AS verification_source,
-           pm.provider_definition->>'disabled_reason' AS disabled_reason
+           pm.provider_definition->>'specifiers' AS specifiers
     FROM sportsbook_v2_provider_market_mappings pm
     JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
     WHERE pm.provider_product='oddscomparison-prematch-v2'
       AND pm.sport_id='sr:sport:1'
-      AND (
-        (pm.period_code='FT' AND pm.provider_market_id IN ('sr:market:1','sr:market:16','sr:market:18'))
-        OR
-        (pm.period_code='HT' AND pm.provider_market_id IN ('sr:market:60','sr:market:66','sr:market:68'))
-      )
+      AND pm.period_code='FT'
+      AND pm.provider_market_id IN ('sr:market:1','sr:market:16','sr:market:18')
       AND pm.market_code = ANY($1::text[])
   `, [[
     "SOCCER_1X2_3WAY",
@@ -118,72 +113,47 @@ try {
   ]]);
   const expectedMappings = [
     {
-      period: "FT", id: "sr:market:1", name: "1x2", code: "SOCCER_1X2_3WAY",
+      id: "sr:market:1", name: "1x2", code: "SOCCER_1X2_3WAY",
       outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" }
     },
     {
-      period: "FT", id: "sr:market:16", name: "handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
+      id: "sr:market:16", name: "handicap", code: "SOCCER_ASIAN_HANDICAP_2WAY",
       outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" }
     },
     {
-      period: "FT", id: "sr:market:18", name: "total", code: "SOCCER_TOTALS_2WAY",
-      outcomes: { OVER: "OVER", UNDER: "UNDER" }
-    },
-    {
-      period: "HT", id: "sr:market:60", code: "SOCCER_1X2_3WAY",
-      outcomes: { HOME: "HOME", DRAW: "DRAW", AWAY: "AWAY" }
-    },
-    {
-      period: "HT", id: "sr:market:66", code: "SOCCER_ASIAN_HANDICAP_2WAY",
-      outcomes: { HOME_HANDICAP: "HOME_HANDICAP", AWAY_HANDICAP: "AWAY_HANDICAP" }
-    },
-    {
-      period: "HT", id: "sr:market:68", code: "SOCCER_TOTALS_2WAY",
+      id: "sr:market:18", name: "total", code: "SOCCER_TOTALS_2WAY",
       outcomes: { OVER: "OVER", UNDER: "UNDER" }
     }
   ];
   if (mapping.rows.length !== expectedMappings.length) {
-    throw new Error(`Expected three FT mappings and three HT mapping candidates; found ${mapping.rows.length}`);
+    throw new Error(`Expected exactly three supported FT mappings; found ${mapping.rows.length}`);
   }
-  let pendingHtMappingCount = 0;
   for (const expected of expectedMappings) {
     const row = mapping.rows.find(item =>
-      item.period_code === expected.period &&
+      item.period_code === "FT" &&
       item.provider_market_id === expected.id &&
-      (expected.period === "HT" || item.provider_market_name === expected.name) &&
+      item.provider_market_name === expected.name &&
       item.market_code === expected.code
     );
     const actualOutcomes = row?.outcomes && typeof row.outcomes === "object" ? row.outcomes : {};
     const expectedKeys = Object.keys(expected.outcomes).sort();
     const actualKeys = Object.keys(actualOutcomes).sort();
-    const providerNameValid = expected.period === "FT"
-      ? row?.provider_market_name === expected.name
-      : typeof row?.provider_market_name === "string" && row.provider_market_name.trim().length > 0;
-    const baseValid = row && providerNameValid && row.catalog_enabled === true &&
-      row.settlement_rule === expected.code && row.specifiers === "" &&
+    const valid = row &&
+      row.mapping_status === "VERIFIED" &&
+      row.enabled === true &&
+      row.mapping_version >= 2 &&
+      row.catalog_enabled === true &&
+      row.settlement_rule === expected.code &&
+      row.specifiers === "" &&
       JSON.stringify(actualKeys) === JSON.stringify(expectedKeys) &&
       expectedKeys.every(key => actualOutcomes[key] === expected.outcomes[key]);
-    if (!baseValid) {
-      throw new Error(`Official Soccer ${expected.period} mapping candidate is missing or invalid: ${expected.id}`);
+    if (!valid) {
+      throw new Error(`Official Soccer FT mapping is missing or invalid: ${expected.id}`);
     }
-    if (expected.period === "FT") {
-      if (row.mapping_status !== "VERIFIED" || row.enabled !== true || row.mapping_version < 2) {
-        throw new Error(`Official Soccer FT mapping is not verified and enabled: ${expected.id}`);
-      }
-      continue;
-    }
-    const htPending = row.mapping_status === "PENDING" && row.enabled === false &&
-      row.mapping_version === 1 && !row.verification_source &&
-      row.disabled_reason === "OC_US_V2_DOES_NOT_PROVIDE_SOCCER_HT_MARKETS";
-    if (htPending) pendingHtMappingCount += 1;
-    else throw new Error(`Legacy Prematch v2 HT mapping is not retired: ${expected.id}`);
-  }
-  if (pendingHtMappingCount !== 3) {
-    throw new Error(`Expected all three legacy Prematch v2 HT candidates to remain retired; found ${pendingHtMappingCount}/3`);
   }
 
-  // Legacy Prematch v2 HT candidates must remain retired. Regular v1 is
-  // the only supported HT odds source and has exactly one Soccer 1X2 mapping.
+  // HT go-live is verified exclusively through the Regular v1 1X2 mapping.
+  // Regular v1 is the only supported HT odds source and has exactly one Soccer 1X2 mapping.
   const regularV1Mapping = await pool.query(`
     SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
            pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
@@ -270,7 +240,6 @@ try {
     indexes: requiredIndexes.length,
     officialMappings: { FT: 3, HT: regularV1HtMappingCount },
     htMappingStatus: regularV1HtMappingCount === 1 ? "READY" : "PENDING_OBSERVED_REGULAR_V1_MARKET",
-    retiredPrematchV2HtCandidates: pendingHtMappingCount,
     htGoLiveRequired: process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true"
   }));
 } finally {
