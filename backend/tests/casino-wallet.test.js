@@ -648,7 +648,7 @@ test('production Betnex gate stays closed when flags and placeholder IP are set 
 test('migration 043 includes provider_code in callback serial uniqueness scope', () => {
   const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/043_betnex_callback_provider_scope.sql');
   const migration = readFileSync(migrationPath, 'utf8');
-  assert.match(migration, /ON casino_callback_events\\(member_id, provider_code, game_uid, game_round, serial_number\\)/);
+  assert.match(migration, /ON casino_callback_events\(member_id, provider_code, game_uid, game_round, serial_number\)/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
