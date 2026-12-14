@@ -1,5 +1,25 @@
 const arr = value => Array.isArray(value) ? value : [];
 
+function cleanProviderName(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function competitionMetadata(item, event) {
+  const context = item?.sport_event_context ?? event?.sport_event_context ?? {};
+  const competition = context.competition ?? item?.competition ?? event?.competition ?? null;
+  const tournament = event?.tournament ?? item?.tournament ?? null;
+  const category = context.category ?? item?.category ?? event?.category ?? null;
+  const competitionName = cleanProviderName(competition?.name) ?? cleanProviderName(tournament?.name);
+  const categoryName = cleanProviderName(category?.name);
+  const name = competitionName && categoryName && categoryName.toLocaleLowerCase() !== competitionName.toLocaleLowerCase()
+    ? `${categoryName} · ${competitionName}`
+    : competitionName ?? categoryName ?? "Kompetisi belum tersedia";
+  return {
+    competition: name,
+    competitionId: competition?.id ?? tournament?.id ?? null
+  };
+}
+
 export function isRemoved(value) {
   return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
 }
@@ -109,8 +129,7 @@ export function normalizeDailySportEventMarkets(payload, sportId, fetchedAt = ne
       providerGeneratedAt: normalized.providerGeneratedAt,
       providerGeneratedAtInvalid: normalized.providerGeneratedAtInvalid,
       sportId,
-      competition: item?.sport_event_context?.competition?.name ?? item?.competition?.name ?? null,
-      competitionId: item?.sport_event_context?.competition?.id ?? item?.competition?.id ?? null,
+      ...competitionMetadata(item, event),
       markets: normalized.markets
     }];
   });
