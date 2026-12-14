@@ -700,3 +700,10 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
 /* Align a standalone HT 1X2 column directly beneath the FT 1X2 column. */
 .sb-period-ht.sb-period-single-1x2 .sb-period-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .sb-period-ht.sb-period-single-1x2 .sb-market-column{grid-column:3}
+
+/* Odds movement indicators: presentation only; selected ticket prices are unchanged. */
+.odds-change-indicator{display:inline-flex;align-items:center;justify-content:center;margin-left:4px;font-size:10px;font-weight:900;line-height:1;vertical-align:middle;animation:odds-change-pulse .7s ease-in-out infinite alternate}
+.odds-change-indicator.is-up{color:#078b65}
+.odds-change-indicator.is-down{color:#d64b59}
+@keyframes odds-change-pulse{from{opacity:.55;transform:translateY(1px)}to{opacity:1;transform:translateY(-1px)}}
+@media(prefers-reduced-motion:reduce){.odds-change-indicator{animation:none}}
