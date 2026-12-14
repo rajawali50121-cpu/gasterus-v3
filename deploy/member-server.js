@@ -56,9 +56,7 @@ const MEMBER_API_BASE_URL = publicUrl('MEMBER_API_BASE_URL');
 // Env value (ALLOWED_MEMBER_ORIGIN), when present, MERGES with these rather
 // than overriding them entirely.
 const FORCED_ORIGINS = new Set([
-  'https://www.gasterus.fun',
-  'https://gasterus.fun',
-  'https://preview.gasterus.fun',
+  'https://gasterus-v3.pages.dev',
 ]);
 const ALLOWED_MEMBER_ORIGINS = new Set(
   String(process.env.ALLOWED_MEMBER_ORIGIN ?? '')
