@@ -63,13 +63,13 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
           return { rows: round ? [{ id: round.id }] : [] };
         }
         if (sql.includes('FROM casino_callback_events') && sql.includes('game_uid')) {
-          const event = [...workingState.events.values()].find(item => item.memberId === values[0] && item.gameUid === values[1] && item.gameRound === values[2] && item.serialNumber === values[3]);
+          const event = [...workingState.events.values()].find(item => item.memberId === values[0] && item.providerCode === values[1] && item.gameUid === values[2] && item.gameRound === values[3] && item.serialNumber === values[4]);
           return { rows: event ? [{ member_id: event.memberId, balance_after: event.balanceAfter }] : [] };
         }
         if (sql.includes('INSERT INTO casino_callback_events')) {
-          const key = `${values[3]}:${values[5]}:${values[6]}:${values[2]}`;
+          const key = `${values[3]}:${values[1]}:${values[5]}:${values[6]}:${values[2]}`;
           if (workingState.events.has(key)) return { rows: [] };
-          workingState.events.set(key, { id: values[0], memberId: values[3], roundId: values[4], gameUid: values[5], gameRound: values[6], serialNumber: values[2], bet: values[7], win: values[8], balanceAfter: null, payload: JSON.parse(values[10]) });
+          workingState.events.set(key, { id: values[0], providerCode: values[1], memberId: values[3], roundId: values[4], gameUid: values[5], gameRound: values[6], serialNumber: values[2], bet: values[7], win: values[8], balanceAfter: null, payload: JSON.parse(values[10]) });
           return { rows: [{ id: values[0] }] };
         }
         if (sql.includes('UPDATE casino_game_rounds')) {
@@ -642,6 +642,13 @@ test('production Betnex gate stays closed when flags and placeholder IP are set 
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled,config.betnexProductionEncryptionReady)"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /false false/);
+});
+
+
+test('migration 043 includes provider_code in callback serial uniqueness scope', () => {
+  const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/043_betnex_callback_provider_scope.sql');
+  const migration = readFileSync(migrationPath, 'utf8');
+  assert.match(migration, /ON casino_callback_events\\(member_id, provider_code, game_uid, game_round, serial_number\\)/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
