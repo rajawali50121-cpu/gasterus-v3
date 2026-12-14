@@ -75,7 +75,7 @@ async function main(){
   }
   const outcome=await seedTestMember(args);
   console.log(JSON.stringify({service:'seed-test-member',username:args.username,...outcome},null,2));
-  console.log(`\nLogin : https://gasterus.fun/  (username ${args.username})`);
+  console.log(`\nLogin : https://gasterus-v3.pages.dev/  (username ${args.username})`);
   console.log(`Saldo : ${Number(outcome.balance||0).toLocaleString('id-ID')} IDR`);
   console.log(outcome.ledgerBalanced?'Ledger: seimbang':'Ledger: TIDAK SEIMBANG — jangan dipakai sampai diperiksa');
   console.log('Catatan: akun QA. Hapus setelah pengujian, jangan dipakai member sungguhan.');

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://gasterus.fun/sitemap.xml
+Sitemap: https://gasterus-v3.pages.dev/sitemap.xml

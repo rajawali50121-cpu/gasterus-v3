@@ -59,7 +59,7 @@ try {
     }, null, 2));
     console.log('\nCara pakai:');
     console.log('1. Simpan password & TOTP secret di password manager sekarang.');
-    console.log(`2. Buka https://gasterus.fun/cc-x7k9/ lalu login dengan username "${username}".`);
+    console.log(`2. Buka https://gasterus-v3.pages.dev/cc-x7k9/ lalu login dengan username "${username}".`);
     console.log('3. Masukkan kode 6 digit dari Google Authenticator / Aegis.');
     console.log('   ("currentOtp" di atas hanya berlaku 30 detik, jangan dipakai manual.)');
     console.log('4. Kalau kode ditolak, cek jam perangkat Anda (wajib sinkron, selisih < 30 detik).');

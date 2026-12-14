@@ -237,7 +237,7 @@ async function main() {
     process.exit(1);
   }
 
-  const targetEnvLabel = isProd ? '\x1b[41m\x1b[37m[PRODUCTION - gasterus.fun]\x1b[0m' : '\x1b[44m\x1b[37m[LOCAL]\x1b[0m';
+  const targetEnvLabel = isProd ? '\x1b[41m\x1b[37m[RAILWAY PRODUCTION]\x1b[0m' : '\x1b[44m\x1b[37m[LOCAL]\x1b[0m';
   console.log(`\nTarget Database: ${targetEnvLabel}\n`);
 
   const pg = await loadPg();
@@ -309,7 +309,7 @@ async function main() {
     await updateMarketResult(client, market, newResult, targetDate, targetTime);
 
     console.log(`\n\x1b[32m✔ SUKSES!\x1b[0m Angka keluaran pasaran \x1b[1m${market.name}\x1b[0m berhasil diperbarui.`);
-    console.log(`Data langsung realtime tayang di website gasterus.fun dan riwayat togel.\n`);
+    console.log(`Data langsung realtime tayang di website gasterus-v3.pages.dev dan riwayat togel.\n`);
 
   } finally {
     client.release();
