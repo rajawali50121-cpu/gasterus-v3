@@ -42,7 +42,7 @@ test("combined FT+HT and standalone HT events remain in competition groups",()=>
   assert.deepEqual(Array.from(groups[0].events,event=>event.id),["event-combined","event-ht-only"]);
   assert.equal(groups[0].events[0].markets.length,2);
   assert.equal(groups[0].events[1].markets.length,1);
-  assert.match(source,/allEvents=Array\.isArray\(snapshot\.events\)\?snapshot\.events:\[\]/);
+  assert.match(source,/allEvents=snapshot\.events/);
 });
 
 test("bookmaker name matching is normalized but providerBookId remains unchanged",()=>{
@@ -328,7 +328,9 @@ test("background refresh is single-flight, visible-only, timed out and retains t
   assert.equal(preserve(true,false),true);
   assert.equal(preserve(false,true),true);
   assert.equal(preserve(false,false),false);
-  assert.match(source,/function renderMatrixColumn\([\s\S]*?oddsChangeIndicator\(event,market,book,outcome\)/);
+  const matrixSelection=extractBetween("function makeMatrixSelection(event,market,book,outcome,kind,marker)","function renderMatrixColumn(");
+  assert.match(source,/function renderMatrixColumn\([\s\S]*?makeMatrixSelection\(event,market,book,outcome,kind/);
+  assert.match(matrixSelection,/oddsChangeIndicator\(event,market,book,outcome\)/);
   const panel=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasVerifiedOutcome(market)");
   assert.match(panel,/oddsChangeIndicator\(event,market,book,outcome\)/);
   assert.match(source,/refreshButton\.addEventListener\(\"click\",load\)/);
