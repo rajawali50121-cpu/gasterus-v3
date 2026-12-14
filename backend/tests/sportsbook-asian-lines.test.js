@@ -23,12 +23,12 @@ test("returns safe values for missing, invalid, and non-quarter lines", () => {
   assert.equal(formatAsianLine(0.3), "0.3");
 });
 
-test("recognizes FT and HT handicap/total market IDs", () => {
-  for (const id of ["sr:market:16", "sr:market:66"]) {
+test("recognizes only the supported FT handicap and total market IDs", () => {
+  for (const id of ["sr:market:16"]) {
     assert.equal(isAsianLineMarket({ id }, "handicap"), true);
     assert.equal(isAsianLineMarket({ id }, "total"), false);
   }
-  for (const id of ["sr:market:18", "sr:market:68"]) {
+  for (const id of ["sr:market:18"]) {
     assert.equal(isAsianLineMarket({ id }, "total"), true);
     assert.equal(isAsianLineMarket({ id }, "handicap"), false);
   }
@@ -47,7 +47,7 @@ test("selects the most balanced complete handicap line and preserves original va
   const altHome = { type: "home_handicap", line: -1, oddsDecimal: 1.7, selectionKey: "home-alt" };
   const altAway = { type: "away_handicap", line: 1, oddsDecimal: 2.3, selectionKey: "away-alt" };
   const result = selectMainAndAlternativeLines(
-    { id: "sr:market:66" },
+    { id: "sr:market:16" },
     { outcomes: [altHome, altAway, mainHome, mainAway] }
   );
 
@@ -65,7 +65,7 @@ test("selects HT total lines and ignores incomplete or invalid pairs", () => {
   const incomplete = { type: "over", line: 3, oddsDecimal: 1.8, selectionKey: "incomplete" };
   const invalid = { type: "under", line: 3, oddsDecimal: 1, selectionKey: "invalid" };
   const result = selectMainAndAlternativeLines(
-    { id: "sr:market:68" },
+    { id: "sr:market:18" },
     { outcomes: [overMain, underMain, incomplete, invalid] }
   );
   assert.equal(result.mainLine.line, 2.5);
@@ -73,7 +73,7 @@ test("selects HT total lines and ignores incomplete or invalid pairs", () => {
 });
 
 test("ignores outcomes without a line and accepts normalized home/away aliases", () => {
-  const result = selectMainAndAlternativeLines({ id: "sr:market:66" }, {
+  const result = selectMainAndAlternativeLines({ id: "sr:market:16" }, {
     outcomes: [
       { type: "home", line: null, oddsDecimal: 2 },
       { type: "home", line: -0.25, oddsDecimal: 2 },
