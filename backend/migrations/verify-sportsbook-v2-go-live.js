@@ -152,7 +152,6 @@ try {
     }
   }
 
-  // HT go-live is verified exclusively through the Regular v1 1X2 mapping.
   // Regular v1 is the only supported HT odds source and has exactly one Soccer 1X2 mapping.
   const regularV1Mapping = await pool.query(`
     SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
