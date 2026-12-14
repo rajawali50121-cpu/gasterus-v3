@@ -146,7 +146,7 @@ function completeOutcomeSet(book,market,requireBettable=false){
   const outcomes=(Array.isArray(book?.outcomes)?book.outcomes:[]).filter(outcome=>
     isValidOdds(outcome?.oddsDecimal)&&(!requireBettable||outcome?.bettable===true));
   const id=String(market?.id||"");
-  if(id==="sr:market:1"||(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1")){
+  if(id==="sr:market:1"||(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT")){
     const types=new Set(outcomes.map(outcome=>String(outcome?.type||"").toLowerCase()));
     return ["home","draw","away"].every(type=>types.has(type));
   }
