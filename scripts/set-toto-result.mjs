@@ -237,7 +237,7 @@ async function main() {
     process.exit(1);
   }
 
-  const targetEnvLabel = isProd ? '\x1b[41m\x1b[37m[PRODUCTION - gasterus.fun]\x1b[0m' : '\x1b[44m\x1b[37m[LOCAL]\x1b[0m';
+  const targetEnvLabel = isProd ? '\x1b[41m\x1b[37m[RAILWAY PRODUCTION]\x1b[0m' : '\x1b[44m\x1b[37m[LOCAL]\x1b[0m';
   console.log(`\nTarget Database: ${targetEnvLabel}\n`);
 
   const pg = await loadPg();
