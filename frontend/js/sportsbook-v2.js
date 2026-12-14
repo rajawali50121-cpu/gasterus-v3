@@ -134,13 +134,11 @@ function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",cur
 function marketDisplayName(market){
   const id=String(market?.id||"");
   const raw=String(market?.name||"");
-  const firstHalf=["sr:market:66","sr:market:68"].includes(id)||market?.periodCode==="HT"||/first half|1st half|1x2_half_time/i.test(raw)||raw.toLowerCase().startsWith("fh ")||raw.toLowerCase()==="fh";
+  const firstHalf=market?.periodCode==="HT"||/first half|1st half|1x2_half_time/i.test(raw)||raw.toLowerCase().startsWith("fh ")||raw.toLowerCase()==="fh";
   const period=firstHalf?"1H":"FT";
   if(id==="sr:market:1")return `${period} 1X2`;
-  if(id==="sr:market:11")return `${period} DRAW NO BET · DISPLAY ONLY`;
-  if(id==="sr:market:14")return `${period} 3-WAY HANDICAP · DISPLAY ONLY`;
-  if(id==="sr:market:16"||id==="sr:market:66")return `${period} ASIAN HANDICAP`;
-  if(id==="sr:market:18"||id==="sr:market:68")return `${period} OVER / UNDER`;
+    if(id==="sr:market:16")return `${period} ASIAN HANDICAP`;
+  if(id==="sr:market:18")return `${period} OVER / UNDER`;
   if(firstHalf)return `1H ${raw||id}`;
   return raw||id||"Market";
 }
@@ -183,8 +181,8 @@ function formatOdds(value){
 function marketTitle(market){
   const id=String(market?.id||"");
   if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT")return "1X2";
-  if(id==="sr:market:16"||id==="sr:market:66")return "VOOR";
-  if(id==="sr:market:18"||id==="sr:market:68")return "ATAS / BAWAH";
+  if(id==="sr:market:16")return "VOOR";
+  if(id==="sr:market:18")return "ATAS / BAWAH";
   if(id==="sr:market:1")return "1X2";
   return marketDisplayName(market);
 }
@@ -192,8 +190,8 @@ function marketSubtitle(market){
   const id=String(market?.id||"");
   const period=market?.periodCode==="HT"||/first half|1st half|1x2_half_time/i.test(String(market?.name||""))?"HT":"FT";
   if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&period==="HT")return "HASIL BABAK PERTAMA · HT";
-  if(id==="sr:market:16"||id==="sr:market:66")return `HANDICAP · ${period}`;
-  if(id==="sr:market:18"||id==="sr:market:68")return `TOTAL GOL · ${period}`;
+  if(id==="sr:market:16")return `HANDICAP · ${period}`;
+  if(id==="sr:market:18")return `TOTAL GOL · ${period}`;
   if(id==="sr:market:1")return period==="HT"?"HASIL BABAK PERTAMA · HT":"HASIL AKHIR · FT";
   return market?.live===true?"LIVE":period==="HT"?"PASAR BABAK PERTAMA":"PASAR TERSEDIA";
 }
@@ -438,8 +436,13 @@ function makeLeg(event,market,book,outcome){
 }
 function renderEvent(event){
   const card=el("article","event");
-  const markets=(event.markets||[]).filter(market=>marketFilterSelect?.value!=="verified"||marketHasVerifiedOutcome(market)).slice().sort((a,b)=>{
-    const order={"sr:market:16":0,"sr:market:66":1,"sr:market:18":2,"sr:market:68":3,"sr:market:1":4,"102":5};
+  const markets=(event.markets||[]).filter(market=>{
+    const id=String(market?.id||"");
+    const supported=["sr:market:1","sr:market:16","sr:market:18"].includes(id)||
+      (id==="102"&&market.providerProduct==="oddscomparison-regular-v1"&&market.periodCode==="HT");
+    return supported&&(marketFilterSelect?.value!=="verified"||marketHasVerifiedOutcome(market));
+  }).slice().sort((a,b)=>{
+    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
     return (order[String(a.id)]??9)-(order[String(b.id)]??9);
   });
   const top=el("div","event-top");
@@ -461,7 +464,7 @@ function renderEvent(event){
   body.append(meta);card.append(body);
 
   const preferred=markets.filter(market=>
-    ["sr:market:16","sr:market:66","sr:market:18","sr:market:68","sr:market:1"].includes(String(market.id)) ||
+    ["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)) ||
     (String(market.id)==="102" && market.providerProduct === "oddscomparison-regular-v1" && market.periodCode === "HT")
   );
   const primary=preferred.length?preferred:markets.slice(0,3);
