@@ -58,7 +58,7 @@ function healthyRedis(now, {
   soccerPaginationComplete = true, soccerRemaining = null,
   workerRemaining = null, betRevalidationRemaining = null,
   monthlyUsed = null, maxCalls = 800, betLimit = 120,
-  malformedQuotaUsage = false, settlementSummary = {}
+  malformedQuotaUsage = false, settlementSummary = {}, regularV1Status = null
 } = {}) {
   const completeSettlementSummary = {
     liquidityBlocked: 0,
@@ -73,7 +73,8 @@ function healthyRedis(now, {
     [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ cycleComplete: true, dateComplete: true, pagination: { complete: soccerPaginationComplete } })],
     [__sportsbookBetting.SOCCER_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()],
     [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true, summary: completeSettlementSummary })],
-    [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()]
+    [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(now - 15_000).toISOString()],
+    ...(regularV1Status ? [["sportsbook:regular-v1:status:v1", JSON.stringify(regularV1Status)]] : [])
   ]);
   return {
     get: async key => values.get(key) ?? null,
@@ -941,6 +942,46 @@ test("readiness never counts OC Core-derived v2 Soccer HT mappings", async () =>
   assert.deepEqual(complete.mappingWarnings, ["HT_MARKET_MAPPING_NOT_YET_VERIFIED"]);
 });
 
+
+test("required Regular v1 HT mapping and worker health block go-live until ready", async () => {
+  const now = 1_800_000_000_000;
+  const env = {
+    ...readyEnv,
+    SPORTRADAR_REGULAR_ENABLED: "true",
+    SPORTSBOOK_REQUIRE_HT_MAPPINGS: "true",
+    SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
+    SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
+    SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
+    SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "120"
+  };
+  const noMapping = await getReadiness({
+    loadRegularV1MappingCount: async () => 0,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, { regularV1Status: { healthy: true, complete: true } }),
+    env, now
+  });
+  assert.equal(noMapping.enabled, false);
+  assert.ok(noMapping.reasons.includes("REGULAR_V1_HT_MAPPING_NOT_VERIFIED"));
+
+  const unhealthyWorker = await getReadiness({
+    loadRegularV1MappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now),
+    env, now
+  });
+  assert.equal(unhealthyWorker.enabled, false);
+  assert.ok(unhealthyWorker.reasons.includes("REGULAR_V1_WORKER_UNHEALTHY"));
+
+  const ready = await getReadiness({
+    loadRegularV1MappingCount: async () => 1,
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now, { regularV1Status: { healthy: true, complete: true } }),
+    env, now
+  });
+  assert.equal(ready.enabled, true, JSON.stringify(ready.reasons));
+  assert.equal(ready.verifiedMappingCount, 3);
+  assert.equal(ready.verifiedHtMappingCount, 1);
+});
 
 test("Regular v1 mapping readiness is counted independently from retired Prematch v2 HT mappings", async () => {
   const now = 1_800_000_000_000;
