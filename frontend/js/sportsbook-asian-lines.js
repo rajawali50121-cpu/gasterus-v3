@@ -1,5 +1,5 @@
-const HANDICAP_MARKET_IDS = new Set(["sr:market:16", "sr:market:66"]);
-const TOTAL_MARKET_IDS = new Set(["sr:market:18", "sr:market:68"]);
+const HANDICAP_MARKET_IDS = new Set(["sr:market:16"]);
+const TOTAL_MARKET_IDS = new Set(["sr:market:18"]);
 
 function normalizedToken(value) {
   return typeof value === "string" ? value.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
