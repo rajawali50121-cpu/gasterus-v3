@@ -36,7 +36,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(`Connecting to: ${isProd ? '[PRODUCTION - gasterus.fun]' : '[LOCAL]'}`);
+  console.log(`Connecting to: ${isProd ? '[RAILWAY PRODUCTION]' : '[LOCAL]'}`);
 
   const pg = await loadPg();
   const pool = new pg.Pool({
