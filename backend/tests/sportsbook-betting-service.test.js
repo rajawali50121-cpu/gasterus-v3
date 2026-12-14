@@ -943,6 +943,19 @@ test("readiness never counts OC Core-derived v2 Soccer HT mappings", async () =>
 });
 
 
+test("required HT go-live blocks when Regular v1 source is disabled", async () => {
+  const now = 1_800_000_000_000;
+  const readiness = await getReadiness({
+    loadRiskReserveBalance: async () => 500_000_000,
+    redis: healthyRedis(now),
+    env: { ...readyEnv, SPORTSBOOK_REQUIRE_HT_MAPPINGS: "true" },
+    now
+  });
+  assert.equal(readiness.enabled, false);
+  assert.ok(readiness.reasons.includes("REGULAR_V1_SOURCE_DISABLED"));
+  assert.ok(readiness.reasons.includes("REGULAR_V1_HT_MAPPING_NOT_VERIFIED"));
+});
+
 test("required Regular v1 HT mapping and worker health block go-live until ready", async () => {
   const now = 1_800_000_000_000;
   const env = {
