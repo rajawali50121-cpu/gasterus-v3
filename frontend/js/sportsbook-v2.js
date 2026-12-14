@@ -764,7 +764,7 @@ document.querySelector("#nav-history")?.addEventListener("click",()=>{
 });
 document.querySelector("#match-detail-close")?.addEventListener("click",()=>detailDialog?.close());
 detailDialog?.addEventListener("click",event=>{if(event.target===detailDialog)detailDialog.close();});
-periodFilterSelect?.addEventListener("change",renderEventList);
+periodFilterSelect?.addEventListener("change",()=>{renderEventList();updateTabCounts();});
 renderBetslip();
 updateTabCounts();
 load();
