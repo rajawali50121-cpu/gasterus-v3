@@ -309,7 +309,7 @@ async function main() {
     await updateMarketResult(client, market, newResult, targetDate, targetTime);
 
     console.log(`\n\x1b[32m✔ SUKSES!\x1b[0m Angka keluaran pasaran \x1b[1m${market.name}\x1b[0m berhasil diperbarui.`);
-    console.log(`Data langsung realtime tayang di website gasterus.fun dan riwayat togel.\n`);
+    console.log(`Data langsung realtime tayang di website gasterus-v3.pages.dev dan riwayat togel.\n`);
 
   } finally {
     client.release();
