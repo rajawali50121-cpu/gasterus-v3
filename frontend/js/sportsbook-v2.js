@@ -142,24 +142,52 @@ function expectedOutcomeCount(market){
   if(id==="sr:market:16"||id==="sr:market:18")return 2;
   return 0;
 }
+function completeOutcomeSet(book,market,requireBettable=false){
+  const outcomes=(Array.isArray(book?.outcomes)?book.outcomes:[]).filter(outcome=>
+    isValidOdds(outcome?.oddsDecimal)&&(!requireBettable||outcome?.bettable===true));
+  const id=String(market?.id||"");
+  if(id==="sr:market:1"||(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1")){
+    const types=new Set(outcomes.map(outcome=>String(outcome?.type||"").toLowerCase()));
+    return ["home","draw","away"].every(type=>types.has(type));
+  }
+  const kind=id==="sr:market:16"?"handicap":id==="sr:market:18"?"totals":null;
+  if(!kind)return false;
+  const groups=new Map();
+  for(const outcome of outcomes){
+    const type=String(outcome?.type||"").toLowerCase();
+    const side=kind==="totals"
+      ?(type==="over"?"over":type==="under"?"under":null)
+      :(["home","home_handicap","1"].includes(type)?"home":
+        ["away","away_handicap","2"].includes(type)?"away":null);
+    if(!side||outcome?.line==null||outcome.line==="")continue;
+    const line=Number(outcome.line);
+    if(!Number.isFinite(line))continue;
+    const key=(kind==="handicap"?Math.abs(line):line).toFixed(3);
+    if(!groups.has(key))groups.set(key,new Set());
+    groups.get(key).add(side);
+  }
+  return [...groups.values()].some(sides=>
+    kind==="totals"?sides.has("over")&&sides.has("under"):sides.has("home")&&sides.has("away"));
+}
 function hasCompleteOutcomes(book,market){
-  const expected=expectedOutcomeCount(market);
-  if(!expected)return false;
-  const valid=(book?.outcomes||[]).filter(outcome=>isValidOdds(outcome?.oddsDecimal));
-  const keys=new Set(valid.map(outcome=>String(outcome?.type||outcome?.selectionKey||"")).filter(Boolean));
-  return keys.size>=expected;
+  return completeOutcomeSet(book,market,false);
+}
+function hasBettableCompleteOutcomes(book,market){
+  return completeOutcomeSet(book,market,true);
 }
 function selectPrimaryBook(market){
   const books=Array.isArray(market?.books)?market.books:[];
   const priority=["pinnacle","bet365","williamhill","bwin","draftkings","fanduel"];
-  const complete=books.map((book,index)=>({book,index,name:normalizeBookmakerName(book?.name)}))
-    .filter(item=>hasCompleteOutcomes(item.book,market));
-  complete.sort((a,b)=>{
+  const sortByPriority=(a,b)=>{
     const ai=priority.indexOf(a.name),bi=priority.indexOf(b.name);
     const ar=ai<0?priority.length:ai,br=bi<0?priority.length:bi;
     return ar-br||a.index-b.index;
-  });
-  return complete[0]?.book||null;
+  };
+  const candidates=books.map((book,index)=>({book,index,name:normalizeBookmakerName(book?.name)}));
+  const bettable=candidates.filter(item=>hasBettableCompleteOutcomes(item.book,market)).sort(sortByPriority);
+  if(bettable.length)return bettable[0].book;
+  const displayOnly=candidates.filter(item=>hasCompleteOutcomes(item.book,market)).sort(sortByPriority);
+  return displayOnly[0]?.book||null;
 }
 function marketPeriod(market){
   return market?.periodCode==="HT" ||

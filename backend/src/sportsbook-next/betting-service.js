@@ -804,8 +804,17 @@ export function verifyRegularV1BetPrice(providerPayload, leg, storedRow, nowMs =
   let normalized;
   try {
     normalized = normalizeRegularV1SportEventMarkets(providerPayload, new Date(nowMs).toISOString());
-  } catch {
-    throw new AppError(503, "Respons revalidasi Regular v1 tidak valid.", "SPORTSBOOK_PROVIDER_RESPONSE_INVALID");
+  } catch (error) {
+    const providerReasonCode = typeof error?.message === "string" &&
+      /^SPORTRADAR_REGULAR_V1_[A-Z0-9_]+$/.test(error.message)
+      ? error.message
+      : "SPORTRADAR_REGULAR_V1_NORMALIZATION_FAILED";
+    throw new AppError(
+      503,
+      `Respons revalidasi Regular v1 tidak valid. Alasan internal: ${providerReasonCode}`,
+      "SPORTSBOOK_PROVIDER_RESPONSE_INVALID",
+      { providerReasonCode }
+    );
   }
   const event = normalized;
   const market = event.markets.find(item =>

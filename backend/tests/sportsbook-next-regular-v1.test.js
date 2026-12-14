@@ -491,6 +491,30 @@ test("Regular v1 rejects malformed replaced_by IDs instead of dropping the repla
   );
 });
 
+test("Regular v1 daily and single-event adapters accept documented wrapper and singleton market shapes",()=>{
+  const fetchedAt="2026-12-11T02:31:20.000Z";
+  const market=structuredClone(payload.sport_events[0].markets[0]);
+  const event=structuredClone(payload.sport_events[0].sport_event);
+  const dailyWrapped=normalizeRegularV1DailySchedule({
+    generated_at:payload.generated_at,
+    sport_events:[{sport_event:event,sport_event_markets:{markets:market}}]
+  },"sr:sport:1","2026-12-12",fetchedAt);
+  const singleWrapped=normalizeRegularV1SportEventMarkets({
+    generated_at:payload.generated_at,
+    sport_event:event,
+    sport_event_markets:{markets:market}
+  },fetchedAt);
+  const singleArray=normalizeRegularV1SportEventMarkets({
+    generated_at:payload.generated_at,sport_event:event,markets:[market]
+  },fetchedAt);
+  assert.equal(dailyWrapped[0].markets.length,1);
+  assert.equal(singleWrapped.markets.length,1);
+  assert.equal(singleArray.markets.length,1);
+  assert.equal(singleWrapped.markets[0].books[0].outcomes.length,3);
+  assert.throws(()=>normalizeRegularV1SportEventMarkets({
+    sport_event:event,sport_event_markets:{}
+  },fetchedAt),/SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID/);
+});
 test("Regular v1 synchronous ticket revalidation accepts only exact, recent provider prices", async () => {
   const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
   const nowMs = Date.parse("2026-12-11T02:31:30.000Z");
@@ -516,6 +540,15 @@ test("Regular v1 synchronous ticket revalidation accepts only exact, recent prov
     outcome_type:"home",
     odds_decimal:"2.950"
   };
+  const malformed = structuredClone(providerPayload);
+  malformed.markets = null;
+  assert.throws(
+    () => verifyRegularV1BetPrice(malformed,leg,storedRow,nowMs),
+    error => error.code==="SPORTSBOOK_PROVIDER_RESPONSE_INVALID" &&
+      error.details?.providerReasonCode==="SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID" &&
+      error.message.includes("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID")
+  );
+
   const verified=verifyRegularV1BetPrice(providerPayload,leg,storedRow,nowMs);
   assert.equal(verified.odds,"2.95");
   assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
