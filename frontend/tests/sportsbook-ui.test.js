@@ -131,7 +131,7 @@ test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/H
   assert.equal(helpers.marketPeriod({id:"102",providerProduct:"oddscomparison-regular-v1"}),"HT");
   assert.equal(helpers.marketPeriod({id:"sr:market:1",periodCode:"FT"}),"FT");
   assert.ok(source.includes('const columns=["hdp","ou","1x2"]'));
-  assert.match(source,/periodFilterSelect\?\.addEventListener\("change",renderEventList\)/);
+  assert.match(source,/periodFilterSelect\?\.addEventListener\("change",\(\)=>\{renderEventList\(\);updateTabCounts\(\);\}\)/);
 });
 
 test("390px layout prevents line wrapping and uses bounded two-zone grid tracks",()=>{
@@ -193,4 +193,38 @@ test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
  const responsive=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
  assert.ok(responsive.includes(".betslip.is-collapsed{display:none!important}"));
  assert.ok(responsive.includes(".betslip.is-expanded{position:fixed"));
+});
+
+
+
+test("HT-only events are excluded from all-period main tabs and included by HT filter",()=>{
+  const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
+  const filterCode=extractBetween("function eventsMatchingPeriod(events,period,tab=","function updateTabCounts()");
+  const context={...helpers,marketKind:market=>market.id==="102"?"1x2":market.id==="sr:market:1"?"1x2":null,
+    primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
+    outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
+  const fns=vm.runInNewContext(periodCode+";"+filterCode+";({hasPeriodBlock,hasFullTimeBlock,eventsMatchingPeriod})",context);
+  const completeBook=book("pinnacle","complete");
+  const htOnly={id:"ht-only",markets:[{...ht,books:[completeBook]}]};
+  const ftAndHt={id:"ft-ht",markets:[{...ft,books:[completeBook]},{...ht,books:[completeBook]}]};
+  assert.equal(fns.hasFullTimeBlock(htOnly),false);
+  assert.equal(fns.hasPeriodBlock(htOnly,"HT"),true);
+  assert.deepEqual(Array.from(fns.eventsMatchingPeriod([htOnly,ftAndHt],"all"),event=>event.id),["ft-ht"]);
+  assert.deepEqual(Array.from(fns.eventsMatchingPeriod([htOnly,ftAndHt],"HT"),event=>event.id),["ht-only","ft-ht"]);
+});
+test("DNB-only market cannot satisfy hasFullTimeBlock",()=>{
+  const periodCode=extractBetween("function marketKind(market)","function outcomeSide(outcome,kind)");
+  const context={...helpers,primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
+    outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
+  const fns=vm.runInNewContext(periodCode+";({hasFullTimeBlock})",context);
+  const dnbOnly={markets:[{id:"sr:market:11",books:[book("pinnacle","dnb")]}]};
+  assert.equal(fns.hasFullTimeBlock(dnbOnly),false);
+});
+test("event ordering remains popular-league grouping followed by kickoff time",()=>{
+  assert.match(source,/events\.sort\(\(a,b\)=>new Date\(a\.scheduled\|\|0\)-new Date\(b\.scheduled\|\|0\)\)/);
+  assert.match(source,/return rank\(a\.competition\)-rank\(b\.competition\)\|\|a\.competition\.localeCompare/);
+});
+test("1X2-only matrix omits an empty market column",()=>{
+  assert.match(source,/return outcomes\.length\?column:null/);
+  assert.match(source,/const outcomes=order\.map\(\(\[side\]\)=>book\.outcomes\.find\([\s\S]*?\)\.filter\(Boolean\)/);
 });

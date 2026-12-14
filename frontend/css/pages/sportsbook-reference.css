@@ -688,3 +688,10 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
 
 /* The card header owns competition identity; avoid a duplicate league bar. */
 .league-heading{display:none}
+
+/* Babak 1 availability notice and market-detail category controls. */
+.ht-only-notice{display:block;width:100%;margin:0 0 9px;padding:9px 12px;border:1px solid #b9d4ed;border-radius:6px;background:#edf6ff;color:#14558c;text-align:left;font-size:12px;font-weight:800;cursor:pointer}
+.detail-market-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.detail-market-tab{padding:7px 11px;border:1px solid #cbd8e7;border-radius:5px;background:#f4f8fc;color:#17324f;font-size:12px;font-weight:800;cursor:pointer}
+.detail-market-tab[aria-pressed="true"]{border-color:#176fc0;background:#176fc0;color:#fff}
+.display-only-heading{margin:16px 0 8px;padding-top:12px;border-top:1px solid #dce5ef;color:#64788d;font-size:13px;font-weight:900}

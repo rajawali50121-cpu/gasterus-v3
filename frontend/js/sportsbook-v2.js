@@ -333,11 +333,18 @@ function eventsForTab(tab){
   if(tab==="outright")return [];
   return allEvents.slice();
 }
+function eventsMatchingPeriod(events,period,tab="early"){
+  if(period==="HT")return events.filter(event=>hasPeriodBlock(event,"HT"));
+  if(period==="FT")return events.filter(event=>hasFullTimeBlock(event));
+  if(tab==="today"||tab==="early")return events.filter(event=>hasFullTimeBlock(event));
+  return events;
+}
 function updateTabCounts(){
+  const selectedPeriod=periodFilterSelect?.value||"all";
   const counts={
-    live:eventsForTab("live").length,
-    today:eventsForTab("today").length,
-    early:allEvents.length,
+    live:eventsMatchingPeriod(eventsForTab("live"),selectedPeriod,"live").length,
+    today:eventsMatchingPeriod(eventsForTab("today"),selectedPeriod,"today").length,
+    early:eventsMatchingPeriod(eventsForTab("early"),selectedPeriod,"early").length,
     outright:0
   };
   document.querySelectorAll("[data-market-tab]").forEach(button=>{
@@ -353,9 +360,22 @@ function renderEventList(){
   const query=String(searchInput?.value||"").trim().toLocaleLowerCase("id-ID");
   let events=eventsForTab(activeTab).filter(event=>eventMatchesSearch(event,query));
   const selectedPeriod=periodFilterSelect?.value||"all";
-  if(selectedPeriod!=="all")events=events.filter(event=>(event.markets||[]).some(market=>marketPeriod(market)===selectedPeriod));
+  events=eventsMatchingPeriod(events,selectedPeriod,activeTab);
   events.sort((a,b)=>new Date(a.scheduled||0)-new Date(b.scheduled||0));
   root.replaceChildren();
+  const htOnlyCount=eventsForTab(activeTab)
+    .filter(event=>eventMatchesSearch(event,query))
+    .filter(event=>hasPeriodBlock(event,"HT")&&!hasFullTimeBlock(event)).length;
+  if(htOnlyCount>0){
+    const info=el("button","ht-only-notice",`+${htOnlyCount} pertandingan hanya Babak 1`);
+    info.type="button";
+    info.addEventListener("click",()=>{
+      if(periodFilterSelect)periodFilterSelect.value="HT";
+      renderEventList();
+      updateTabCounts();
+    });
+    root.append(info);
+  }
   if(!events.length){
     const messages={
       live:["Pasar langsung belum tersedia","Feed sportsbook yang aktif saat ini menyajikan pasar awal/prematch. Tab LIVE akan menampilkan event hanya saat feed live tersedia."],
@@ -501,6 +521,18 @@ function makeLeg(event,market,book,outcome){
   };
 }
 function marketKind(market){const id=String(market?.id||"");if(id==="sr:market:16")return "hdp";if(id==="sr:market:18")return "ou";if(id==="sr:market:1"||(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"))return "1x2";return null;}
+function hasPeriodBlock(event,period){
+  return (event?.markets||[]).some(market=>{
+    if(marketPeriod(market)!==period)return false;
+    const kind=marketKind(market);
+    if(!kind)return false;
+    const book=primaryMarketBook(market);
+    if(!book)return false;
+    if(kind==="hdp"||kind==="ou")return lineGroups(market,kind,period).length>0;
+    return book.outcomes.some(outcome=>isValidOdds(outcome?.oddsDecimal)&&Boolean(outcomeSide(outcome,"1x2")));
+  });
+}
+function hasFullTimeBlock(event){return hasPeriodBlock(event,"FT");}
 function outcomeSide(outcome,kind){const type=String(outcome?.type||"").toLowerCase();if(kind==="ou")return type==="over"?"over":type==="under"?"under":null;if(kind==="1x2")return type==="home"?"home":type==="away"?"away":type==="draw"?"draw":null;if(["home","home_handicap","1"].includes(type))return "home";if(["away","away_handicap","2"].includes(type))return "away";return null;}
 function primaryMarketBook(market){const book=selectPrimaryBook(market);return book&&Array.isArray(book.outcomes)?book:null;}
 function lineGroups(market,kind,period){const book=primaryMarketBook(market);if(!book)return [];const groups=new Map();for(const outcome of book.outcomes){if(!isValidOdds(outcome?.oddsDecimal))continue;const side=outcomeSide(outcome,kind);if(!side)continue;const raw=Number(outcome.line);if(!Number.isFinite(raw))continue;const key=(kind==="hdp"?Math.abs(raw):raw).toFixed(3);if(!groups.has(key))groups.set(key,{value:kind==="hdp"?Math.abs(raw):raw,items:{}});groups.get(key).items[side]=outcome;}const target=kind==="hdp"?0:period==="HT"?1:2.5;return [...groups.values()].filter(group=>kind==="hdp"?group.items.home&&group.items.away:group.items.over&&group.items.under).sort((x,y)=>Math.abs(x.value-target)-Math.abs(y.value-target)).slice(0,2);}
@@ -517,8 +549,41 @@ function openEventDetails(event){
     const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
     return (order[String(a.id)]??9)-(order[String(b.id)]??9);
   });
-  if(!markets.length)detailContent.append(el("div","price-incomplete","Market belum tersedia."));
-  markets.forEach(market=>detailContent.append(renderMarketPanel(event,market,{allBooks:true})));
+  const tabs=[["all","Semua"],["handicap","HDP & O/U"],["1x2","1X2"],["ht","Babak 1"]];
+  let activeDetailTab="all";
+  const tabBar=el("div","detail-market-tabs");
+  const marketList=el("div","detail-market-list");
+  const renderDetails=()=>{
+    marketList.replaceChildren();
+    const matches=markets.filter(market=>{
+      const kind=marketKind(market),period=marketPeriod(market);
+      if(activeDetailTab==="handicap")return kind==="hdp"||kind==="ou";
+      if(activeDetailTab==="1x2")return kind==="1x2";
+      if(activeDetailTab==="ht")return period==="HT";
+      return true;
+    });
+    const verified=matches.filter(market=>marketHasVerifiedOutcome(market));
+    const displayOnly=matches.filter(market=>!marketHasVerifiedOutcome(market));
+    verified.forEach(market=>marketList.append(renderMarketPanel(event,market,{allBooks:true})));
+    if(displayOnly.length){
+      marketList.append(el("h3","display-only-heading","Hanya tampilan (belum bisa dipasang)"));
+      displayOnly.forEach(market=>marketList.append(renderMarketPanel(event,market,{allBooks:true})));
+    }
+    if(!matches.length)marketList.append(el("div","price-incomplete","Tidak ada market pada kategori ini."));
+  };
+  tabs.forEach(([key,label])=>{
+    const button=el("button","detail-market-tab",label);
+    button.type="button";
+    button.setAttribute("aria-pressed",String(key==="all"));
+    button.addEventListener("click",()=>{
+      activeDetailTab=key;
+      tabBar.querySelectorAll("button").forEach(item=>item.setAttribute("aria-pressed",String(item===button)));
+      renderDetails();
+    });
+    tabBar.append(button);
+  });
+  detailContent.append(tabBar,marketList);
+  renderDetails();
   if(typeof detailDialog.showModal==="function")detailDialog.showModal();
   else detailDialog.setAttribute("open","");
 }
@@ -699,7 +764,7 @@ document.querySelector("#nav-history")?.addEventListener("click",()=>{
 });
 document.querySelector("#match-detail-close")?.addEventListener("click",()=>detailDialog?.close());
 detailDialog?.addEventListener("click",event=>{if(event.target===detailDialog)detailDialog.close();});
-periodFilterSelect?.addEventListener("change",renderEventList);
+periodFilterSelect?.addEventListener("change",()=>{renderEventList();updateTabCounts();});
 renderBetslip();
 updateTabCounts();
 load();
