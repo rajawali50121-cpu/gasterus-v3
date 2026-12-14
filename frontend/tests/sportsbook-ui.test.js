@@ -183,6 +183,8 @@ test("390px layout prevents line wrapping and uses bounded two-zone grid tracks"
   assert.match(css,/white-space:nowrap/);
   assert.match(css,/@media\(max-width:420px\)/);
   assert.match(css,/word-break:keep-all/);
+ assert.match(css,/\.sb-period-ht\.sb-period-single-1x2 \.sb-period-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}/);
+ assert.match(css,/\.sb-period-ht\.sb-period-single-1x2 \.sb-market-column\{grid-column:3\}/);
 });
 
 test("FT+HT markets stay on one event card and an unmatched HT-only event remains renderable",()=>{
@@ -205,15 +207,22 @@ test("FT+HT markets stay on one event card and an unmatched HT-only event remain
 
 test("SBOTOP odds formats preserve decimal ticket price and color negative Indo/Malay values",()=>{
  const code=extractBetween("function oddsPresentation(value)","function formatOdds(value)");
- const context={oddsFormat:"indo"};
+ const context={oddsFormat:"decimal"};
  const present=vm.runInNewContext(code+";oddsPresentation",context);
- assert.deepEqual({...present(1.5)},{text:"-2.00",className:"is-negative"});
- assert.deepEqual({...present(2.12)},{text:"+1.12",className:"is-positive"});
+ assert.deepEqual({...present(1.5)},{text:"1.50",className:"is-positive"});
+ assert.deepEqual({...present(2.12)},{text:"2.12",className:"is-positive"});
+ context.oddsFormat="indo";
+ const indo=vm.runInNewContext(code+";oddsPresentation",context);
+ assert.deepEqual({...indo(1.5)},{text:"-2.00",className:"is-negative"});
+ assert.deepEqual({...indo(2.12)},{text:"+1.12",className:"is-positive"});
  context.oddsFormat="malay";
  const malay=vm.runInNewContext(code+";oddsPresentation",context);
  assert.deepEqual({...malay(1.5)},{text:"-0.50",className:"is-negative"});
  assert.deepEqual({...malay(3)},{text:"0.50",className:"is-positive"});
- assert.ok(source.includes('let oddsFormat="indo"'));
+ assert.ok(source.includes('let oddsFormat="decimal"'));
+ const html=readFileSync(new URL("../sportsbook.html",import.meta.url),"utf8");
+ assert.match(html,/<option value="decimal" selected>Desimal<\/option>/);
+ assert.doesNotMatch(html,/<option value="indo" selected>/);
  assert.ok(source.includes("expectedOdds:String(outcome.oddsDecimal)"));
 });
 test("SBOTOP cards expose BP and B1 matrix columns with side labels outside odds buttons",()=>{
