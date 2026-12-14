@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bool, boundedInt, int, naturalInt, optionalSecret, requiredSecret, text, unboundedInt } from './env.js';
@@ -21,9 +22,55 @@ const testSecret = (name, min, fallback) => {
 };
 const theSportsDbKey = optionalSecret('THESPORTSDB_API_KEY');
 const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAPIDAPI_KEY');
-const betnexApiKey = optionalSecret('BETNEX_API_KEY');
-const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
+const betnexEnvironment = String(process.env.BETNEX_ENVIRONMENT || (isProduction ? 'production' : 'test')).trim().toLowerCase();
+if (!['test', 'production'].includes(betnexEnvironment)) throw new Error('BETNEX_ENVIRONMENT must be test or production.');
+// Test credentials are deliberately separate: the official test endpoint uses plain HTTP.
+// Never send the production API key over that transport.
+const betnexApiKey = optionalSecret(betnexEnvironment === 'test' ? 'BETNEX_TEST_API_KEY' : 'BETNEX_API_KEY');
+const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || (betnexEnvironment === 'production' ? betnexApiKey : '');
+const betnexBaseUrlInput = String(process.env.BETNEX_BASE_URL || (betnexEnvironment === 'production' ? 'https://livecasinoapi.betnex.co/casino' : 'http://livecasinoapi.betnex.co:8055/casino')).trim().replace(/\/+$/, '');
+let betnexBaseUrl;
+try {
+  const parsedBetnexBaseUrl = new URL(betnexBaseUrlInput);
+  const validBetnexHost = parsedBetnexBaseUrl.hostname === 'livecasinoapi.betnex.co';
+  const isBetnexTestTransport = parsedBetnexBaseUrl.protocol === 'http:' && parsedBetnexBaseUrl.port === '8055';
+  const isBetnexProductionTransport = parsedBetnexBaseUrl.protocol === 'https:' && (parsedBetnexBaseUrl.port === '' || parsedBetnexBaseUrl.port === '443');
+  const environmentTransportMatches = betnexEnvironment === 'test' ? isBetnexTestTransport : isBetnexProductionTransport;
+  if (!validBetnexHost || !environmentTransportMatches || parsedBetnexBaseUrl.pathname !== '/casino') {
+    throw new Error('BETNEX_BASE_URL transport must match BETNEX_ENVIRONMENT: official HTTP:8055 test or official HTTPS production endpoint.');
+  }
+  betnexBaseUrl = parsedBetnexBaseUrl.origin + '/casino';
+} catch (error) {
+  throw new Error('BETNEX_BASE_URL is invalid or does not match BETNEX_ENVIRONMENT. Use official HTTP:8055 for test or official HTTPS for production.');
+}
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const normalizeIp = value => {
+  const ip = String(value || '').trim().toLowerCase();
+  return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+};
+const parseBetnexIpList = name => {
+  const values = String(process.env[name] || '').split(',').map(normalizeIp).filter(Boolean);
+  if (values.some(ip => !isIP(ip))) throw new Error(`${name} must contain comma-separated literal IP addresses.`);
+  return [...new Set(values)];
+};
+const betnexCallbackAllowedIps = parseBetnexIpList('BETNEX_CALLBACK_ALLOWED_IPS');
+const betnexTrustedProxyIps = parseBetnexIpList('BETNEX_TRUSTED_PROXY_IPS');
+const betnexForwardedIpHeader = String(process.env.BETNEX_FORWARDED_IP_HEADER || '').trim().toLowerCase();
+if (betnexForwardedIpHeader && !['cf-connecting-ip', 'x-real-ip', 'x-forwarded-for'].includes(betnexForwardedIpHeader)) {
+  throw new Error('BETNEX_FORWARDED_IP_HEADER must be cf-connecting-ip, x-real-ip, or x-forwarded-for.');
+}
+if (betnexTrustedProxyIps.length && !betnexForwardedIpHeader) {
+  throw new Error('BETNEX_FORWARDED_IP_HEADER is required when BETNEX_TRUSTED_PROXY_IPS is configured.');
+}
+// Betnex confirms AES is mandatory but has not published the account-specific cipher/KDF/IV
+// parameters. Keep production encryption unavailable in code until those details are implemented.
+const betnexProductionEncryptionReady = false;
+const betnexTestMode = betnexEnvironment === 'test';
+const betnexRequiresProductionSecurity = isProduction || betnexEnvironment === 'production' || betnexBaseUrl.startsWith('https://');
+const betnexCatalogCurrency = String(process.env.BETNEX_CATALOG_CURRENCY || (betnexTestMode ? 'INR' : 'IDR')).trim().toUpperCase();
+if (!/^[A-Z]{3}$/.test(betnexCatalogCurrency)) throw new Error('BETNEX_CATALOG_CURRENCY must be a 3-letter ISO currency code.');
+const betnexTestLaunchEnabled = bool('BETNEX_TEST_LAUNCH_ENABLED', !isProduction && betnexTestMode);
+const betnexTestBalance = int('BETNEX_TEST_BALANCE', 1000, 0, 1000000000);
 
 
 export const config = Object.freeze({
@@ -142,8 +189,22 @@ export const config = Object.freeze({
 
   betnexApiKey,
   betnexCallbackKey,
+  betnexBaseUrl,
+  betnexEnvironment,
+  betnexTestMode,
+  betnexCatalogCurrency,
+  betnexTestLaunchEnabled,
+  betnexTestBalance,
   betnexProtocolVerified,
-  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
+  betnexCallbackAllowedIps,
+  betnexTrustedProxyIps,
+  betnexForwardedIpHeader,
+  isProduction,
+  betnexProductionEncryptionReady,
+  betnexRequiresProductionSecurity,
+  betnexRealMoneyEnabled: (!isProduction || !betnexTestMode) && bool('BETNEX_REAL_MONEY_ENABLED', false) &&
+    betnexProtocolVerified &&
+    (!betnexRequiresProductionSecurity || (betnexProductionEncryptionReady && betnexCallbackAllowedIps.length > 0))
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');

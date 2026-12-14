@@ -59,13 +59,13 @@ function rapidApiKey() {
 }
 
 export function casinoRapidApiStatus() {
-  const key = rapidApiKey();
   return {
-    configured: Boolean(key),
-    enabled: Boolean(config.rapidApiCasinoEnabled) && Boolean(key),
-    host: HOST,
-    allowedPaths: [...ALLOWED_PATHS],
-    cacheTtlSeconds: config.rapidApiCasinoCacheSeconds,
+    provider: 'BETNEX',
+    configured: Boolean(config.betnexApiKey),
+    enabled: Boolean(config.betnexApiKey),
+    currency: 'IDR',
+    catalogCurrency: config.betnexCatalogCurrency,
+    catalogCacheSeconds: 86400,
     wallet: betnexWalletStatus(),
   };
 }
@@ -74,8 +74,8 @@ function clean(value, max = 120) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function guessCategory(code) {
-  const c = String(code || '').toUpperCase();
+function guessCategory(code, name = '') {
+  const c = `${String(code || '')} ${String(name || '')}`.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (/SPORT|BETBY|PRONET|CMD|SBO|SABA|BTI|IAE|LUCKY|KOOL|TOPBET/.test(c)) return 'SPORTSBOOK';
   if (/LIVE|EVO|EZUGI|VIVO|DREAM|SAGAMING|WM|SEXY|CREED|ATMOS|ASTAR/.test(c)) return 'LIVE_CASINO';
   if (/AVIATOR|AVIATRIX|SMARTSOFT|SPRIBE|TURBO|INOUT|GALAXYS/.test(c)) return 'CRASH_ARCADE';
@@ -98,7 +98,7 @@ export function normalizeProviders(payload) {
     if (!code || seen.has(code)) continue;
     seen.add(code);
     const name = clean(typeof item === 'string' ? item : item?.name || item?.title || code, 120) || code;
-    providers.push({ code, name, category: guessCategory(code) });
+    providers.push({ code, name, category: guessCategory(code, name) });
   }
   providers.sort((a, b) => a.code.localeCompare(b.code));
   return providers;
@@ -210,9 +210,8 @@ async function rapidFetch(path, params = {}, options = {}) {
 }
 
 export async function casinoProviders() {
-  const payload = config.betnexRealMoneyEnabled
-    ? { data: await betnexProvidersForCurrency('IDR') }
-    : await rapidFetch('/casino/getallproviders');
+  // The member lobby is Betnex-only: never fall back to a different casino source.
+  const payload = { data: await betnexProvidersForCurrency(config.betnexCatalogCurrency) };
   const providers = normalizeProviders(payload);
   return {
     providers,
@@ -273,18 +272,9 @@ export async function diagnoseCasinoUpstream(provider) {
 export async function casinoGames(provider) {
   const code = clean(provider, 40).toUpperCase();
   if (!code) throw new AppError(400, 'Provider wajib dipilih.', 'CASINO_PROVIDER_REQUIRED');
-  if (config.betnexRealMoneyEnabled) {
-    const games = normalizeGames({ data: await betnexGamesForCurrency(code, 'IDR') }, code);
-    return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: 'IDR' };
-  }
-  const payload = await rapidFetch('/casino/getallgamesandprovider', { provider: code });
+  const payload = { data: await betnexGamesForCurrency(code, config.betnexCatalogCurrency) };
   const games = normalizeGames(payload, code);
-  return {
-    provider: payload?.provider || code,
-    total: Number(payload?.totalGames) || games.length,
-    games,
-    fetchedAt: new Date().toISOString(),
-  };
+  return { provider: code, total: games.length, games, fetchedAt: new Date().toISOString(), currency: config.betnexCatalogCurrency };
 }
 
 export function buildCasinoDemoRequest(memberId, input = {}) {
@@ -330,9 +320,8 @@ export async function launchCasinoDemo(memberId, input = {}) {
 }
 
 export async function launchCasinoGame(member, input = {}) {
-  if (config.betnexRealMoneyEnabled) return launchBetnexGame(member, input);
-  const result = await launchCasinoDemo(member?.id, input);
-  return { ...result, mode: 'DEMO' };
+  // Production launch must only use the Betnex seamless-wallet route. No demo or provider fallback.
+  return launchBetnexGame(member, input);
 }
 
 export async function casinoPassthrough(path, params = {}) {
