@@ -196,23 +196,28 @@ test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
 });
 
 
+
 test("HT-only events are excluded from all-period main tabs and included by HT filter",()=>{
-  const code=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
-  const context={...helpers,marketPeriod:helpers.marketPeriod,marketKind:(market)=>market.id==="102"?"1x2":market.id==="sr:market:1"?"1x2":null,primaryMarketBook:market=>market.books?.[0]||null,lineGroups:()=>[],outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
-  const periodFns=vm.runInNewContext(code+";({hasPeriodBlock,hasFullTimeBlock})",context);
+  const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
+  const filterCode=extractBetween("function eventsMatchingPeriod(events,period)","function updateTabCounts()");
+  const context={...helpers,marketKind:market=>market.id==="102"?"1x2":market.id==="sr:market:1"?"1x2":null,
+    primaryMarketBook:market=>market.books?.[0]||null,lineGroups:()=>[],
+    outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
+  const fns=vm.runInNewContext(periodCode+";"+filterCode+";({hasPeriodBlock,hasFullTimeBlock,eventsMatchingPeriod})",context);
   const completeBook=book("pinnacle","complete");
-  const htOnly={markets:[{...ht,books:[completeBook]}]};
-  const ftAndHt={markets:[{...ft,books:[completeBook]},{...ht,books:[completeBook]}]};
-  assert.equal(periodFns.hasFullTimeBlock(htOnly),false);
-  assert.equal(periodFns.hasPeriodBlock(htOnly,"HT"),true);
-  assert.equal(periodFns.hasFullTimeBlock(ftAndHt),true);
-  assert.match(source,/events=eventsMatchingPeriod\(events,selectedPeriod\)/);
+  const htOnly={id:"ht-only",markets:[{...ht,books:[completeBook]}]};
+  const ftAndHt={id:"ft-ht",markets:[{...ft,books:[completeBook]},{...ht,books:[completeBook]}]};
+  assert.equal(fns.hasFullTimeBlock(htOnly),false);
+  assert.equal(fns.hasPeriodBlock(htOnly,"HT"),true);
+  assert.deepEqual(Array.from(fns.eventsMatchingPeriod([htOnly,ftAndHt],"all"),event=>event.id),["ft-ht"]);
+  assert.deepEqual(Array.from(fns.eventsMatchingPeriod([htOnly,ftAndHt],"HT"),event=>event.id),["ht-only","ft-ht"]);
 });
 test("DNB-only market cannot satisfy hasFullTimeBlock",()=>{
-  const fn=source.slice(source.indexOf("function hasFullTimeBlock"),source.indexOf("function outcomeSide"));
-  assert.match(fn,/hasPeriodBlock\(event,"FT"\)/);
-  assert.match(source,/if\(!kind\)return false/);
-  assert.equal(helpers.expectedOutcomeCount({id:"sr:market:11"}),0);
+  const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
+  const context={...helpers,marketKind:()=>null,primaryMarketBook:()=>null,lineGroups:()=>[],outcomeSide:()=>null};
+  const fns=vm.runInNewContext(periodCode+";({hasFullTimeBlock})",context);
+  const dnbOnly={markets:[{id:"sr:market:11",books:[book("pinnacle","dnb")]}]};
+  assert.equal(fns.hasFullTimeBlock(dnbOnly),false);
 });
 test("event ordering remains popular-league grouping followed by kickoff time",()=>{
   assert.match(source,/events\.sort\(\(a,b\)=>new Date\(a\.scheduled\|\|0\)-new Date\(b\.scheduled\|\|0\)\)/);
@@ -220,5 +225,5 @@ test("event ordering remains popular-league grouping followed by kickoff time",(
 });
 test("1X2-only matrix omits an empty market column",()=>{
   assert.match(source,/return outcomes\.length\?column:null/);
-  assert.match(source,/\.map\(\(\[side\]\)=>book\.outcomes\.find\([\s\S]*?\)\.filter\(Boolean\)/);
+  assert.match(source,/const outcomes=order\.map\(\(\[side\]\)=>book\.outcomes\.find\([\s\S]*?\)\.filter\(Boolean\)/);
 });
