@@ -303,7 +303,7 @@ export function buildCasinoDemoRequest(memberId, input = {}) {
     gameId,
     lang: 'en',
     money: 0,
-    home_url: 'https://gasterus.fun',
+    home_url: 'https://gasterus-v3.pages.dev',
     platform,
     currency: 'IDR'
   };
