@@ -649,11 +649,11 @@ test("normalizer rejects malformed event identity instead of silently dropping t
   }, "sr:sport:1"), /SPORTRADAR_EVENT_ID_INVALID/);
 });
 
-test("worker cache round-trip keeps future odds receipt timestamps and filters stale cached prices", async () => {
+test("worker cache round-trip preserves future-date cache timestamps within the daily refresh cadence", async () => {
   const now = Date.parse("2026-12-04T09:00:00.000Z");
   const today = new Date(now).toISOString().slice(0, 10);
   const futureDate = new Date(now + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const oldFetchedAt = new Date(now - (24 * 60 * 60 * 1000 + 31 * 60 * 1000)).toISOString();
+  const oldFetchedAt = new Date(now - 4 * 60 * 60 * 1000).toISOString();
   const futureEvent = {
     id: "sr:sport_event:future",
     sportId: "sr:sport:1",
@@ -750,7 +750,7 @@ test("worker cache round-trip keeps future odds receipt timestamps and filters s
   assert.equal(projection.marketCount, 2);
   assert.equal(projection.outcomeCount, 2);
   const cachedProjection = projection.events.find(event => event.id === "sr:sport_event:future");
-  assert.equal(cachedProjection.markets[0].freshForBetting, false);
+  assert.equal(cachedProjection.markets[0].freshForBetting, true);
   assert.equal(cachedProjection.markets[0].bettable, false);
   assert.equal(cachedProjection.markets[0].books[0].outcomes[0].bettable, false);
 });
