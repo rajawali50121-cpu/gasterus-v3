@@ -9,7 +9,7 @@ const STORAGE_KEY = String(SECRET_KEYS.default || Deno.env.get("SUPABASE_SERVICE
 const LEGACY_JWT_KEY = STORAGE_KEY.startsWith("eyJ");
 const BUCKET = "gasterus-content";
 const MAX_FILE_BYTES = 1_800_000;
-const OWNER_VERIFY_URL = "https://gasterus.fun/admin-api/owner/media/authorize";
+const OWNER_VERIFY_URL = "https://gasterus-v3.pages.dev/admin-api/owner/media/authorize";
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 function json(status: number, payload: Record<string, unknown>): Response {
