@@ -225,6 +225,8 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
         AND pm.outcomes='{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb
+        AND pm.provider_definition->>'source'='official_odds_comparison_regular_v1'
+        AND pm.provider_definition->>'requires_observed_complete_market'='true'
         AND pm.provider_definition->>'verification_source'='observed_regular_v1_schedule_payload'
         AND catalog.settlement_rule=pm.market_code
     `);
