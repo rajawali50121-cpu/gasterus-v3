@@ -90,6 +90,43 @@ test("public feed excludes events and markets without valid prematch odds", asyn
   );
 });
 
+test("public feed excludes removed markets and deduplicates identical provider selections", async () => {
+  const market = {
+    ...validSnapshot.events[0].markets[0],
+    removed: false,
+    books: [{
+      id: "book-duplicate-test",
+      outcomes: [
+        { id: "same-selection", type: "HOME", selectionKey: "same-selection|", oddsDecimal: 2.10 },
+        { id: "same-selection", type: "HOME", selectionKey: "same-selection|", oddsDecimal: 2.20 },
+        { id: "other-selection", type: "AWAY", selectionKey: "other-selection|", oddsDecimal: 2.30 }
+      ]
+    }]
+  };
+  const result = await readPublicSportsbookSnapshot({
+    redis: redisWith({ ...validSnapshot, events: [{
+      ...validSnapshot.events[0], markets: [market]
+    }] }),
+    now, loadMappings: async () => ({ rows: [] })
+  });
+  assert.deepEqual(
+    result.events[0].markets[0].books[0].outcomes.map(outcome => outcome.id),
+    ["same-selection", "other-selection"]
+  );
+  assert.equal(result.outcomeCount, 2);
+
+  await assert.rejects(
+    readPublicSportsbookSnapshot({
+      redis: redisWith({ ...validSnapshot, events: [{
+        ...validSnapshot.events[0],
+        markets: [{ ...market, removed: true }]
+      }] }),
+      now, loadMappings: async () => ({ rows: [] })
+    }),
+    error => error.code === "SPORTSBOOK_ODDS_UNAVAILABLE"
+  );
+});
+
 test("public feed hides events after kick-off and rejects invalid schedules", async () => {
   const started = {
     ...validSnapshot,

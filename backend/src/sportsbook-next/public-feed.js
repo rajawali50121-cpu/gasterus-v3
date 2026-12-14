@@ -90,9 +90,16 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
 
   const books = market.books.flatMap(book => {
     if (!book || isRemoved(book.removed) || !Array.isArray(book.outcomes)) return [];
-    const outcomes = book.outcomes.filter(outcome =>
-      outcome && !isRemoved(outcome.removed) && isValidOdds(outcome.oddsDecimal)
-    );
+    const seenSelectionKeys = new Set();
+    const outcomes = book.outcomes.filter(outcome => {
+      if (!outcome || isRemoved(outcome.removed) || !isValidOdds(outcome.oddsDecimal)) return false;
+      const selectionKey = typeof outcome.selectionKey === "string" && outcome.selectionKey
+        ? outcome.selectionKey
+        : [outcome.type ?? outcome.name ?? outcome.id ?? "unknown", outcome.line ?? ""].join("|");
+      if (seenSelectionKeys.has(selectionKey)) return false;
+      seenSelectionKeys.add(selectionKey);
+      return true;
+    });
     if (!outcomes.length) return [];
     const { removedOutcomes, ...visibleBook } = book;
     return [{ ...visibleBook, outcomes }];
@@ -203,13 +210,17 @@ export async function readPublicSportsbookSnapshot({
           if (!Number.isFinite(scheduledAt) || scheduledAt <= now ||
               !["not_started", "scheduled"].includes(status) ||
               !Array.isArray(regularEvent.markets)) continue;
-          const regularMarkets = regularEvent.markets.filter(market =>
-            market?.id === "102" &&
-            market?.key === "regular-v1:102|1x2_half_time" &&
-            market?.name === "1x2_half_time" &&
-            market?.providerProduct === "oddscomparison-regular-v1" &&
-            market?.periodCode === "HT"
-          );
+          const regularMarketsByIdentity = new Map();
+          for (const market of regularEvent.markets) {
+            if (market?.id !== "102" ||
+                market?.key !== "regular-v1:102|1x2_half_time" ||
+                market?.name !== "1x2_half_time" ||
+                market?.providerProduct !== "oddscomparison-regular-v1" ||
+                market?.periodCode !== "HT") continue;
+            const identity = [market.providerProduct, market.periodCode, market.id, market.key].join("|");
+            if (!regularMarketsByIdentity.has(identity)) regularMarketsByIdentity.set(identity, market);
+          }
+          const regularMarkets = [...regularMarketsByIdentity.values()];
           if (regularMarkets.length !== 1) continue;
           const markets = regularMarkets.flatMap(market => {
             const projected = projectMarket(market, regularEvent, now, maxOddsAgeMs);

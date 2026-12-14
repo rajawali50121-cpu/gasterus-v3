@@ -81,9 +81,18 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
         removedBooks.push({ ...normalizedBook, removed: true });
         continue;
       }
-      const activeOutcomes = normalizedOutcomes.filter(outcome =>
-        !isRemoved(outcome.removed) && Number.isFinite(outcome.oddsDecimal) && outcome.oddsDecimal > 1
-      );
+      const activeOutcomes = [];
+      const seenSelectionKeys = new Set();
+      for (const outcome of normalizedOutcomes) {
+        if (isRemoved(outcome.removed) ||
+            !Number.isFinite(outcome.oddsDecimal) || outcome.oddsDecimal <= 1) continue;
+        const selectionKey = typeof outcome.selectionKey === "string" && outcome.selectionKey
+          ? outcome.selectionKey
+          : [outcome.type ?? outcome.name ?? outcome.id ?? "unknown", outcome.line ?? ""].join("|");
+        if (seenSelectionKeys.has(selectionKey)) continue;
+        seenSelectionKeys.add(selectionKey);
+        activeOutcomes.push(outcome);
+      }
       const removedOutcomes = normalizedOutcomes.filter(outcome => isRemoved(outcome.removed));
       if (activeOutcomes.length || removedOutcomes.length) {
         books.push({ ...normalizedBook, removed: false, outcomes: activeOutcomes, removedOutcomes });
@@ -93,6 +102,7 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
     return [{
       id: marketId, key: `${marketId}|${name}`, name,
       specifiers: market.specifiers ?? null,
+      removed: isRemoved(market.removed),
       live: typeof market.is_live === "boolean" ? market.is_live : null, books, removedBooks
     }];
   });
