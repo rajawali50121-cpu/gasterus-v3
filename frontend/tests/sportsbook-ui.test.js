@@ -130,7 +130,7 @@ test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/H
   assert.equal(helpers.compactOutcomeLabel({id:"sr:market:16"},{type:"home"}),"H");
   assert.equal(helpers.marketPeriod({id:"102",providerProduct:"oddscomparison-regular-v1"}),"HT");
   assert.equal(helpers.marketPeriod({id:"sr:market:1",periodCode:"FT"}),"FT");
-  assert.match(source,/const priority=\{"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3\}/);
+  assert.ok(source.includes('const columns=["hdp","ou","1x2"]'));
   assert.match(source,/periodFilterSelect\?\.addEventListener\("change",renderEventList\)/);
 });
 
@@ -158,4 +158,39 @@ test("FT+HT markets stay on one event card and an unmatched HT-only event remain
   assert.equal(htOnly.markets.length,1);
   assert.equal(helpers.marketPeriod(htOnly.markets[0]),"HT");
   assert.match(source,/group\.events\.forEach\(event=>list\.append\(renderEvent\(event\)\)\)/);
+});
+
+
+test("SBOTOP odds formats preserve decimal ticket price and color negative Indo/Malay values",()=>{
+ const code=extractBetween("function oddsPresentation(value)","function formatOdds(value)");
+ const context={oddsFormat:"indo"};
+ const present=vm.runInNewContext(code+";oddsPresentation",context);
+ assert.deepEqual({...present(1.5)},{text:"-2.00",className:"is-negative"});
+ assert.deepEqual({...present(2.12)},{text:"+1.12",className:"is-positive"});
+ context.oddsFormat="malay";
+ const malay=vm.runInNewContext(code+";oddsPresentation",context);
+ assert.deepEqual({...malay(1.5)},{text:"-0.50",className:"is-negative"});
+ assert.deepEqual({...malay(3)},{text:"0.50",className:"is-positive"});
+ assert.ok(source.includes('let oddsFormat="indo"'));
+ assert.ok(source.includes("expectedOdds:String(outcome.oddsDecimal)"));
+});
+test("SBOTOP cards expose BP and B1 matrix columns with side labels outside odds buttons",()=>{
+ assert.ok(source.includes("function renderPeriodBlock"));
+ assert.ok(source.includes("Handicap "));
+ assert.ok(source.includes("Atas/Bawah "));
+ assert.ok(source.includes('["home","H"],["away","A"]'));
+ assert.ok(source.includes('["over","O"],["under","U"]'));
+ assert.ok(source.includes('["home","H"],["away","A"],["draw","D"]'));
+ assert.ok(source.includes("sb-side-label"));
+ assert.ok(source.includes("sb-line-value"));
+ assert.ok(source.includes('favored==="home"?"is-giver"'));
+ assert.ok(source.includes('["FT","HT"].forEach'));
+});
+test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
+ const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
+ assert.ok(card.includes("if(extras.length)"));
+ assert.ok(card.includes("${extras.length} +"));
+ const responsive=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
+ assert.ok(responsive.includes(".betslip.is-collapsed{display:none!important}"));
+ assert.ok(responsive.includes(".betslip.is-expanded{position:fixed"));
 });

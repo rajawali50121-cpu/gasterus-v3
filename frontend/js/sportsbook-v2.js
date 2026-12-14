@@ -15,7 +15,7 @@ const periodFilterSelect=document.querySelector("#period-filter");
 const oddsFormatSelect=document.querySelector("#odds-format");
 let allEvents=[];
 let activeTab="early";
-let oddsFormat="decimal";
+let oddsFormat="indo";
 
 const betslip=document.querySelector("#betslip");
 const betslipSelections=document.querySelector("#betslip-selections");
@@ -236,16 +236,17 @@ function linePresentation(outcome,market){
   }
   return {text,className:"is-neutral"};
 }
-function formatOdds(value){
+function oddsPresentation(value){
   const decimal=Number(value);
-  if(!Number.isFinite(decimal)||decimal<=1)return "—";
-  if(oddsFormat==="hong-kong")return (decimal-1).toFixed(2);
-  if(oddsFormat==="american"){
-    const american=decimal>=2?Math.round((decimal-1)*100):-Math.round(100/(decimal-1));
-    return `${american>0?"+":""}${american}`;
-  }
-  return decimal.toFixed(2);
+  if(!Number.isFinite(decimal)||decimal<=1)return {text:"—",className:"is-invalid"};
+  let displayed=decimal;
+  if(oddsFormat==="hong-kong")displayed=decimal-1;
+  else if(oddsFormat==="indo")displayed=decimal>=2?decimal-1:-1/(decimal-1);
+  else if(oddsFormat==="malay")displayed=decimal>=2?1/(decimal-1):-(decimal-1);
+  return {text:oddsFormat==="decimal"?decimal.toFixed(2):`${displayed<0?"-":displayed>0&&oddsFormat==="indo"?"+":""}${Math.abs(displayed).toFixed(2)}`,className:displayed<0?"is-negative":"is-positive"};
 }
+function formatOdds(value){return oddsPresentation(value).text;}
+function compactScheduleLabel(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return "Jadwal —";return new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(date).replace(",","");}
 function marketTitle(market){
   const id=String(market?.id||"");
   if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT")return "1X2";
@@ -499,45 +500,15 @@ function makeLeg(event,market,book,outcome){
     selectionLabel:`${outcomeDisplayName(outcome,event)}${lineLabel}`
   };
 }
-function renderEvent(event){
-  const card=el("article","event");
-  const selectedPeriod=periodFilterSelect?.value||"all";
-  const markets=(event.markets||[])
-    .filter(market=>selectedPeriod==="all"||marketPeriod(market)===selectedPeriod)
-    .filter(market=>marketFilterSelect?.value!=="verified"||expectedOutcomeCount(market)>0||marketHasVerifiedOutcome(market))
-    .slice()
-    .sort((a,b)=>{
-      const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
-      return (order[String(a.id)]??9)-(order[String(b.id)]??9);
-    });
-  const isLive=String(event.status||"").toLowerCase()==="started"||markets.some(market=>market.live===true);
-  const body=el("div","event-body");
-  const time=el("strong","match-time",scheduleLabel(event.scheduled));
-  body.append(time);
-  const title=el("button","match-title");
-  title.type="button";
-  title.setAttribute("aria-label",`Detail pertandingan ${event.home||"Home"} melawan ${event.away||"Away"}`);
-  title.append(el("span","team-home",event.home||"Home"),el("span","team-away",event.away||"Away"));
-  title.addEventListener("click",()=>openEventDetails(event));
-  body.append(title);
-  body.append(el("span","event-state",isLive?"LIVE":"SEGERA"));
-  card.append(body);
-
-  const priority={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
-  const primary=markets.slice().sort((a,b)=>(priority[String(a.id)]??9)-(priority[String(b.id)]??9)).slice(0,2);
-  const extras=(event.markets||[]).filter(market=>!primary.includes(market));
-  const grid=el("div","market-grid");
-  primary.forEach(market=>grid.append(renderMarketPanel(event,market,{compact:true})));
-  if(!grid.childElementCount)grid.append(el("div","price-incomplete","Harga belum tersedia"));
-  card.append(grid);
-
-  const more=el("button","event-more",`+${extras.length}`);
-  more.type="button";
-  more.setAttribute("aria-label",`Lihat ${extras.length} market tambahan dan pembanding odds`);
-  more.addEventListener("click",()=>openEventDetails(event));
-  card.append(more);
-  return card;
-}
+function marketKind(market){const id=String(market?.id||"");if(id==="sr:market:16")return "hdp";if(id==="sr:market:18")return "ou";if(id==="sr:market:1"||(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"))return "1x2";return null;}
+function outcomeSide(outcome,kind){const type=String(outcome?.type||"").toLowerCase();if(kind==="ou")return type==="over"?"over":type==="under"?"under":null;if(kind==="1x2")return type==="home"?"home":type==="away"?"away":type==="draw"?"draw":null;if(["home","home_handicap","1"].includes(type))return "home";if(["away","away_handicap","2"].includes(type))return "away";return null;}
+function primaryMarketBook(market){const book=selectPrimaryBook(market);return book&&Array.isArray(book.outcomes)?book:null;}
+function lineGroups(market,kind,period){const book=primaryMarketBook(market);if(!book)return [];const groups=new Map();for(const outcome of book.outcomes){if(!isValidOdds(outcome?.oddsDecimal))continue;const side=outcomeSide(outcome,kind);if(!side)continue;const raw=Number(outcome.line);if(!Number.isFinite(raw))continue;const key=(kind==="hdp"?Math.abs(raw):raw).toFixed(3);if(!groups.has(key))groups.set(key,{value:kind==="hdp"?Math.abs(raw):raw,items:{}});groups.get(key).items[side]=outcome;}const target=kind==="hdp"?0:period==="HT"?1:2.5;return [...groups.values()].filter(group=>kind==="hdp"?group.items.home&&group.items.away:group.items.over&&group.items.under).sort((x,y)=>Math.abs(x.value-target)-Math.abs(y.value-target)).slice(0,2);}
+function handicapFavoredSide(market){const book=primaryMarketBook(market);for(const outcome of book?.outcomes||[]){if(!isValidOdds(outcome?.oddsDecimal)||!Number.isFinite(Number(outcome.line))||Number(outcome.line)>=0)continue;const side=outcomeSide(outcome,"hdp");if(side)return side;}return null;}
+function makeMatrixSelection(event,market,book,outcome,kind,marker){const selectable=outcome?.bettable===true&&Boolean(event.id&&market?.key&&book?.id&&outcome.selectionKey);const item=selectable?el("button","sb-odds-button outcome-select"):el("span","sb-odds-button is-display-only");if(selectable){item.type="button";item.dataset.eventId=event.id;item.dataset.marketKey=market.key;item.dataset.bookId=book.id;item.dataset.selectionKey=outcome.selectionKey;const selected=selectedLegs.get(event.id);item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));if(item.dataset.selected==="true")item.classList.add("selected");item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));}const line=kind==="1x2"?null:linePresentation(outcome,market);if(line)item.append(el("span","sb-line-value",line.text));const price=oddsPresentation(outcome.oddsDecimal);item.append(el("b",`sb-odds-value ${price.className}`,price.text));item.setAttribute("aria-label",`${marker} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());const row=el("div","sb-selection-row");row.append(el("span","sb-side-label",marker),item);return row;}
+function renderMatrixColumn(event,market,kind,period){if(!market)return null;const book=primaryMarketBook(market);if(!book)return null;const label=period==="HT"?"B1":"BP";const titles={hdp:`Handicap ${label}`,ou:`Atas/Bawah ${label}`,"1x2":`1X2 ${label}`};const column=el("section",`sb-market-column sb-market-${kind}`);column.dataset.marketKind=kind;column.append(el("h4","sb-market-title",titles[kind]));if(kind==="1x2"){const order=[["home","H"],["away","A"],["draw","D"]];const outcomes=order.map(([side])=>book.outcomes.find(outcome=>outcomeSide(outcome,kind)===side&&isValidOdds(outcome?.oddsDecimal))).filter(Boolean);outcomes.forEach(outcome=>column.append(makeMatrixSelection(event,market,book,outcome,kind,({home:"H",away:"A",draw:"D"})[outcomeSide(outcome,kind)])));return outcomes.length?column:null;}const groups=lineGroups(market,kind,period);if(!groups.length)return null;const lines=el("div","sb-lines-grid");groups.forEach(group=>{const lineColumn=el("div","sb-line-column");const order=kind==="hdp"?[["home","H"],["away","A"]]:[["over","O"],["under","U"]];order.forEach(([side,marker])=>{const outcome=group.items[side];if(outcome)lineColumn.append(makeMatrixSelection(event,market,book,outcome,kind,marker));});lines.append(lineColumn);});column.append(lines);return column;}
+function renderPeriodBlock(event,markets,period){const byKind={};for(const market of markets){if(marketPeriod(market)!==period)continue;const kind=marketKind(market);if(kind&&!byKind[kind])byKind[kind]=market;}const columns=["hdp","ou","1x2"].map(kind=>renderMatrixColumn(event,byKind[kind],kind,period)).filter(Boolean);if(!columns.length)return null;const block=el("section",`sb-period-block sb-period-${period.toLowerCase()} sb-columns-${columns.length}`);block.append(el("div","sb-period-heading",period==="HT"?"BABAK PERTAMA · B1":"BABAK PENUH · BP"));const grid=el("div","sb-period-grid");columns.forEach(column=>grid.append(column));block.append(grid);return {element:block,markets:Object.values(byKind).filter(Boolean)};}
+function renderEvent(event){const card=el("article","event sb-event-card");const selectedPeriod=periodFilterSelect?.value||"all";const markets=(event.markets||[]).filter(market=>selectedPeriod==="all"||marketPeriod(market)===selectedPeriod).filter(market=>marketFilterSelect?.value!=="verified"||expectedOutcomeCount(market)>0||marketHasVerifiedOutcome(market));const isLive=String(event.status||"").toLowerCase()==="started"||markets.some(market=>market.live===true);const today=dateKey(event.scheduled)===dateKey(Date.now());const top=el("div",`sb-event-top ${isLive?"is-live":"is-prematch"}`);top.append(el("strong","sb-event-state",isLive?"LANGSUNG":today?"HARI INI":"PASAR AWAL"));top.append(el("span","sb-event-competition",event.competition||"Kompetisi belum tersedia"));card.append(top);const mainHdp=markets.find(market=>marketPeriod(market)==="FT"&&marketKind(market)==="hdp")||markets.find(market=>marketPeriod(market)==="HT"&&marketKind(market)==="hdp");const favored=handicapFavoredSide(mainHdp);const teams=el("div","sb-team-row");teams.append(el("strong",`sb-team-name sb-home ${favored==="home"?"is-giver":""}`,event.home||"Home"));teams.append(el("time","sb-kickoff",compactScheduleLabel(event.scheduled)));teams.append(el("strong",`sb-team-name sb-away ${favored==="away"?"is-giver":""}`,event.away||"Away"));card.append(teams);const displayed=new Set();["FT","HT"].forEach(period=>{const result=renderPeriodBlock(event,markets,period);if(result){card.append(result.element);result.markets.forEach(market=>displayed.add(market));}});const extras=(event.markets||[]).filter(market=>!displayed.has(market));if(extras.length){const footer=el("div","sb-event-footer");const more=el("button","event-more",`${extras.length} +`);more.type="button";more.setAttribute("aria-label",`Lihat ${extras.length} market tambahan dan pembanding odds`);more.addEventListener("click",()=>openEventDetails(event));footer.append(more);card.append(footer);}return card;}
 function openEventDetails(event){
   if(!detailDialog||!detailTitle||!detailContent)return;
   detailTitle.textContent=[event.home,event.away].filter(Boolean).join(" vs ")||event.id;
