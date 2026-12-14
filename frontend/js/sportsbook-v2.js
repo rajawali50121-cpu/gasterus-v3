@@ -384,11 +384,11 @@ function renderMarketPanel(event,market,{allBooks=false,compact=false}={}){
       copy.append(el("span","outcome-label",compact?compactOutcomeLabel(market,outcome):outcomeDisplayName(outcome,event)));
       if(line)copy.append(el("span",`line-value ${line.className}`,line.text));
       const price=el("b","",formatOdds(outcome.oddsDecimal));
-      item.append(price);
       const indicator=oddsChangeIndicator(event,market,book,outcome);
-      if(indicator)item.append(indicator);
       item.setAttribute("aria-label",`${outcomeDisplayName(outcome,event)} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());
-      item.append(copy);outcomes.append(item);
+      item.append(copy,price);
+      if(indicator)item.append(indicator);
+      outcomes.append(item);
     });
     if(!outcomes.childElementCount)outcomes.append(el("span",compact?"price-incomplete":"book-label","Belum ada outcome berodds"));
     block.append(outcomes);panel.append(block);
@@ -744,7 +744,7 @@ async function fetchSportsbookSnapshot(){
     const payload=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(payload?.error?.message||payload?.message||"Feed belum tersedia.");
     const snapshot=payload.data||payload;
-    if(!snapshot||!Array.isArray(snapshot.events))throw new Error("Respons feed tidak memiliki snapshot pertandingan yang valid.");
+    if(!snapshot||!Array.isArray(snapshot.events)||snapshot.events.length===0||!snapshot.events.every(event=>event&&typeof event==="object"&&Array.isArray(event.markets)))throw new Error("Respons feed tidak memiliki snapshot pertandingan yang valid.");
     return snapshot;
   }finally{clearTimeout(timeout);}
 }
@@ -822,7 +822,6 @@ function backgroundPoll(){
   return refreshSnapshot({background:true});
 }
 setInterval(()=>{if(document.visibilityState==="visible")backgroundPoll();},60000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")backgroundPoll();});
 
 stakeInput.addEventListener("input",renderBetslip);
 submitBet.addEventListener("click",submitTicket);
