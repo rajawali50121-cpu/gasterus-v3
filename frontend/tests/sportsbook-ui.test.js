@@ -213,8 +213,9 @@ test("HT-only events are excluded from all-period main tabs and included by HT f
   assert.deepEqual(Array.from(fns.eventsMatchingPeriod([htOnly,ftAndHt],"HT"),event=>event.id),["ht-only","ft-ht"]);
 });
 test("DNB-only market cannot satisfy hasFullTimeBlock",()=>{
-  const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
-  const context={...helpers,marketKind:()=>null,primaryMarketBook:()=>null,lineGroups:()=>[],outcomeSide:()=>null};
+  const periodCode=extractBetween("function marketKind(market)","function outcomeSide(outcome,kind)");
+  const context={...helpers,primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
+    outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";({hasFullTimeBlock})",context);
   const dnbOnly={markets:[{id:"sr:market:11",books:[book("pinnacle","dnb")]}]};
   assert.equal(fns.hasFullTimeBlock(dnbOnly),false);
