@@ -130,7 +130,7 @@ test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/H
   assert.equal(helpers.compactOutcomeLabel({id:"sr:market:16"},{type:"home"}),"H");
   assert.equal(helpers.marketPeriod({id:"102",providerProduct:"oddscomparison-regular-v1"}),"HT");
   assert.equal(helpers.marketPeriod({id:"sr:market:1",periodCode:"FT"}),"FT");
-  assert.match(source,/const priority=\{"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3\}/);
+  assert.ok(source.includes('const columns=["hdp","ou","1x2"]'));
   assert.match(source,/periodFilterSelect\?\.addEventListener\("change",renderEventList\)/);
 });
 
