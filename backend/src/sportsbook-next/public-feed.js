@@ -36,7 +36,7 @@ export function mergeRegularV1CompetitionMetadata(existing, regularEvent) {
     : hasCompetitionName(regularEvent?.competition)
       ? regularEvent.competition
       : "Kompetisi belum tersedia";
-  const competitionId = existing?.competitionId ?? regularEvent?.competitionId ?? null;
+  const competitionId = existing?.competitionId || regularEvent?.competitionId || null;
   return { ...existing, competition, competitionId };
 }
 
