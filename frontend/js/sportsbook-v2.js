@@ -333,17 +333,18 @@ function eventsForTab(tab){
   if(tab==="outright")return [];
   return allEvents.slice();
 }
-function eventsMatchingPeriod(events,period){
+function eventsMatchingPeriod(events,period,tab="early"){
   if(period==="HT")return events.filter(event=>hasPeriodBlock(event,"HT"));
   if(period==="FT")return events.filter(event=>hasFullTimeBlock(event));
-  return events.filter(event=>hasFullTimeBlock(event));
+  if(tab==="today"||tab==="early")return events.filter(event=>hasFullTimeBlock(event));
+  return events;
 }
 function updateTabCounts(){
   const selectedPeriod=periodFilterSelect?.value||"all";
   const counts={
-    live:eventsMatchingPeriod(eventsForTab("live"),selectedPeriod).length,
-    today:eventsMatchingPeriod(eventsForTab("today"),selectedPeriod).length,
-    early:eventsMatchingPeriod(eventsForTab("early"),selectedPeriod).length,
+    live:eventsMatchingPeriod(eventsForTab("live"),selectedPeriod,"live").length,
+    today:eventsMatchingPeriod(eventsForTab("today"),selectedPeriod,"today").length,
+    early:eventsMatchingPeriod(eventsForTab("early"),selectedPeriod,"early").length,
     outright:0
   };
   document.querySelectorAll("[data-market-tab]").forEach(button=>{
@@ -359,7 +360,7 @@ function renderEventList(){
   const query=String(searchInput?.value||"").trim().toLocaleLowerCase("id-ID");
   let events=eventsForTab(activeTab).filter(event=>eventMatchesSearch(event,query));
   const selectedPeriod=periodFilterSelect?.value||"all";
-  events=eventsMatchingPeriod(events,selectedPeriod);
+  events=eventsMatchingPeriod(events,selectedPeriod,activeTab);
   events.sort((a,b)=>new Date(a.scheduled||0)-new Date(b.scheduled||0));
   root.replaceChildren();
   const htOnlyCount=eventsForTab(activeTab)
