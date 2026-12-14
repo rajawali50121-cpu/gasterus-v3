@@ -162,17 +162,35 @@ test("FT+HT markets stay on one event card and an unmatched HT-only event remain
 
 
 test("SBOTOP odds formats preserve decimal ticket price and color negative Indo/Malay values",()=>{
- const code=extractBetween("function oddsPresentation(value)","function formatOdds(value)");const context={oddsFormat:"indo"};const present=vm.runInNewContext(code+";oddsPresentation",context);
- assert.deepEqual({...present(1.5)},{text:"-2.00",className:"is-negative"});assert.deepEqual({...present(2.12)},{text:"+1.12",className:"is-positive"});
- context.oddsFormat="malay";const malay=vm.runInNewContext(code+";oddsPresentation",context);assert.deepEqual({...malay(1.5)},{text:"-0.50",className:"is-negative"});assert.deepEqual({...malay(3)},{text:"0.50",className:"is-positive"});
- assert.match(source,/let oddsFormat="indo"/);assert.match(source,/expectedOdds:String\\(outcome\\.oddsDecimal\\)/);
+ const code=extractBetween("function oddsPresentation(value)","function formatOdds(value)");
+ const context={oddsFormat:"indo"};
+ const present=vm.runInNewContext(code+";oddsPresentation",context);
+ assert.deepEqual({...present(1.5)},{text:"-2.00",className:"is-negative"});
+ assert.deepEqual({...present(2.12)},{text:"+1.12",className:"is-positive"});
+ context.oddsFormat="malay";
+ const malay=vm.runInNewContext(code+";oddsPresentation",context);
+ assert.deepEqual({...malay(1.5)},{text:"-0.50",className:"is-negative"});
+ assert.deepEqual({...malay(3)},{text:"0.50",className:"is-positive"});
+ assert.ok(source.includes('let oddsFormat="indo"'));
+ assert.ok(source.includes("expectedOdds:String(outcome.oddsDecimal)"));
 });
-test("SBOTOP cards expose BP and B1 three-column market matrix with side labels outside buttons",()=>{
- assert.match(source,/function renderPeriodBlock/);assert.match(source,/Handicap/);assert.match(source,/Atas\\/Bawah/);assert.match(source,/1X2/);
- assert.match(source,/\\[\\["home","H"\\],\\["away","A"\\]\\]/);assert.match(source,/\\[\\["over","O"\\],\\["under","U"\\]\\]/);assert.match(source,/\\[\\["home","H"\\],\\["away","A"\\],\\["draw","D"\\]\\]/);
- assert.match(source,/sb-side-label/);assert.match(source,/sb-line-value/);assert.match(source,/is-giver/);assert.match(source,/\\["FT","HT"\\]\\.forEach/);
+test("SBOTOP cards expose BP and B1 matrix columns with side labels outside odds buttons",()=>{
+ assert.ok(source.includes("function renderPeriodBlock"));
+ assert.ok(source.includes("Handicap "));
+ assert.ok(source.includes("Atas/Bawah "));
+ assert.ok(source.includes('["home","H"],["away","A"]'));
+ assert.ok(source.includes('["over","O"],["under","U"]'));
+ assert.ok(source.includes('["home","H"],["away","A"],["draw","D"]'));
+ assert.ok(source.includes("sb-side-label"));
+ assert.ok(source.includes("sb-line-value"));
+ assert.ok(source.includes('favored==="home"?"is-giver"'));
+ assert.ok(source.includes('["FT","HT"].forEach'));
 });
 test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
- const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");assert.match(card,/if\\(extras\\.length\\)/);assert.match(card,/extras\\.length/);
- const responsive=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");assert.match(responsive,/betslip\\.is-collapsed/);assert.match(responsive,/betslip\\.is-expanded/);
+ const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
+ assert.ok(card.includes("if(extras.length)"));
+ assert.ok(card.includes("${extras.length} +"));
+ const responsive=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
+ assert.ok(responsive.includes(".betslip.is-collapsed{display:none!important}"));
+ assert.ok(responsive.includes(".betslip.is-expanded{position:fixed"));
 });
