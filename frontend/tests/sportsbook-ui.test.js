@@ -12,7 +12,7 @@ function extractBetween(startMarker,endMarker){
   return source.slice(start,end);
 }
 const helperCode=extractBetween("function isValidOdds(value)","function validOutcomeCount(event)");
-const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,normalizeBookmakerName,expectedOutcomeCount,hasCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition})`);
+const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,normalizeBookmakerName,expectedOutcomeCount,hasCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition,marketPeriod,compactOutcomeLabel})`);
 const legCode=extractBetween("function makeLeg(event,market,book,outcome)","function renderEvent(event)");
 const toggleCode=extractBetween("function toggleSelection(event,market,book,outcome)","function syncSelectionButtons()");
 const legContext={
@@ -96,4 +96,49 @@ test("HT and FT makeLeg payloads retain provider identifiers and one event repla
   assert.match(source,/item\.addEventListener\("click",\(\)=>toggleSelection\(event,market,book,outcome\)\)/);
   assert.match(source,/selectedLegs\.set\(event\.id,makeLeg\(event,market,book,outcome\)\)/);
   assert.match(source,/const requestPayload=\{[\s\S]*?providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds/);
+});
+
+test("competition grouping is unique and uses a neutral fallback instead of a fake soccer league",()=>{
+  const events=[
+    {id:"one",competition:"England · Premier League",competitionId:"sr:competition:17"},
+    {id:"two",competition:"England · Premier League",competitionId:"sr:competition:17"},
+    {id:"three",competition:null}
+  ];
+  const groups=helpers.groupEventsByCompetition(events);
+  assert.equal(groups.length,2);
+  assert.equal(groups.find(group=>group.competition==="England · Premier League").events.length,2);
+  assert.equal(groups.find(group=>group.competition==="Kompetisi belum tersedia").events.length,1);
+  assert.doesNotMatch(source,/event\?\.competition\s*\|\|\s*"SEPAK BOLA"/);
+});
+
+test("front cards hide bookmaker labels and operational metrics while drawer retains bookmaker comparison",()=>{
+  const render=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasVerifiedOutcome(market)");
+  assert.match(render,/if\(!compact\)block\.append\(el\("div","book-label"/);
+  assert.match(source,/renderMarketPanel\(event,market,\{allBooks:true\}\)/);
+  const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
+  assert.doesNotMatch(card,/event-bottom/);
+  assert.doesNotMatch(card,/outcome terverifikasi/i);
+  assert.match(card,/event-more/);
+});
+
+test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/HT selection",()=>{
+  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:1"},{type:"home"}),"1");
+  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:1"},{type:"draw"}),"X");
+  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:1"},{type:"away"}),"2");
+  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:18"},{type:"over"}),"O");
+  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:18"},{type:"under"}),"U");
+  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:16"},{type:"home"}),"H");
+  assert.equal(helpers.marketPeriod({id:"102",providerProduct:"oddscomparison-regular-v1"}),"HT");
+  assert.equal(helpers.marketPeriod({id:"sr:market:1",periodCode:"FT"}),"FT");
+  assert.match(source,/const priority=\{"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3\}/);
+  assert.match(source,/periodFilterSelect\?\.addEventListener\("change",renderEventList\)/);
+});
+
+test("390px layout prevents line wrapping and uses bounded two-zone grid tracks",()=>{
+  const css=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
+  assert.match(css,/grid-template-columns:minmax\(0,45fr\) minmax\(0,55fr\)/);
+  assert.match(css,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(css,/white-space:nowrap/);
+  assert.match(css,/@media\(max-width:420px\)/);
+  assert.match(css,/word-break:keep-all/);
 });
