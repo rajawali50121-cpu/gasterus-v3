@@ -477,6 +477,53 @@ test("public feed keeps cached odds display-only after the 240-minute freshness 
   assert.equal(result.betAcceptanceEnabled, false);
 });
 
+test("public feed follows the daily refresh cadence for future-date Prematch caches", async () => {
+  const futureDate = new Date(now + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const mappingRows = [{
+    sport_id: "sr:sport:1", provider_market_id: "sr:market:1",
+    provider_market_name: "1X2", period_code: "FT", specifiers: "",
+    outcomes: { HOME: "HOME" }, market_code: "SOCCER_1X2_3WAY",
+    settlement_rule: "SOCCER_1X2_3WAY"
+  }];
+
+  for (const scenario of [
+    { ageMs: 6 * 60 * 60 * 1000 + 32 * 60 * 1000, expected: true },
+    { ageMs: 24 * 60 * 60 * 1000 + 31 * 60 * 1000, expected: false }
+  ]) {
+    const cachedAt = new Date(now - scenario.ageMs).toISOString();
+    const event = {
+      ...validSnapshot.events[0],
+      marketFeedDate: futureDate,
+      scheduled: `${futureDate}T10:00:00.000Z`,
+      marketSnapshotAt: cachedAt,
+      markets: [{
+        ...validSnapshot.events[0].markets[0],
+        marketSnapshotAt: cachedAt,
+        books: validSnapshot.events[0].markets[0].books.map(book => ({
+          ...book,
+          outcomes: book.outcomes.map(outcome => ({ ...outcome, type: "HOME" }))
+        }))
+      }]
+    };
+    const snapshot = {
+      ...validSnapshot,
+      marketFeeds: [{
+        ...validSnapshot.marketFeeds[0],
+        date: futureDate,
+        fetchedAt: cachedAt
+      }],
+      events: [event]
+    };
+    const result = await readPublicSportsbookSnapshot({
+      redis: redisWith(snapshot),
+      now,
+      loadMappings: async () => ({ rows: mappingRows })
+    });
+    assert.equal(result.events[0].markets[0].freshForBetting, scenario.expected);
+    assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, scenario.expected);
+  }
+});
+
 test("public feed rejects malformed feed pagination metadata", async () => {
   await assert.rejects(
     readPublicSportsbookSnapshot({
