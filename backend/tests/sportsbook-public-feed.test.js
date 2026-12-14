@@ -457,6 +457,7 @@ test("Regular v1 HT merges by canonical SR event ID and is bettable only with a 
     id: "sr:sport_event:123",
     sportId: "sr:sport:1",
     competition: "League",
+    competitionId: "sr:tournament:league-1",
     scheduled: "2026-11-25T10:00:00.000Z",
     status: "not_started",
     startTimeConfirmed: true,

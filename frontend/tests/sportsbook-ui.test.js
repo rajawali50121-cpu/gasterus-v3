@@ -142,3 +142,20 @@ test("390px layout prevents line wrapping and uses bounded two-zone grid tracks"
   assert.match(css,/@media\(max-width:420px\)/);
   assert.match(css,/word-break:keep-all/);
 });
+
+test("FT+HT markets stay on one event card and an unmatched HT-only event remains renderable",()=>{
+  const merged={id:"sr:sport_event:123",competition:"England · Premier League",competitionId:"sr:competition:17",markets:[
+    {id:"sr:market:1",periodCode:"FT"},
+    {id:"102",periodCode:"HT",providerProduct:"oddscomparison-regular-v1"}
+  ]};
+  const htOnly={id:"sr:sport_event:999",competition:"Indonesia · National Cup",competitionId:"sr:tournament:8",markets:[
+    {id:"102",periodCode:"HT",providerProduct:"oddscomparison-regular-v1"}
+  ]};
+  const groups=helpers.groupEventsByCompetition([merged,htOnly]);
+  assert.equal(groups.reduce((count,group)=>count+group.events.length,0),2);
+  assert.equal(merged.markets.length,2);
+  assert.equal(merged.markets.filter(market=>helpers.marketPeriod(market)==="HT").length,1);
+  assert.equal(htOnly.markets.length,1);
+  assert.equal(helpers.marketPeriod(htOnly.markets[0]),"HT");
+  assert.match(source,/group\.events\.forEach\(event=>list\.append\(renderEvent\(event\)\)\)/);
+});
