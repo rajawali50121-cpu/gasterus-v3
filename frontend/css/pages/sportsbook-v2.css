@@ -30,3 +30,56 @@ footer{text-align:center;color:#7898b8;font-size:9px;padding:18px;border-top:1px
 @media(max-width:760px){body{padding-bottom:calc(82px + env(safe-area-inset-bottom))}.topbar{height:56px;padding:0 14px}.brand{font-size:15px}.topbar nav{gap:13px}.topbar nav a{font-size:10px}.shell{width:100%;margin:14px auto 28px;padding:0 9px}.hero{align-items:flex-start;flex-direction:column;gap:10px;margin-bottom:12px;padding:0 3px}.hero h1{font-size:29px}.sub{font-size:10px}.feed-pill{align-self:flex-start;padding:7px 11px}.stats{gap:6px;margin-bottom:9px}.stat-card{padding:9px 8px;border-radius:8px}.stat-card span{font-size:7px;letter-spacing:.07em}.stat-card strong{font-size:15px}.stat-card small{font-size:7px}.notice{font-size:9px;padding:8px 10px;margin-bottom:11px}.board{border-radius:10px}.board-head{padding:12px 10px 8px}.board-title h2{font-size:14px}.refresh-button{padding:7px 9px;font-size:9px}.board-controls{grid-template-columns:minmax(0,1fr) minmax(108px,.52fr);gap:6px;padding:0 9px 9px}.search-box{grid-column:1/-1}.search-box input{font-size:12px;padding:8px 0}.control-select select{min-height:34px;font-size:9px}.market-tabs{top:0;grid-template-columns:repeat(4,minmax(0,1fr))}.market-tab{gap:4px;padding:10px 2px;font-size:8px;letter-spacing:0}.market-tab b{min-width:18px;padding:2px 4px;font-size:8px}.board-layout{display:block;padding:8px}.events{gap:9px}.event{border-radius:8px}.event-top{padding:7px 9px}.event-competition{font-size:9px}.event-tag{font-size:7px;padding:2px 5px}.event-body{padding:8px 9px 6px}.team-name{font-size:11px}.match-meta{font-size:8px;margin-top:6px;padding-top:6px}.market-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:0 5px 7px}.market-card{padding:5px 4px;border-radius:5px}.market-head{min-height:27px;margin-bottom:4px;padding:3px 1px}.market-head strong{font-size:7px}.market-head small{font-size:6px}.book-block+.book-block{margin-top:5px;padding-top:5px}.book-label{font-size:6px;margin-bottom:3px}.outcomes{gap:3px}.outcome{grid-template-columns:minmax(0,1fr) auto;gap:3px;min-height:37px;padding:4px 4px;font-size:7px;border-radius:4px}.outcome-label{font-size:7px}.line-value{font-size:8px}.outcome>b{font-size:9px}.extra-markets{margin:0 5px 7px}.extra-markets summary{padding:8px 9px;font-size:8px}.extra-markets .market-grid{padding:7px 5px}.event-bottom{padding:6px 8px;font-size:7px}.betslip{position:fixed;z-index:25;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));max-height:min(72vh,620px);border-radius:10px;box-shadow:0 15px 45px #000b}.betslip.is-collapsed .betslip-body{display:none}.betslip.is-expanded{overflow-y:auto}.betslip.is-expanded .betslip-body{display:block}.betslip.is-expanded .slip-caret{transform:rotate(180deg)}.betslip-head{padding:9px 12px}.slip-heading strong{font-size:12px}.betslip-body{padding:10px 12px 12px}.slip-leg-info strong{font-size:10px}.slip-leg-info span{font-size:8px}.slip-summary input{font-size:16px}.ticket-history{margin-top:18px;padding:0 2px}.ticket-card{padding:10px}.mobile-nav{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);padding:5px 8px calc(5px + env(safe-area-inset-bottom));border-top:1px solid #456d93;background:linear-gradient(180deg,#164477f7,#082b54fa);box-shadow:0 -7px 20px #0006}.mobile-nav button{display:grid;justify-items:center;gap:1px;padding:3px;border:0;background:transparent;color:#a9c6e3;cursor:pointer}.mobile-nav button>span{font-size:17px;line-height:1.2}.mobile-nav button small{font-size:8px;font-weight:800}.mobile-nav button b{display:inline-grid;place-items:center;min-width:14px;height:14px;padding:0 3px;border-radius:8px;background:#d9bd7a;color:#243650;font-size:8px}.mobile-nav button.is-active{color:#fff}.mobile-nav button.is-active>span{color:#e9d59d}}
 @media(max-width:370px){.shell{padding:0 6px}.stats{gap:4px}.stat-card{padding:8px 6px}.stat-card strong{font-size:13px}.market-tab{font-size:7px}.market-tab b{min-width:16px;font-size:7px}.market-grid{gap:3px}.outcome{padding:4px 3px}.outcome>b{font-size:8px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
+
+
+/* Two-zone Asian sportsbook card foundation. */
+.event{position:relative;display:grid;grid-template-columns:minmax(0,45fr) minmax(0,55fr);align-items:stretch;min-width:0;max-width:100%}
+.event-body{grid-column:1;display:flex;min-width:0;flex-direction:column;align-items:flex-start;justify-content:center;gap:7px;padding:9px}
+.match-time{display:block;max-width:100%;white-space:nowrap;font-size:9px;font-variant-numeric:tabular-nums}
+.match-title{display:grid;gap:5px;width:100%;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
+.team-home,.team-away{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#172f4c;font-size:12px;font-weight:900;line-height:1.25}
+.event-state{color:#8294a8;font-size:8px;font-weight:800}
+.market-grid{grid-column:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:center;gap:4px;min-width:0;max-width:100%;padding:26px 5px 5px;overflow:hidden}
+.market-card{min-width:0;max-width:100%;overflow:hidden;padding:4px 3px}
+.market-head{min-width:0;min-height:25px;margin:0 0 4px;padding:2px}
+.market-head strong,.market-head small{white-space:nowrap}
+.market-head small{font-size:7px}
+.book-block{min-width:0}
+.book-label{display:none}
+.outcomes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;min-width:0}
+.market-card[data-market-id="sr:market:1"] .outcomes,
+.market-card[data-market-id="102"] .outcomes{grid-template-columns:repeat(3,minmax(0,1fr))}
+.outcome{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:center;gap:2px;min-width:0;max-width:100%;min-height:38px;padding:4px 2px;text-align:center}
+.outcome-copy{display:flex;align-items:center;justify-content:center;gap:2px;min-width:0;max-width:100%}
+.outcome-label,.line-value,.outcome>b{min-width:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.outcome-label{font-size:8px;font-weight:900}
+.line-value{font-size:8px;overflow:visible}
+.outcome>b{font-size:10px}
+.event-more{position:absolute;z-index:2;top:5px;right:6px;display:grid;place-items:center;min-width:25px;height:22px;margin:0;padding:2px 6px;border:1px solid #b7d0e8;border-radius:4px;background:#edf5fd;color:#17558e;font-size:9px;font-weight:900;line-height:1;cursor:pointer}
+.event-more:hover{background:#dceeff}
+.event-bottom,.event-competition,.event-top{display:none!important}
+@media(max-width:760px){
+  .event{grid-template-columns:minmax(0,42fr) minmax(0,58fr)}
+  .event-body{gap:6px;padding:8px 6px}
+  .team-home,.team-away{font-size:10px}
+  .market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:25px 3px 4px}
+  .market-card{padding:3px 2px}
+  .outcome{min-height:34px;padding:3px 1px}
+  .outcome-label{font-size:7px}
+  .line-value{font-size:7px}
+  .outcome>b{font-size:9px}
+}
+@media(max-width:420px){
+  .event{grid-template-columns:minmax(0,42fr) minmax(0,58fr)}
+  .event-body{padding:7px 5px}
+  .match-time{font-size:8px}
+  .team-home,.team-away{font-size:9px}
+  .market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding:25px 2px 3px}
+  .market-head{min-height:22px}
+  .market-head strong{font-size:7px}
+  .market-head small{font-size:6px}
+  .outcome{min-height:32px}
+  .outcome-label{font-size:6px}
+  .line-value{font-size:7px}
+  .outcome>b{font-size:8px}
+}

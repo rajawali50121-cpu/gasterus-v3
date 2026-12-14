@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#0b3d73">
   <title>Sportsbook | GASTERUS</title>
   <meta name="description" content="Pertandingan sepak bola dan odds aktual GASTERUS.">
-  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261214-primary-bookmaker-drawer-1">
-  <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261214-primary-bookmaker-drawer-1">
+  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261214-asian-grid-1">
+  <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261214-asian-grid-1">
   <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
 </head>
 <body>
@@ -61,6 +61,14 @@
           <select id="market-filter">
             <option value="all">Semua odds</option>
             <option value="verified">Market terverifikasi</option>
+          </select>
+        </label>
+        <label class="control-select">
+          <span class="sr-only">Periode market</span>
+          <select id="period-filter">
+            <option value="all">Semua periode</option>
+            <option value="FT">Full Time (FT)</option>
+            <option value="HT">Half Time (HT)</option>
           </select>
         </label>
         <label class="control-select">
@@ -137,6 +145,6 @@
   </dialog>
   <footer>GASTERUS · Sportsbook data powered by Sportradar</footer>
   <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
-  <script type="module" src="/js/sportsbook-v2.js?v=20261214-primary-bookmaker-drawer-1"></script>
+  <script type="module" src="/js/sportsbook-v2.js?v=20261214-asian-grid-1"></script>
 </body>
 </html>

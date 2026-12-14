@@ -652,3 +652,32 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
   .match-detail-head{padding:9px 10px}
   .match-detail-head h2{font-size:12px}
 }
+
+
+/* Final 390px-safe two-zone Asian Sportsbook grid. */
+.events,.league-events,.event,.event-body,.market-grid,.market-card,.outcomes,.outcome{min-width:0;max-width:100%}
+.event{grid-template-columns:minmax(0,45fr) minmax(0,55fr);overflow:hidden}
+.event-body{grid-column:1;overflow:hidden}
+.market-grid{grid-column:2;grid-template-columns:repeat(2,minmax(0,1fr));overflow:hidden}
+.market-card{width:100%;box-sizing:border-box}
+.outcome-copy{white-space:nowrap}
+.line-value,.outcome>b{white-space:nowrap;overflow:visible;word-break:keep-all}
+.team-home,.team-away{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}
+.event-more{top:5px;right:5px}
+@media(max-width:760px){
+ .event{grid-template-columns:minmax(0,42fr) minmax(0,58fr)}
+ .market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:420px){
+ .shell{width:100%;padding-right:5px;padding-left:5px}
+ .board-layout{padding:4px}
+ .event{grid-template-columns:minmax(0,42fr) minmax(0,58fr)}
+ .market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding-left:2px;padding-right:2px}
+ .market-card{padding-left:1px;padding-right:1px}
+ .outcome{padding-left:1px;padding-right:1px}
+ .line-value{font-size:7px}
+}
+
+.league-heading:after{content:"▾";order:0;color:#176fd0;font-size:11px;font-weight:900}
+.league-heading strong{order:1;flex:1}
+.league-count{order:2}

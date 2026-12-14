@@ -32,7 +32,18 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
   const competitors = Array.isArray(event.competitors) ? event.competitors : [];
   const home = competitors.find(value => value?.qualifier === "home");
   const away = competitors.find(value => value?.qualifier === "away");
-  const competition = item.sport_event_context?.competition ?? event.tournament ?? null;
+  const context = item.sport_event_context ?? event.sport_event_context ?? {};
+  const competition = context.competition ?? item.competition ?? event.competition ?? null;
+  const tournament = event.tournament ?? item.tournament ?? null;
+  const category = context.category ?? item.category ?? event.category ?? null;
+  const competitionName = typeof competition?.name === "string" && competition.name.trim()
+    ? competition.name.trim()
+    : typeof tournament?.name === "string" && tournament.name.trim() ? tournament.name.trim() : null;
+  const categoryName = typeof category?.name === "string" && category.name.trim() ? category.name.trim() : null;
+  const competitionLabel = competitionName && categoryName &&
+    competitionName.toLocaleLowerCase() !== categoryName.toLocaleLowerCase()
+    ? `${categoryName} · ${competitionName}`
+    : competitionName ?? categoryName ?? "Kompetisi belum tersedia";
   const status = typeof event.status === "string" ? event.status.toLowerCase() : "unknown";
   const startTimeConfirmed = event.start_time_tbd === false;
   const replacedBy = event.replaced_by == null ? null : normalizeSportEventId(event.replaced_by);
@@ -90,7 +101,7 @@ function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, 
 
   return {
     id:eventId, sportId,
-    competitionId:competition?.id ?? null, competition:competition?.name ?? null,
+    competitionId:competition?.id ?? tournament?.id ?? null, competition:competitionLabel,
     scheduled, status, startTimeConfirmed,
     replacedBy,
     home:home?.name ?? null, away:away?.name ?? null,
