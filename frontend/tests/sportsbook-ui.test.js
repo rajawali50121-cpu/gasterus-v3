@@ -131,7 +131,7 @@ test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/H
   assert.equal(helpers.marketPeriod({id:"102",providerProduct:"oddscomparison-regular-v1"}),"HT");
   assert.equal(helpers.marketPeriod({id:"sr:market:1",periodCode:"FT"}),"FT");
   assert.ok(source.includes('const columns=["hdp","ou","1x2"]'));
-  assert.match(source,/periodFilterSelect\?\.addEventListener\("change",renderEventList\)/);
+  assert.match(source,/periodFilterSelect\?\.addEventListener\("change",\(\)=>\{renderEventList\(\);updateTabCounts\(\);\}\)/);
 });
 
 test("390px layout prevents line wrapping and uses bounded two-zone grid tracks",()=>{
