@@ -220,6 +220,7 @@ export async function getSportsbookBetAcceptanceReadiness({
         AND pm.provider_market_id='102'
         AND pm.provider_market_name='1x2_half_time'
         AND pm.period_code='HT'
+        AND pm.mapping_version >= 2
         AND pm.market_code='SOCCER_1X2_3WAY'
         AND pm.mapping_status='VERIFIED'
         AND pm.enabled=TRUE
@@ -479,6 +480,14 @@ export async function getSportsbookBetAcceptanceReadiness({
     if (!Number.isSafeInteger(verifiedHtMappingCount) || verifiedHtMappingCount < 0) {
       verifiedHtMappingCount = 0;
     }
+    if (String(env.SPORTSBOOK_REQUIRE_HT_MAPPINGS || "").toLowerCase() === "true") {
+      if (String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() !== "true") {
+        reasons.push("REGULAR_V1_SOURCE_DISABLED");
+      }
+      if (verifiedHtMappingCount !== 1) {
+        reasons.push("REGULAR_V1_HT_MAPPING_NOT_VERIFIED");
+      }
+    }
   } catch {
     reasons.push("MARKET_MAPPING_SCHEMA_UNAVAILABLE");
   }
@@ -514,6 +523,11 @@ export async function getSportsbookBetAcceptanceReadiness({
     if (Number.isFinite(settlementTime)) settlementHeartbeatAt = settlementTime;
   } catch (error) {
     reasons.push(error?.code || "SPORTSBOOK_FEED_STATE_UNAVAILABLE");
+  }
+
+  if (String(env.SPORTSBOOK_REQUIRE_HT_MAPPINGS || "").toLowerCase() === "true" &&
+      (regularV1Status?.healthy !== true || regularV1Status?.complete !== true)) {
+    reasons.push("REGULAR_V1_WORKER_UNHEALTHY");
   }
 
   if (feedStatus?.complete !== true || feedStatus?.quotaLimited === true || feedStatus?.errorCount > 0) {
