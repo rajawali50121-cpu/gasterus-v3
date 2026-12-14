@@ -17,6 +17,38 @@ function isRemoved(value) {
   return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
 }
 
+function regularV1MarketArray(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object" && !Array.isArray(value)) return [value];
+  throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
+}
+
+function adaptRegularV1EventItem(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    throw new Error("SPORTRADAR_REGULAR_V1_EVENT_SHAPE_INVALID");
+  }
+  const hasWrappedMarkets = Object.hasOwn(item, "sport_event_markets");
+  if (hasWrappedMarkets && Object.hasOwn(item, "markets")) {
+    throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
+  }
+  let marketValue;
+  if (hasWrappedMarkets) {
+    const wrapper = item.sport_event_markets;
+    if (!wrapper || typeof wrapper !== "object" || Array.isArray(wrapper) ||
+        !Object.hasOwn(wrapper, "markets")) {
+      throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
+    }
+    marketValue = wrapper.markets;
+  } else {
+    marketValue = item.markets;
+  }
+  return {
+    sport_event: item.sport_event ?? item,
+    sport_event_context: item.sport_event_context ?? null,
+    markets: regularV1MarketArray(marketValue)
+  };
+}
+
 function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, fetchedAt }) {
   const event = item?.sport_event ?? item;
   if (!event || typeof event !== "object" || Array.isArray(event)) {
@@ -121,22 +153,26 @@ export function normalizeRegularV1DailySchedule(payload, sportId, date, fetchedA
   if (!payload || !Array.isArray(payload.sport_events)) {
     throw new Error("SPORTRADAR_REGULAR_V1_DAILY_SCHEDULE_SHAPE_INVALID");
   }
-  return payload.sport_events.map(item => normalizeRegularV1Event(item, {
+  return payload.sport_events.map(item => normalizeRegularV1Event(adaptRegularV1EventItem(item), {
     sportId, date, feedGeneratedAt:validTimestamp(payload.generated_at), fetchedAt
   }));
 }
 
 export function normalizeRegularV1SportEventMarkets(payload, fetchedAt = new Date().toISOString()) {
-  if (!payload || !payload.sport_event || !Array.isArray(payload.markets)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      !payload.sport_event || typeof payload.sport_event !== "object" || Array.isArray(payload.sport_event)) {
     throw new Error("SPORTRADAR_REGULAR_V1_EVENT_MARKETS_SHAPE_INVALID");
   }
-  const scheduled = payload.sport_event.scheduled;
+  let adapted;
+  try {
+    adapted = adaptRegularV1EventItem(payload);
+  } catch (error) {
+    if (error instanceof Error && /^SPORTRADAR_REGULAR_V1_[A-Z0-9_]+$/.test(error.message)) throw error;
+    throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
+  }
+  const scheduled = adapted.sport_event.scheduled;
   const eventDate = typeof scheduled === "string" ? scheduled.slice(0,10) : "";
-  return normalizeRegularV1Event({
-    sport_event:payload.sport_event,
-    sport_event_context:payload.sport_event_context,
-    markets:payload.markets
-  }, {
+  return normalizeRegularV1Event(adapted, {
     sportId:"sr:sport:1", date:eventDate,
     feedGeneratedAt:validTimestamp(payload.generated_at), fetchedAt
   });

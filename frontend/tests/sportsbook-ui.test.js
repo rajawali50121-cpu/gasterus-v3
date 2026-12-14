@@ -12,7 +12,7 @@ function extractBetween(startMarker,endMarker){
   return source.slice(start,end);
 }
 const helperCode=extractBetween("function isValidOdds(value)","function validOutcomeCount(event)");
-const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,normalizeBookmakerName,expectedOutcomeCount,hasCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition,marketPeriod,compactOutcomeLabel})`);
+const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,normalizeBookmakerName,expectedOutcomeCount,hasCompleteOutcomes,hasBettableCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition,marketPeriod,compactOutcomeLabel})`);
 const legCode=extractBetween("function makeLeg(event,market,book,outcome)","function renderEvent(event)");
 const toggleCode=extractBetween("function toggleSelection(event,market,book,outcome)","function syncSelectionButtons()");
 const legContext={
@@ -60,6 +60,48 @@ test("bookmaker name matching is normalized but providerBookId remains unchanged
   assert.equal(leg.providerBookId,"provider-id-B");
 });
 
+test("bettable complete bookmaker outranks a locked priority bookmaker; locked remains display-only",()=>{
+  const locked=book("pinnacle","locked");
+  locked.outcomes.forEach(outcome=>{outcome.bettable=false;});
+  const active=book("bet365","active");
+  const selected=helpers.selectPrimaryBook({...ft,books:[locked,active]});
+  assert.equal(selected.id,"active");
+  assert.equal(helpers.hasBettableCompleteOutcomes(locked,ft),false);
+  assert.equal(helpers.hasCompleteOutcomes(locked,ft),true);
+  assert.equal(helpers.selectPrimaryBook({...ft,books:[locked]}).id,"locked");
+});
+test("incomplete 1X2 outcome sets are not selected ahead of a complete bookmaker",()=>{
+  const incomplete=book("pinnacle","incomplete");
+  incomplete.outcomes=incomplete.outcomes.filter(outcome=>outcome.type!=="away");
+  const complete=book("bet365","complete");
+  assert.equal(helpers.hasCompleteOutcomes(incomplete,ft),false);
+  assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete,complete]}).id,"complete");
+  assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
+});
+test("AH and Totals require a complete same-line pair",()=>{
+  const ah={id:"sr:market:16",books:[]};
+  const ahSameLine=book("pinnacle","ah-same");
+  ahSameLine.outcomes=[
+    {type:"home",line:-0.5,oddsDecimal:1.95,bettable:true},
+    {type:"away",line:0.5,oddsDecimal:1.95,bettable:true}
+  ];
+  const ahDifferentLine=book("bet365","ah-different");
+  ahDifferentLine.outcomes=[
+    {type:"home",line:-0.5,oddsDecimal:1.95,bettable:true},
+    {type:"away",line:1.5,oddsDecimal:1.95,bettable:true}
+  ];
+  assert.equal(helpers.hasCompleteOutcomes(ahSameLine,ah),true);
+  assert.equal(helpers.hasCompleteOutcomes(ahDifferentLine,ah),false);
+  assert.equal(helpers.selectPrimaryBook({...ah,books:[ahDifferentLine,ahSameLine]}).id,"ah-same");
+  const totals={id:"sr:market:18",books:[]};
+  const totalsDifferentLine=book("pinnacle","totals-different");
+  totalsDifferentLine.outcomes=[
+    {type:"over",line:2.5,oddsDecimal:1.95,bettable:true},
+    {type:"under",line:3.5,oddsDecimal:1.95,bettable:true}
+  ];
+  assert.equal(helpers.hasCompleteOutcomes(totalsDifferentLine,totals),false);
+  assert.equal(helpers.selectPrimaryBook({...totals,books:[totalsDifferentLine]}),null);
+});
 test("invalid numeric odds are rejected and the next complete priority book is selected",()=>{
   for(const invalid of [NaN,Infinity,null,"",1,0,-1,"2.25"])assert.equal(helpers.isValidOdds(invalid),false);
   assert.equal(helpers.isValidOdds(1.01),true);
