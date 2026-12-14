@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#0b3d73">
   <title>Sportsbook | GASTERUS</title>
   <meta name="description" content="Pertandingan sepak bola dan odds aktual GASTERUS.">
-  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261204-ticket-type-limits-2">
-  <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261207-reference-layout-1">
+  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261214-primary-bookmaker-drawer-1">
+  <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261214-primary-bookmaker-drawer-1">
   <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
 </head>
 <body>
@@ -126,8 +126,17 @@
     <button id="nav-history" type="button"><span aria-hidden="true">▤</span><small>Tiket Saya</small></button>
   </nav>
 
+  <dialog id="match-detail-dialog" class="match-detail-dialog" aria-labelledby="match-detail-title">
+    <div class="match-detail-shell">
+      <header class="match-detail-head">
+        <h2 id="match-detail-title">Detail pertandingan</h2>
+        <button id="match-detail-close" type="button" aria-label="Tutup detail">Tutup</button>
+      </header>
+      <div id="match-detail-content" class="match-detail-content"></div>
+    </div>
+  </dialog>
   <footer>GASTERUS · Sportsbook data powered by Sportradar</footer>
   <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
-  <script type="module" src="/js/sportsbook-v2.js?v=20261207-betslip-confirmation-1"></script>
+  <script type="module" src="/js/sportsbook-v2.js?v=20261214-primary-bookmaker-drawer-1"></script>
 </body>
 </html>

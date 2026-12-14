@@ -28,6 +28,9 @@ const betslipStatus=document.querySelector("#betslip-status");
 const ticketHistory=document.querySelector("#ticket-history");
 const refreshTickets=document.querySelector("#refresh-tickets");
 const selectedLegs=new Map();
+const detailDialog=document.querySelector("#match-detail-dialog");
+const detailTitle=document.querySelector("#match-detail-title");
+const detailContent=document.querySelector("#match-detail-content");
 const pendingTicketKeys=new Map();
 const PENDING_TICKET_KEYS_STORAGE="gasterus_sportsbook_pending_ticket_keys_v1";
 const LAST_TICKET_CONFIRMATION_STORAGE="gasterus_sportsbook_last_ticket_confirmation_v1";
@@ -130,6 +133,46 @@ function clearPendingTicketKey(fingerprint){
 function setStatus(state,label){statusEl.dataset.state=state;statusEl.querySelector("span").textContent=label;}
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;}
 function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(value);}
+function isValidOdds(value){return typeof value==="number"&&Number.isFinite(value)&&value>1.00;}
+function normalizeBookmakerName(value){return String(value??"").trim().toLowerCase();}
+function expectedOutcomeCount(market){
+  const id=String(market?.id||"");
+  if(id==="sr:market:1"||(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT"))return 3;
+  if(id==="sr:market:16"||id==="sr:market:18")return 2;
+  return 0;
+}
+function hasCompleteOutcomes(book,market){
+  const expected=expectedOutcomeCount(market);
+  if(!expected)return false;
+  const valid=(book?.outcomes||[]).filter(outcome=>isValidOdds(outcome?.oddsDecimal));
+  const keys=new Set(valid.map(outcome=>String(outcome?.type||outcome?.selectionKey||"")).filter(Boolean));
+  return keys.size>=expected;
+}
+function selectPrimaryBook(market){
+  const books=Array.isArray(market?.books)?market.books:[];
+  const priority=["pinnacle","bet365","williamhill","bwin","draftkings","fanduel"];
+  const complete=books.map((book,index)=>({book,index,name:normalizeBookmakerName(book?.name)}))
+    .filter(item=>hasCompleteOutcomes(item.book,market));
+  complete.sort((a,b)=>{
+    const ai=priority.indexOf(a.name),bi=priority.indexOf(b.name);
+    const ar=ai<0?priority.length:ai,br=bi<0?priority.length:bi;
+    return ar-br||a.index-b.index;
+  });
+  return complete[0]?.book||null;
+}
+function groupEventsByCompetition(events){
+  const groups=new Map();
+  for(const event of events){
+    const competition=String(event?.competition||"SEPAK BOLA").trim()||"SEPAK BOLA";
+    if(!groups.has(competition))groups.set(competition,[]);
+    groups.get(competition).push(event);
+  }
+  const popular=["premier league","uefa champions league","champions league","la liga","serie a","bundesliga","ligue 1","liga 1"];
+  return [...groups.entries()].sort(([a],[b])=>{
+    const rank=name=>{const value=name.toLowerCase();const index=popular.findIndex(item=>value.includes(item));return index<0?popular.length:index;};
+    return rank(a)-rank(b)||a.localeCompare(b,"id");
+  }).map(([competition,items])=>({competition,events:items}));
+}
 function marketDisplayName(market){
   const id=String(market?.id||"");
   const raw=String(market?.name||"");
@@ -201,12 +244,12 @@ function marketSubtitle(market){
   return market?.live===true?"LIVE":period==="HT"?"PASAR BABAK PERTAMA":"PASAR TERSEDIA";
 }
 function validOutcomeCount(event){
-  return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>Number(outcome.oddsDecimal)>1).length,0),0);
+  return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>isValidOdds(outcome.oddsDecimal)).length,0),0);
 }
 function verifiedOutcomeCount(event){
   return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>outcome.bettable===true).length,0),0);
 }
-function renderMarketPanel(event,market){
+function renderMarketPanel(event,market,{allBooks=false}={}){
   const panel=el("section","market-card");
   const header=el("div","market-head");
   const title=el("div");
@@ -214,13 +257,18 @@ function renderMarketPanel(event,market){
   title.append(el("small","",marketSubtitle(market)));
   header.append(title);panel.append(header);
   const books=Array.isArray(market.books)?market.books:[];
-  if(!books.length){panel.append(el("div","empty","Harga belum tersedia."));return panel;}
-  books.forEach((book,index)=>{
+  const primaryBook=selectPrimaryBook(market);
+  const visibleBooks=allBooks?books:(expectedOutcomeCount(market)?(primaryBook?[primaryBook]:[]):books.slice(0,1));
+  if(!visibleBooks.length){
+    panel.append(el("div","price-incomplete","Harga belum lengkap"));
+    return panel;
+  }
+  visibleBooks.forEach((book,index)=>{
     const block=el("div","book-block");
     block.append(el("div","book-label",book.name||book.id||`PASAR ${index+1}`));
     const outcomes=el("div","outcomes");
-    (book.outcomes||[]).filter(outcome=>Number(outcome.oddsDecimal)>1).forEach(outcome=>{
-      const selectable=outcome.bettable===true;
+    (book.outcomes||[]).filter(outcome=>isValidOdds(outcome?.oddsDecimal)).forEach(outcome=>{
+      const selectable=outcome.bettable===true&&Boolean(event.id&&market.key&&book.id&&outcome.selectionKey);
       const item=selectable?el("button","outcome outcome-select"):el("span","outcome is-display-only");
       if(selectable){
         item.type="button";
@@ -238,7 +286,7 @@ function renderMarketPanel(event,market){
       const line=linePresentation(outcome,market);
       if(line)copy.append(el("span",`line-value ${line.className}`,line.text));
       const price=el("b","",formatOdds(outcome.oddsDecimal));
-      item.setAttribute("aria-label",`${outcomeDisplayName(outcome,event)} ${line?.text||""} odds ${Number(outcome.oddsDecimal).toFixed(2)}`.trim());
+      item.setAttribute("aria-label",`${outcomeDisplayName(outcome,event)} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());
       item.append(copy,price);outcomes.append(item);
     });
     if(!outcomes.childElementCount)outcomes.append(el("span","book-label","Belum ada outcome berodds"));
@@ -247,7 +295,7 @@ function renderMarketPanel(event,market){
   return panel;
 }
 function marketHasVerifiedOutcome(market){
-  return (market?.books||[]).some(book=>(book.outcomes||[]).some(outcome=>outcome.bettable===true));
+  return (market?.books||[]).some(book=>(book.outcomes||[]).some(outcome=>outcome.bettable===true&&isValidOdds(outcome.oddsDecimal)));
 }
 function eventMatchesSearch(event,query){
   if(!query)return true;
@@ -282,7 +330,6 @@ function updateTabCounts(){
 function renderEventList(){
   const query=String(searchInput?.value||"").trim().toLocaleLowerCase("id-ID");
   let events=eventsForTab(activeTab).filter(event=>eventMatchesSearch(event,query));
-  if(marketFilterSelect?.value==="verified")events=events.filter(event=>(event.markets||[]).some(marketHasVerifiedOutcome));
   events.sort((a,b)=>new Date(a.scheduled||0)-new Date(b.scheduled||0));
   root.replaceChildren();
   if(!events.length){
@@ -295,7 +342,16 @@ function renderEventList(){
     const [heading,description]=messages[activeTab]||messages.early;
     const empty=el("div","empty");empty.append(el("strong","",heading),document.createTextNode(description));root.append(empty);return;
   }
-  events.forEach(event=>root.append(renderEvent(event)));
+  groupEventsByCompetition(events).forEach(group=>{
+    const section=el("details","league-group");
+    section.open=true;
+    const summary=el("summary","league-heading");
+    summary.append(el("strong","",group.competition),el("span","league-count",String(group.events.length)));
+    section.append(summary);
+    const list=el("div","league-events");
+    group.events.forEach(event=>list.append(renderEvent(event)));
+    section.append(list);root.append(section);
+  });
   syncSelectionButtons();
 }
 
@@ -434,11 +490,9 @@ function renderEvent(event){
   top.append(tags);card.append(top);
 
   const body=el("div","event-body");
-  const teams=el("div","match-row");
-  teams.append(el("div","team-name home",event.home||"Home"));
-  teams.append(el("span","versus","VS"));
-  teams.append(el("div","team-name away",event.away||"Away"));
-  body.append(teams);
+  const title=el("button","match-title",`${event.home||"Home"} vs ${event.away||"Away"}`);
+  title.type="button";title.addEventListener("click",()=>openEventDetails(event));
+  body.append(title);
   const meta=el("div","match-meta");
   meta.append(el("span","",isLive?"SEDANG BERLANGSUNG":"SEGERA"));
   meta.append(el("strong","match-time",scheduleLabel(event.scheduled)));
@@ -446,7 +500,7 @@ function renderEvent(event){
 
   const preferred=markets.filter(market=>
     ["sr:market:16","sr:market:18","sr:market:1"].includes(String(market.id)) ||
-    (String(market.id)==="102" && market.providerProduct === "oddscomparison-regular-v1" && market.periodCode === "HT")
+    (String(market.id)==="102" && market.providerProduct==="oddscomparison-regular-v1" && market.periodCode==="HT")
   );
   const primary=preferred.length?preferred:markets.slice(0,3);
   const extras=markets.filter(market=>!primary.includes(market));
@@ -454,19 +508,27 @@ function renderEvent(event){
   primary.forEach(market=>grid.append(renderMarketPanel(event,market)));
   if(!grid.childElementCount)grid.append(el("div","empty","Harga pasar belum tersedia."));
   card.append(grid);
-  if(extras.length){
-    const details=el("details","extra-markets");
-    const summary=el("summary","",`TAMPILKAN ${extras.length} PASAR LAINNYA`);
-    details.append(summary);
-    const extraGrid=el("div","market-grid");
-    extras.forEach(market=>extraGrid.append(renderMarketPanel(event,market)));
-    details.append(extraGrid);card.append(details);
-  }
+  const more=el("button","event-more",`+More · ${Math.max(extras.length,0)} market · pembanding bookmaker`);
+  more.type="button";more.addEventListener("click",()=>openEventDetails(event));
+  card.append(more);
   const footer=el("div","event-bottom");
   footer.append(el("span","",`${markets.length} market · ${validOutcomeCount(event)} outcome berodds`));
   footer.append(el("strong","",`${verifiedOutcomeCount(event)} outcome terverifikasi`));
   card.append(footer);
   return card;
+}
+function openEventDetails(event){
+  if(!detailDialog||!detailTitle||!detailContent)return;
+  detailTitle.textContent=[event.home,event.away].filter(Boolean).join(" vs ")||event.id;
+  detailContent.replaceChildren();
+  const markets=(event.markets||[]).slice().sort((a,b)=>{
+    const order={"sr:market:16":0,"sr:market:18":1,"sr:market:1":2,"102":3};
+    return (order[String(a.id)]??9)-(order[String(b.id)]??9);
+  });
+  if(!markets.length)detailContent.append(el("div","price-incomplete","Market belum tersedia."));
+  markets.forEach(market=>detailContent.append(renderMarketPanel(event,market,{allBooks:true})));
+  if(typeof detailDialog.showModal==="function")detailDialog.showModal();
+  else detailDialog.setAttribute("open","");
 }
 function renderTicket(ticket){
   const card=el("article","ticket-card");
@@ -559,7 +621,7 @@ async function load(){
     betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true&&
       Boolean(bettingLimits.single&&bettingLimits.parlay);
     allEvents=Array.isArray(snapshot.events)?snapshot.events:[];
-    const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>Number(outcome.oddsDecimal)>1))).length,0);
+    const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>isValidOdds(outcome.oddsDecimal)))).length,0);
     const outcomeCount=allEvents.reduce((total,event)=>total+validOutcomeCount(event),0);
     countEl.textContent=allEvents.length.toLocaleString("id-ID");
     const marketCountEl=document.querySelector("#market-count");
@@ -643,6 +705,8 @@ document.querySelector("#nav-slip")?.addEventListener("click",()=>{
 document.querySelector("#nav-history")?.addEventListener("click",()=>{
   document.querySelector("#ticket-history-section")?.scrollIntoView({behavior:"smooth",block:"start"});
 });
+document.querySelector("#match-detail-close")?.addEventListener("click",()=>detailDialog?.close());
+detailDialog?.addEventListener("click",event=>{if(event.target===detailDialog)detailDialog.close();});
 renderBetslip();
 updateTabCounts();
 load();
