@@ -247,7 +247,7 @@ function validOutcomeCount(event){
   return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>isValidOdds(outcome.oddsDecimal)).length,0),0);
 }
 function verifiedOutcomeCount(event){
-  return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>outcome.bettable===true).length,0),0);
+  return (event?.markets||[]).reduce((total,market)=>total+(market.books||[]).reduce((n,book)=>n+(book.outcomes||[]).filter(outcome=>outcome.bettable===true&&isValidOdds(outcome.oddsDecimal)).length,0),0);
 }
 function renderMarketPanel(event,market,{allBooks=false}={}){
   const panel=el("section","market-card");
@@ -258,7 +258,7 @@ function renderMarketPanel(event,market,{allBooks=false}={}){
   header.append(title);panel.append(header);
   const books=Array.isArray(market.books)?market.books:[];
   const primaryBook=selectPrimaryBook(market);
-  const visibleBooks=allBooks?books:(expectedOutcomeCount(market)?(primaryBook?[primaryBook]:[]):books.slice(0,1));
+  const visibleBooks=allBooks?(expectedOutcomeCount(market)?books.filter(book=>hasCompleteOutcomes(book,market)):books):(expectedOutcomeCount(market)?(primaryBook?[primaryBook]:[]):books.slice(0,1));
   if(!visibleBooks.length){
     panel.append(el("div","price-incomplete","Harga belum lengkap"));
     return panel;

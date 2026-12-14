@@ -14,14 +14,19 @@ function extractBetween(startMarker,endMarker){
 const helperCode=extractBetween("function isValidOdds(value)","function validOutcomeCount(event)");
 const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,normalizeBookmakerName,expectedOutcomeCount,hasCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition})`);
 const legCode=extractBetween("function makeLeg(event,market,book,outcome)","function renderEvent(event)");
+const toggleCode=extractBetween("function toggleSelection(event,market,book,outcome)","function syncSelectionButtons()");
 const legContext={
   linePresentation:()=>null,
   marketDisplayName:()=> "1X2",
-  outcomeDisplayName:(outcome)=>outcome.type
+  outcomeDisplayName:(outcome)=>outcome.type,
+  selectedLegs:new Map(),
+  renderBetslip:()=>{},
+  syncSelectionButtons:()=>{},
+  betslip:{scrollIntoView:()=>{}},
+  betslipStatus:{textContent:""}
 };
-vm.runInNewContext(`${legCode};globalThis.makeLeg=makeLeg;`,legContext);
+vm.runInNewContext(`${legCode};${toggleCode};globalThis.makeLeg=makeLeg;globalThis.toggleSelection=toggleSelection;`,legContext);
 const makeLeg=legContext.makeLeg;
-
 const ft={id:"sr:market:1",key:"ft-1x2"};
 const ht={id:"102",key:"ht-1x2",providerProduct:"oddscomparison-regular-v1",periodCode:"HT"};
 const outcomes=(prefix,prices=[2.1,3.2,3.5])=>["home","draw","away"].map((type,index)=>({
@@ -34,7 +39,7 @@ test("combined FT+HT and standalone HT events remain in competition groups",()=>
   const standalone={id:"event-ht-only",competition:"Premier League",markets:[ht]};
   const groups=helpers.groupEventsByCompetition([combined,standalone]);
   assert.equal(groups.length,1);
-  assert.deepEqual(groups[0].events.map(event=>event.id),["event-combined","event-ht-only"]);
+  assert.deepEqual(Array.from(groups[0].events,event=>event.id),["event-combined","event-ht-only"]);
   assert.equal(groups[0].events[0].markets.length,2);
   assert.equal(groups[0].events[1].markets.length,1);
   assert.match(source,/allEvents=Array\.isArray\(snapshot\.events\)\?snapshot\.events:\[\]/);
@@ -74,10 +79,11 @@ test("HT and FT makeLeg payloads retain provider identifiers and one event repla
   assert.equal(ftLeg.providerMarketKey,"ft-1x2");
   assert.equal(htLeg.providerMarketKey,"ht-1x2");
   assert.equal(htLeg.providerBookId,"book-ht");
-  const selectedLegs=new Map([[event.id,ftLeg]]);
-  selectedLegs.set(event.id,htLeg);
-  assert.equal(selectedLegs.size,1);
-  assert.equal(selectedLegs.get(event.id).providerMarketKey,"ht-1x2");
+  legContext.selectedLegs.set(event.id,ftLeg);
+  legContext.toggleSelection(event,ht,htBook,htBook.outcomes[1]);
+  assert.equal(legContext.selectedLegs.size,1);
+  assert.equal(legContext.selectedLegs.get(event.id).providerMarketKey,"ht-1x2");
+  assert.equal(legContext.selectedLegs.get(event.id).providerBookId,"book-ht");
   assert.match(source,/item\.addEventListener\("click",\(\)=>toggleSelection\(event,market,book,outcome\)\)/);
   assert.match(source,/selectedLegs\.set\(event\.id,makeLeg\(event,market,book,outcome\)\)/);
   assert.match(source,/const requestPayload=\{[\s\S]*?providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds/);
