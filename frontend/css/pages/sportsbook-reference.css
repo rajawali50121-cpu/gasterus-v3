@@ -695,3 +695,8 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
 .detail-market-tab{padding:7px 11px;border:1px solid #cbd8e7;border-radius:5px;background:#f4f8fc;color:#17324f;font-size:12px;font-weight:800;cursor:pointer}
 .detail-market-tab[aria-pressed="true"]{border-color:#176fc0;background:#176fc0;color:#fff}
 .display-only-heading{margin:16px 0 8px;padding-top:12px;border-top:1px solid #dce5ef;color:#64788d;font-size:13px;font-weight:900}
+
+
+/* Align a standalone HT 1X2 column directly beneath the FT 1X2 column. */
+.sb-period-ht.sb-period-single-1x2 .sb-period-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sb-period-ht.sb-period-single-1x2 .sb-market-column{grid-column:3}
