@@ -249,8 +249,8 @@ function formatOdds(value){
 function marketTitle(market){
   const id=String(market?.id||"");
   if(id==="102"&&market?.providerProduct==="oddscomparison-regular-v1"&&market?.periodCode==="HT")return "1X2";
-  if(id==="sr:market:16")return "VOOR";
-  if(id==="sr:market:18")return "ATAS / BAWAH";
+  if(id==="sr:market:16")return "HDP";
+  if(id==="sr:market:18")return "O/U";
   if(id==="sr:market:1")return "1X2";
   return marketDisplayName(market);
 }
