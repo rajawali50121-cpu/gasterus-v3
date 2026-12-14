@@ -590,3 +590,65 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
 @media(prefers-reduced-motion:reduce){
   .outcome-select{transition:none}
 }
+
+/* Competition grouping, primary bookmaker cards and match detail drawer. */
+.events,.league-events{min-width:0;max-width:100%}
+.league-group{min-width:0;margin:0 0 8px;border:1px solid #cbd8e7;border-radius:6px;background:#fff;overflow:hidden}
+.league-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:linear-gradient(90deg,#e8f1fb,#f7faff);color:#173f69;cursor:pointer;list-style:none}
+.league-heading::-webkit-details-marker{display:none}
+.league-heading strong{font-size:10px;font-weight:900;overflow-wrap:anywhere}
+.league-count{flex:none;padding:2px 7px;border-radius:10px;background:#d5e7f8;color:#14548d;font-size:8px;font-weight:800}
+.league-events{display:grid;gap:5px;padding:5px}
+.event{min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr)}
+.event-body{grid-column:1;min-width:0;padding:7px 9px;border:0}
+.match-title{display:block;max-width:100%;padding:0;border:0;background:transparent;color:#173f69;text-align:left;font-size:12px;font-weight:900;line-height:1.3;overflow-wrap:anywhere}
+.match-title:hover{text-decoration:underline;text-underline-offset:3px}
+.market-grid{grid-column:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0;max-width:100%;overflow:hidden}
+.market-card{min-width:0;overflow:hidden}
+.outcomes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0}
+.outcome{min-width:0;max-width:100%;overflow:hidden}
+.outcome-copy,.outcome-label{min-width:0;overflow-wrap:anywhere}
+.price-incomplete{padding:9px 7px;border:1px dashed #d7a64c;border-radius:4px;background:#fff8e8;color:#805b17;font-size:9px;font-weight:800;text-align:center}
+.event-more{justify-self:start;margin:0 7px 6px;padding:5px 9px;border:1px solid #b7d0e8;border-radius:4px;background:#edf5fd;color:#17558e;font-size:8px;font-weight:800}
+.event-more:hover{background:#dceeff}
+.event-bottom{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.match-detail-dialog{width:min(920px,calc(100vw - 24px));max-width:none;max-height:min(88vh,900px);padding:0;border:1px solid #9fb8d3;border-radius:10px;background:#f4f7fb;color:#17324f;box-shadow:0 22px 70px rgba(5,25,49,.42)}
+.match-detail-dialog::backdrop{background:rgba(3,16,33,.68);backdrop-filter:blur(3px)}
+.match-detail-shell{display:flex;max-height:88vh;flex-direction:column;min-width:0}
+.match-detail-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:linear-gradient(100deg,#082b57,#1269b6);color:#fff}
+.match-detail-head h2{min-width:0;margin:0;font-size:14px;overflow-wrap:anywhere}
+.match-detail-head button{flex:none;padding:7px 10px;border:1px solid #9cc8ef;border-radius:5px;background:#eaf4ff;color:#124b80;font-size:10px;font-weight:800}
+.match-detail-content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;overflow:auto;padding:10px}
+.match-detail-content .market-card{border:1px solid #d4dfeb;border-radius:6px;background:#fff;padding:8px}
+.match-detail-content .book-label{font-size:8px}
+.match-detail-content .outcomes{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:760px){
+  .league-heading{padding:7px 8px}
+  .league-heading strong{font-size:9px}
+  .league-events{gap:5px;padding:4px}
+  .event-body{padding:6px 7px 4px}
+  .match-title{font-size:11px}
+  .market-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:0;padding:0 1px 4px}
+  .market-card{padding:3px 2px}
+  .outcomes{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
+  .outcome{min-height:34px;padding:3px 2px}
+  .outcome-label{font-size:6px}
+  .outcome>b{font-size:9px}
+  .event-more{margin:0 5px 5px}
+  .match-detail-content{grid-template-columns:minmax(0,1fr);gap:6px;padding:7px}
+  .match-detail-content .market-card{padding:7px}
+}
+@media(max-width:420px){
+  .shell{width:100%;padding-right:5px;padding-left:5px}
+  .board-layout{padding:4px}
+  .league-events{padding:3px}
+  .market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .market-card{padding-right:1px;padding-left:1px}
+  .outcome{gap:1px;padding:3px 1px}
+  .outcome-label{font-size:5px}
+  .outcome>b{font-size:8px}
+  .match-detail-dialog{width:calc(100vw - 12px);max-height:92vh;border-radius:7px}
+  .match-detail-shell{max-height:92vh}
+  .match-detail-head{padding:9px 10px}
+  .match-detail-head h2{font-size:12px}
+}
