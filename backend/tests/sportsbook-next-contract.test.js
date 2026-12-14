@@ -62,6 +62,30 @@ test("normalizer excludes removed books and outcomes with string or boolean flag
 
 
 
+test("Prematch normalizer preserves removed market state and removes duplicate active selections", () => {
+  const normalized = normalizeEventMarkets({
+    sport_event: { id: "sr:sport_event:2", start_time: "2099-01-01T00:00:00Z" },
+    markets: [
+      { id: "sr:market:2", name: "removed-market", removed: true, books: [
+        { id: "sr:book:2", outcomes: [{ id: "outcome-removed-market", type: "home", odds_decimal: "2.10" }] }
+      ] },
+      { id: "sr:market:3", name: "1X2", books: [
+        { id: "sr:book:3", outcomes: [
+          { id: "same-selection", type: "home", odds_decimal: "2.10" },
+          { id: "same-selection", type: "home", odds_decimal: "2.20" },
+          { id: "different-selection", type: "away", odds_decimal: "2.30" }
+        ] }
+      ] }
+    ]
+  });
+  assert.equal(normalized.markets[0].removed, true);
+  assert.equal(normalized.markets[1].removed, false);
+  assert.deepEqual(
+    normalized.markets[1].books[0].outcomes.map(outcome => outcome.id),
+    ["same-selection", "different-selection"]
+  );
+});
+
 test("provider diagnostics count nested Soccer HT market IDs without logging odds or bookmaker data", () => {
   const counts = summarizeMarketIds({
     sport_schedule_sport_event_markets: [
