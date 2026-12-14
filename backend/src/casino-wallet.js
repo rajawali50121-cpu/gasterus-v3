@@ -319,7 +319,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
     return await transaction(async client => {
       await client.query("SET LOCAL lock_timeout = '200ms'");
       await client.query("SET LOCAL statement_timeout = '300ms'");
-      const callbackKey = `${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`;
+      const callbackKey = `${providerCode}:${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [callbackKey]);
       const userResult = await client.query(
         `SELECT id,status FROM users WHERE id=$1::uuid LIMIT 1`,
@@ -350,8 +350,8 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
 
       const duplicate = await client.query(
         `SELECT id FROM casino_callback_events
-         WHERE member_id=$1 AND game_uid=$2 AND game_round=$3 AND serial_number=$4`,
-        [user.id, gameUid, gameRound, serialNumber]
+         WHERE member_id=$1 AND provider_code=$2 AND game_uid=$3 AND game_round=$4 AND serial_number=$5`,
+        [user.id, providerCode, gameUid, gameRound, serialNumber]
       );
       if (duplicate.rows[0]) return duplicateCallbackResponse(Number(account.current_balance));
 
@@ -363,8 +363,8 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       );
       if (!eventInsert.rows[0]) {
         const raced = await client.query(
-          `SELECT id FROM casino_callback_events WHERE member_id=$1 AND game_uid=$2 AND game_round=$3 AND serial_number=$4`,
-          [user.id, gameUid, gameRound, serialNumber]
+          `SELECT id FROM casino_callback_events WHERE member_id=$1 AND provider_code=$2 AND game_uid=$3 AND game_round=$4 AND serial_number=$5`,
+          [user.id, providerCode, gameUid, gameRound, serialNumber]
         );
         if (!raced.rows[0]) throw new AppError(500, 'Hasil callback duplikat tidak tersedia.', 'CASINO_CALLBACK_RESULT_MISSING');
         return duplicateCallbackResponse(Number(account.current_balance));
@@ -373,8 +373,8 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
       if (netAmount !== 0) await transfer(client, {
         memberId: user.id, systemCode: SYSTEM_ACCOUNTS.CASINO_HOLD, memberDelta: netAmount,
         type: 'CASINO_ADJUSTMENT', referenceType: 'CASINO_CALLBACK',
-        referenceId: `${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
-        idempotencyKey: `betnex:${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
+        referenceId: `${providerCode}:${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
+        idempotencyKey: `betnex:${providerCode}:${memberAccountCode}:${gameUid}:${gameRound}:${serialNumber}`,
         metadata: { providerCode: PROVIDER_CODE, gameUid, gameRound, serialNumber, betAmount, winAmount, currency }
       });
 
