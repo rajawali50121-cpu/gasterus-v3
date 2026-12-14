@@ -1,7 +1,7 @@
 // Cloudflare Pages Advanced Mode (_worker.js) — reverse proxy API dan Admin ke backend Railway.
 // Semua request non-proxy dilayani dari static assets frontend (env.ASSETS).
 
-const DEFAULT_BACKEND = 'https://api.gasterus.fun';
+const DEFAULT_BACKEND = 'https://gasterus-v3-production-04a73877.up.railway.app';
 
 // Edge cache (Cloudflare Cache API) HANYA untuk endpoint publik non-personal ber-GET.
 // Jalur lain (/api/member/*, /api/owner/*, /admin-api/*, /internal/*,
@@ -21,6 +21,7 @@ const HOP_BY_HOP = new Set([
 
 function shouldProxyToBackend(pathname, env) {
   if (pathname.startsWith('/api/')) return true;
+  if (pathname === '/member-api' || pathname.startsWith('/member-api/')) return true;
   if (pathname === '/admin' || pathname.startsWith('/admin/')) return true;
   if (pathname === '/admin-api' || pathname.startsWith('/admin-api/')) return true;
   if (pathname.startsWith('/cc-')) return true;
@@ -29,30 +30,8 @@ function shouldProxyToBackend(pathname, env) {
   return false;
 }
 
-// Domain kanonik tunggal. www dan domain utama adalah situs yang sama.
-const CANONICAL_HOST = 'gasterus.fun';
-
-function canonicalRedirect(request) {
-  const url = new URL(request.url);
-  if (url.hostname.toLowerCase() !== `www.${CANONICAL_HOST}`) return null;
-  const target = new URL(url.toString());
-  target.hostname = CANONICAL_HOST;
-  target.protocol = 'https:';
-  return new Response(null, {
-    status: 301,
-    headers: {
-      location: target.toString(),
-      'cache-control': 'no-store',
-      'x-redirect-reason': 'canonical-host'
-    }
-  });
-}
-
 export default {
   async fetch(request, env) {
-    const redirect = canonicalRedirect(request);
-    if (redirect) return redirect;
-
     const url = new URL(request.url);
     if (!shouldProxyToBackend(url.pathname, env)) {
       return env.ASSETS.fetch(request);
