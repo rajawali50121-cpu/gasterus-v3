@@ -279,3 +279,57 @@ test("1X2-only matrix omits an empty market column",()=>{
   assert.match(source,/return outcomes\.length\?column:null/);
   assert.match(source,/const outcomes=order\.map\(\(\[side\]\)=>book\.outcomes\.find\([\s\S]*?\)\.filter\(Boolean\)/);
 });
+
+test("odds change tracker uses the complete four-part identity and ignores initial baseline",()=>{
+  const trackerCode=extractBetween("function oddsChangeKey","const oddsSnapshotTracker");
+  const trackerFns=vm.runInNewContext(trackerCode+";({oddsChangeKey,createOddsSnapshotTracker})",{isValidOdds:value=>typeof value==="number"&&Number.isFinite(value)&&value>1});
+  const tracker=trackerFns.createOddsSnapshotTracker();
+  const event={id:"event-1"},market={key:"market-ft"},bookmaker={id:"book-a"};
+  const outcome={selectionKey:"selection-home",oddsDecimal:2.1};
+  assert.equal(trackerFns.oddsChangeKey(event,market,bookmaker,outcome),"event-1:market-ft:book-a:selection-home");
+  tracker.accept([{...event,markets:[{...market,books:[{...bookmaker,outcomes:[outcome]}]}]}],1000);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,1000),null);
+  tracker.accept([{...event,markets:[{...market,books:[{...bookmaker,outcomes:[{...outcome,oddsDecimal:2.4}]}]}]}],2000);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2000),"up");
+  assert.equal(tracker.get({id:"event-2"},market,bookmaker,outcome,2000),null);
+  assert.equal(tracker.get(event,{key:"market-ht"},bookmaker,outcome,2000),null);
+  assert.equal(tracker.get(event,market,{id:"book-b"},outcome,2000),null);
+  tracker.accept([{...event,markets:[{...market,books:[{...bookmaker,outcomes:[{...outcome,oddsDecimal:1.9}]}]}]}],2500);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2500),"down");
+  assert.equal(tracker.get(event,market,bookmaker,outcome,5500),null);
+});
+test("odds movement does not mutate the selected Bet Slip expectedOdds",()=>{
+  const trackerCode=extractBetween("function oddsChangeKey","const oddsSnapshotTracker");
+  const tracker=vm.runInNewContext(trackerCode+";createOddsSnapshotTracker",{isValidOdds:value=>typeof value==="number"&&Number.isFinite(value)&&value>1})();
+  const event={id:"event-immutable",home:"Home",away:"Away"},market={...ft,key:"market-ft"};
+  const selectedBook=book("pinnacle","book-a"),selectedOutcome=selectedBook.outcomes[0];
+  const leg=makeLeg(event,market,selectedBook,selectedOutcome);
+  legContext.selectedLegs.set(event.id,leg);
+  const expectedBefore=legContext.selectedLegs.get(event.id).expectedOdds;
+  tracker.accept([{...event,markets:[{...market,books:[{...selectedBook,outcomes:[{...selectedOutcome,oddsDecimal:2.9}]}]}]}],1000);
+  tracker.accept([{...event,markets:[{...market,books:[{...selectedBook,outcomes:[{...selectedOutcome,oddsDecimal:3.2}]}]}]}],2000);
+  assert.equal(tracker.get(event,market,selectedBook,selectedOutcome,2000),"up");
+  assert.equal(legContext.selectedLegs.get(event.id).expectedOdds,expectedBefore);
+  assert.equal(expectedBefore,String(selectedOutcome.oddsDecimal));
+  legContext.selectedLegs.clear();
+});
+test("background refresh is single-flight, visible-only, timed out and retains the last valid snapshot on failure",()=>{
+  assert.match(source,/let snapshotRefreshPromise=null/);
+  assert.match(source,/new AbortController\(\)/);
+  assert.match(source,/setTimeout\(\(\)=>controller\.abort\(\),12000\)/);
+  assert.match(source,/function backgroundPoll\(\)[\s\S]*?document\.visibilityState!==\"visible\"/);
+  assert.match(source,/setInterval\([\s\S]*?document\.visibilityState===\"visible\"[\s\S]*?\},60000\)/);
+  assert.match(source,/if\(snapshotRefreshPromise\)return snapshotRefreshPromise/);
+  const refresh=extractBetween("async function refreshSnapshot({background=false}={})","function load(){");
+  assert.doesNotMatch(refresh,/allEvents=\[\]/);
+  assert.match(refresh,/preserveSnapshotAfterFailure\(background,allEvents\.length>0\)/);
+  const preserveCode=extractBetween("function preserveSnapshotAfterFailure","async function refreshSnapshot");
+  const preserve=vm.runInNewContext(preserveCode+";preserveSnapshotAfterFailure");
+  assert.equal(preserve(true,false),true);
+  assert.equal(preserve(false,true),true);
+  assert.equal(preserve(false,false),false);
+  assert.match(source,/function renderMatrixColumn\([\s\S]*?oddsChangeIndicator\(event,market,book,outcome\)/);
+  const panel=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasVerifiedOutcome(market)");
+  assert.match(panel,/oddsChangeIndicator\(event,market,book,outcome\)/);
+  assert.match(source,/refreshButton\.addEventListener\(\"click\",load\)/);
+});
