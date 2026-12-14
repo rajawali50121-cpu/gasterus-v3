@@ -1,8 +1,10 @@
 import { query } from "../db.js";
 import { AppError } from "../errors.js";
+import { FUTURE_MARKET_REFRESH_INTERVAL_MS } from "./market-date-cache.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
-const MAX_PREMATCH_ODDS_AGE_MS = 3 * 60 * 60 * 1000;
+const MAX_PREMATCH_ODDS_AGE_MS = 4 * 60 * 60 * 1000;
+const MAX_FUTURE_PREMATCH_ODDS_AGE_MS = FUTURE_MARKET_REFRESH_INTERVAL_MS + 30 * 60 * 1000;
 const MAX_REGULAR_V1_BULK_AGE_MS = 78 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -69,14 +71,19 @@ function eventFeedFor(snapshot, event) {
 }
 
 function projectMarket(market, event, now, maxOddsAgeMs) {
-  // Selection freshness follows the 180-minute bulk worker cadence. This only
-  // permits adding a cached price to the slip; ticket creation still requires
+  // Current-day freshness allows the 210-minute bulk worker cadence plus 30 minutes.
+  // Future-date caches follow their independent 24-hour refresh cadence plus 30 minutes.
+  // This only permits adding a cached price to the slip; ticket creation still requires
   // synchronous live-provider revalidation and exact unchanged price matching.
   if (!market || market.live === true || isRemoved(market.removed) ||
       !Array.isArray(market.books)) return null;
 
+  const isFutureFeedDate = typeof event?.marketFeedDate === "string" &&
+    event.marketFeedDate > new Date(now).toISOString().slice(0, 10);
+  const prematchMaxAgeMs = isFutureFeedDate
+    ? MAX_FUTURE_PREMATCH_ODDS_AGE_MS : maxOddsAgeMs;
   const sourceMaxAgeMs = market.providerProduct === "oddscomparison-regular-v1"
-    ? MAX_REGULAR_V1_BULK_AGE_MS : maxOddsAgeMs;
+    ? MAX_REGULAR_V1_BULK_AGE_MS : prematchMaxAgeMs;
   const marketTimestamp = market.marketSnapshotAt ?? event.marketSnapshotAt;
   const marketFresh = Boolean(parseFreshTimestamp(marketTimestamp, now, sourceMaxAgeMs));
   const marketProviderTimestamp = market.providerGeneratedAt ?? event.providerGeneratedAt;
@@ -111,8 +118,9 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
 
 /**
  * Shared, read-only public/member projection of the worker-owned Redis snapshot.
- * It never calls Sportradar or writes Redis. Prices older than the 180-minute
- * polling window, removed, suspended, and unknown-live-state prices remain
+ * It never calls Sportradar or writes Redis. Prematch prices older than their
+ * current-day (240-minute) or future-date (24-hour 30-minute) refresh window,
+ * removed, suspended, and unknown-live-state prices remain
  * display-only. Ticket creation separately revalidates every price live.
  */
 export async function readPublicSportsbookSnapshot({

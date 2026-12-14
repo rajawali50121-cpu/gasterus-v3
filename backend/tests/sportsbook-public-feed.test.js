@@ -418,8 +418,8 @@ test("public feed excludes removed bookmakers and outcomes and recomputes active
   assert.equal("removedOutcomes" in result.events[0].markets[0].books[1], false);
 });
 
-test("public feed keeps cached odds selectable within the 180-minute worker cadence", async () => {
-  const cachedAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+test("public feed keeps cached odds selectable through the 210-minute worker cadence", async () => {
+  const cachedAt = new Date(now - 210 * 60 * 1000).toISOString();
   const cachedEvent = { ...validSnapshot.events[0], marketSnapshotAt: cachedAt,
     markets: [{
       ...validSnapshot.events[0].markets[0],
@@ -451,8 +451,8 @@ test("public feed keeps cached odds selectable within the 180-minute worker cade
   assert.equal(result.betAcceptanceEnabled, true);
 });
 
-test("public feed keeps cached odds display-only after the 180-minute worker cadence", async () => {
-  const staleAt = new Date(now - (181 * 60 * 1000)).toISOString();
+test("public feed keeps cached odds display-only after the 240-minute freshness window", async () => {
+  const staleAt = new Date(now - (241 * 60 * 1000)).toISOString();
   const staleEvent = { ...validSnapshot.events[0], marketSnapshotAt: staleAt,
     markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: staleAt }] };
   const staleSnapshot = {
@@ -475,6 +475,53 @@ test("public feed keeps cached odds display-only after the 180-minute worker cad
   assert.equal(result.events[0].markets[0].bettable, false);
   assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, false);
   assert.equal(result.betAcceptanceEnabled, false);
+});
+
+test("public feed follows the daily refresh cadence for future-date Prematch caches", async () => {
+  const futureDate = new Date(now + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const mappingRows = [{
+    sport_id: "sr:sport:1", provider_market_id: "sr:market:1",
+    provider_market_name: "1X2", period_code: "FT", specifiers: "",
+    outcomes: { HOME: "HOME" }, market_code: "SOCCER_1X2_3WAY",
+    settlement_rule: "SOCCER_1X2_3WAY"
+  }];
+
+  for (const scenario of [
+    { ageMs: 6 * 60 * 60 * 1000 + 32 * 60 * 1000, expected: true },
+    { ageMs: 24 * 60 * 60 * 1000 + 31 * 60 * 1000, expected: false }
+  ]) {
+    const cachedAt = new Date(now - scenario.ageMs).toISOString();
+    const event = {
+      ...validSnapshot.events[0],
+      marketFeedDate: futureDate,
+      scheduled: `${futureDate}T10:00:00.000Z`,
+      marketSnapshotAt: cachedAt,
+      markets: [{
+        ...validSnapshot.events[0].markets[0],
+        marketSnapshotAt: cachedAt,
+        books: validSnapshot.events[0].markets[0].books.map(book => ({
+          ...book,
+          outcomes: book.outcomes.map(outcome => ({ ...outcome, type: "HOME" }))
+        }))
+      }]
+    };
+    const snapshot = {
+      ...validSnapshot,
+      marketFeeds: [{
+        ...validSnapshot.marketFeeds[0],
+        date: futureDate,
+        fetchedAt: cachedAt
+      }],
+      events: [event]
+    };
+    const result = await readPublicSportsbookSnapshot({
+      redis: redisWith(snapshot),
+      now,
+      loadMappings: async () => ({ rows: mappingRows })
+    });
+    assert.equal(result.events[0].markets[0].freshForBetting, scenario.expected);
+    assert.equal(result.events[0].markets[0].books[0].outcomes[0].bettable, scenario.expected);
+  }
 });
 
 test("public feed rejects malformed feed pagination metadata", async () => {
