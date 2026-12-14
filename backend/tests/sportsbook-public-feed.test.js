@@ -418,8 +418,8 @@ test("public feed excludes removed bookmakers and outcomes and recomputes active
   assert.equal("removedOutcomes" in result.events[0].markets[0].books[1], false);
 });
 
-test("public feed keeps cached odds selectable within the 180-minute worker cadence", async () => {
-  const cachedAt = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+test("public feed keeps cached odds selectable through the 210-minute worker cadence", async () => {
+  const cachedAt = new Date(now - 210 * 60 * 1000).toISOString();
   const cachedEvent = { ...validSnapshot.events[0], marketSnapshotAt: cachedAt,
     markets: [{
       ...validSnapshot.events[0].markets[0],
@@ -451,8 +451,8 @@ test("public feed keeps cached odds selectable within the 180-minute worker cade
   assert.equal(result.betAcceptanceEnabled, true);
 });
 
-test("public feed keeps cached odds display-only after the 180-minute worker cadence", async () => {
-  const staleAt = new Date(now - (181 * 60 * 1000)).toISOString();
+test("public feed keeps cached odds display-only after the 240-minute freshness window", async () => {
+  const staleAt = new Date(now - (241 * 60 * 1000)).toISOString();
   const staleEvent = { ...validSnapshot.events[0], marketSnapshotAt: staleAt,
     markets: [{ ...validSnapshot.events[0].markets[0], marketSnapshotAt: staleAt }] };
   const staleSnapshot = {

@@ -2,7 +2,7 @@ import { query } from "../db.js";
 import { AppError } from "../errors.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
-const MAX_PREMATCH_ODDS_AGE_MS = 3 * 60 * 60 * 1000;
+const MAX_PREMATCH_ODDS_AGE_MS = 4 * 60 * 60 * 1000;
 const MAX_REGULAR_V1_BULK_AGE_MS = 78 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -69,7 +69,7 @@ function eventFeedFor(snapshot, event) {
 }
 
 function projectMarket(market, event, now, maxOddsAgeMs) {
-  // Selection freshness follows the 180-minute bulk worker cadence. This only
+  // Selection freshness allows the 210-minute bulk worker cadence plus 30 minutes. This only
   // permits adding a cached price to the slip; ticket creation still requires
   // synchronous live-provider revalidation and exact unchanged price matching.
   if (!market || market.live === true || isRemoved(market.removed) ||
@@ -111,8 +111,8 @@ function projectMarket(market, event, now, maxOddsAgeMs) {
 
 /**
  * Shared, read-only public/member projection of the worker-owned Redis snapshot.
- * It never calls Sportradar or writes Redis. Prices older than the 180-minute
- * polling window, removed, suspended, and unknown-live-state prices remain
+ * It never calls Sportradar or writes Redis. Prematch prices older than the 240-minute
+ * freshness window, removed, suspended, and unknown-live-state prices remain
  * display-only. Ticket creation separately revalidates every price live.
  */
 export async function readPublicSportsbookSnapshot({
