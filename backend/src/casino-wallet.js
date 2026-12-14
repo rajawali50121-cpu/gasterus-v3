@@ -42,7 +42,7 @@ export function buildBetnexLaunchRequest(member, input = {}, balance) {
     gameId,
     money: balance,
     lang: 'en',
-    home_url: 'https://gasterus.fun',
+    home_url: 'https://gasterus-v3.pages.dev',
     platform,
     currency: MONEY_CURRENCY
   };
