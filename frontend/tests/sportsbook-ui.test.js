@@ -201,7 +201,7 @@ test("HT-only events are excluded from all-period main tabs and included by HT f
   const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
   const filterCode=extractBetween("function eventsMatchingPeriod(events,period)","function updateTabCounts()");
   const context={...helpers,marketKind:market=>market.id==="102"?"1x2":market.id==="sr:market:1"?"1x2":null,
-    primaryMarketBook:market=>market.books?.[0]||null,lineGroups:()=>[],
+    primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
     outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";"+filterCode+";({hasPeriodBlock,hasFullTimeBlock,eventsMatchingPeriod})",context);
   const completeBook=book("pinnacle","complete");
