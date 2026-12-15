@@ -17,8 +17,8 @@ const parseJson=value=>{
   if(value&&typeof value==="object")return value;
   try{return value?JSON.parse(value):{};}catch{return {};}
 };
-const safeInt=(value,fallback,min,max)=>{
-  const number=Number(value??fallback);
+const safeInt=(name,fallback,min,max)=>{
+  const number=Number(process.env[name]??fallback);
   if(!Number.isSafeInteger(number)||number<min||number>max)throw new Error("INTERNAL_MODEL_CONFIG_INVALID");
   return number;
 };
@@ -140,13 +140,6 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                   WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,
            COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
-           EXISTS(
-             SELECT 1 FROM sportsbook_internal_markets m
-             WHERE m.provider_event_id=e.provider_event_id
-               AND m.odds_origin='MODEL'
-               AND m.odds_expires_at > now()+interval '6 minutes'
-               AND m.status='ACTIVE'
-           ) AS has_fresh_model_market
     FROM sportsbook_v2_events e
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
@@ -160,7 +153,6 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
   `,[limit]);
   let events=0,markets=0,selections=0,skipped=0,failed=0;
   for(const event of fixtures.rows){
-    if(event.has_fresh_model_market){skipped++;continue;}
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
