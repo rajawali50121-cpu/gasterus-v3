@@ -554,6 +554,29 @@ test("Soccer v4 daily schedules use the documented schedules endpoint and valida
   await assert.rejects(() => client.getDailySchedules("not-a-date"), /SOCCER_V4_DATE_INVALID/);
 });
 
+test("Soccer v4 Live Timelines returns the complete live match timeline snapshot", async () => {
+  let requestedUrl = "";
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, {
+    fetchImpl: async url => {
+      requestedUrl = String(url);
+      return new Response(JSON.stringify({ sport_events: [{
+        sport_event_timeline: { id: "sr:sport_event:12345" },
+        sport_event_status: { status: "live" },
+        timeline: [{ id: 10, type: "goal" }]
+      }]}), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  const result = await client.getLiveTimelines();
+  assert.match(requestedUrl, /\/schedules\/live\/timelines\.json$/);
+  assert.equal(result.body.sport_events[0].timeline[0].type, "goal");
+});
+
 test("Soccer v4 Live Timelines Delta reads the documented live delta response", async () => {
   let requestedUrl = "";
   const client = new SoccerV4Client({
