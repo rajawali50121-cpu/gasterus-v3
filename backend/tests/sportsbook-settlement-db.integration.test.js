@@ -489,6 +489,15 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalLeg.rows[0].pricing_source,"gasterus-internal");
     assert.equal(internalLeg.rows[0].market_code,"SOCCER_1X2_3WAY");
     assert.equal(internalLeg.rows[0].outcome_code,"HOME");
+    const internalMarketBridge = await pool.query(
+      `SELECT provider_market_id,provider_payload
+       FROM sportsbook_v2_markets
+       WHERE provider_event_id=$1 AND provider_market_key=$2`,
+      [internalEventId,"internal:"+internalMarket.marketId]
+    );
+    assert.equal(internalMarketBridge.rowCount,1,
+      "Internal tickets retain the legacy composite market FK through an identity-only bridge.");
+    assert.equal(internalMarketBridge.rows[0].provider_payload.source,"gasterus-internal");
     const internalExposureBeforeSettlement = await pool.query(
       `SELECT stake_total,gross_liability FROM sportsbook_internal_exposure
        WHERE market_id=$1 AND selection_id=$2`,
