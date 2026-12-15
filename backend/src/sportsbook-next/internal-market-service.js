@@ -23,6 +23,8 @@ const FIXTURE_STATUS = "sportsbook:soccer-v4:fixture-status:v1";
 const FIXTURE_HEARTBEAT = "sportsbook:soccer-v4:fixture-heartbeat:v1";
 const SETTLEMENT_STATUS = "sportsbook:settlement:status:v1";
 const SETTLEMENT_HEARTBEAT = "sportsbook:settlement:heartbeat:v1";
+const MODEL_STATUS = "sportsbook:internal-model:status:v1";
+const MODEL_HEARTBEAT = "sportsbook:internal-model:heartbeat:v1";
 const SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const MARKET = Object.freeze({
@@ -242,16 +244,17 @@ export async function getInternalSportsbookReadiness({
         riskReserveBalance < requiredReserve) reasons.push("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT");
   } catch { reasons.push("RISK_RESERVE_ACCOUNT_UNAVAILABLE"); }
 
-  let soccerStatus = null, fixtureStatus = null, settlementStatus = null;
-  let soccerHeartbeat = null, fixtureHeartbeat = null, settlementHeartbeat = null;
+  let soccerStatus = null, fixtureStatus = null, settlementStatus = null, modelStatus = null;
+  let soccerHeartbeat = null, fixtureHeartbeat = null, settlementHeartbeat = null, modelHeartbeat = null;
   try {
     const [ss,sh,fs,fh,ts,th] = await Promise.all([
       redis?.get(SOCCER_STATUS),redis?.get(SOCCER_HEARTBEAT),
       redis?.get(FIXTURE_STATUS),redis?.get(FIXTURE_HEARTBEAT),
-      redis?.get(SETTLEMENT_STATUS),redis?.get(SETTLEMENT_HEARTBEAT)
+      redis?.get(SETTLEMENT_STATUS),redis?.get(SETTLEMENT_HEARTBEAT),
+      redis?.get(MODEL_STATUS),redis?.get(MODEL_HEARTBEAT)
     ]);
     soccerStatus=parseJson(ss); fixtureStatus=parseJson(fs); settlementStatus=parseJson(ts);
-    soccerHeartbeat=sh; fixtureHeartbeat=fh; settlementHeartbeat=th;
+    modelStatus=parseJson(arguments[0]);
   } catch { reasons.push("SPORTSBOOK_WORKER_STATE_UNAVAILABLE"); }
   const maxSoccerAge = 3 * 60 * 60 * 1000;
   if (!heartbeatHealthy(soccerHeartbeat,now,maxSoccerAge) ||
