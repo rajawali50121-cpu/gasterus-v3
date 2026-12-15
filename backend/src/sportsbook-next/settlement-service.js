@@ -25,6 +25,53 @@ function validScore(value) {
   return Number.isInteger(value) && value >= 0;
 }
 
+async function releaseInternalTicketExposure(client, {
+  ticketId, stake, potentialPayout, reason
+}) {
+  assert(["SETTLEMENT","MANUAL_VOID"].includes(reason),500,
+    "Alasan pelepasan exposure internal tidak valid.","SPORTSBOOK_EXPOSURE_RELEASE_REASON_INVALID");
+  assert(Number.isSafeInteger(stake)&&stake>0&&Number.isSafeInteger(potentialPayout)&&potentialPayout>=stake,500,
+    "Nilai exposure tiket tidak valid.","SPORTSBOOK_EXPOSURE_RELEASE_AMOUNT_INVALID");
+  const liability=Math.max(0,potentialPayout-stake);
+  const legs=await client.query(`
+    SELECT l.id AS ticket_leg_id,l.internal_market_id,l.internal_selection_id,
+           s.selection_code
+    FROM sportsbook_v2_ticket_legs l
+    JOIN sportsbook_internal_selections s
+      ON s.id=l.internal_selection_id AND s.market_id=l.internal_market_id
+    WHERE l.ticket_id=$1 AND l.pricing_source='gasterus-internal'
+    ORDER BY l.internal_market_id,s.selection_code,l.id
+    FOR UPDATE OF l,s
+  `,[ticketId]);
+  let released=0;
+  for(const leg of legs.rows){
+    const movement=await client.query(`
+      INSERT INTO sportsbook_internal_exposure_movements(
+        id,ticket_id,ticket_leg_id,market_id,selection_id,
+        stake_released,liability_released,reason
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT(ticket_leg_id) DO NOTHING
+      RETURNING id
+    `,[randomUUID(),ticketId,leg.ticket_leg_id,leg.internal_market_id,
+      leg.internal_selection_id,stake,liability,reason]);
+    if(!movement.rowCount)continue;
+    const updated=await client.query(`
+      UPDATE sportsbook_internal_exposure
+      SET stake_total=stake_total-$3,
+          gross_liability=gross_liability-$4,
+          updated_at=now()
+      WHERE market_id=$1 AND selection_id=$2
+        AND stake_total >= $3 AND gross_liability >= $4
+      RETURNING market_id
+    `,[leg.internal_market_id,leg.internal_selection_id,stake,liability]);
+    assert(updated.rowCount===1,500,
+      "Exposure internal tidak cukup untuk pelepasan; settlement dibatalkan untuk rekonsiliasi.",
+      "SPORTSBOOK_EXPOSURE_RELEASE_UNDERFLOW");
+    released++;
+  }
+  return {legs:released,stakeReleased:released*stake,liabilityReleased:released*liability};
+}
+
 function regularPeriodScore(providerStatus, periodNumber) {
   const periods = Array.isArray(providerStatus?.period_scores)
     ? providerStatus.period_scores
@@ -415,6 +462,10 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       assert(ledger?.duplicate !== true && ledger?.transactionId, 500,
         "Settlement tidak menghasilkan transaksi ledger utama.", "SPORTSBOOK_SETTLEMENT_LEDGER_CONFLICT");
 
+      await releaseInternalTicketExposure(client,{
+        ticketId:ticket.id,stake,potentialPayout,reason:"SETTLEMENT"
+      });
+
       for (const item of evaluation.legStatuses) {
         const payload = evaluation.resultPayloads.find(value => value.legId === item.legId);
         await client.query(`
@@ -724,6 +775,10 @@ export async function ownerVoidRefundPostponedSportsbookTicket({
     assert(refund?.duplicate !== true && refund?.transactionId, 409,
       "Transaksi refund sudah ada; diperlukan rekonsiliasi owner, bukan pengulangan kredit.",
       "SPORTSBOOK_MANUAL_VOID_LEDGER_IDEMPOTENCY_CONFLICT");
+
+    await releaseInternalTicketExposure(client,{
+      ticketId:ticket.id,stake,potentialPayout,reason:"MANUAL_VOID"
+    });
 
     let reserveRelease = null;
     if (unusedReserve > 0) {
