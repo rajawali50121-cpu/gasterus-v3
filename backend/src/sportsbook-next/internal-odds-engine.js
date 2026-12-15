@@ -1,0 +1,133 @@
+import { randomUUID } from "node:crypto";
+
+const SCALE = 1_000_000n;
+const MAX_ODDS = 1000n * SCALE;
+const MARKET_TYPES = new Set(["SOCCER_1X2_3WAY", "SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]);
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function toBps(value, code) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 10_000) fail(code);
+  return BigInt(value);
+}
+
+export function decimalOddsToMicros(value) {
+  const input = String(value ?? "").trim();
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(input);
+  if (!match) fail("INTERNAL_ODDS_FORMAT_INVALID");
+  const result = BigInt(match[1]) * SCALE +
+    BigInt((match[2] || "").padEnd(6, "0") || "0");
+  if (result <= SCALE || result > MAX_ODDS) fail("INTERNAL_ODDS_OUT_OF_RANGE");
+  return result;
+}
+
+function microsToDecimal(value) {
+  const whole = value / SCALE;
+  const fraction = String(value % SCALE).padStart(6, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : String(whole);
+}
+
+function validateSelections(selections, marketType) {
+  if (!MARKET_TYPES.has(marketType)) fail("INTERNAL_MARKET_TYPE_UNSUPPORTED");
+  const expected = marketType === "SOCCER_1X2_3WAY" ? 3 : 2;
+  if (!Array.isArray(selections) || selections.length !== expected) fail("INTERNAL_MARKET_SELECTION_COUNT_INVALID");
+  const keys = new Set();
+  let total = 0;
+  for (const selection of selections) {
+    if (!selection || typeof selection.key !== "string" || !selection.key.trim() ||
+        keys.has(selection.key) || !Number.isFinite(selection.fairProbability) ||
+        selection.fairProbability <= 0 || selection.fairProbability >= 1) {
+      fail("INTERNAL_MARKET_SELECTION_INVALID");
+    }
+    keys.add(selection.key);
+    total += selection.fairProbability;
+  }
+  if (Math.abs(total - 1) > 0.000001) fail("INTERNAL_MARKET_PROBABILITIES_NOT_NORMALIZED");
+  return selections;
+}
+
+/**
+ * Converts internally authored fair probabilities into decimal prices.
+ * Margin is applied proportionally, preserving the relative fair probabilities.
+ */
+export function priceMarket({ marketType, selections, marginBps }) {
+  const rows = validateSelections(selections, marketType);
+  const margin = Number(toBps(marginBps, "INTERNAL_MARGIN_INVALID")) / 10_000;
+  if (margin <= 0 || margin > 0.25) fail("INTERNAL_MARGIN_OUT_OF_RANGE");
+  return rows.map(row => {
+    const odds = 1 / (row.fairProbability * (1 + margin));
+    const micros = BigInt(Math.floor(odds * Number(SCALE)));
+    if (micros <= SCALE || micros > MAX_ODDS) fail("INTERNAL_ODDS_OUT_OF_RANGE");
+    return { key: row.key, fairProbability: row.fairProbability, oddsDecimal: microsToDecimal(micros) };
+  });
+}
+
+/**
+ * Liability adjustment lowers prices on outcomes carrying excessive gross
+ * payout liability and raises prices on under-exposed outcomes, within a
+ * configured probability-shift cap. Exposure is supplied by the internal
+ * ledger/risk service; this function never reads provider odds or balances.
+ */
+export function balanceMarketLiability({
+  marketType, selections, marginBps, exposureBySelection,
+  maxProbabilityShiftBps = 150
+}) {
+  const rows = validateSelections(selections, marketType);
+  const maxShift = Number(toBps(maxProbabilityShiftBps, "INTERNAL_LIABILITY_SHIFT_INVALID")) / 10_000;
+  if (maxShift > 0.05) fail("INTERNAL_LIABILITY_SHIFT_OUT_OF_RANGE");
+  if (!exposureBySelection || typeof exposureBySelection !== "object") fail("INTERNAL_EXPOSURE_REQUIRED");
+  const exposures = rows.map(row => {
+    const value = exposureBySelection[row.key];
+    if (!Number.isSafeInteger(value) || value < 0) fail("INTERNAL_EXPOSURE_INVALID");
+    return value;
+  });
+  const mean = exposures.reduce((sum, value) => sum + value, 0) / exposures.length;
+  const maxDeviation = Math.max(1, ...exposures.map(value => Math.abs(value - mean)));
+  const adjusted = rows.map((row, index) => {
+    const relative = (exposures[index] - mean) / maxDeviation;
+    const shift = relative * maxShift;
+    return { ...row, adjustedProbability: row.fairProbability * (1 + shift) };
+  });
+  const total = adjusted.reduce((sum, row) => sum + row.adjustedProbability, 0);
+  const normalized = adjusted.map(row => ({
+    key: row.key,
+    fairProbability: row.fairProbability,
+    adjustedProbability: row.adjustedProbability / total
+  }));
+  const prices = priceMarket({
+    marketType,
+    marginBps,
+    selections: normalized.map(row => ({ key: row.key, fairProbability: row.adjustedProbability }))
+  });
+  return prices.map(price => ({
+    ...price,
+    fairProbability: normalized.find(row => row.key === price.key).fairProbability,
+    adjustedProbability: normalized.find(row => row.key === price.key).adjustedProbability
+  }));
+}
+
+export function createAutoBetstop({ eventId, reason, incidentType, now = new Date().toISOString() }) {
+  if (typeof eventId !== "string" || !/^sr:sport_event:\\d+$/.test(eventId)) fail("INTERNAL_BETSTOP_EVENT_INVALID");
+  if (!["GOAL", "PENALTY", "RED_CARD", "VAR", "UNKNOWN_INCIDENT"].includes(incidentType)) {
+    fail("INTERNAL_BETSTOP_INCIDENT_INVALID");
+  }
+  if (typeof reason !== "string" || !reason.trim()) fail("INTERNAL_BETSTOP_REASON_REQUIRED");
+  if (!Number.isFinite(Date.parse(now))) fail("INTERNAL_BETSTOP_TIMESTAMP_INVALID");
+  return {
+    id: randomUUID(), eventId, active: true, incidentType,
+    reason: reason.trim().slice(0, 500), createdAt: new Date(now).toISOString()
+  };
+}
+
+export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopActive, oddsStatus, now = Date.now(), oddsExpiresAt }) {
+  if (marketActive !== true || oddsStatus !== "ACTIVE") fail("INTERNAL_MARKET_NOT_ACTIVE");
+  if (!["not_started", "scheduled"].includes(String(eventStatus).toLowerCase())) fail("INTERNAL_EVENT_NOT_PREMATCH");
+  if (betstopActive === true) fail("INTERNAL_BETSTOP_ACTIVE");
+  const expiry = Date.parse(oddsExpiresAt);
+  if (!Number.isFinite(expiry) || expiry <= now) fail("INTERNAL_ODDS_EXPIRED");
+  return true;
+}
