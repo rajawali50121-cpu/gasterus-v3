@@ -24,6 +24,11 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /Serialize incident suspension against ticket acceptance/);
   assert.match(service, /SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=\$1 FOR UPDATE/);
   assert.match(service, /gasterus-internal/);
+  const settlement = await read("../src/sportsbook-next/settlement-service.js");
+  assert.match(settlement, /releaseInternalTicketExposure/);
+  assert.match(settlement, /reason:"SETTLEMENT"/);
+  assert.match(settlement, /reason:"MANUAL_VOID"/);
+  assert.match(settlement, /sportsbook_internal_exposure_movements/);
   assert.doesNotMatch(service, /SportradarClient|revalidateBetPriceWithProvider|oddscomparison/);
 });
 
@@ -60,6 +65,9 @@ test("internal ticket migration is additive and records ownership identity on ea
   assert.match(migration, /pricing_source/);
   assert.match(migration, /sportsbook_v2_ticket_legs_internal_identity_ck/);
   assert.match(migration, /REFERENCES sportsbook_internal_markets/);
+  const exposureMigration = await read("../migrations/067_sportsbook_internal_exposure_release.sql");
+  assert.match(exposureMigration, /ticket_leg_id UUID NOT NULL UNIQUE/);
+  assert.match(exposureMigration, /liability_released BIGINT/);
 });
 
 test("frontend betslip sends internal market and selection identifiers, never provider book identifiers", async () => {
