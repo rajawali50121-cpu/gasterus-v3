@@ -691,9 +691,10 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         `,[marketId,before.id,JSON.stringify({oddsDecimal:before.odds_decimal,grossLiability:before.gross_liability}),
           JSON.stringify(price)]);
       }
+      // Liability repricing must not extend the owner's original odds expiry.
       await client.query(`
         UPDATE sportsbook_internal_markets
-        SET version=version+1,odds_expires_at=now()+interval '5 minutes',updated_at=now()
+        SET version=version+1,updated_at=now()
         WHERE id=$1
       `,[marketId]);
     }
