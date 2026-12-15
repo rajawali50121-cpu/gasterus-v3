@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d13">
+<title>GASTERUS | Internal Sportsbook Markets</title>
+<style>
+:root{color-scheme:dark;--bg:#09111b;--panel:#111e2c;--line:#263a50;--muted:#92a5b8;--text:#ecf3f9;--gold:#e6bd62;--green:#34c786;--red:#f07178}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0,#15283b 0,transparent 40%),var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,Arial,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#0b1420ed;border-bottom:1px solid var(--line);backdrop-filter:blur(12px);padding:14px clamp(14px,3vw,34px);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-weight:900;letter-spacing:.08em;color:var(--gold)}.nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.button{border:1px solid #405974;border-radius:8px;background:#17283a;color:var(--text);padding:9px 13px;font-weight:700;cursor:pointer;text-decoration:none}.button.primary{background:var(--gold);border-color:var(--gold);color:#1a160b}.button.danger{border-color:#743840;color:#ffb9bd;background:#351c22}.button:disabled{opacity:.5;cursor:not-allowed}
+main{max-width:1380px;margin:0 auto;padding:26px clamp(14px,3vw,34px) 70px}.heading{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:20px}.heading h1{font-size:clamp(22px,4vw,32px);margin:0 0 5px}.muted{color:var(--muted)}.status{border:1px solid var(--line);border-radius:999px;padding:7px 11px;font-size:12px}
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(340px,.75fr);gap:16px;align-items:start}.panel{background:linear-gradient(160deg,#142438,#0e1a28);border:1px solid var(--line);border-radius:15px;padding:18px;box-shadow:0 15px 40px #0003;margin-bottom:16px}.panel h2{font-size:17px;margin:0 0 5px}.panel p{margin:0 0 15px;color:var(--muted);font-size:12px}
+form{display:grid;gap:12px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.field{display:grid;gap:6px}.field.full{grid-column:1/-1}label{font-size:12px;color:#b8c7d5}input,select{width:100%;min-height:41px;background:#081421;border:1px solid #36506b;border-radius:8px;padding:9px 11px;color:var(--text);font:inherit}input:focus,select:focus{outline:2px solid #d2a94877;border-color:var(--gold)}.probabilities{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.probabilities.two{grid-template-columns:repeat(2,minmax(0,1fr))}.hint{font-size:11px;color:var(--muted)}.actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.feed-list{display:grid;gap:9px;max-height:450px;overflow:auto}.fixture{border:1px solid var(--line);border-radius:10px;padding:11px;background:#0a1725}.fixture strong{display:block;font-size:13px}.fixture small{color:var(--muted)}.fixture.selected{border-color:var(--gold);box-shadow:inset 3px 0 var(--gold)}.fixture button{margin-top:8px}
+.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:650px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);font-size:12px;vertical-align:top}th{font-size:10px;letter-spacing:.06em;color:var(--gold)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#07121e;border:1px solid var(--line);border-radius:8px;padding:12px;font-size:11px;max-height:300px;overflow:auto;color:#c5d9ec}
+.notice{padding:12px;border:1px solid #665426;background:#2a2415;border-radius:9px;color:#f3d88f;font-size:12px;margin-bottom:16px}.empty{padding:16px;border:1px dashed #385069;border-radius:10px;color:var(--muted);text-align:center}.tag{display:inline-block;border:1px solid #39516a;border-radius:999px;padding:3px 7px;color:#c6d4e2;font-size:10px;margin:2px}.tag.ok{border-color:#27674d;color:#83e0b8}.tag.warn{border-color:#755b2b;color:#e6ca84}.tag.bad{border-color:#71363b;color:#ffafb3}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.heading{align-items:start;flex-direction:column}}@media(max-width:550px){.fields{grid-template-columns:1fr}.probabilities{grid-template-columns:1fr}.probabilities.two{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}}
+</style>
+<script src="api.js?v=20261012-admin-api"></script>
+</head>
+<body>
+<header><div class="brand">GASTERUS · SPORTSBOOK ENGINE</div><nav class="nav"><a class="button" href="console.html">OWNER CONSOLE</a><a class="button" href="bets.html">BETTING HISTORY</a><button class="button" id="refresh" type="button">REFRESH</button><button class="button danger" id="logout" type="button">KELUAR</button></nav></header>
+<main>
+  <div class="heading"><div><h1>Internal Odds & Market Desk</h1><div class="muted">Penerbitan harga prematch buatan GASTERUS. Feed Soccer v4 hanya memasok fixture, timeline dan hasil.</div></div><div class="status" id="readiness">Memeriksa readiness…</div></div>
+  <div class="notice">Harga yang diterbitkan adalah harga internal. Input probabilitas fair harus berasal dari model/risk desk yang tervalidasi; engine akan menerapkan margin dan liability balancing. Market tetap tidak dapat menerima taruhan saat worker, reserve, settlement, fixture atau hasil tidak sehat.</div>
+  <section class="grid">
+    <div>
+      <section class="panel">
+        <h2>Terbitkan market</h2><p>Pilih fixture terkonfirmasi, jenis market, line dan fair probability. Odds akhir dihitung oleh mesin GASTERUS.</p>
+        <form id="marketForm">
+          <div class="field"><label for="fixture">Pertandingan Soccer v4</label><select id="fixture" required><option value="">Memuat fixture…</option></select></div>
+          <div class="fields">
+            <div class="field"><label for="marketCode">Market</label><select id="marketCode"><option value="SOCCER_1X2_3WAY">1X2 (3-way)</option><option value="SOCCER_ASIAN_HANDICAP_2WAY">Asian Handicap (2-way)</option><option value="SOCCER_TOTALS_2WAY">Over / Under (2-way)</option></select></div>
+            <div class="field"><label for="periodCode">Periode</label><select id="periodCode"><option value="FT">Full Time</option><option value="HT">Half Time</option></select></div>
+            <div class="field"><label for="lineValue">Line (untuk AH / O-U)</label><input id="lineValue" type="number" step="0.25" min="-20" max="20" placeholder="Contoh: -0.5 atau 2.5"></div>
+            <div class="field"><label for="marginBps">Margin (basis points)</label><input id="marginBps" type="number" min="1" max="2500" step="1" value="500" required></div>
+            <div class="field"><label for="expirySeconds">Masa berlaku odds (detik)</label><input id="expirySeconds" type="number" min="30" max="900" step="1" value="300" required></div>
+          </div>
+          <div id="probabilityFields"></div>
+          <div class="hint">Jumlah fair probability harus tepat 1.000000. Line kuartal seperti -0.25, +0.75, dan 2.25 didukung untuk settlement half-win / half-loss.</div>
+          <div class="actions"><button class="button primary" id="publish" type="submit">HITUNG & TERBITKAN ODDS</button><button class="button" id="clearForm" type="reset">RESET</button></div>
+        </form>
+      </section>
+      <section class="panel"><h2>Hasil kalkulasi odds</h2><p>Output terakhir engine internal termasuk harga final setiap selection.</p><pre id="result">Belum ada market yang diterbitkan.</pre></section>
+    </div>
+    <div>
+      <section class="panel"><h2>Fixture terkonfirmasi</h2><p>Fixture ditampilkan hanya jika Soccer v4 mengonfirmasi waktu mulai dan pertandingan belum melewati batas prematch.</p><div class="feed-list" id="fixtureList"><div class="empty">Memuat fixture…</div></div></section>
+      <section class="panel"><h2>Event betstop aktif</h2><p>Betstop goal, penalty, red card, VAR atau incident berbahaya harus dibuka hanya setelah review; odds lama tidak diaktifkan otomatis.</p><div id="betstopList"><div class="empty">Memuat status…</div></div></section>
+    </div>
+  </section>
+  <section class="panel"><h2>Internal markets aktif</h2><p>Daftar harga yang dipublikasikan di database GASTERUS. Odds expired/suspended tidak dapat dipasang.</p><div class="table-wrap"><table><thead><tr><th>PERTANDINGAN</th><th>MARKET</th><th>PERIODE / LINE</th><th>SELECTION</th><th>ODDS</th><th>STATUS</th></tr></thead><tbody id="marketRows"><tr><td colspan="6">Memuat data…</td></tr></tbody></table></div></section>
+</main>
+<script>
+'use strict';
+(()=>{
+const $=id=>document.getElementById(id);
+const codeLabels={HOME:'Home',DRAW:'Draw',AWAY:'Away',HOME_HANDICAP:'Home AH',AWAY_HANDICAP:'Away AH',OVER:'Over',UNDER:'Under'};
+const definitions={
+  SOCCER_1X2_3WAY:['HOME','DRAW','AWAY'],
+  SOCCER_ASIAN_HANDICAP_2WAY:['HOME_HANDICAP','AWAY_HANDICAP'],
+  SOCCER_TOTALS_2WAY:['OVER','UNDER']
+};
+let fixtures=[],snapshot=null,selectedEvent='';
+const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const date=value=>value?new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short'}):'—';
+function probabilities(){
+ const keys=definitions[$('marketCode').value]||[];
+ $('probabilityFields').innerHTML='<div class="field"><label>Fair probability tiap selection</label></div><div class="probabilities '+(keys.length===2?'two':'')+'">'+keys.map((key,index)=>'<div class="field"><label for="prob-'+key+'">'+esc(codeLabels[key])+' · '+key+'</label><input required id="prob-'+key+'" type="number" min="0.000001" max="0.999999" step="0.000001" placeholder="0.000000"></div>').join('')+'</div>';
+ $('lineValue').disabled=$('marketCode').value==='SOCCER_1X2_3WAY';
+ if($('lineValue').disabled)$('lineValue').value='';
+}
+function renderFixtures(){
+ const list=$('fixtureList');
+ if(!fixtures.length){list.innerHTML='<div class="empty">Belum ada fixture prematch terkonfirmasi dari Soccer v4.</div>';$('fixture').innerHTML='<option value="">Tidak ada fixture</option>';return;}
+ $('fixture').innerHTML='<option value="">Pilih pertandingan…</option>'+fixtures.map(x=>'<option value="'+esc(x.providerEventId)+'">'+esc(x.home+' vs '+x.away)+' · '+esc(date(x.scheduledAt))+'</option>').join('');
+ if(fixtures.some(x=>x.providerEventId===selectedEvent))$('fixture').value=selectedEvent;
+ list.innerHTML=fixtures.map(x=>'<article class="fixture '+(x.providerEventId===selectedEvent?'selected':'')+'"><strong>'+esc(x.home+' vs '+x.away)+'</strong><small>'+esc(x.competition||'Soccer')+' · '+esc(date(x.scheduledAt))+'</small><div><span class="tag '+(x.startTimeConfirmed?'ok':'warn')+'">'+(x.startTimeConfirmed?'TIME CONFIRMED':'UNCONFIRMED')+'</span><span class="tag">'+x.internalMarketCount+' market</span>'+(x.betstopActive?'<span class="tag bad">BETSTOP</span>':'')+'</div><button class="button" type="button" data-select-event="'+esc(x.providerEventId)+'">PILIH FIXTURE</button></article>').join('');
+}
+function renderMarkets(){
+ const rows=(snapshot?.events||[]).flatMap(event=>(event.markets||[]).flatMap(market=>(market.books||[]).flatMap(book=>(book.outcomes||[]).map(outcome=>({event,market,book,outcome})))));
+ $('marketRows').innerHTML=rows.map(({event,market,outcome})=>'<tr><td>'+esc(event.home+' vs '+event.away)+'</td><td>'+esc(market.name||market.id)+'</td><td>'+esc(market.periodCode||'FT')+' / '+esc(outcome.line??market.lineValue??'—')+'</td><td>'+esc(outcome.name||outcome.type)+'</td><td><strong>'+Number(outcome.oddsDecimal).toFixed(3)+'</strong></td><td><span class="tag '+(outcome.bettable?'ok':'warn')+'">'+(outcome.bettable?'BETTABLE':'CLOSED / SUSPENDED')+'</span></td></tr>').join('')||'<tr><td colspan="6">Belum ada internal market yang diterbitkan.</td></tr>';
+ const stops=(fixtures||[]).filter(x=>x.betstopActive);
+ $('betstopList').innerHTML=stops.map(x=>'<article class="fixture"><strong>'+esc(x.home+' vs '+x.away)+'</strong><small>'+esc(date(x.scheduledAt))+'</small><button class="button danger" data-clear-stop="'+esc(x.providerEventId)+'">REVIEW & CLEAR BETSTOP</button></article>').join('')||'<div class="empty">Tidak ada betstop aktif pada fixture prematch.</div>';
+}
+async function load(){
+ $('refresh').disabled=true;
+ try{
+  await ASEAN_API.refreshCsrf();
+  const [readiness,fixtureRows,events]=await Promise.all([
+   ASEAN_API.request('/admin-api/owner/sportsbook/v2/readiness'),
+   ASEAN_API.request('/admin-api/owner/sportsbook/v2/fixtures?limit=150'),
+   ASEAN_API.request('/admin-api/owner/sportsbook/v2/events')
+  ]);
+  fixtures=fixtureRows||[];snapshot=events||null;
+  const ready=readiness.enabled===true;
+  $('readiness').textContent=ready?'BET ACCEPTANCE READY':'BETTING DISABLED · '+(readiness.reasons||[]).join(', ');
+  $('readiness').style.color=ready?'var(--green)':'var(--red)';
+  renderFixtures();renderMarkets();
+ }catch(error){$('readiness').textContent='API ERROR · '+error.message;$('readiness').style.color='var(--red)';}
+ finally{$('refresh').disabled=false;}
+}
+$('marketCode').addEventListener('change',probabilities);
+$('fixture').addEventListener('change',()=>{selectedEvent=$('fixture').value;renderFixtures();});
+$('fixtureList').addEventListener('click',event=>{
+ const button=event.target.closest('[data-select-event]');if(!button)return;
+ selectedEvent=button.dataset.selectEvent;$('fixture').value=selectedEvent;renderFixtures();
+});
+$('marketForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const marketCode=$('marketCode').value,keys=definitions[marketCode]||[];
+ const selections=keys.map(key=>({selectionCode:key,fairProbability:Number($('prob-'+key).value)}));
+ const payload={
+  providerEventId:$('fixture').value,marketCode,periodCode:$('periodCode').value,
+  lineValue:$('lineValue').value===''?null:Number($('lineValue').value),
+  marginBps:Number($('marginBps').value),expirySeconds:Number($('expirySeconds').value),selections
+ };
+ $('publish').disabled=true;$('publish').textContent='MEMPROSES…';
+ try{
+  const result=await ASEAN_API.request('/admin-api/owner/sportsbook/v2/internal-markets',{method:'POST',body:JSON.stringify(payload)});
+  $('result').textContent=JSON.stringify(result,null,2);
+  await load();
+ }catch(error){$('result').textContent='GAGAL: '+error.message;}
+ finally{$('publish').disabled=false;$('publish').textContent='HITUNG & TERBITKAN ODDS';}
+});
+$('marketForm').addEventListener('reset',()=>setTimeout(probabilities,0));
+$('betstopList').addEventListener('click',async event=>{
+ const button=event.target.closest('[data-clear-stop]');if(!button)return;
+ const reason=prompt('Masukkan alasan review minimal 20 karakter. Market akan tetap suspended sampai harga baru diterbitkan.');
+ if(!reason)return;
+ try{
+  const result=await ASEAN_API.request('/admin-api/owner/sportsbook/v2/betstops/clear',{method:'POST',body:JSON.stringify({eventId:button.dataset.clearStop,reason})});
+  $('result').textContent=JSON.stringify(result,null,2);await load();
+ }catch(error){$('result').textContent='GAGAL: '+error.message;}
+});
+$('refresh').addEventListener('click',load);
+$('logout').addEventListener('click',async()=>{await ASEAN_API.request('/admin-api/owner/logout',{method:'POST',body:'{}'}).catch(()=>{});location.href='index.html';});
+probabilities();load();
+})();
+</script>
+</body>
+</html>

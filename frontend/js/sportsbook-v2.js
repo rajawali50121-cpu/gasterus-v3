@@ -592,10 +592,12 @@ function makeLeg(event,market,book,outcome){
     providerMarketKey:market.key,
     providerBookId:book.id,
     providerSelectionKey:outcome.selectionKey,
+    internalMarketId:outcome.internalMarketId,
+    internalSelectionId:outcome.internalSelectionId,
     expectedOdds:String(outcome.oddsDecimal),
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:marketDisplayName(market),
-    bookLabel:book.name||book.id,
+    bookLabel:book.name||"GASTERUS Internal",
     selectionLabel:`${outcomeDisplayName(outcome,event)}${lineLabel}`
   };
 }
@@ -704,12 +706,12 @@ async function submitTicket(){
   const summary=preview();
   if(!summary||!summary.withinLimits||!selectedLegs.size)return;
   if(!localStorage.getItem("gasterus_token")){window.location.href="/index.html?redirect=%2Fsportsbook";return;}
-  submitBet.disabled=true;submitBet.textContent="Memeriksa snapshot odds…";
-  betslipStatus.textContent="Memeriksa harga langsung ke Sportradar, status event/market, batas risiko dan saldo.";
+  submitBet.disabled=true;submitBet.textContent="Memeriksa odds GASTERUS…";
+  betslipStatus.textContent="Memeriksa odds internal, status pertandingan, betstop, batas risiko, saldo dan cadangan payout.";
   const requestPayload={
     stake:summary.stake,
-    legs:[...selectedLegs.values()].map(({providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds})=>({
-      providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds
+    legs:[...selectedLegs.values()].map(({providerEventId,internalMarketId,internalSelectionId,expectedOdds})=>({
+      providerEventId,internalMarketId,internalSelectionId,expectedOdds
     }))
   };
   const fingerprint=JSON.stringify(requestPayload);
@@ -785,7 +787,7 @@ async function refreshSnapshot({background=false}={}){
         ?(!horizonComplete
           ?`Ada ${allEvents.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
           :betAcceptanceEnabled
-            ?"Feed Sportradar tersinkron. Harga ditampilkan dari snapshot provider; setiap tiket divalidasi ulang dan settlement ditangani mesin internal GASTERUS."
+            ?"Feed fixture Soccer v4 tersinkron. Harga dihitung dan diterbitkan oleh mesin odds internal GASTERUS; setiap tiket divalidasi ulang terhadap harga aktif dan settlement ditangani ledger internal."
             :"Odds tersedia. Penerimaan taruhan menunggu seluruh pemeriksaan keamanan dan risiko.")
         :snapshot.quotaLimited
           ?"Feed belum lengkap karena batas kuota Sportradar. Snapshot parsial tidak dipublikasikan."
@@ -795,7 +797,7 @@ async function refreshSnapshot({background=false}={}){
       if(!betAcceptanceEnabled&&betAcceptanceReasons.length)notice.textContent+=` Alasan: ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
       renderBetslip();
       betslipStatus.textContent=betAcceptanceEnabled
-        ?"Server memvalidasi harga langsung ke Sportradar saat tiket dikirim; hasil dan pembayaran ditangani mesin settlement internal GASTERUS."
+        ?"Server mengunci harga internal terbaru, memvalidasi betstop, saldo dan cadangan risiko sebelum mencatat tiket secara atomik."
         :`Taruhan terkunci. ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`;
       restoreTicketConfirmation();
       return true;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart } from "../src/sportsbook-next/soccer-v4-client.js";
+import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
 import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
@@ -498,4 +499,122 @@ test("Soccer v4 rejects a polling cadence that exceeds remaining rolling quota",
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true",
     SPORTRADAR_SOCCER_POLL_MINUTES: "90"
   }), /exactly 60 minutes/);
+});
+
+
+test("fixture quota reserve defaults to 20 percent while protecting result monitoring", () => {
+  const config = loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED: "true",
+    SPORTRADAR_SOCCER_API_KEY: "test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
+    SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
+  });
+  assert.equal(config.resultsReserveCallsPer30Days, 160);
+});
+
+test("fixture quota reservations cannot consume the result settlement reserve", async () => {
+  let captured;
+  const stubRedis = {
+    async eval(script, args) {
+      captured = args;
+      return [1, 11, 800];
+    }
+  };
+  await reserveSoccerV4Call(stubRedis, {
+    maxCallsPer30Days: 800,
+    initialCallsUsed30Days: 10,
+    resultsReserveCallsPer30Days: 160
+  }, 1000, { purpose: "feed" });
+  assert.equal(captured.arguments[5], "feed");
+  assert.equal(captured.arguments[6], "160");
+});
+
+test("Soccer v4 daily schedules use the documented schedules endpoint and validate dates", async () => {
+  let requestedUrl = "";
+  let beforeRequestCount = 0;
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, {
+    beforeRequest: async () => { beforeRequestCount += 1; },
+    fetchImpl: async (url, init) => {
+      requestedUrl = String(url);
+      assert.equal(init.headers["x-api-key"], "test-key");
+      return new Response(JSON.stringify({ schedules: [] }), {
+        status: 200, headers: { "content-type": "application/json", "cache-control": "max-age=1" }
+      });
+    }
+  });
+  const result = await client.getDailySchedules("2026-12-15", { start: 0, limit: 200 });
+  assert.match(requestedUrl, /\/schedules\/2026-12-15\/schedules\.json\?start=0&limit=200$/);
+  assert.equal(result.metadata.pageResultCount, 0);
+  assert.equal(beforeRequestCount, 1);
+  await assert.rejects(() => client.getDailySchedules("not-a-date"), /SOCCER_V4_DATE_INVALID/);
+});
+
+test("Soccer v4 Live Timelines returns the complete live match timeline snapshot", async () => {
+  let requestedUrl = "";
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, {
+    fetchImpl: async url => {
+      requestedUrl = String(url);
+      return new Response(JSON.stringify({ sport_events: [{
+        sport_event_timeline: { id: "sr:sport_event:12345" },
+        sport_event_status: { status: "live" },
+        timeline: [{ id: 10, type: "goal" }]
+      }]}), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  const result = await client.getLiveTimelines();
+  assert.match(requestedUrl, /\/schedules\/live\/timelines\.json$/);
+  assert.equal(result.body.sport_events[0].timeline[0].type, "goal");
+});
+
+test("Soccer v4 Live Timelines Delta reads the documented live delta response", async () => {
+  let requestedUrl = "";
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, {
+    fetchImpl: async url => {
+      requestedUrl = String(url);
+      return new Response(JSON.stringify({ sport_events: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  const result = await client.getLiveTimelinesDelta();
+  assert.match(requestedUrl, /\/schedules\/live\/timelines_delta\.json$/);
+  assert.deepEqual(result.body.sport_events, []);
+});
+
+test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous incidents", () => {
+  const rows = normalizeSoccerV4TimelineItems({
+    sport_events: [{
+      sport_event_timeline_delta: { id: "sr:sport_event:12345", start_time: "2026-12-15T10:00:00Z" },
+      sport_event_status: {
+        status: "live",
+        match_situation: { status: "dangerous", updated_at: "2026-12-15T10:20:00Z" }
+      },
+      timeline: [
+        { id: 1, type: "goal" },
+        { id: 2, type: "card", card_description: "red_card" },
+        { id: 3, type: "video_assistant_referee", description: "no_goal" },
+        { id: 4, type: "penalty", method: "penalty" }
+      ]
+    }]
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].eventId, "sr:sport_event:12345");
+  assert.deepEqual(rows[0].timeline.map(classifySoccerV4TimelineIncident).map(x => x.incidentType),
+    ["GOAL", "RED_CARD", "VAR", "PENALTY"]);
+  assert.equal(classifySoccerV4MatchSituation(rows[0].status).incidentType, "UNKNOWN_INCIDENT");
 });

@@ -10,6 +10,9 @@ import {
   __sportsbookBetting
 } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
+import {
+  createInternalSportsbookMarket, createInternalSportsbookTicket
+} from "../src/sportsbook-next/internal-market-service.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
   Boolean(process.env.DATABASE_URL || process.env.DATABASE_URL_OVERRIDE);
@@ -78,7 +81,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       await postSystemTransfer(client, {
         fromCode: sourceCode,
         toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
-        amount: 30_000,
+        amount: 40_000,
         type: "TEST_SPORTSBOOK_RISK_RESERVE_FUNDING",
         referenceType: "SPORTSBOOK_TEST_FUNDING",
         referenceId: suffix,
@@ -385,6 +388,183 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(Number(afterChangedOdds.rows[0].current_balance), Number(beforeChangedOdds.rows[0].current_balance));
     const acceptanceLedger = await verifyLedger(pool);
     assert.equal(acceptanceLedger.balanced, true, JSON.stringify(acceptanceLedger));
+
+    // Exercise the actual GASTERUS-owned price publication and member bet path
+    // against PostgreSQL. No Odds Comparison client, price rows or bookmaker mapping
+    // are supplied to this path.
+    const internalEventId = `sr:sport_event:${Date.now()}9002`;
+    const internalScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+    eventIds.push(internalEventId);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Internal Home','Internal Away',now(),$3::jsonb)`,
+      [internalEventId,internalScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const internalMarket = await createInternalSportsbookMarket({
+      actorId: memberId,
+      input: {
+        providerEventId: internalEventId,
+        marketCode: "SOCCER_1X2_3WAY",
+        periodCode: "FT",
+        marginBps: 500,
+        expirySeconds: 300,
+        selections: [
+          {selectionCode:"HOME",fairProbability:0.5},
+          {selectionCode:"DRAW",fairProbability:0.25},
+          {selectionCode:"AWAY",fairProbability:0.25}
+        ]
+      }
+    });
+    assert.equal(internalMarket.selections.length,3);
+    assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
+    const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
+    const expectedInternalPayout = Math.floor(10_000 * Number(homeSelection.oddsDecimal));
+    await tx(async client=>{
+      await postTransfer(client,{
+        memberId,systemCode:sourceCode,memberDelta:10_000,
+        type:"TEST_INTERNAL_SPORTSBOOK_MEMBER_FUNDING",
+        referenceType:"SPORTSBOOK_TEST_FUNDING",referenceId:suffix,
+        idempotencyKey:`sportsbook-test:${suffix}:internal-member-fund`,
+        actorId
+      });
+    });
+    const internalSession = {
+      userId:memberId,
+      createdAt:new Date(Date.now()-10_000).toISOString()
+    };
+    const internalEnv = {
+      ...acceptanceEnv,
+      SPORTSBOOK_BET_ACCEPTANCE_ENABLED:"true",
+      SPORTSBOOK_SETTLEMENT_ENABLED:"true",
+      SPORTRADAR_SOCCER_ENABLED:"true",
+      SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS:"800",
+      SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE:"0",
+      SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED:"true"
+    };
+    const internalNow = new Date().toISOString();
+    const internalReadinessValues = new Map([
+      ["sportsbook:soccer-v4:status:v1",JSON.stringify({cycleComplete:true})],
+      ["sportsbook:soccer-v4:worker-heartbeat:v1",internalNow],
+      ["sportsbook:soccer-v4:fixture-status:v1",JSON.stringify({healthy:true,complete:true,events:1,incidents:0})],
+      ["sportsbook:soccer-v4:fixture-heartbeat:v1",internalNow],
+      ["sportsbook:settlement:status:v1",JSON.stringify({healthy:true,summary:{liquidityBlocked:0}})],
+      ["sportsbook:settlement:heartbeat:v1",internalNow],
+      ["sportsbook:internal-model:status:v1",JSON.stringify({healthy:true})],
+      ["sportsbook:internal-model:heartbeat:v1",internalNow]
+    ]);
+    const internalReadinessRedis = {
+      get:async key=>internalReadinessValues.get(key)??null,
+      eval:async()=>[0]
+    };
+    const internalInput = {
+      stake:10_000,
+      idempotencyKey:`sportsbook-internal:${suffix}:one`,
+      legs:[{
+        providerEventId:internalEventId,
+        internalMarketId:internalMarket.marketId,
+        internalSelectionId:homeSelection.internalSelectionId,
+        expectedOdds:homeSelection.oddsDecimal
+      }]
+    };
+    const internalAccepted = await createInternalSportsbookTicket(
+      internalSession,internalInput,{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
+    );
+    fixtureTickets.push(internalAccepted.id);
+    assert.equal(internalAccepted.status,"OPEN");
+    assert.equal(internalAccepted.duplicate,false);
+    assert.equal(internalAccepted.stake,10_000);
+    assert.equal(internalAccepted.potentialPayout,expectedInternalPayout);
+    assert.equal(internalAccepted.balanceBefore,10_000);
+    assert.equal(internalAccepted.balanceAfter,0);
+    const internalLeg = await pool.query(
+      `SELECT internal_market_id,internal_selection_id,pricing_source,market_code,
+              outcome_code,settlement_rule,line_value,period_code
+       FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1`,
+      [internalAccepted.id]
+    );
+    assert.equal(internalLeg.rows[0].internal_market_id,internalMarket.marketId);
+    assert.equal(internalLeg.rows[0].internal_selection_id,homeSelection.internalSelectionId);
+    assert.equal(internalLeg.rows[0].pricing_source,"gasterus-internal");
+    assert.equal(internalLeg.rows[0].market_code,"SOCCER_1X2_3WAY");
+    assert.equal(internalLeg.rows[0].outcome_code,"HOME");
+    const internalMarketBridge = await pool.query(
+      `SELECT provider_market_id,provider_payload
+       FROM sportsbook_v2_markets
+       WHERE provider_event_id=$1 AND provider_market_key=$2`,
+      [internalEventId,"internal:"+internalMarket.marketId]
+    );
+    assert.equal(internalMarketBridge.rowCount,1,
+      "Internal tickets retain the legacy composite market FK through an identity-only bridge.");
+    assert.equal(internalMarketBridge.rows[0].provider_payload.source,"gasterus-internal");
+    const internalExposureBeforeSettlement = await pool.query(
+      `SELECT stake_total,gross_liability FROM sportsbook_internal_exposure
+       WHERE market_id=$1 AND selection_id=$2`,
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.equal(Number(internalExposureBeforeSettlement.rows[0].stake_total),10_000);
+    assert.equal(Number(internalExposureBeforeSettlement.rows[0].gross_liability),expectedInternalPayout-10_000);
+    const internalMemberBalance = async () => {
+      const result=await pool.query("SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[memberId]);
+      return Number(result.rows[0].current_balance);
+    };
+    assert.equal(await internalMemberBalance(),0);
+    const internalDuplicate = await createInternalSportsbookTicket(
+      internalSession,{...internalInput},{env:{...internalEnv,SPORTSBOOK_BET_ACCEPTANCE_ENABLED:"false"}}
+    );
+    assert.equal(internalDuplicate.duplicate,true);
+    assert.equal(internalDuplicate.id,internalAccepted.id);
+    assert.equal(await internalMemberBalance(),0);
+    const internalTicketTransactions = await pool.query(
+      `SELECT transaction_type FROM ledger_transactions
+       WHERE reference_type='SPORTSBOOK_TICKET' AND reference_id=$1
+       ORDER BY transaction_type`,
+      [internalAccepted.id]
+    );
+    assert.deepEqual(internalTicketTransactions.rows.map(row=>row.transaction_type),[
+      "SPORTSBOOK_BET_PLACED","SPORTSBOOK_PAYOUT_RESERVE"
+    ]);
+    const internalRiskReserved = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE account_code=$1",
+      [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]
+    );
+    assert.ok(Number(internalRiskReserved.rows[0].current_balance)>=0);
+
+    // Re-publishing the same market changes its current price. A stale price must
+    // be rejected before any second balance mutation.
+    const repricedMarket = await createInternalSportsbookMarket({
+      actorId:memberId,
+      input:{
+        providerEventId:internalEventId,marketCode:"SOCCER_1X2_3WAY",
+        periodCode:"FT",marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"HOME",fairProbability:0.52},
+          {selectionCode:"DRAW",fairProbability:0.24},
+          {selectionCode:"AWAY",fairProbability:0.24}
+        ]
+      }
+    });
+    const repricedHome = repricedMarket.selections.find(item=>item.key==="HOME");
+    assert.notEqual(repricedHome.oddsDecimal,homeSelection.oddsDecimal);
+    await tx(async client=>{
+      await postTransfer(client,{
+        memberId,systemCode:sourceCode,memberDelta:10_000,
+        type:"TEST_INTERNAL_SPORTSBOOK_STALE_PRICE_FUNDING",
+        referenceType:"SPORTSBOOK_TEST_FUNDING",referenceId:suffix,
+        idempotencyKey:`sportsbook-test:${suffix}:stale-price-fund`,actorId
+      });
+    });
+    await assert.rejects(
+      createInternalSportsbookTicket(internalSession,{
+        ...internalInput,idempotencyKey:`sportsbook-internal:${suffix}:stale-price`
+      },{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("SPORTSBOOK_PRICE_CHANGED")
+    );
+    assert.equal(await internalMemberBalance(),10_000,
+      "A stale internal price must not debit the member balance.");
+    const finalInternalLedger = await verifyLedger(pool);
+    assert.equal(finalInternalLedger.balanced,true,JSON.stringify(finalInternalLedger));
 
     async function addEvent(label, { status = "closed", home = 2, away = 1, matchStatus = "ended", marketId = "sr:market:1" } = {}) {
       const eventId = `sr:sport_event:${Date.now()}${++eventCounter}`;
@@ -825,6 +1005,69 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(second.settled, 0);
     assert.equal(afterDuplicate.rows[0].count, beforeDuplicate.rows[0].count);
+
+    // Final Soccer v4 result closes the GASTERUS-priced ticket through the same
+    // atomic settlement worker path used in production.
+    const internalResult = await persistSoccerResultRevisions([{
+      eventId:internalEventId,
+      source:"sportradar-soccer-v4",
+      status:"closed",
+      homeScore:2,
+      awayScore:1,
+      verified:true,
+      providerGeneratedAt:new Date(Date.now()+1_000).toISOString(),
+      scorePeriod:"NORMAL_TIME",
+      payload:{
+        sport_event:{id:internalEventId},
+        sport_event_status:{status:"closed",match_status:"ended",home_score:2,away_score:1}
+      }
+    }]);
+    assert.equal(internalResult.verified,1);
+    const balanceBeforeInternalSettlement = await internalMemberBalance();
+    const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
+    assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
+    const settledInternal = await pool.query(
+      `SELECT t.status,t.settled_at,r.payout_amount
+       FROM sportsbook_v2_tickets t
+       JOIN LATERAL (
+         SELECT payout_amount FROM sportsbook_v2_settlement_revisions
+         WHERE ticket_id=t.id ORDER BY revision_no DESC LIMIT 1
+       ) r ON TRUE
+       WHERE t.id=$1`,
+      [internalAccepted.id]
+    );
+    assert.equal(settledInternal.rows[0].status,"WON");
+    assert.equal(Number(settledInternal.rows[0].payout_amount),expectedInternalPayout);
+    assert.ok(settledInternal.rows[0].settled_at);
+    const internalExposureAfterSettlement = await pool.query(
+      `SELECT stake_total,gross_liability FROM sportsbook_internal_exposure
+       WHERE market_id=$1 AND selection_id=$2`,
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.equal(Number(internalExposureAfterSettlement.rows[0].stake_total),0);
+    assert.equal(Number(internalExposureAfterSettlement.rows[0].gross_liability),0);
+    const internalExposureMovement = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM sportsbook_internal_exposure_movements
+       WHERE ticket_id=$1 AND ticket_leg_id=(SELECT id FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1)`,
+      [internalAccepted.id]
+    );
+    assert.equal(internalExposureMovement.rows[0].count,1);
+    const memberAfterInternalPayout = await internalMemberBalance();
+    assert.equal(memberAfterInternalPayout,balanceBeforeInternalSettlement+expectedInternalPayout);
+    const settlementCount = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(settlementCount.rows[0].count,1);
+    const internalSettlementReplay = await settleReadySportsbookTickets({limit:50,actorId});
+    assert.equal(internalSettlementReplay.settled,0);
+    const settlementCountAfterReplay = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(settlementCountAfterReplay.rows[0].count,1);
+    const finalVerifiedLedger = await verifyLedger(pool);
+    assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
   } finally {
     // The CI database is disposable. Keep its append-only audit and ledger evidence intact.
     await closeDatabase();

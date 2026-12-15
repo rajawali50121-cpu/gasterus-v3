@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  decimalOddsToMicros, priceMarket, balanceMarketLiability,
+  createAutoBetstop, assertMarketAcceptingBets
+} from "../src/sportsbook-next/internal-odds-engine.js";
+
+const oneXTwo = [
+  { key: "HOME", fairProbability: 0.5 },
+  { key: "DRAW", fairProbability: 0.25 },
+  { key: "AWAY", fairProbability: 0.25 }
+];
+
+test("decimal odds parser uses exact six-decimal integer representation", () => {
+  assert.equal(decimalOddsToMicros("2.125"), 2_125_000n);
+  assert.throws(() => decimalOddsToMicros("1.00"), { code: "INTERNAL_ODDS_OUT_OF_RANGE" });
+  assert.throws(() => decimalOddsToMicros("2.1234567"), { code: "INTERNAL_ODDS_FORMAT_INVALID" });
+});
+
+test("internal 1X2 prices apply a bounded proportional margin", () => {
+  const prices = priceMarket({ marketType: "SOCCER_1X2_3WAY", selections: oneXTwo, marginBps: 500 });
+  assert.deepEqual(prices.map(row => row.key), ["HOME", "DRAW", "AWAY"]);
+  assert.ok(Number(prices[0].oddsDecimal) < 2);
+  assert.equal(prices[1].oddsDecimal, prices[2].oddsDecimal);
+});
+
+test("Asian handicap and totals support two-outcome prices", () => {
+  for (const marketType of ["SOCCER_ASIAN_HANDICAP_2WAY", "SOCCER_TOTALS_2WAY"]) {
+    const result = priceMarket({
+      marketType, selections: [
+        { key: "OVER_OR_HOME", fairProbability: 0.52 },
+        { key: "UNDER_OR_AWAY", fairProbability: 0.48 }
+      ], marginBps: 450
+    });
+    assert.equal(result.length, 2);
+    assert.ok(result.every(row => Number(row.oddsDecimal) > 1));
+  }
+});
+
+test("invalid probability sum, market shape and margin are rejected", () => {
+  assert.throws(() => priceMarket({
+    marketType: "SOCCER_1X2_3WAY",
+    selections: [{ key: "H", fairProbability: 0.5 }, { key: "D", fairProbability: 0.3 }, { key: "A", fairProbability: 0.3 }],
+    marginBps: 500
+  }), { code: "INTERNAL_MARKET_PROBABILITIES_NOT_NORMALIZED" });
+  assert.throws(() => priceMarket({ marketType: "OTHER", selections: oneXTwo, marginBps: 500 }), { code: "INTERNAL_MARKET_TYPE_UNSUPPORTED" });
+  assert.throws(() => priceMarket({ marketType: "SOCCER_1X2_3WAY", selections: oneXTwo, marginBps: 0 }), { code: "INTERNAL_MARGIN_OUT_OF_RANGE" });
+});
+
+test("liability balancing lowers odds on the most exposed selection", () => {
+  const balanced = balanceMarketLiability({
+    marketType: "SOCCER_1X2_3WAY", selections: oneXTwo, marginBps: 500,
+    exposureBySelection: { HOME: 1_000_000, DRAW: 100_000, AWAY: 100_000 }
+  });
+  assert.ok(Number(balanced.find(row => row.key === "HOME").oddsDecimal) <
+    Number(balanced.find(row => row.key === "DRAW").oddsDecimal));
+  assert.ok(Math.abs(balanced.reduce((sum, row) => sum + row.adjustedProbability, 0) - 1) < 1e-9);
+});
+
+test("liability balancing requires complete nonnegative integer exposure", () => {
+  assert.throws(() => balanceMarketLiability({
+    marketType: "SOCCER_1X2_3WAY", selections: oneXTwo, marginBps: 500,
+    exposureBySelection: { HOME: 10, DRAW: 5 }
+  }), { code: "INTERNAL_EXPOSURE_INVALID" });
+});
+
+test("incident betstop is idempotency-key ready and validates event and incident", () => {
+  const stop = createAutoBetstop({
+    eventId: "sr:sport_event:123", incidentType: "RED_CARD",
+    reason: "Red card detected", now: "2026-12-15T10:00:00.000Z"
+  });
+  assert.equal(stop.active, true);
+  assert.equal(stop.incidentType, "RED_CARD");
+  assert.throws(() => createAutoBetstop({
+    eventId: "123", incidentType: "GOAL", reason: "goal"
+  }), { code: "INTERNAL_BETSTOP_EVENT_INVALID" });
+});
+
+test("bet acceptance rejects suspended, live, betstopped and expired markets", () => {
+  const base = {
+    marketActive: true, eventStatus: "not_started", betstopActive: false,
+    oddsStatus: "ACTIVE", now: Date.parse("2026-12-15T10:00:00Z"),
+    oddsExpiresAt: "2026-12-15T10:01:00Z"
+  };
+  assert.equal(assertMarketAcceptingBets(base), true);
+  assert.throws(() => assertMarketAcceptingBets({ ...base, betstopActive: true }), { code: "INTERNAL_BETSTOP_ACTIVE" });
+  assert.throws(() => assertMarketAcceptingBets({ ...base, eventStatus: "live" }), { code: "INTERNAL_EVENT_NOT_PREMATCH" });
+  assert.throws(() => assertMarketAcceptingBets({ ...base, oddsExpiresAt: "2026-12-15T09:59:00Z" }), { code: "INTERNAL_ODDS_EXPIRED" });
+});
