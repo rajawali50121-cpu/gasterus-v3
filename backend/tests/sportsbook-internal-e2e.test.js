@@ -29,7 +29,13 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(settlement, /reason:"SETTLEMENT"/);
   assert.match(settlement, /reason:"MANUAL_VOID"/);
   assert.match(settlement, /sportsbook_internal_exposure_movements/);
-  assert.doesNotMatch(service, /SportradarClient|revalidateBetPriceWithProvider|oddscomparison/);
+  assert.match(service,/deriveProviderBaseline/);
+  assert.match(service,/oddscomparison-prematch-v2/);
+  assert.match(service,/oddscomparison-regular-v1/);
+  assert.match(service,/readSportsbookRiskGuardLimits/);
+  assert.match(service,/assertSportsbookRiskExposure/);
+  assert.match(service,/FOR UPDATE OF m,s/);
+  assert.doesNotMatch(service,/settlement-rules|postSystemTransfer\\s*\\(/);
 });
 
 test("owner market desk is reachable through protected owner routes", async () => {
