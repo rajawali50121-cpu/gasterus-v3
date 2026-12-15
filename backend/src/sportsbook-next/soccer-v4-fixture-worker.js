@@ -171,14 +171,13 @@ async function runCycle(config,client,{now=Date.now()}={}){
     let fetched=0,received=0,inserted=0,updated=0,partialDates=[];
     const attemptedDates=new Set();
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
+      const cursors={};
+      for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
       const dueDates=candidates.filter(value=>{
         if(attemptedDates.has(value))return false;
         const interval=value===currentDate?currentPollMs:futurePollMs;
-        return !lastPolls[value]||now-lastPolls[value]>=interval||
-          Number(redis.get(PAGE_CURSOR_PREFIX+value)||0)>0;
+        return !lastPolls[value]||now-lastPolls[value]>=interval||cursors[value]>0;
       });
-      const cursors={};
-      for(const value of dueDates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
       const date=dueDates.sort((a,b)=>{
         const aCursor=cursors[a]>0,bCursor=cursors[b]>0;
         if(aCursor!==bCursor)return aCursor?-1:1;
