@@ -240,18 +240,22 @@ test("public feed exposes verified Asian Handicap and Totals mappings only", asy
         {
           id: "sr:market:16", name: "handicap", key: "sr:market:16|handicap",
           specifiers: null, live: false,
-          books: [{ id: "book-1", outcomes: [{
-            id: "sr:outcome:ah-home", type: "home", name: "Home",
-            selectionKey: "sr:outcome:ah-home|-0.25", line: "-0.25", oddsDecimal: 1.95
-          }]}]
+          books: [{ id: "book-1", outcomes: [
+            { id: "sr:outcome:ah-home", type: "home", name: "Home",
+              selectionKey: "sr:outcome:ah-home|-0.25", line: "-0.25", oddsDecimal: 1.95 },
+            { id: "sr:outcome:ah-away", type: "away", name: "Away",
+              selectionKey: "sr:outcome:ah-away|0.25", line: "0.25", oddsDecimal: 1.95 }
+          ]}]
         },
         {
           id: "sr:market:18", name: "total", key: "sr:market:18|total",
           specifiers: null, live: false,
-          books: [{ id: "book-1", outcomes: [{
-            id: "sr:outcome:over", type: "over", name: "Over",
-            selectionKey: "sr:outcome:over|2.25", line: "2.25", oddsDecimal: 1.90
-          }]}]
+          books: [{ id: "book-1", outcomes: [
+            { id: "sr:outcome:over", type: "over", name: "Over",
+              selectionKey: "sr:outcome:over|2.25", line: "2.25", oddsDecimal: 1.90 },
+            { id: "sr:outcome:under", type: "under", name: "Under",
+              selectionKey: "sr:outcome:under|2.25", line: "2.25", oddsDecimal: 1.90 }
+          ]}]
         }
       ]
     }]
