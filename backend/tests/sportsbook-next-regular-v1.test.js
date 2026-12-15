@@ -721,6 +721,8 @@ test("the production worker supervisor launches only Soccer v4 feed/results and 
   assert.match(source,/name: "soccer-v4-results"/);
   assert.match(source,/name: "soccer-v4-fixtures-timeline"/);
   assert.match(source,/name: "sportsbook-settlement"/);
+  assert.match(source,/name: "sportsbook-internal-model"/);
+  assert.match(source,/internal-model-worker\\.js/);
   assert.doesNotMatch(source,/regular-v1-worker\\.js/);
   assert.doesNotMatch(source,/worker\\.js.*SPORTRADAR_ODDS_ENABLED/);
 });
