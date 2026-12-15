@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bool, boundedInt, int, naturalInt, optionalSecret, requiredSecret, text, unboundedInt } from './env.js';
@@ -12,8 +13,11 @@ if (existsSync(localEnvFile)) {
 }
 
 const isRailwayRuntime = Boolean(process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_DEPLOYMENT_ID);
+const railwayEnvironmentName = String(process.env.RAILWAY_ENVIRONMENT_NAME || '').trim().toLowerCase();
+const isNonProductionRailwayEnvironment = isRailwayRuntime && Boolean(railwayEnvironmentName) && railwayEnvironmentName !== 'production';
 const isProduction = process.env.NODE_ENV === 'production' || isRailwayRuntime;
 const isTestRuntime = process.env.NODE_ENV === 'test' || (!process.env.NODE_ENV && !isRailwayRuntime);
+const isUnitTestRuntime = process.env.NODE_ENV === 'test';
 const testSecret = (name, min, fallback) => {
   if (!isTestRuntime) return requiredSecret(name, min);
   const value = String(process.env[name] ?? fallback).trim();
@@ -24,6 +28,34 @@ const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAP
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const betnexRealMoneyRequested = bool('BETNEX_REAL_MONEY_ENABLED', false);
+const betnexBaseUrl = text(
+  'BETNEX_BASE_URL',
+  isProduction
+    ? 'https://livecasinoapi.betnex.co/casino'
+    : 'http://livecasinoapi.betnex.co:8055/casino'
+).replace(/\/+$/, '');
+const betnexUsernamePrefix = text('BETNEX_USERNAME_PREFIX', 'gtr').toLowerCase();
+const betnexCallbackTestEnabled = bool('BETNEX_CALLBACK_TESTING_ENABLED', false) &&
+  betnexBaseUrl === 'http://livecasinoapi.betnex.co:8055/casino' && !betnexRealMoneyRequested &&
+  (!isProduction || isNonProductionRailwayEnvironment);
+// Betnex production encryption is account-specific and is not implemented until
+// Betnex supplies the exact AES contract and test vectors. Keep live mode fail-closed.
+const betnexProductionEncryptionReady = false;
+const betnexCallbackIpSourceVerified = bool('BETNEX_CALLBACK_IP_SOURCE_VERIFIED', false);
+const betnexCallbackAllowedIps = text('BETNEX_CALLBACK_ALLOWED_IPS', '')
+  .split(',')
+  .map(value => value.trim().toLowerCase().replace(/^::ffff:/, ''))
+  .filter(Boolean);
+if (!['https://livecasinoapi.betnex.co/casino', 'http://livecasinoapi.betnex.co:8055/casino'].includes(betnexBaseUrl)) {
+  throw new Error('BETNEX_BASE_URL must use the official Betnex production or test endpoint');
+}
+if (!/^[a-z0-9]{2,3}$/.test(betnexUsernamePrefix)) {
+  throw new Error('BETNEX_USERNAME_PREFIX must be 2 or 3 alphanumeric characters');
+}
+for (const ip of betnexCallbackAllowedIps) {
+  if (!isIP(ip)) throw new Error('BETNEX_CALLBACK_ALLOWED_IPS must contain exact IP addresses');
+}
 
 
 export const config = Object.freeze({
@@ -143,7 +175,14 @@ export const config = Object.freeze({
   betnexApiKey,
   betnexCallbackKey,
   betnexProtocolVerified,
-  betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
+  betnexBaseUrl,
+  betnexUsernamePrefix,
+  betnexCallbackAllowedIps,
+  betnexCallbackTestEnabled,
+  betnexProductionEncryptionReady,
+  betnexCallbackIpSourceVerified,
+  betnexRealMoneyRequested,
+  betnexRealMoneyEnabled: betnexRealMoneyRequested && betnexProtocolVerified && betnexBaseUrl.startsWith('https://') && (isUnitTestRuntime || betnexProductionEncryptionReady) && (isUnitTestRuntime || betnexCallbackIpSourceVerified) && (!isProduction || betnexCallbackAllowedIps.length > 0)
 });
 
 const mfaKey = Buffer.from(config.mfaEncryptionKeyBase64, 'base64');

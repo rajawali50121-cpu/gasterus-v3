@@ -17,15 +17,16 @@ Object.assign(process.env, {
   API_KEY_PEPPER: 'p'.repeat(48),
 
   BETNEX_API_KEY: 'test-betnex-direct-key',
-  BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
   BETNEX_CALLBACK_FRACTIONAL_POLICY: 'reject',
+  BETNEX_BASE_URL: 'https://livecasinoapi.betnex.co/casino',
+  BETNEX_USERNAME_PREFIX: 'gtr',
   BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
   BETNEX_REAL_MONEY_ENABLED: 'true'
 });
 
 const wallet = await import('../src/casino-wallet.js');
 const memberId = '550e8400-e29b-41d4-a716-446655440000';
-const memberAccountCode = memberId.replace(/-/g, '');
+const memberAccountCode = `gtr${memberId.replace(/-/g, '')}`;
 
 function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStatus = 'ACTIVE' } = {}) {
   const state = {
@@ -63,12 +64,12 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
         }
         if (sql.includes('FROM casino_callback_events') && sql.includes('game_uid')) {
           const event = [...workingState.events.values()].find(item => item.memberId === values[0] && item.gameUid === values[1] && item.gameRound === values[2] && item.serialNumber === values[3]);
-          return { rows: event ? [{ member_id: event.memberId, balance_after: event.balanceAfter }] : [] };
+          return { rows: event ? [{ id: event.id, member_id: event.memberId, balance_after: event.balanceAfter, outcome: event.outcome, result_message: event.resultMessage }] : [] };
         }
         if (sql.includes('INSERT INTO casino_callback_events')) {
           const key = `${values[3]}:${values[5]}:${values[6]}:${values[2]}`;
           if (workingState.events.has(key)) return { rows: [] };
-          workingState.events.set(key, { id: values[0], memberId: values[3], roundId: values[4], gameUid: values[5], gameRound: values[6], serialNumber: values[2], bet: values[7], win: values[8], balanceAfter: null, payload: JSON.parse(values[10]) });
+          workingState.events.set(key, { id: values[0], memberId: values[3], roundId: values[4], gameUid: values[5], gameRound: values[6], serialNumber: values[2], bet: values[7], win: values[8], balanceAfter: null, outcome: 'SUCCESS', resultMessage: 'Callback processed successfully.', payload: JSON.parse(values[10]) });
           return { rows: [{ id: values[0] }] };
         }
         if (sql.includes('UPDATE casino_game_rounds')) {
@@ -80,8 +81,17 @@ function fakeStore(startingBalance = 2000, { failOnRoundUpdate = false, userStat
           return { rows: [] };
         }
         if (sql.includes('UPDATE casino_callback_events')) {
-          const event = [...workingState.events.values()].find(item => item.id === values[1]);
-          if (event) event.balanceAfter = values[0];
+          if (sql.includes("outcome='REJECTED'")) {
+            const event = [...workingState.events.values()].find(item => item.id === values[2]);
+            if (event) {
+              event.outcome = 'REJECTED';
+              event.resultMessage = values[0];
+              event.balanceAfter = values[1];
+            }
+          } else {
+            const event = [...workingState.events.values()].find(item => item.id === values[1]);
+            if (event) event.balanceAfter = values[0];
+          }
           return { rows: [] };
         }
         throw new Error(`Unhandled fake query: ${sql}`);
@@ -127,7 +137,7 @@ function callback(overrides = {}) {
     game_uid: 'pg-game-1189',
     game_round: 'round-001',
     currency_code: 'IDR',
-    api_key: 'test-betnex-callback-key',
+    api_key: 'test-betnex-direct-key',
     serial_number: 'serial-001',
     ...overrides
   };
@@ -190,26 +200,80 @@ test('Betnex launch rejects responses without numeric code zero', async () => {
   );
 });
 
-test('real-money catalog hides providers and games unsupported for IDR', async () => {
-  const providers = await wallet.betnexProvidersForCurrency('IDR', async (url, options) => {
-    assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
-    assert.equal(options.headers['x-betnex-key'], 'test-betnex-direct-key');
-    return new Response(JSON.stringify({ success: true, data: [
-      { code: 'PG', name: 'PG Soft', status: 1 },
-      { code: 'UNSUPPORTED', name: 'Unsupported', status: 0 }
-    ] }), { status: 200 });
-  });
-  assert.deepEqual(providers.map(provider => provider.code), ['PG']);
+test('real-money catalog hides unsupported IDR items and uses at least 10-second Betnex request timeouts', async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const timeoutDelays = [];
+  globalThis.setTimeout = (handler, delay, ...args) => {
+    timeoutDelays.push(delay);
+    return originalSetTimeout(handler, delay, ...args);
+  };
+  try {
+    const providers = await wallet.betnexProvidersForCurrency('IDR', async (url, options) => {
+      assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
+      assert.equal(options.headers['x-betnex-key'], 'test-betnex-direct-key');
+      return new Response(JSON.stringify({ success: true, data: [
+        { code: 'PG', name: 'PG Soft', status: 1 },
+        { code: 'UNSUPPORTED', name: 'Unsupported', status: 0 }
+      ] }), { status: 200 });
+    });
+    assert.deepEqual(providers.map(provider => provider.code), ['PG']);
 
-  const games = await wallet.betnexGamesForCurrency('PG', 'IDR', async url => {
-    assert.equal(new URL(url).searchParams.get('providercode'), 'PG');
-    assert.equal(new URL(url).searchParams.get('currency'), 'IDR');
-    return new Response(JSON.stringify({ success: true, data: [
-      { game_uid: 'game-supported', game_name: 'Supported', status: 1 },
-      { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 }
-    ] }), { status: 200 });
+    const games = await wallet.betnexGamesForCurrency('PG', 'IDR', async url => {
+      const requestUrl = new URL(url);
+      if (requestUrl.pathname.endsWith('/getallgamesandprovider')) {
+        assert.equal(requestUrl.searchParams.get('provider'), 'PG');
+        return new Response(JSON.stringify({ success: true, games: [
+          { id: 'game-supported', name: 'Supported', img: 'https://cdn.betnex.co/images/pg/1.png', type: 'slot', provider: 'PG' },
+          { id: 'game-unsupported', name: 'Unsupported', img: 'https://cdn.betnex.co/images/pg/2.png', type: 'slot', provider: 'PG' }
+        ] }), { status: 200 });
+      }
+      assert.equal(requestUrl.searchParams.get('providercode'), 'PG');
+      assert.equal(requestUrl.searchParams.get('currency'), 'IDR');
+      return new Response(JSON.stringify({ success: true, data: [
+        { game_uid: 'game-supported', game_name: 'Supported IDR', status: 1 },
+        { game_uid: 'game-unsupported', game_name: 'Unsupported', status: 0 }
+      ] }), { status: 200 });
+    });
+    assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
+    assert.equal(games[0].id, 'game-supported');
+    assert.equal(games[0].name, 'Supported IDR');
+    assert.equal(games[0].img, 'https://cdn.betnex.co/images/pg/1.png');
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+  }
+  assert.ok(timeoutDelays.length >= 3);
+  assert.ok(timeoutDelays.every(delay => delay >= 10000));
+});
+
+test('Betnex retries transient 5xx responses with exponential jitter and does not retry 4xx', async () => {
+  let calls = 0;
+  const delays = [];
+  const result = await wallet.betnexProvidersForCurrency('IDR_RETRY_5XX', async () => {
+    calls += 1;
+    if (calls < 3) return new Response(JSON.stringify({ message: 'temporary upstream error' }), { status: 503 });
+    return new Response(JSON.stringify({ success: true, data: [{ code: 'PG', name: 'PG Soft', status: 1 }] }), { status: 200 });
+  }, {
+    sleepImpl: async milliseconds => delays.push(milliseconds),
+    randomImpl: () => 0.5
   });
-  assert.deepEqual(games.map(game => game.game_uid), ['game-supported']);
+  assert.equal(calls, 3);
+  assert.deepEqual(delays, [1000, 2000]);
+  assert.deepEqual(result.map(provider => provider.code), ['PG']);
+
+  let clientErrorCalls = 0;
+  const clientErrorDelays = [];
+  await assert.rejects(
+    wallet.betnexProvidersForCurrency('IDR_NO_RETRY_4XX', async () => {
+      clientErrorCalls += 1;
+      return new Response(JSON.stringify({ message: 'invalid request' }), { status: 400 });
+    }, {
+      sleepImpl: async milliseconds => clientErrorDelays.push(milliseconds),
+      randomImpl: () => 0.5
+    }),
+    /invalid request/
+  );
+  assert.equal(clientErrorCalls, 1);
+  assert.deepEqual(clientErrorDelays, []);
 });
 
 test('Betnex real-money mode requires explicit protocol verification', () => {
@@ -219,7 +283,7 @@ test('Betnex real-money mode requires explicit protocol verification', () => {
   assert.equal('callbackKey' in wallet.betnexWalletStatus(), false);
 });
 
-test('Betnex callback rejects invalid API key and returns the known member ledger balance', async () => {
+test('Betnex callback rejects invalid API key without disclosing the ledger balance', async () => {
   let transactions = 0;
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ api_key: 'wrong' }), {
@@ -227,10 +291,10 @@ test('Betnex callback rejects invalid API key and returns the known member ledge
     transaction: async fn => { transactions += 1; return store.transaction(fn); },
     callbackLogInsert: async () => {}
   });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
-  assert.equal(transactions, 1);
+  assert.equal(result.body.money, 0);
+  assert.equal(transactions, 0);
   assert.equal(store.state.transfers.length, 0);
 });
 
@@ -344,17 +408,17 @@ test('fractional Betnex callback amount 45.21 is rejected with a hard log and no
   } finally {
     process.stdout.write = originalWrite;
   }
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.match(output, /"level":"error"/);
   assert.equal(store.state.account.current_balance, 2000);
 });
 
-test('unknown callback provider fails with HTTP 200 and does not change wallet balance', async () => {
+test('unknown callback provider fails with HTTP 400 and does not change wallet balance', async () => {
   const store = fakeStore(500);
   const result = await wallet.processBetnexCallback(callback(), { ...store, providerCode: 'UNKNOWN' });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
   assert.equal(store.state.account.current_balance, 500);
 });
@@ -368,23 +432,35 @@ test('unknown game_uid is processed and the round is explicitly marked UNMAPPED'
   assert.equal(round.gameMappingStatus, 'UNMAPPED');
 });
 
-test('Betnex callback rejects insufficient balance without committing callback data', async () => {
+test('Betnex insufficient-balance refusal is stored and a later retry cannot turn into an accepted bet', async () => {
   const store = fakeStore(50);
-  const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
-  assert.equal(result.body.handle, false);
-  assert.equal(result.body.success, false);
-  assert.equal(result.body.money, 50);
+  const payload = callback({ bet_amount: 100 });
+  const first = await wallet.processBetnexCallback(payload, store);
+  assert.equal(first.body.handle, false);
+  assert.equal(first.body.success, false);
+  assert.equal(first.body.money, 50);
   assert.equal(store.state.account.current_balance, 50);
-  assert.equal(store.state.events.size, 0);
+  assert.equal(store.state.events.size, 1);
+  assert.equal([...store.state.events.values()][0].outcome, 'REJECTED');
+  assert.equal(store.state.transfers.length, 0);
+
+  // Simulate a later deposit; replaying the provider's identical callback stays rejected.
+  store.state.account.current_balance = 500;
+  const retry = await wallet.processBetnexCallback(payload, store);
+  assert.equal(retry.body.handle, false);
+  assert.equal(retry.body.success, false);
+  assert.equal(retry.body.money, 500);
+  assert.equal(store.state.account.current_balance, 500);
+  assert.equal(store.state.events.size, 1);
   assert.equal(store.state.transfers.length, 0);
 });
 
 test('Betnex callback database failure rolls back ledger and callback changes', async () => {
   const store = fakeStore(1000, { failOnRoundUpdate: true });
   const result = await wallet.processBetnexCallback(callback({ bet_amount: 100 }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 500);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 1000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.account.current_balance, 1000);
   assert.equal(store.state.events.size, 0);
   assert.equal(store.state.transfers.length, 0);
@@ -408,29 +484,29 @@ test('concurrent callbacks with the same scoped serial modify the balance once',
 test('Betnex callback rejects non-IDR transactions before ledger writes', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ currency_code: 'INR' }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.transfers.length, 0);
 });
 
-test('inactive member callback fails with HTTP 200 and no wallet mutation', async () => {
+test('inactive member callback fails with HTTP 400 and no wallet mutation', async () => {
   const store = fakeStore(2000, { userStatus: 'SUSPENDED' });
   const result = await wallet.processBetnexCallback(callback(), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.account.current_balance, 2000);
   assert.equal(store.state.transfers.length, 0);
 });
 
-test('invalid API key responds HTTP 200 handle false with the current ledger balance', async () => {
+test('invalid API key responds HTTP 400 without disclosing the ledger balance', async () => {
   const store = fakeStore(2000);
   const result = await wallet.processBetnexCallback(callback({ api_key: 'wrong' }), store);
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 400);
   assert.equal(result.body.success, false);
   assert.equal(result.body.handle, false);
-  assert.equal(result.body.money, 2000);
+  assert.equal(result.body.money, 0);
   assert.equal(store.state.account.current_balance, 2000);
 });
 
@@ -479,15 +555,17 @@ test('callback audit insert failure is fire-and-forget and cannot change the cal
   assert.ok(loggedRecord.retainUntil.getTime() - loggedRecord.receivedAt.getTime() >= 90 * 24 * 60 * 60 * 1000);
 });
 
-test('callback route catches wrong or missing internal proxy secrets and responds HTTP 200 handle false', () => {
+test('Betnex callback route accepts provider callbacks without member proxy credentials', () => {
   const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/app.js');
   const app = readFileSync(appPath, 'utf8');
-  const routeStart = app.indexOf("add('POST',/^\\/api\\/member\\/casino\\/callback$/");
-  const routeEnd = app.indexOf("add('GET',/^\\/api\\/member\\/casino\\/status$/", routeStart);
-  assert.ok(routeStart >= 0 && routeEnd > routeStart);
+  const callbackIndex = app.indexOf('processBetnexCallback(input,{sourceIp:ip})');
+  const routeStart = app.lastIndexOf("add('POST',", callbackIndex);
+  const routeEnd = app.indexOf("add('GET',", callbackIndex);
+  assert.ok(callbackIndex >= 0 && routeStart >= 0 && routeEnd > routeStart);
   const callbackRoute = app.slice(routeStart, routeEnd);
-  assert.match(callbackRoute, /try\{internal\(req,'member'\);\}catch\{const result=.*recordBetnexCallbackLog\(null,result\);return json\(res,200,/);
-  assert.match(callbackRoute, /handle:false,money:0/);
+  assert.equal(callbackRoute.includes("internal(req,'member')"), false);
+  assert.equal(callbackRoute.includes('processBetnexCallback(input,{sourceIp:ip})'), true);
+  assert.equal(callbackRoute.includes('json(res,result.status,result.body)'), true);
 });
 
 test('production config refuses startup when database, redis, or required secrets are absent', () => {
@@ -519,9 +597,107 @@ test('production config keeps Betnex real-money disabled unless its production f
     API_KEY_PEPPER: 'p'.repeat(48),
     MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64')
   };
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(config.betnexRealMoneyEnabled)"], { cwd: backendDir, env, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /false/);
+});
+
+test('production Betnex real-money gate requires an explicit callback IP allowlist', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '',
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48),
+    API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_API_KEY: 'test-api-key',
+    BETNEX_REAL_MONEY_ENABLED: 'true',
+    BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true'
+  };
+  const withoutAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(withoutAllowlist.status, 0, withoutAllowlist.stderr);
+  assert.match(withoutAllowlist.stdout, /\"requested\":true,\"enabled\":false/);
+
+  const withAllowlist = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], {
+    cwd: backendDir,
+    env: { ...env, BETNEX_CALLBACK_ALLOWED_IPS: '203.0.113.10' },
+    encoding: 'utf8'
+  });
+  assert.equal(withAllowlist.status, 0, withAllowlist.stderr);
+  assert.match(withAllowlist.stdout, /\"requested\":true,\"enabled\":false/);
+
+  const testEndpoint = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');console.log(JSON.stringify({requested:config.betnexRealMoneyRequested,enabled:config.betnexRealMoneyEnabled}))"], {
+    cwd: backendDir,
+    env: { ...env, BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino', BETNEX_CALLBACK_ALLOWED_IPS: '203.0.113.10' },
+    encoding: 'utf8'
+  });
+  assert.equal(testEndpoint.status, 0, testEndpoint.stderr);
+  assert.match(testEndpoint.stdout, /\"requested\":true,\"enabled\":false/);
+});
+
+test('Betnex Callback Tester is enabled only outside Railway production and live encryption stays blocked', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const baseEnv = {
+    PATH: process.env.PATH || '',
+    DATABASE_URL: 'postgresql://test:test@localhost/db',
+    REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48),
+    ADMIN_PROXY_SECRET: 'a'.repeat(48),
+    OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48),
+    API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_API_KEY: 'test-api-key',
+    BETNEX_CALLBACK_KEY: 'test-callback-key',
+    BETNEX_BASE_URL: 'http://livecasinoapi.betnex.co:8055/casino',
+    BETNEX_CALLBACK_TESTING_ENABLED: 'true',
+    BETNEX_REAL_MONEY_ENABLED: 'false'
+  };
+  const script = "const {config}=await import('./src/config.js');console.log(JSON.stringify({testMode:config.betnexCallbackTestEnabled,live:config.betnexRealMoneyEnabled}))";
+  const railwayProduction = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: backendDir,
+    env: { ...baseEnv, NODE_ENV: 'production', RAILWAY_ENVIRONMENT_ID: 'env-prod', RAILWAY_ENVIRONMENT_NAME: 'production' },
+    encoding: 'utf8'
+  });
+  assert.equal(railwayProduction.status, 0, railwayProduction.stderr);
+  assert.match(railwayProduction.stdout, /"testMode":false/);
+
+  const railwayStaging = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: backendDir,
+    env: { ...baseEnv, NODE_ENV: 'production', RAILWAY_ENVIRONMENT_ID: 'env-stage', RAILWAY_ENVIRONMENT_NAME: 'staging' },
+    encoding: 'utf8'
+  });
+  assert.equal(railwayStaging.status, 0, railwayStaging.stderr);
+  assert.match(railwayStaging.stdout, /"testMode":true/);
+
+  const plaintextLiveRuntime = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: backendDir,
+    env: {
+      ...baseEnv,
+      NODE_ENV: 'development',
+      BETNEX_BASE_URL: 'https://livecasinoapi.betnex.co/casino',
+      BETNEX_CALLBACK_TESTING_ENABLED: 'false',
+      BETNEX_REAL_MONEY_ENABLED: 'true',
+      BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
+      BETNEX_CALLBACK_ALLOWED_IPS: '203.0.113.10'
+    },
+    encoding: 'utf8'
+  });
+  assert.equal(plaintextLiveRuntime.status, 0, plaintextLiveRuntime.stderr);
+  assert.match(plaintextLiveRuntime.stdout, /"live":false/);
+});
+
+test('migration 056 stores Betnex callback rejection outcomes for idempotent retries', () => {
+  const migrationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations/056_betnex_callback_rejection_idempotency.sql');
+  const migration = readFileSync(migrationPath, 'utf8');
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'SUCCESS'/);
+  assert.match(migration, /outcome IN \('SUCCESS', 'REJECTED'\)/);
+  assert.match(migration, /result_message TEXT NOT NULL/);
 });
 
 test('migration 042 scopes callback serial uniqueness by member, game, round, and serial without assuming a constraint name', () => {
