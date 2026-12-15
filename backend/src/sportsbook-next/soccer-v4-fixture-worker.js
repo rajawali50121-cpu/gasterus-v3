@@ -72,7 +72,7 @@ async function persistFixtures(items){
           competition_name=EXCLUDED.competition_name,
           scheduled_at=EXCLUDED.scheduled_at,
           event_status=CASE
-            WHEN lower(sportsbook_v2_events.event_status) IN ('closed','cancelled','abandoned','postponed')
+            WHEN lower(sportsbook_v2_events.event_status) IN ('started','ended','closed','cancelled','abandoned','postponed')
               THEN sportsbook_v2_events.event_status
             ELSE EXCLUDED.event_status
           END,
@@ -263,7 +263,7 @@ async function main(){
         const error=new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");error.code=error.message;throw error;
       }
       await waitForSoccerV4RequestSlot(redis);
-      await reserveSoccerV4Call(redis,config);
+      await reserveSoccerV4Call(redis,config,Date.now(),{purpose:"feed"});
     },
     onRateLimit:({retryAfter})=>applySoccerV4RateLimitCooldown(redis,retryAfter),
     onResponse:metadata=>logger.info("Sportradar Soccer v4 fixture/timeline response",metadata)
