@@ -24,6 +24,13 @@ ALTER TABLE sportsbook_v2_ticket_legs
 ALTER TABLE sportsbook_v2_ticket_legs
   VALIDATE CONSTRAINT sportsbook_v2_ticket_legs_pricing_source_check;
 
+-- NULL line values represent the single canonical 1X2 market identity.
+CREATE UNIQUE INDEX IF NOT EXISTS sportsbook_internal_markets_identity_uq
+  ON sportsbook_internal_markets(
+    provider_event_id, market_code, period_code,
+    (COALESCE(line_value, -999999.0000))
+  );
+
 CREATE INDEX IF NOT EXISTS sportsbook_internal_markets_expiry_idx
   ON sportsbook_internal_markets(status, odds_expires_at)
   WHERE status = 'ACTIVE';
