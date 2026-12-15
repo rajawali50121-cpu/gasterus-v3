@@ -51,6 +51,19 @@ export function loadSoccerV4Config(env = process.env) {
   // hourly match-day polls, configured pending-result lookback, and correction watch.
   // Runtime quota reservation remains authoritative for every actual provider request.
   const minimumCallsForOneTicketDate = 24 + maxLookbackDays + correctionWatchDays;
+  const defaultResultsReserve = Math.max(
+    minimumCallsForOneTicketDate,
+    Math.floor(maxCallsPer30Days * 0.20)
+  );
+  const resultsReserveCallsPer30Days = positiveInteger(
+    "SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS",
+    env.SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS ?? defaultResultsReserve
+  );
+  if (resultsReserveCallsPer30Days < minimumCallsForOneTicketDate ||
+      resultsReserveCallsPer30Days >= maxCallsPer30Days ||
+      maxCallsPer30Days - initialCallsUsed30Days < resultsReserveCallsPer30Days) {
+    throw new Error("Soccer quota must reserve at least one ticket-date result cycle and fit within remaining provider quota");
+  }
   if (maxCallsPer30Days - initialCallsUsed30Days < minimumCallsForOneTicketDate) {
     throw new Error("Soccer quota budget is insufficient to monitor one ticketed event date safely");
   }
@@ -59,7 +72,8 @@ export function loadSoccerV4Config(env = process.env) {
 
   return Object.freeze({
     enabled, apiKey, accessLevel, language, maxCallsPer30Days, initialCallsUsed30Days,
-    maxCallsPerCycle, pollIntervalMs: pollMinutes * MINUTE, requestTimeoutMs,
+    maxCallsPerCycle, resultsReserveCallsPer30Days,
+    pollIntervalMs: pollMinutes * MINUTE, requestTimeoutMs,
     resultBufferMinutes, maxLookbackDays, correctionWatchDays,
     baseUrl: "https://api.sportradar.com/soccer/" + accessLevel + "/v4/" + language
   });
