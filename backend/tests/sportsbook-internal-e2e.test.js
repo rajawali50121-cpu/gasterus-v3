@@ -52,7 +52,7 @@ test("internal ticket migration is additive and records ownership identity on ea
   assert.match(migration, /ADD COLUMN IF NOT EXISTS internal_selection_id/);
   assert.match(migration, /pricing_source/);
   assert.match(migration, /sportsbook_v2_ticket_legs_internal_identity_ck/);
-  assert.match(migration, /FOREIGN KEY/i);
+  assert.match(migration, /REFERENCES sportsbook_internal_markets/);
 });
 
 test("frontend betslip sends internal market and selection identifiers, never provider book identifiers", async () => {
