@@ -87,13 +87,14 @@ test("internal Elo/Poisson model produces normalized 1X2, totals and Asian Handi
     homeRating:1500,awayRating:1500,
     homeMatches:0,awayMatches:0
   });
-  assert.equal(balanced.markets.length,10);
+  assert.equal(balanced.markets.length,6);
   const oneXTwo = balanced.markets.find(item=>item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="FT");
   assert.ok(Math.abs(oneXTwo.selections.reduce((sum,item)=>sum+item.fairProbability,0)-1)<1e-7);
   const totals = balanced.markets.find(item=>item.marketCode==="SOCCER_TOTALS_2WAY"&&item.periodCode==="FT"&&item.lineValue===2.5);
   assert.ok(Math.abs(totals.selections.reduce((sum,item)=>sum+item.fairProbability,0)-1)<1e-7);
   const handicap = balanced.markets.find(item=>item.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&item.periodCode==="FT"&&item.lineValue===-0.5);
   assert.ok(Math.abs(handicap.selections.reduce((sum,item)=>sum+item.fairProbability,0)-1)<1e-7);
+  assert.ok(balanced.markets.every(item=>item.periodCode==="FT"));
   const strongerHome = model.calculateSoccerFairMarkets({homeRating:1700,awayRating:1300});
   const strongerHome1x2 = strongerHome.markets.find(item=>item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="FT");
   assert.ok(strongerHome1x2.selections.find(item=>item.selectionCode==="HOME").fairProbability >
