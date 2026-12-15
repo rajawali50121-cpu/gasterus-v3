@@ -626,6 +626,54 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(await internalMemberBalance(),10_000,
       "A stale internal price must not debit the member balance.");
+
+    // PostgreSQL integration coverage: configured stake/member/market caps must
+    // reject before ticket insert, wallet debit or exposure reservation.
+    const riskBalanceBefore = await internalMemberBalance();
+    const riskInput = {
+      stake:10_000,
+      idempotencyKey:`sportsbook-internal:${suffix}:risk-member-cap`,
+      legs:[{
+        providerEventId:internalEventId,
+        internalMarketId:internalMarket.marketId,
+        internalSelectionId:repricedHome.internalSelectionId,
+        expectedOdds:repricedHome.oddsDecimal
+      }]
+    };
+    await assert.rejects(
+      createInternalSportsbookTicket(internalSession,riskInput,{
+        redis:internalReadinessRedis,
+        env:{...internalEnv,SPORTSBOOK_MAX_MEMBER_EXPOSURE:"1"}
+      }),
+      assertCode("SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED")
+    );
+    assert.equal(await internalMemberBalance(),riskBalanceBefore,
+      "Member exposure rejection must not debit the wallet.");
+
+    await assert.rejects(
+      createInternalSportsbookTicket(internalSession,{
+        ...riskInput,idempotencyKey:`sportsbook-internal:${suffix}:risk-market-cap`
+      },{
+        redis:internalReadinessRedis,
+        env:{...internalEnv,SPORTSBOOK_MAX_MARKET_LIABILITY:"1"}
+      }),
+      assertCode("SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED")
+    );
+    assert.equal(await internalMemberBalance(),riskBalanceBefore,
+      "Market liability rejection must not debit the wallet.");
+
+    await assert.rejects(
+      createInternalSportsbookTicket(internalSession,{
+        ...riskInput,stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:risk-stake-cap`
+      },{
+        redis:internalReadinessRedis,
+        env:{...internalEnv,SPORTSBOOK_MAX_STAKE:"5000"}
+      }),
+      assertCode("SPORTSBOOK_MAX_STAKE_EXCEEDED")
+    );
+    assert.equal(await internalMemberBalance(),riskBalanceBefore,
+      "Stake cap rejection must not debit the wallet.");
+
     const finalInternalLedger = await verifyLedger(pool);
     assert.equal(finalInternalLedger.balanced,true,JSON.stringify(finalInternalLedger));
 
