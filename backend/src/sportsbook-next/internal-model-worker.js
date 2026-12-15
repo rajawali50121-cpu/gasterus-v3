@@ -182,7 +182,9 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
         if(published.skipped){skipped++;continue;}
         markets++;selections+=published.selections?.length||0;eventMarkets++;
       }catch(error){
-        if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"){
+        if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
+           ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
+           Number.isFinite(market.lineValue)){
           // A valid model tail can exceed the engine's explicit odds ceiling.
           // Never clamp or fabricate a price; skip only this unsupported line.
           skipped++;
