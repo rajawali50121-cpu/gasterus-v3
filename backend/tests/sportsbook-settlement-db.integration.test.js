@@ -888,10 +888,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.deepEqual(new Set(states.rows.map(row => row.status)), new Set(["WON", "LOST", "VOID"]));
     const drawPayout = await pool.query(
-      "SELECT status,payout_amount FROM sportsbook_v2_settlement_revisions WHERE ticket_id=$1 ORDER BY revision_no DESC LIMIT 1",
+      "SELECT new_status,payout_amount FROM sportsbook_v2_settlement_revisions WHERE ticket_id=$1 ORDER BY revision_no DESC LIMIT 1",
       [drawTicket]
     );
-    assert.equal(drawPayout.rows[0].status, "WON");
+    assert.equal(drawPayout.rows[0].new_status, "WON");
     assert.equal(Number(drawPayout.rows[0].payout_amount), 2000,
       "A 1X2 DRAW selection on a 1-1 final score must pay as a win.");
     const parlayLegs = await pool.query(
