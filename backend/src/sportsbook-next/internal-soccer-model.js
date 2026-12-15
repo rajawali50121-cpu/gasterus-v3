@@ -52,29 +52,34 @@ export function calculateSoccerFairMarkets({
     };
   }
   const full=distribution(1);
+  const half=distribution(0.45);
   const markets=[];
   const add=(marketCode,periodCode,lineValue,selections)=>markets.push({marketCode,periodCode,lineValue,selections});
-  add("SOCCER_1X2_3WAY","FT",null,[
-    {selectionCode:"HOME",fairProbability:roundProbability(full.homeWin)},
-    {selectionCode:"DRAW",fairProbability:roundProbability(full.draw)},
-    {selectionCode:"AWAY",fairProbability:roundProbability(1-roundProbability(full.homeWin)-roundProbability(full.draw))}
-  ]);
-  for(const line of [1.5,2.5,3.5]){
-    const over=roundProbability(full.over(line));
-    const [pOver,pUnder]=normalizedPair(over);
-    add("SOCCER_TOTALS_2WAY","FT",line,[
-      {selectionCode:"OVER",fairProbability:pOver},
-      {selectionCode:"UNDER",fairProbability:pUnder}
+  function addPeriod(periodCode,prices,totalsLines,handicapLines){
+    add("SOCCER_1X2_3WAY",periodCode,null,[
+      {selectionCode:"HOME",fairProbability:roundProbability(prices.homeWin)},
+      {selectionCode:"DRAW",fairProbability:roundProbability(prices.draw)},
+      {selectionCode:"AWAY",fairProbability:roundProbability(1-roundProbability(prices.homeWin)-roundProbability(prices.draw))}
     ]);
+    for(const line of totalsLines){
+      const [pOver,pUnder]=normalizedPair(roundProbability(prices.over(line)));
+      add("SOCCER_TOTALS_2WAY",periodCode,line,[
+        {selectionCode:"OVER",fairProbability:pOver},
+        {selectionCode:"UNDER",fairProbability:pUnder}
+      ]);
+    }
+    for(const line of handicapLines){
+      const [pHome,pAway]=normalizedPair(roundProbability(prices.homeCover(line)));
+      add("SOCCER_ASIAN_HANDICAP_2WAY",periodCode,line,[
+        {selectionCode:"HOME_HANDICAP",fairProbability:pHome},
+        {selectionCode:"AWAY_HANDICAP",fairProbability:pAway}
+      ]);
+    }
   }
-  for(const line of [-0.5,-1.5]){
-    const home=roundProbability(full.homeCover(line));
-    const [pHome,pAway]=normalizedPair(home);
-    add("SOCCER_ASIAN_HANDICAP_2WAY","FT",line,[
-      {selectionCode:"HOME_HANDICAP",fairProbability:pHome},
-      {selectionCode:"AWAY_HANDICAP",fairProbability:pAway}
-    ]);
-  }
+  addPeriod("FT",full,[1.5,2.5,3.5],[-0.5,-1.5]);
+  // Half-time goals are modelled at 45% of the full-match expected-goal rate.
+  // These are distinct HT contracts and settle only against verified period 1 scores.
+  addPeriod("HT",half,[0.5,1.5],[-0.5]);
   return {
     expectedHomeGoals:Number(full.homeMean.toFixed(4)),
     expectedAwayGoals:Number(full.awayMean.toFixed(4)),
