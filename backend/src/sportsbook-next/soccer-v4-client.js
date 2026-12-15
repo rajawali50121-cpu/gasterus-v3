@@ -102,4 +102,66 @@ export class SoccerV4Client {
       clearTimeout(timeout);
     }
   }
+  async getDailySchedules(date, { start = 0, limit = 200 } = {}) {
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z"))) {
+      throw new TypeError("SOCCER_V4_DATE_INVALID");
+    }
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+      throw new TypeError("SOCCER_V4_PAGINATION_INVALID");
+    }
+    if (this.beforeRequest) await this.beforeRequest();
+    const url = this.config.baseUrl + "/schedules/" + encodeURIComponent(date) + "/schedules.json?start=" + start + "&limit=" + limit;
+    return this.requestJson(url, "schedules");
+  }
+
+  async getLiveTimelinesDelta() {
+    if (this.beforeRequest) await this.beforeRequest();
+    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines_delta.json", "sport_events");
+  }
+
+  async requestJson(url, expectedArray) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    this.cycleCalls += 1;
+    try {
+      const response = await this.fetch(url, {
+        method: "GET",
+        headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
+        signal: controller.signal
+      });
+      const retryAfter = response.headers.get("retry-after");
+      const cacheControl = response.headers.get("cache-control");
+      const metadata = {
+        httpStatus: response.status, retryAfter, cacheControl,
+        cacheTtlMs: parseSoccerCacheTtlMs(cacheControl),
+        etag: response.headers.get("etag"),
+        lastModified: response.headers.get("last-modified"),
+        maxResults: parseHeaderInteger(response.headers.get("x-max-results")),
+        resultCountHeader: parseHeaderInteger(response.headers.get("x-result")),
+        pageResultCount: null,
+        offset: parseHeaderInteger(response.headers.get("x-offset"))
+      };
+      this.onResponse?.(metadata);
+      if (response.status === 429) {
+        try { await this.onRateLimit?.({ retryAfter, httpStatus: 429 }); } catch {}
+        throw providerError("SOCCER_V4_RATE_LIMITED", "Sportradar Soccer v4 rate limit reached", {
+          httpStatus: 429, retryAfter
+        });
+      }
+      if (!response.ok) {
+        throw providerError("SOCCER_V4_HTTP_" + response.status,
+          "Sportradar Soccer v4 request failed (HTTP " + response.status + ")",
+          { httpStatus: response.status, retryAfter });
+      }
+      const body = await response.json().catch(() => null);
+      if (!body || typeof body !== "object" || !Array.isArray(body[expectedArray])) {
+        throw providerError("SOCCER_V4_" + expectedArray.toUpperCase() + "_SHAPE_INVALID",
+          "Soccer v4 response has an invalid " + expectedArray + " collection");
+      }
+      metadata.pageResultCount = body[expectedArray].length;
+      return { body, headers: response.headers, metadata };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
 }
