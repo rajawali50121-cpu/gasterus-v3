@@ -1,7 +1,7 @@
 import { query } from "../db.js";
 import { AppError } from "../errors.js";
 import { FUTURE_MARKET_REFRESH_INTERVAL_MS } from "./market-date-cache.js";
-import { isPlayableTwoWayOddsPair } from "./hybrid-pricing.js";
+import { isPlayableTwoWayOddsPair } from "./internal-odds-engine.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
 const MAX_PREMATCH_ODDS_AGE_MS = 4 * 60 * 60 * 1000;
