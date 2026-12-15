@@ -742,12 +742,14 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
+    const draw = await addEvent("draw", { home: 1, away: 1 });
     const loss = await addEvent("loss", { home: 0, away: 2 });
     const cancelled = await addEvent("void", { status: "cancelled", home: null, away: null, matchStatus: null });
     const parlayWin = await addEvent("parlay-win");
     const parlayVoid = await addEvent("parlay-void", { status: "cancelled", home: null, away: null, matchStatus: null });
 
     const winTicket = await addTicket("win", [{ ...win, odds: "2.000000", result: win }]);
+    const drawTicket = await addTicket("draw", [{ ...draw, odds: "2.000000", outcome: "DRAW", result: draw }]);
     const lossTicket = await addTicket("loss", [{ ...loss, odds: "2.000000", result: loss }]);
     const voidTicket = await addTicket("void", [{
       ...cancelled, odds: "2.000000", result: { ...cancelled, status: "cancelled" }
@@ -758,8 +760,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     ], { potential: 3000 });
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(first.settled, 4);
-    assert.equal(first.won, 2);
+    assert.equal(first.settled, 5);
+    assert.equal(first.won, 3);
     assert.equal(first.lost, 1);
     assert.equal(first.void, 1);
     assert.equal(first.manualReview, 3);
@@ -882,9 +884,16 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
-      [[winTicket, lossTicket, voidTicket, parlayTicket]]
+      [[winTicket, drawTicket, lossTicket, voidTicket, parlayTicket]]
     );
     assert.deepEqual(new Set(states.rows.map(row => row.status)), new Set(["WON", "LOST", "VOID"]));
+    const drawPayout = await pool.query(
+      "SELECT status,payout_amount FROM sportsbook_v2_settlement_revisions WHERE ticket_id=$1 ORDER BY revision_no DESC LIMIT 1",
+      [drawTicket]
+    );
+    assert.equal(drawPayout.rows[0].status, "WON");
+    assert.equal(Number(drawPayout.rows[0].payout_amount), 2000,
+      "A 1X2 DRAW selection on a 1-1 final score must pay as a win.");
     const parlayLegs = await pool.query(
       "SELECT result_status FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1 ORDER BY leg_no",
       [parlayTicket]
