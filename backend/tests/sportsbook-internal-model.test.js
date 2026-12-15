@@ -66,12 +66,16 @@ test("quarter-line fair probabilities use full/half win, push and loss settlemen
   assert.equal(ah.first.FULL_LOSS,0.25);
   assert.ok(Math.abs(ah.first.fairProbability+ah.second.fairProbability-1)<1e-8);
 
-  const totals = calculateAsianSettlementProbabilities(matrix,{
-    marketCode:"SOCCER_TOTALS_2WAY",lineValue:1.25
+  const totalsMatrix = [
+    {home:0,away:0,p:0.1},{home:1,away:0,p:0.1},{home:0,away:1,p:0.1},
+    {home:2,away:0,p:0.4},{home:3,away:0,p:0.3}
+  ];
+  const totals = calculateAsianSettlementProbabilities(totalsMatrix,{
+    marketCode:"SOCCER_TOTALS_2WAY",lineValue:1.75
   });
-  assert.equal(totals.first.HALF_WIN,0.25);
-  assert.equal(totals.first.FULL_WIN,0.25);
-  assert.equal(totals.first.FULL_LOSS,0.5);
+  assert.equal(totals.first.HALF_WIN,0.4);
+  assert.equal(totals.first.FULL_WIN,0.3);
+  assert.equal(totals.first.FULL_LOSS,0.3);
   assert.ok(Math.abs(totals.first.fairProbability+totals.second.fairProbability-1)<1e-8);
 });
 
