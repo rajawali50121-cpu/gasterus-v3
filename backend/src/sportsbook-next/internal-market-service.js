@@ -314,7 +314,10 @@ export async function createInternalSportsbookMarket({ actorId, input }) {
     "Masa berlaku odds harus 30–900 detik.","INTERNAL_ODDS_EXPIRY_INVALID");
   return tx(async client=>{
     const event=await client.query(`
-      SELECT provider_event_id,sport_id,event_status,scheduled_at
+      SELECT provider_event_id,sport_id,event_status,scheduled_at,
+             COALESCE((provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+             EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
+                    WHERE b.provider_event_id=sportsbook_v2_events.provider_event_id AND b.active=TRUE) AS betstop_active
       FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR SHARE
     `,[providerEventId]);
     assert(event.rowCount===1,404,"Pertandingan tidak ditemukan di feed Soccer v4.","INTERNAL_EVENT_NOT_FOUND");
