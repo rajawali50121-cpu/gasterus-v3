@@ -893,7 +893,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(drawPayout.rows[0].new_status, "WON");
     assert.equal(Number(drawPayout.rows[0].payout_amount), 2000,
-      "A 1X2 DRAW selection on a 1-1 final score must pay as a win.");
+      "A 1X2 DRAW selection on a verified 1-1 final score must pay as a win.");
     const parlayLegs = await pool.query(
       "SELECT result_status FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1 ORDER BY leg_no",
       [parlayTicket]
