@@ -1,0 +1,64 @@
+import { normalizeSportEventId } from "./results.js";
+
+export function normalizeSoccerV4TimelineItems(body) {
+  const rows = Array.isArray(body?.sport_events) ? body.sport_events
+    : Array.isArray(body?.sport_event_timeline_deltas) ? body.sport_event_timeline_deltas
+    : [];
+  return rows.map(item => {
+    const eventId = normalizeSportEventId(
+      item?.sport_event_timeline_delta?.id || item?.sport_event?.id ||
+      item?.sport_event_timeline?.id || item?.id
+    );
+    const timeline = Array.isArray(item?.timeline) ? item.timeline
+      : Array.isArray(item?.sport_event_timeline_delta?.timeline) ? item.sport_event_timeline_delta.timeline
+      : Array.isArray(item?.sport_event_timeline?.timeline) ? item.sport_event_timeline.timeline
+      : [];
+    return {
+      eventId,item,timeline,
+      status:item?.sport_event_status||item?.sport_event_timeline_delta?.sport_event_status||{}
+    };
+  }).filter(row => row.eventId);
+}
+
+export function classifySoccerV4TimelineIncident(event) {
+  const type = String(event?.type || "").toLowerCase();
+  const description = String(event?.description || "").toLowerCase();
+  const card = String(event?.card_description || "").toLowerCase();
+  const method = String(event?.method || "").toLowerCase();
+  const commentary = Array.isArray(event?.commentaries)
+    ? event.commentaries.map(item => String(item?.text || "")).join(" ").toLowerCase()
+    : String(event?.commentary?.text || "").toLowerCase();
+
+  if (["goal","own_goal","goal_scored"].includes(type)) {
+    return { incidentType:"GOAL",reason:"Soccer v4 timeline: "+type };
+  }
+  if (["penalty_awarded","penalty","penalty_kick"].includes(type) ||
+      method === "penalty" || description === "penalty" ||
+      (type === "video_assistant_referee" && commentary.includes("penalty"))) {
+    return { incidentType:"PENALTY",reason:"Soccer v4 timeline: "+type+" "+description };
+  }
+  if (["red_card","yellow_red_card","second_yellow"].includes(type) ||
+      description === "red_card" ||
+      (type === "card" && /red|second_yellow/.test(card)) ||
+      (type === "video_assistant_referee" && (description === "red_card" || commentary.includes("red card")))) {
+    return { incidentType:"RED_CARD",reason:"Soccer v4 timeline: "+type+" "+(description||card) };
+  }
+  if (type === "video_assistant_referee" ||
+      ["no_goal","no_penalty","no_red_card"].includes(description)) {
+    return { incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review") };
+  }
+  if (/danger|unknown_incident|other_dangerous/.test(type) ||
+      /dangerous incident|dangerous situation/.test(commentary)) {
+    return { incidentType:"UNKNOWN_INCIDENT",reason:"Soccer v4 timeline: unclassified dangerous incident "+type };
+  }
+  return null;
+}
+
+export function classifySoccerV4MatchSituation(status) {
+  const situation = status?.match_situation || {};
+  if (String(situation.status || "").toLowerCase() !== "dangerous") return null;
+  return {
+    incidentType:"UNKNOWN_INCIDENT",
+    reason:"Soccer v4 match situation is dangerous"
+  };
+}
