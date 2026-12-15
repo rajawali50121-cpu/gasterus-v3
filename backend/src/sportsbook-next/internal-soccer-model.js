@@ -13,10 +13,55 @@ function poisson(mean){
   return values.map(value=>value/total);
 }
 const roundProbability=value=>Number(clamp(value,0.000001,0.999999).toFixed(8));
-function normalizedPair(first){
-  const a=roundProbability(first);
-  return [a,Number((1-a).toFixed(8))];
+function splitQuarterLine(value){
+  if(!Number.isFinite(value)||Math.abs(value)>20||Math.abs(value*4-Math.round(value*4))>1e-8)
+    throw new TypeError("INTERNAL_MODEL_LINE_INVALID");
+  if(Math.abs(value*2-Math.round(value*2))<1e-8)return [value];
+  const lower=Math.floor(value*2)/2;
+  return [lower,lower+0.5];
 }
+function compareMargin(value){return value>1e-9?"WON":value< -1e-9?"LOST":"PUSH";}
+function combineSplit(a,b){
+  if(a===b)return a;
+  if((a==="WON"&&b==="PUSH")||(a==="PUSH"&&b==="WON"))return "HALF_WON";
+  if((a==="LOST"&&b==="PUSH")||(a==="PUSH"&&b==="LOST"))return "HALF_LOST";
+  throw new TypeError("INTERNAL_MODEL_SPLIT_INVALID");
+}
+function invert(status){return status==="WON"?"LOST":status==="LOST"?"WON":status;}
+export function calculateAsianSettlementProbabilities(matrix,{marketCode,lineValue}={}){
+  if(!Array.isArray(matrix)||!matrix.length||!["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(marketCode))
+    throw new TypeError("INTERNAL_MODEL_SETTLEMENT_INPUT_INVALID");
+  const parts=splitQuarterLine(Number(lineValue));
+  const states=()=>({FULL_WIN:0,HALF_WIN:0,PUSH:0,HALF_LOSS:0,FULL_LOSS:0});
+  const first=states(),second=states();
+  const add=(target,status,p)=>{
+    const key=({WON:"FULL_WIN",HALF_WON:"HALF_WIN",PUSH:"PUSH",HALF_LOST:"HALF_LOSS",LOST:"FULL_LOSS"})[status];
+    target[key]+=p;
+  };
+  for(const row of matrix){
+    if(!Number.isInteger(row.home)||!Number.isInteger(row.away)||!Number.isFinite(row.p)||row.p<0)
+      throw new TypeError("INTERNAL_MODEL_SCORE_MATRIX_INVALID");
+    const a=[],b=[];
+    for(const part of parts){
+      if(marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"){
+        a.push(compareMargin(row.home-row.away+part));
+        b.push(compareMargin(row.away-row.home-part));
+      }else{
+        const over=compareMargin(row.home+row.away-part);
+        a.push(over);b.push(invert(over));
+      }
+    }
+    add(first,parts.length===1?a[0]:combineSplit(a[0],a[1]),row.p);
+    add(second,parts.length===1?b[0]:combineSplit(b[0],b[1]),row.p);
+  }
+  const fair=s=>{
+    const win=s.FULL_WIN+0.5*s.HALF_WIN,loss=s.FULL_LOSS+0.5*s.HALF_LOSS;
+    if(!(win+loss>0))throw new TypeError("INTERNAL_MODEL_NO_DECISIVE_PROBABILITY");
+    return roundProbability(win/(win+loss));
+  };
+  return {first:{...first,fairProbability:fair(first)},second:{...second,fairProbability:fair(second)}};
+}
+
 export function calculateSoccerFairMarkets({
   homeRating=1500,awayRating=1500,
   homeMatches=0,awayMatches=0,
@@ -24,8 +69,11 @@ export function calculateSoccerFairMarkets({
   awayGoalsFor=0,awayGoalsAgainst=0,
   homeAdvantage=65,homeGoalBaseline=1.45,awayGoalBaseline=1.15
 }={}){
-  const inputs=[homeRating,awayRating,homeAdvantage,homeGoalBaseline,awayGoalBaseline];
-  if(!inputs.every(Number.isFinite)||homeGoalBaseline<=0||awayGoalBaseline<=0)
+  const inputs=[homeRating,awayRating,homeAdvantage,homeGoalBaseline,awayGoalBaseline,
+    homeMatches,awayMatches,homeGoalsFor,homeGoalsAgainst,awayGoalsFor,awayGoalsAgainst];
+  if(!inputs.every(Number.isFinite)||homeGoalBaseline<=0||awayGoalBaseline<=0||
+     homeMatches<0||awayMatches<0||homeGoalsFor<0||homeGoalsAgainst<0||
+     awayGoalsFor<0||awayGoalsAgainst<0)
     throw new TypeError("INTERNAL_MODEL_INPUT_INVALID");
   const homeAttack=homeMatches>0?clamp(Math.sqrt((homeGoalsFor/homeMatches)/1.30),0.70,1.35):1;
   const homeDefence=homeMatches>0?clamp(Math.sqrt((homeGoalsAgainst/homeMatches)/1.30),0.70,1.35):1;
@@ -43,13 +91,8 @@ export function calculateSoccerFairMarkets({
     const draw=matrix.filter(x=>x.home===x.away).reduce((s,x)=>s+x.p,0);
     const awayWin=matrix.filter(x=>x.home<x.away).reduce((s,x)=>s+x.p,0);
     const total=homeWin+draw+awayWin;
-    return {
-      matrix,homeWin:homeWin/total,draw:draw/total,awayWin:awayWin/total,
-      over:line=>matrix.filter(x=>x.home+x.away>line).reduce((s,x)=>s+x.p,0)/total,
-      homeCover:line=>matrix.filter(x=>x.home+x.away>=0 && x.home-x.away+line>0).reduce((s,x)=>s+x.p,0)/total,
-      awayCover:line=>matrix.filter(x=>x.home-x.away+line<0).reduce((s,x)=>s+x.p,0)/total,
-      homeMean:homeMean*scale,awayMean:awayMean*scale
-    };
+    return {matrix,homeWin:homeWin/total,draw:draw/total,awayWin:awayWin/total,
+      homeMean:homeMean*scale,awayMean:awayMean*scale};
   }
   const full=distribution(1);
   const half=distribution(0.45);
@@ -62,24 +105,24 @@ export function calculateSoccerFairMarkets({
       {selectionCode:"AWAY",fairProbability:roundProbability(1-roundProbability(prices.homeWin)-roundProbability(prices.draw))}
     ]);
     for(const line of totalsLines){
-      const [pOver,pUnder]=normalizedPair(roundProbability(prices.over(line)));
+      const p=calculateAsianSettlementProbabilities(prices.matrix,{marketCode:"SOCCER_TOTALS_2WAY",lineValue:line});
       add("SOCCER_TOTALS_2WAY",periodCode,line,[
-        {selectionCode:"OVER",fairProbability:pOver},
-        {selectionCode:"UNDER",fairProbability:pUnder}
+        {selectionCode:"OVER",fairProbability:p.first.fairProbability},
+        {selectionCode:"UNDER",fairProbability:p.second.fairProbability}
       ]);
     }
     for(const line of handicapLines){
-      const [pHome,pAway]=normalizedPair(roundProbability(prices.homeCover(line)));
+      const p=calculateAsianSettlementProbabilities(prices.matrix,{marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:line});
       add("SOCCER_ASIAN_HANDICAP_2WAY",periodCode,line,[
-        {selectionCode:"HOME_HANDICAP",fairProbability:pHome},
-        {selectionCode:"AWAY_HANDICAP",fairProbability:pAway}
+        {selectionCode:"HOME_HANDICAP",fairProbability:p.first.fairProbability},
+        {selectionCode:"AWAY_HANDICAP",fairProbability:p.second.fairProbability}
       ]);
     }
   }
-  addPeriod("FT",full,[1.5,2.5,3.5],[-0.5,-1.5]);
+  addPeriod("FT",full,[0.5,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75,4,4.5],[-2,-1.75,-1.5,-1.25,-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1,1.25,1.5,1.75,2]);
   // Half-time goals are modelled at 45% of the full-match expected-goal rate.
   // These are distinct HT contracts and settle only against verified period 1 scores.
-  addPeriod("HT",half,[0.5,1.5],[-0.5]);
+  addPeriod("HT",half,[0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75],[-1.5,-1.25,-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1,1.25,1.5]);
   return {
     expectedHomeGoals:Number(full.homeMean.toFixed(4)),
     expectedAwayGoals:Number(full.awayMean.toFixed(4)),

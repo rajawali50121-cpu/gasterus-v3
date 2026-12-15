@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateSoccerFairMarkets, updateEloRatings
+  calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings
 } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("internal Elo update is zero-sum and rewards the stronger-than-expected result", () => {
@@ -26,7 +26,7 @@ test("Poisson model emits normalized FT/HT 1X2, Asian Handicap and totals fair p
   });
   assert.ok(result.expectedHomeGoals > 0);
   assert.ok(result.expectedAwayGoals > 0);
-  assert.equal(result.markets.length,10);
+  assert.equal(result.markets.length,57);
   for (const market of result.markets) {
     assert.ok(["FT","HT"].includes(market.periodCode));
     const expected = market.marketCode === "SOCCER_1X2_3WAY" ? 3 : 2;
@@ -49,4 +49,49 @@ test("model rejects invalid expected-goal parameters and Elo score inputs", () =
   assert.throws(()=>updateEloRatings({
     homeRating:1500,awayRating:1500,homeScore:-1,awayScore:0
   }),/INTERNAL_ELO_INPUT_INVALID/);
+});
+
+test("quarter-line fair probabilities use full/half win, push and loss settlement states", () => {
+  const matrix = [
+    {home:0,away:0,p:0.25},
+    {home:1,away:0,p:0.25},
+    {home:0,away:1,p:0.25},
+    {home:2,away:0,p:0.25}
+  ];
+  const ah = calculateAsianSettlementProbabilities(matrix,{
+    marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25
+  });
+  assert.equal(ah.first.HALF_LOSS,0.25);
+  assert.equal(ah.first.FULL_WIN,0.5);
+  assert.equal(ah.first.FULL_LOSS,0.25);
+  assert.ok(Math.abs(ah.first.fairProbability+ah.second.fairProbability-1)<1e-8);
+
+  const totalsMatrix = [
+    {home:0,away:0,p:0.1},{home:1,away:0,p:0.1},{home:0,away:1,p:0.1},
+    {home:2,away:0,p:0.4},{home:3,away:0,p:0.3}
+  ];
+  const totals = calculateAsianSettlementProbabilities(totalsMatrix,{
+    marketCode:"SOCCER_TOTALS_2WAY",lineValue:1.75
+  });
+  assert.ok(Math.abs(totals.first.HALF_WIN-0.4)<1e-12);
+  assert.ok(Math.abs(totals.first.FULL_WIN-0.3)<1e-12);
+  assert.ok(Math.abs(totals.first.FULL_LOSS-0.3)<1e-12);
+  assert.ok(Math.abs(totals.first.fairProbability+totals.second.fairProbability-1)<1e-8);
+
+  const wholeLine=calculateAsianSettlementProbabilities([
+    {home:0,away:0,p:0.2},{home:1,away:0,p:0.3},{home:2,away:0,p:0.5}
+  ],{marketCode:"SOCCER_TOTALS_2WAY",lineValue:1});
+  assert.ok(Math.abs(wholeLine.first.PUSH-0.3)<1e-12);
+});
+
+test("model publishes quarter-line ladders for both FT and HT", () => {
+  const result=calculateSoccerFairMarkets();
+  for(const period of ["FT","HT"]){
+    const totals=result.markets.filter(m=>m.periodCode===period&&m.marketCode==="SOCCER_TOTALS_2WAY");
+    const handicaps=result.markets.filter(m=>m.periodCode===period&&m.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY");
+    assert.ok(totals.some(m=>m.lineValue===2.25));
+    assert.ok(totals.some(m=>m.lineValue===2.75));
+    assert.ok(handicaps.some(m=>m.lineValue===-0.25));
+    assert.ok(handicaps.some(m=>m.lineValue===-0.75));
+  }
 });
