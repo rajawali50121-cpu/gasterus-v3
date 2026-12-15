@@ -8,11 +8,12 @@
     "start": "node deploy/launcher.js",
     "dev:backend": "node deploy/launcher.js",
     "dev:frontend": "npx serve frontend -p 3000",
-    "verify:sportsbook:e2e": "node scripts/verify-sportsbook-e2e.mjs",
+    "verify:sportsbook:e2e": "node --test backend/tests/sportsbook-internal-e2e.test.js",
     "test": "node --test backend/tests/*.test.js frontend/tests/*.test.js",
     "check": "node scripts/check-syntax.js && node scripts/check-css-syntax.js && node scripts/check-asset-version.js",
-    "migrate": "node backend/scripts/migrate.js",
-    "schema:ready": "node backend/scripts/schema-ready.js"
+    "migrate": "node backend/migrations/migrate.js",
+    "schema:ready": "node backend/migrations/schema-ready.js",
+    "worker:sportsbook": "node backend/src/sportsbook-next/worker-supervisor.js"
   },
   "engines": {
     "node": ">=22.23.2 <23"
