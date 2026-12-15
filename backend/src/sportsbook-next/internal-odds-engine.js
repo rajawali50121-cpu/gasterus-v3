@@ -117,6 +117,104 @@ export function balanceMarketLiability({
   }));
 }
 
+const REQUIRED_OUTCOMES = Object.freeze({
+  SOCCER_1X2_3WAY: ["HOME", "DRAW", "AWAY"],
+  SOCCER_ASIAN_HANDICAP_2WAY: ["HOME_HANDICAP", "AWAY_HANDICAP"],
+  SOCCER_TOTALS_2WAY: ["OVER", "UNDER"]
+});
+const sourceTimestamp = value => {
+  const parsed = value == null ? NaN : Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
+};
+function lineMatches(actual, expected) {
+  if (expected == null) return actual == null || actual === "";
+  const a=Number(actual),b=Number(expected);
+  return Number.isFinite(a)&&Math.abs(a-b)<0.00005;
+}
+export function deriveProviderBaseline(rows,{
+  eventId,marketCode,periodCode,lineValue=null,now=Date.now(),maxAgeSeconds=900
+}={}) {
+  const providerProduct=periodCode==="FT"?"oddscomparison-prematch-v2":
+    periodCode==="HT"?"oddscomparison-regular-v1":null;
+  const required=REQUIRED_OUTCOMES[marketCode];
+  if(!providerProduct||!required||!Array.isArray(rows)||
+    !/^sr:sport_event:\\d+$/.test(String(eventId||""))||
+    !Number.isSafeInteger(maxAgeSeconds)||maxAgeSeconds<1)return null;
+  const books=new Map();
+  for(const row of rows){
+    if(row.provider_event_id!==eventId||row.provider_product!==providerProduct||
+      row.period_code!==periodCode||row.market_code!==marketCode||
+      row.market_live===true||row.market_active!==true||row.price_active!==true||
+      String(row.expected_specifiers??"")!==String(row.actual_specifiers??""))continue;
+    const outcome=String(row.outcomes?.[String(row.outcome_type||"").toUpperCase()]||"").toUpperCase();
+    if(!required.includes(outcome))continue;
+    const expectedLine=marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&outcome==="AWAY_HANDICAP"
+      ?-Number(lineValue):lineValue;
+    if(!lineMatches(row.line_value,expectedLine))continue;
+    const odds=Number(row.odds_decimal),timestamp=sourceTimestamp(row.source_updated_at);
+    if(!Number.isFinite(odds)||odds<=1||odds>1000||timestamp===null||
+      timestamp>now+60_000||now-timestamp>maxAgeSeconds*1000)continue;
+    const id=String(row.provider_book_id||"");
+    if(!id)continue;
+    const book=books.get(id)||new Map();
+    if(book.has(outcome))book.set(outcome,null);
+    else book.set(outcome,{odds,timestamp});
+    books.set(id,book);
+  }
+  const vectors=[];let newest=0;
+  for(const book of books.values()){
+    if(required.some(code=>!book.has(code)||book.get(code)===null))continue;
+    const implied=required.map(code=>1/book.get(code).odds);
+    const overround=implied.reduce((sum,value)=>sum+value,0);
+    if(!Number.isFinite(overround)||overround<=0)continue;
+    vectors.push(implied.map(value=>value/overround));
+    newest=Math.max(newest,...required.map(code=>book.get(code).timestamp));
+  }
+  if(!vectors.length)return null;
+  const average=required.map((_,index)=>vectors.reduce((sum,vector)=>sum+vector[index],0)/vectors.length);
+  const total=average.reduce((sum,value)=>sum+value,0);
+  if(!Number.isFinite(total)||total<=0)return null;
+  return {providerProduct,periodCode,marketCode,eventId,lineValue:lineValue==null?null:Number(lineValue),
+    booksUsed:vectors.length,sourceUpdatedAt:new Date(newest).toISOString(),
+    selections:required.map((key,index)=>({key,fairProbability:average[index]/total}))};
+}
+export function isPlayableTwoWayOddsPair(marketCode,outcomes,{minOdds=1.15,maxOdds=10.00}={}) {
+  if(!["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(marketCode))return true;
+  if(!Array.isArray(outcomes)||outcomes.length!==2)return false;
+  const byCode=new Map(outcomes.map(item=>[
+    String(item?.key??item?.outcomeCode??item?.selectionCode??"").toUpperCase(),
+    Number(item?.oddsDecimal??item?.odds)
+  ]));
+  return REQUIRED_OUTCOMES[marketCode].every(code=>{
+    const odds=byCode.get(code);
+    return Number.isFinite(odds)&&odds>=minOdds&&odds<=maxOdds;
+  });
+}
+export function readSportsbookRiskGuardLimits(env=process.env) {
+  const names=["SPORTSBOOK_MAX_STAKE","SPORTSBOOK_MAX_MEMBER_EXPOSURE","SPORTSBOOK_MAX_MARKET_LIABILITY"];
+  const values=Object.fromEntries(names.map(name=>{
+    const raw=String(env[name]??"").trim(),value=/^\\d+$/.test(raw)?Number(raw):null;
+    return [name,Number.isSafeInteger(value)&&value>0?value:null];
+  }));
+  return {configured:names.every(name=>values[name]!==null),
+    maxStake:values.SPORTSBOOK_MAX_STAKE,
+    maxMemberExposure:values.SPORTSBOOK_MAX_MEMBER_EXPOSURE,
+    maxMarketLiability:values.SPORTSBOOK_MAX_MARKET_LIABILITY};
+}
+export function assertSportsbookRiskExposure({
+  stake,maxStake,currentMemberExposure,newMemberExposure,maxMemberExposure,
+  currentMarketLiability,newMarketLiability,maxMarketLiability
+}) {
+  const values=[stake,maxStake,currentMemberExposure,newMemberExposure,maxMemberExposure,
+    currentMarketLiability,newMarketLiability,maxMarketLiability];
+  if(!values.every(Number.isSafeInteger)||values.some(value=>value<0)||
+    maxStake===0||maxMemberExposure===0||maxMarketLiability===0)fail("SPORTSBOOK_RISK_LIMIT_CONFIG_INVALID");
+  if(stake>maxStake)fail("SPORTSBOOK_MAX_STAKE_EXCEEDED");
+  if(currentMemberExposure+newMemberExposure>maxMemberExposure)fail("SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED");
+  if(currentMarketLiability+newMarketLiability>maxMarketLiability)fail("SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED");
+  return true;
+}
+
 export function createAutoBetstop({ eventId, reason, incidentType, now = new Date().toISOString() }) {
   if (typeof eventId !== "string" || !/^sr:sport_event:\d+$/.test(eventId)) fail("INTERNAL_BETSTOP_EVENT_INVALID");
   if (!["GOAL", "PENALTY", "RED_CARD", "VAR", "UNKNOWN_INCIDENT"].includes(incidentType)) {
