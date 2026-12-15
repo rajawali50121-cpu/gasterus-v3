@@ -16,7 +16,7 @@ import {
 } from "./betting-service.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
-import { deriveProviderBaseline, isPlayableTwoWayOddsPair, readSportsbookRiskGuardLimits, assertSportsbookRiskExposure } from "./hybrid-pricing.js";
+import { deriveProviderBaseline, isPlayableTwoWayOddsPair, readSportsbookRiskGuardLimits, assertSportsbookRiskExposure } from "./internal-odds-engine.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -128,7 +128,20 @@ function parseMarketRows(rows, now) {
     ...event,
     markets: event.markets.map(market => {
       const { _active, ...visible } = market;
-      return visible;
+      const twoWay = ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode);
+      const pairPlayable = !twoWay || isPlayableTwoWayOddsPair(market.marketCode,
+        market.books[0]?.outcomes?.map(outcome => ({
+          key:({home_handicap:"HOME_HANDICAP",away_handicap:"AWAY_HANDICAP",over:"OVER",under:"UNDER"})[outcome.type],
+          oddsDecimal:outcome.oddsDecimal
+        })) || []);
+      return {
+        ...visible,
+        bettable: pairPlayable && market.books.some(book=>book.outcomes.some(outcome=>outcome.bettable)),
+        books: market.books.map(book=>({
+          ...book,
+          outcomes: book.outcomes.map(outcome=>({...outcome,bettable:outcome.bettable && pairPlayable}))
+        }))
+      };
     })
   }));
 }
