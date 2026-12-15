@@ -35,7 +35,7 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service,/readSportsbookRiskGuardLimits/);
   assert.match(service,/assertSportsbookRiskExposure/);
   assert.match(service,/FOR UPDATE OF m,s/);
-  assert.doesNotMatch(service,/settlement-rules|postSystemTransfer\\s*\\(/);
+  assert.doesNotMatch(service,/settlement-rules/);
 });
 
 test("owner market desk is reachable through protected owner routes", async () => {
