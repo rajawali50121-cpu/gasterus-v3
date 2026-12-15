@@ -7,6 +7,7 @@ import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { SoccerV4Client, getSoccerNextPageStart } from "./soccer-v4-client.js";
 import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 import { normalizeSportEventId } from "./results.js";
+import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 
 const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v1";
@@ -87,46 +88,23 @@ async function persistFixtures(items){
   });
 }
 
-function normalizeTimelineItems(body){
-  const rows=Array.isArray(body?.sport_events)?body.sport_events:[];
-  return rows.map(item=>{
-    const eventId=normalizeSportEventId(
-      item?.sport_event_timeline_delta?.id||item?.sport_event?.id||
-      item?.sport_event_timeline?.id||item?.id
-    );
-    const timeline=Array.isArray(item?.timeline)?item.timeline:
-      Array.isArray(item?.sport_event_timeline?.timeline)?item.sport_event_timeline.timeline:[];
-    return {eventId,item,timeline};
-  }).filter(row=>row.eventId);
-}
-function incidentFor(event){
-  const type=String(event?.type||"").toLowerCase();
-  const description=String(event?.description||"").toLowerCase();
-  const commentary=Array.isArray(event?.commentaries)
-    ? event.commentaries.map(item=>String(item?.text||"")).join(" ").toLowerCase()
-    : String(event?.commentary?.text||"").toLowerCase();
-  if(["goal","own_goal","goal_scored"].includes(type))return {incidentType:"GOAL",reason:"Soccer v4 timeline: "+type};
-  if(["penalty_awarded","penalty","penalty_kick"].includes(type)||
-     String(event?.method||"").toLowerCase()==="penalty"||description==="penalty"||
-     (type==="video_assistant_referee"&&commentary.includes("penalty")))
-    return {incidentType:"PENALTY",reason:"Soccer v4 timeline: "+type+" "+description};
-  if(["red_card","yellow_red_card","second_yellow"].includes(type)||
-     description==="red_card"||
-     (type==="video_assistant_referee"&&(description==="red_card"||commentary.includes("red card"))))
-    return {incidentType:"RED_CARD",reason:"Soccer v4 timeline: "+type+" "+description};
-  if(type==="video_assistant_referee"||description==="no_goal"||description==="no_penalty"||description==="no_red_card")
-    return {incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review")};
-  if(/danger|unknown_incident|other_dangerous/.test(type)||/dangerous incident|dangerous situation/.test(commentary))
-    return {incidentType:"UNKNOWN_INCIDENT",reason:"Soccer v4 timeline: unclassified dangerous incident "+type};
-  return null;
-}
 async function persistTimelines(rows){
   let saved=0,duplicates=0,incidents=0,betstops=0;
   for(const row of rows){
     const registered=await query("SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1",[row.eventId]);
     if(!registered.rowCount)continue;
-    const status=row.item?.sport_event_status||row.item?.sport_event_timeline_delta?.sport_event_status||{};
+    const status=row.status||row.item?.sport_event_status||{};
     const liveStatus=String(status.status||"").toLowerCase();
+    const dangerousSituation=classifySoccerV4MatchSituation(status);
+    if(dangerousSituation){
+      const updatedAt=String(status?.match_situation?.updated_at||"dangerous");
+      await recordInternalBetstop({
+        eventId:row.eventId,incidentType:dangerousSituation.incidentType,
+        reason:dangerousSituation.reason,
+        sourceEventKey:"sr-situation:"+row.eventId+":"+updatedAt
+      });
+      betstops++;
+    }
     await query(`
       UPDATE sportsbook_v2_events
       SET event_status=CASE WHEN $2 IN ('live','started') THEN 'started'
@@ -160,7 +138,7 @@ async function persistTimelines(rows){
         String(event?.description||"").slice(0,500),JSON.stringify(event)]);
       if(!inserted.rowCount){duplicates++;continue;}
       saved++;
-      const incident=incidentFor(event);
+      const incident=classifySoccerV4TimelineIncident(event);
       if(incident){
         incidents++;
         await recordInternalBetstop({
@@ -230,7 +208,7 @@ async function runCycle(config,client,{now=Date.now()}={}){
     if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
        quota.remaining>keepForResults&&client.cycleCalls<config.maxCallsPerCycle){
       const response=await client.getLiveTimelinesDelta();
-      timeline=await persistTimelines(normalizeTimelineItems(response.body));
+      timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
       await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
     }
     const status={
