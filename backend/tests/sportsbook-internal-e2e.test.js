@@ -19,6 +19,8 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /JOIN sportsbook_internal_selections/);
   assert.match(service, /FOR UPDATE OF m,s/);
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
+  assert.match(service, /getInternalSportsbookReadiness\(\{redis,env\}\)/);
+  assert.match(service, /preserve the owner's original odds expiry/);
   assert.match(service, /gasterus-internal/);
   assert.doesNotMatch(service, /SportradarClient|revalidateBetPriceWithProvider|oddscomparison/);
 });
