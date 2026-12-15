@@ -118,14 +118,15 @@ test("invalid numeric odds are rejected and the next complete priority book is s
   assert.match(source,/group\.events\.forEach\(event=>list\.append\(renderEvent\(event\)\)\)/);
 });
 
-test("HT and FT makeLeg payloads retain provider identifiers and one event replaces its prior selection",()=>{
+test("HT and FT makeLeg payloads retain UI keys plus internal pricing IDs",()=>{
   const event={id:"same-event",home:"Home",away:"Away"};
   const ftBook=book("pinnacle","book-ft");
   const htBook=book("bet365","book-ht");
   const ftLeg=makeLeg(event,ft,ftBook,ftBook.outcomes[0]);
   const htLeg=makeLeg(event,ht,htBook,htBook.outcomes[1]);
-  assert.deepEqual(Object.keys(htLeg).slice(0,5),[
-    "providerEventId","providerMarketKey","providerBookId","providerSelectionKey","expectedOdds"
+  assert.deepEqual(Object.keys(htLeg).slice(0,7),[
+    "providerEventId","providerMarketKey","providerBookId","providerSelectionKey",
+    "internalMarketId","internalSelectionId","expectedOdds"
   ]);
   assert.equal(ftLeg.providerMarketKey,"ft-1x2");
   assert.equal(htLeg.providerMarketKey,"ht-1x2");
@@ -137,7 +138,7 @@ test("HT and FT makeLeg payloads retain provider identifiers and one event repla
   assert.equal(legContext.selectedLegs.get(event.id).providerBookId,"book-ht");
   assert.match(source,/item\.addEventListener\("click",\(\)=>toggleSelection\(event,market,book,outcome\)\)/);
   assert.match(source,/selectedLegs\.set\(event\.id,makeLeg\(event,market,book,outcome\)\)/);
-  assert.match(source,/const requestPayload=\{[\s\S]*?providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds/);
+  assert.match(source,/const requestPayload=\{[\s\S]*?providerEventId,internalMarketId,internalSelectionId,expectedOdds/);
 });
 
 test("competition grouping is unique and uses a neutral fallback instead of a fake soccer league",()=>{
