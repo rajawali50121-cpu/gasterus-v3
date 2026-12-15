@@ -512,7 +512,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       });
       await new Promise(resolve=>setTimeout(resolve,40));
       raceTicket=createInternalSportsbookTicket(internalSession,{
-        stake:1000,idempotencyKey:`sportsbook-race:${suffix}:ticket`,
+        stake:10_000,idempotencyKey:`sportsbook-race:${suffix}:ticket`,
         legs:[{
           providerEventId:raceEventId,internalMarketId:raceMarket.marketId,
           internalSelectionId:raceHome.internalSelectionId,expectedOdds:raceHome.oddsDecimal
