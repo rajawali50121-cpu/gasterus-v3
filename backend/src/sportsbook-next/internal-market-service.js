@@ -361,6 +361,11 @@ export async function createInternalSportsbookMarket({ actorId, input }) {
       e.start_time_confirmed===true&&e.betstop_active!==true&&
       e.scheduled_at&&new Date(e.scheduled_at)>new Date(),409,
       "Market hanya dapat dibuat untuk pertandingan sepak bola yang belum dimulai.","INTERNAL_EVENT_NOT_PREMATCH");
+    // A missing-row SELECT FOR UPDATE does not serialize concurrent creation.
+    // Lock the canonical market identity before looking up/inserting the row.
+    const marketIdentity = [providerEventId, normalized.marketCode, normalized.periodCode,
+      normalized.lineValue ?? "NULL"].join(":");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [marketIdentity]);
     const existing=await client.query(`
       SELECT id FROM sportsbook_internal_markets
       WHERE provider_event_id=$1 AND market_code=$2 AND period_code=$3
