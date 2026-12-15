@@ -92,6 +92,7 @@ function parseMarketRows(rows, now) {
         key: "internal:" + row.market_id,
         name: row.market_name || definition.name,
         providerProduct: "gasterus-internal",
+        marketCode: row.market_code,
         periodCode: row.period_code,
         live: false,
         isActive: row.market_status === "ACTIVE",
