@@ -46,6 +46,9 @@ test("legacy odds-comparison workers are not launched by the production supervis
   assert.match(supervisor, /soccer-v4-results/);
   assert.match(supervisor, /soccer-v4-fixtures-timeline/);
   assert.match(supervisor, /sportsbook-settlement/);
+  assert.match(supervisor, /internal-model-worker\.js/);
+  const workerImage = await read("../../deploy/Dockerfile.sportsbook-v2-worker");
+  assert.match(workerImage, /internal-model-worker\.js/);
   assert.doesNotMatch(supervisor, /worker\.js.*SPORTRADAR_ODDS_ENABLED/);
   assert.doesNotMatch(supervisor, /regular-v1-worker\.js/);
 });
