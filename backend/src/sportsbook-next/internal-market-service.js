@@ -149,7 +149,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
     JOIN sportsbook_internal_markets m ON m.provider_event_id=e.provider_event_id
     LEFT JOIN sportsbook_internal_selections s ON s.market_id=m.id
     WHERE e.sport_id='sr:sport:1'
-      AND e.scheduled_at > now()
+      AND e.scheduled_at > now()+interval '5 minutes'
       AND lower(e.event_status) IN ('not_started','scheduled')
       AND m.status <> 'CLOSED'
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
@@ -565,7 +565,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
           price_received_at,market_code,outcome_code,settlement_rule,mapping_version,line_value,period_code,
           internal_market_id,internal_selection_id,pricing_source
         ) VALUES($1,$2,$3,$4,$5,$6,$7,'GASTERUS','GASTERUS Internal',$8,$9,$10,
-          'gasterus-internal',$11,NULL,now(),$12,$13,$12,1,$14,$15,$16,$17,'gasterus-internal')
+          'gasterus-internal',$11,now(),now(),$12,$13,$12,1,$14,$15,$16,$17,'gasterus-internal')
       `,[
         randomUUID(),ticketId,index+1,row.provider_event_id,"internal:"+row.market_id,
         definition.id,definition.name,"internal:"+row.selection_id,LABEL[selectionCode],
