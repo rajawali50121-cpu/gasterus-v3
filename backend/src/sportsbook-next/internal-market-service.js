@@ -736,7 +736,7 @@ export async function recordInternalBetstop({eventId,incidentType,reason,sourceE
 }
 
 export async function clearInternalBetstop({eventId,actorId,reason}) {
-  assert(typeof eventId==="string"&&/^sr:sport_event:\\d+$/.test(eventId),400,
+  assert(typeof eventId==="string"&&/^sr:sport_event:\d+$/.test(eventId),400,
     "ID event tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const note=String(reason||"").trim();
   assert(note.length>=20&&note.length<=500,400,"Alasan pembukaan kembali wajib 20–500 karakter.","INTERNAL_BETSTOP_CLEAR_REASON_INVALID");
