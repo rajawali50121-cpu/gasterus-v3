@@ -508,11 +508,14 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalDuplicate.id,internalAccepted.id);
     assert.equal(await internalMemberBalance(),0);
     const internalTicketTransactions = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM ledger_transactions
-       WHERE reference_type='SPORTSBOOK_TICKET' AND reference_id=$1`,
+      `SELECT transaction_type FROM ledger_transactions
+       WHERE reference_type='SPORTSBOOK_TICKET' AND reference_id=$1
+       ORDER BY transaction_type`,
       [internalAccepted.id]
     );
-    assert.equal(internalTicketTransactions.rows[0].count,1);
+    assert.deepEqual(internalTicketTransactions.rows.map(row=>row.transaction_type),[
+      "SPORTSBOOK_BET_PLACED","SPORTSBOOK_PAYOUT_RESERVE"
+    ]);
     const internalRiskReserved = await pool.query(
       "SELECT current_balance FROM ledger_accounts WHERE account_code=$1",
       [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]
