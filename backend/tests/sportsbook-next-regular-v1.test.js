@@ -713,17 +713,17 @@ test("V2 snapshot reconciliation explicitly excludes Regular v1 market and price
   assert.match(source,/p\.provider_market_key NOT LIKE 'regular-v1:%'/);
 });
 
-test("the existing worker supervisor keeps Regular v1 as an independent opt-in child", async () => {
+test("the production worker supervisor launches only Soccer v4 feed/results and internal settlement", async () => {
   const { readFile }=await import("node:fs/promises");
   const { fileURLToPath }=await import("node:url");
   const path=fileURLToPath(new URL("../src/sportsbook-next/worker-supervisor.js",import.meta.url));
   const source=await readFile(path,"utf8");
-  assert.match(source,/name: "regular-v1-ht"/);
-  assert.match(source,/SPORTRADAR_REGULAR_ENABLED/);
-  assert.match(source,/regular-v1-worker\.js/);
+  assert.match(source,/name: "soccer-v4-results"/);
+  assert.match(source,/name: "soccer-v4-fixtures-timeline"/);
+  assert.match(source,/name: "sportsbook-settlement"/);
+  assert.doesNotMatch(source,/regular-v1-worker\\.js/);
+  assert.doesNotMatch(source,/worker\\.js.*SPORTRADAR_ODDS_ENABLED/);
 });
-
-
 test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
   assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
