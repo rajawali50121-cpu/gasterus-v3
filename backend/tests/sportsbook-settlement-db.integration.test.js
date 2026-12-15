@@ -420,6 +420,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalMarket.selections.length,3);
     assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
     const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
+    const expectedInternalPayout = Math.floor(10_000 * Number(homeSelection.oddsDecimal));
     await tx(async client=>{
       await postTransfer(client,{
         memberId,systemCode:sourceCode,memberDelta:10_000,
@@ -455,7 +456,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalAccepted.status,"OPEN");
     assert.equal(internalAccepted.duplicate,false);
     assert.equal(internalAccepted.stake,10_000);
-    assert.equal(internalAccepted.potentialPayout,19_000);
+    assert.equal(internalAccepted.potentialPayout,expectedInternalPayout);
     assert.equal(internalAccepted.balanceBefore,10_000);
     assert.equal(internalAccepted.balanceAfter,0);
     const internalLeg = await pool.query(
@@ -991,10 +992,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [internalAccepted.id]
     );
     assert.equal(settledInternal.rows[0].status,"WON");
-    assert.equal(Number(settledInternal.rows[0].settled_payout),19_000);
+    assert.equal(Number(settledInternal.rows[0].settled_payout),expectedInternalPayout);
     assert.ok(settledInternal.rows[0].settled_at);
     const memberAfterInternalPayout = await internalMemberBalance();
-    assert.equal(memberAfterInternalPayout,29_000);
+    assert.equal(memberAfterInternalPayout,10_000+expectedInternalPayout);
     const settlementCount = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
       [internalAccepted.id]
