@@ -86,12 +86,12 @@ add('GET',new RegExp('^/api/health/simple$'),simpleHealth);
 add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await redis.get(config.workerHeartbeatKey);healthy=isWorkerHeartbeatFresh(raw,{staleAfterSeconds:Math.max(config.workerHeartbeatMaxAgeSeconds*2,120)});}catch{healthy=false;}ok(res,{status:healthy?'ok':'degraded'},healthy?200:503);});
 
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
-add('GET',/^\\/api\\/public\\/sportsbook\\/v2\\/events$/,async({req,res})=>{
+add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
   const {snapshot,readiness}=await getSportsbookReadinessWithSnapshot();
   ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
-add('GET',/^\\/api\\/member\\/sportsbook\\/v2\\/events$/,async({req,res})=>{
+add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   await memberSession(req);
   await rateLimit(req,'sportsbook-v2-feed',120,60);
   const {snapshot,readiness}=await getSportsbookReadinessWithSnapshot();
@@ -100,7 +100,7 @@ add('GET',/^\\/api\\/member\\/sportsbook\\/v2\\/events$/,async({req,res})=>{
     providerError:feedDegraded?'SOCCER_V4_FIXTURE_FEED_UNHEALTHY':null,
     betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
-add('GET',/^\\/api\\/member\\/sportsbook\\/v2\\/eligibility$/,async({req,res})=>{
+add('GET',/^\/api\/member\/sportsbook\/v2\/eligibility$/,async({req,res})=>{
   await memberSession(req);
   const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
   ok(res,{
@@ -111,19 +111,19 @@ add('GET',/^\\/api\\/member\\/sportsbook\\/v2\\/eligibility$/,async({req,res})=>
     feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null
   });
 });
-add('GET',/^\\/api\\/owner\\/sportsbook\\/v2\\/readiness$/,async({req,res})=>{
+add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   await ownerSession(req);
   const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
   ok(res,{...readiness,feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null});
 });
-add('POST',/^\\/api\\/owner\\/sportsbook\\/v2\\/internal-markets$/,async({req,res})=>{
+add('POST',/^\/api\/owner\/sportsbook\/v2\/internal-markets$/,async({req,res})=>{
   const owner=await ownerSession(req,'markets:write');
   requireCsrf(req,owner);
   await rateLimit(req,'sportsbook-internal-market-authoring',30,60);
   const payload=await body(req,32768);
   ok(res,await createInternalSportsbookMarket({actorId:owner.userId,input:payload}),201);
 });
-add('POST',/^\\/api\\/owner\\/sportsbook\\/v2\\/betstops\\/clear$/,async({req,res})=>{
+add('POST',/^\/api\/owner\/sportsbook\/v2\/betstops\/clear$/,async({req,res})=>{
   const owner=await ownerSession(req,'markets:write');
   requireCsrf(req,owner);
   const payload=await body(req,8192);
