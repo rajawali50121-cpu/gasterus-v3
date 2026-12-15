@@ -62,7 +62,7 @@ export function loadSoccerV4Config(env = process.env) {
   if (resultsReserveCallsPer30Days < minimumCallsForOneTicketDate ||
       resultsReserveCallsPer30Days >= maxCallsPer30Days ||
       maxCallsPer30Days - initialCallsUsed30Days < resultsReserveCallsPer30Days) {
-    throw new Error("Soccer quota must reserve at least one ticket-date result cycle and fit within remaining provider quota");
+    throw new Error("Soccer quota budget is insufficient: reserve at least one ticket-date result cycle and fit within remaining provider quota");
   }
   if (maxCallsPer30Days - initialCallsUsed30Days < minimumCallsForOneTicketDate) {
     throw new Error("Soccer quota budget is insufficient to monitor one ticketed event date safely");
