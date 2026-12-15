@@ -372,7 +372,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       normalized.lineValue ?? "NULL"].join(":");
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [marketIdentity]);
     const existing=await client.query(`
-      SELECT id,odds_origin FROM sportsbook_internal_markets
+      SELECT id,odds_origin,status,odds_expires_at FROM sportsbook_internal_markets
       WHERE provider_event_id=$1 AND market_code=$2 AND period_code=$3
         AND COALESCE(line_value,-999999.0000)=COALESCE($4::numeric,-999999.0000)
       FOR UPDATE
@@ -382,6 +382,15 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
         marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
         periodCode:normalized.periodCode,lineValue:normalized.lineValue,
         skipped:true,reason:"OWNER_PRICED_MARKET"
+      };
+    }
+    if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="MODEL" &&
+       existing.rows[0].status==="ACTIVE" &&
+       Date.parse(existing.rows[0].odds_expires_at)>Date.now()+6*60_000){
+      return {
+        marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
+        periodCode:normalized.periodCode,lineValue:normalized.lineValue,
+        skipped:true,reason:"MODEL_ODDS_STILL_FRESH"
       };
     }
     const marketId=existing.rows[0]?.id||randomUUID();
