@@ -157,7 +157,7 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
     ORDER BY e.scheduled_at ASC
     LIMIT $1
   `,[limit]);
-  let events=0,markets=0,selections=0,skipped=0,failed=0;
+  let events=0,markets=0,selections=0,skipped=0,unpriceable=0,failed=0;
   for(const event of fixtures.rows){
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
@@ -182,6 +182,19 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
         if(published.skipped){skipped++;continue;}
         markets++;selections+=published.selections?.length||0;eventMarkets++;
       }catch(error){
+        if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"){
+          // Long-shot ladder edges can exceed the engine's hard 1,000.00
+          // decimal-odds ceiling. Do not clamp or publish synthetic prices:
+          // leave only this market/line unpublished and keep valid markets live.
+          skipped++;
+          unpriceable++;
+          logger.info("Internal model market skipped: outside supported odds range",{
+            eventId:event.provider_event_id,marketCode:market.marketCode,
+            periodCode:market.periodCode,lineValue:market.lineValue,
+            code:error.code,maxDecimalOdds:1000
+          });
+          continue;
+        }
         failed++;
         logger.warn("Internal model market publish rejected",{
           eventId:event.provider_event_id,marketCode:market.marketCode,
@@ -192,7 +205,7 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
     }
     if(eventMarkets)events++;
   }
-  return {fixtures:candidatesCount(fixtures.rowCount),events,markets,selections,skipped,failed};
+  return {fixtures:candidatesCount(fixtures.rowCount),events,markets,selections,skipped,unpriceable,failed};
 }
 function candidatesCount(value){return Number(value||0);}
 
