@@ -247,14 +247,15 @@ export async function getInternalSportsbookReadiness({
   let soccerStatus = null, fixtureStatus = null, settlementStatus = null, modelStatus = null;
   let soccerHeartbeat = null, fixtureHeartbeat = null, settlementHeartbeat = null, modelHeartbeat = null;
   try {
-    const [ss,sh,fs,fh,ts,th] = await Promise.all([
+    const [ss,sh,fs,fh,ts,th,ms,mh] = await Promise.all([
       redis?.get(SOCCER_STATUS),redis?.get(SOCCER_HEARTBEAT),
       redis?.get(FIXTURE_STATUS),redis?.get(FIXTURE_HEARTBEAT),
       redis?.get(SETTLEMENT_STATUS),redis?.get(SETTLEMENT_HEARTBEAT),
       redis?.get(MODEL_STATUS),redis?.get(MODEL_HEARTBEAT)
     ]);
     soccerStatus=parseJson(ss); fixtureStatus=parseJson(fs); settlementStatus=parseJson(ts);
-    modelStatus=parseJson(arguments[0]);
+    soccerHeartbeat=sh; fixtureHeartbeat=fh; settlementHeartbeat=th;
+    modelStatus=parseJson(ms); modelHeartbeat=mh;
   } catch { reasons.push("SPORTSBOOK_WORKER_STATE_UNAVAILABLE"); }
   const maxSoccerAge = 3 * 60 * 60 * 1000;
   if (!heartbeatHealthy(soccerHeartbeat,now,maxSoccerAge) ||
@@ -267,6 +268,10 @@ export async function getInternalSportsbookReadiness({
   if (settlementStatus?.healthy !== true ||
       !heartbeatHealthy(settlementHeartbeat,now,Math.max(10*settlementPollSeconds*1000,5*60_000))) {
     reasons.push("SETTLEMENT_WORKER_UNHEALTHY");
+  }
+  if (modelStatus?.healthy !== true ||
+      !heartbeatHealthy(modelHeartbeat,now,15*60_000)) {
+    reasons.push("INTERNAL_ODDS_MODEL_UNHEALTHY");
   }
   const summary = settlementStatus?.summary;
   if (!summary || !Number.isSafeInteger(summary.liquidityBlocked) || summary.liquidityBlocked > 0) {
