@@ -1023,6 +1023,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }
     }]);
     assert.equal(internalResult.verified,1);
+    const balanceBeforeInternalSettlement = await internalMemberBalance();
     const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
     assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
     const settledInternal = await pool.query(
@@ -1052,7 +1053,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(internalExposureMovement.rows[0].count,1);
     const memberAfterInternalPayout = await internalMemberBalance();
-    assert.equal(memberAfterInternalPayout,10_000+expectedInternalPayout);
+    assert.equal(memberAfterInternalPayout,balanceBeforeInternalSettlement+expectedInternalPayout);
     const settlementCount = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
       [internalAccepted.id]
