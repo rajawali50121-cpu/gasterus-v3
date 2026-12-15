@@ -404,6 +404,21 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       };
     }
     const marketId=existing.rows[0]?.id||randomUUID();
+    // Preserve the legacy ticket-leg FK without creating provider prices.
+    // This row is an identity bridge only; all odds live in internal selections.
+    const marketKey="internal:"+marketId;
+    const marketDefinition=MARKET[normalized.marketCode];
+    await client.query(`
+      INSERT INTO sportsbook_v2_markets(
+        provider_event_id,provider_market_key,provider_market_id,market_name,
+        is_live,is_active,snapshot_at,provider_payload
+      ) VALUES($1,$2,$3,$4,FALSE,TRUE,now(),$5::jsonb)
+      ON CONFLICT(provider_event_id,provider_market_key) DO UPDATE SET
+        provider_market_id=EXCLUDED.provider_market_id,
+        market_name=EXCLUDED.market_name,is_live=FALSE,is_active=TRUE,
+        snapshot_at=now(),provider_payload=EXCLUDED.provider_payload
+    `,[providerEventId,marketKey,"gasterus:"+normalized.marketCode,marketDefinition.name,
+      JSON.stringify({source:"gasterus-internal",internalMarketId:marketId,periodCode:normalized.periodCode,lineValue:normalized.lineValue})]);
     if(existing.rowCount){
       await client.query(`
         UPDATE sportsbook_internal_markets
