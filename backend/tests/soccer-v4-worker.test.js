@@ -563,8 +563,8 @@ test("Soccer v4 Live Timelines returns the complete live match timeline snapshot
   }, {
     fetchImpl: async url => {
       requestedUrl = String(url);
-      return new Response(JSON.stringify({ sport_events: [{
-        sport_event_timeline: { id: "sr:sport_event:12345" },
+      return new Response(JSON.stringify({ sport_event_timelines: [{
+        id: "sr:sport_event:12345",
         sport_event_status: { status: "live" },
         timeline: [{ id: 10, type: "goal" }]
       }]}), {
@@ -574,7 +574,7 @@ test("Soccer v4 Live Timelines returns the complete live match timeline snapshot
   });
   const result = await client.getLiveTimelines();
   assert.match(requestedUrl, /\/schedules\/live\/timelines\.json$/);
-  assert.equal(result.body.sport_events[0].timeline[0].type, "goal");
+  assert.equal(result.body.sport_event_timelines[0].timeline[0].type, "goal");
 });
 
 test("Soccer v4 Live Timelines Delta reads the documented live delta response", async () => {
@@ -586,20 +586,20 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
   }, {
     fetchImpl: async url => {
       requestedUrl = String(url);
-      return new Response(JSON.stringify({ sport_events: [] }), {
+      return new Response(JSON.stringify({ sport_event_timeline_deltas: [] }), {
         status: 200, headers: { "content-type": "application/json" }
       });
     }
   });
   const result = await client.getLiveTimelinesDelta();
   assert.match(requestedUrl, /\/schedules\/live\/timelines_delta\.json$/);
-  assert.deepEqual(result.body.sport_events, []);
+  assert.deepEqual(result.body.sport_event_timeline_deltas, []);
 });
 
 test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous incidents", () => {
   const rows = normalizeSoccerV4TimelineItems({
-    sport_events: [{
-      sport_event_timeline_delta: { id: "sr:sport_event:12345", start_time: "2026-12-15T10:00:00Z" },
+    sport_event_timeline_deltas: [{
+      sport_event_timeline: { id: "sr:sport_event:12345", start_time: "2026-12-15T10:00:00Z" },
       sport_event_status: {
         status: "live",
         match_situation: { status: "dangerous", updated_at: "2026-12-15T10:20:00Z" }
