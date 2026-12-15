@@ -674,6 +674,48 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(await internalMemberBalance(),riskBalanceBefore,
       "Stake cap rejection must not debit the wallet.");
 
+    // A two-way line must be rejected atomically when its companion outcome
+    // moves outside the playable odds corridor, even if the selected side is valid.
+    const pairEventId=`sr:sport_event:${Date.now()}9004`;
+    eventIds.push(pairEventId);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Pair Home','Pair Away',now(),$3::jsonb)`,
+      [pairEventId,new Date(Date.now()+48*60*60*1000).toISOString(),JSON.stringify({startTimeConfirmed:true})]
+    );
+    const pairMarket=await createInternalSportsbookMarket({
+      actorId:memberId,
+      input:{
+        providerEventId:pairEventId,marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",
+        lineValue:2.5,marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"OVER",fairProbability:0.5},
+          {selectionCode:"UNDER",fairProbability:0.5}
+        ]
+      }
+    });
+    const pairOver=pairMarket.selections.find(item=>item.key==="OVER");
+    const pairUnder=pairMarket.selections.find(item=>item.key==="UNDER");
+    await pool.query(
+      "UPDATE sportsbook_internal_selections SET odds_decimal='10.01' WHERE id=$1",
+      [pairUnder.internalSelectionId]
+    );
+    const pairBalanceBefore=await internalMemberBalance();
+    await assert.rejects(
+      createInternalSportsbookTicket(internalSession,{
+        stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:pair-guard`,
+        legs:[{
+          providerEventId:pairEventId,internalMarketId:pairMarket.marketId,
+          internalSelectionId:pairOver.internalSelectionId,expectedOdds:pairOver.oddsDecimal
+        }]
+      },{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}),
+      assertCode("INTERNAL_PAIR_ODDS_UNPLAYABLE")
+    );
+    assert.equal(await internalMemberBalance(),pairBalanceBefore,
+      "A non-playable two-way pair must be rejected before wallet debit.");
+
     const finalInternalLedger = await verifyLedger(pool);
     assert.equal(finalInternalLedger.balanced,true,JSON.stringify(finalInternalLedger));
 
