@@ -592,10 +592,12 @@ function makeLeg(event,market,book,outcome){
     providerMarketKey:market.key,
     providerBookId:book.id,
     providerSelectionKey:outcome.selectionKey,
+    internalMarketId:outcome.internalMarketId,
+    internalSelectionId:outcome.internalSelectionId,
     expectedOdds:String(outcome.oddsDecimal),
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:marketDisplayName(market),
-    bookLabel:book.name||book.id,
+    bookLabel:book.name||"GASTERUS Internal",
     selectionLabel:`${outcomeDisplayName(outcome,event)}${lineLabel}`
   };
 }
@@ -704,12 +706,12 @@ async function submitTicket(){
   const summary=preview();
   if(!summary||!summary.withinLimits||!selectedLegs.size)return;
   if(!localStorage.getItem("gasterus_token")){window.location.href="/index.html?redirect=%2Fsportsbook";return;}
-  submitBet.disabled=true;submitBet.textContent="Memeriksa snapshot odds…";
-  betslipStatus.textContent="Memeriksa harga langsung ke Sportradar, status event/market, batas risiko dan saldo.";
+  submitBet.disabled=true;submitBet.textContent="Memeriksa odds GASTERUS…";
+  betslipStatus.textContent="Memeriksa harga internal, status pertandingan, betstop, batas risiko, saldo dan cadangan payout.";
   const requestPayload={
     stake:summary.stake,
-    legs:[...selectedLegs.values()].map(({providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds})=>({
-      providerEventId,providerMarketKey,providerBookId,providerSelectionKey,expectedOdds
+    legs:[...selectedLegs.values()].map(({providerEventId,internalMarketId,internalSelectionId,expectedOdds})=>({
+      providerEventId,internalMarketId,internalSelectionId,expectedOdds
     }))
   };
   const fingerprint=JSON.stringify(requestPayload);
