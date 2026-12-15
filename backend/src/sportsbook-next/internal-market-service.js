@@ -509,8 +509,10 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
   `,[session.userId,idempotencyKey]);
   if(prior.rows[0])return mapDuplicate(prior.rows[0],fingerprint);
 
-  assert(String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED||"").toLowerCase()==="true",503,
-    "Penerimaan taruhan sedang dihentikan.","SPORTSBOOK_BET_ACCEPTANCE_DISABLED");
+  const readiness = await getInternalSportsbookReadiness({redis,env});
+  assert(readiness.enabled===true,503,
+    "Penerimaan taruhan belum memenuhi seluruh pemeriksaan operasional dan keuangan.",
+    "SPORTSBOOK_BET_ACCEPTANCE_NOT_READY",readiness);
   await assertNoPendingSportsbookEventReview(query,eventIds);
   const ticketId=randomUUID();
   const invoice="SB-"+Date.now()+"-"+ticketId.slice(0,8).toUpperCase();
