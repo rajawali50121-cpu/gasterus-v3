@@ -966,6 +966,49 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(second.settled, 0);
     assert.equal(afterDuplicate.rows[0].count, beforeDuplicate.rows[0].count);
+
+    // Final Soccer v4 result closes the GASTERUS-priced ticket through the same
+    // atomic settlement worker path used in production.
+    const internalResult = await persistSoccerResultRevisions([{
+      eventId:internalEventId,
+      source:"sportradar-soccer-v4",
+      status:"closed",
+      homeScore:2,
+      awayScore:1,
+      verified:true,
+      providerGeneratedAt:new Date(Date.now()+1_000).toISOString(),
+      scorePeriod:"NORMAL_TIME",
+      payload:{
+        sport_event:{id:internalEventId},
+        sport_event_status:{status:"closed",match_status:"ended",home_score:2,away_score:1}
+      }
+    }]);
+    assert.equal(internalResult.verified,1);
+    const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
+    assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
+    const settledInternal = await pool.query(
+      "SELECT status,settled_payout,settled_at FROM sportsbook_v2_tickets WHERE id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(settledInternal.rows[0].status,"WON");
+    assert.equal(Number(settledInternal.rows[0].settled_payout),19_000);
+    assert.ok(settledInternal.rows[0].settled_at);
+    const memberAfterInternalPayout = await internalMemberBalance();
+    assert.equal(memberAfterInternalPayout,29_000);
+    const settlementCount = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(settlementCount.rows[0].count,1);
+    const internalSettlementReplay = await settleReadySportsbookTickets({limit:50,actorId});
+    assert.equal(internalSettlementReplay.settled,0);
+    const settlementCountAfterReplay = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(settlementCountAfterReplay.rows[0].count,1);
+    const finalVerifiedLedger = await verifyLedger(pool);
+    assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
   } finally {
     // The CI database is disposable. Keep its append-only audit and ledger evidence intact.
     await closeDatabase();
