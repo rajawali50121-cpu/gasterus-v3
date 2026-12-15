@@ -58,10 +58,17 @@ export function priceMarket({ marketType, selections, marginBps }) {
   const rows = validateSelections(selections, marketType);
   const margin = Number(toBps(marginBps, "INTERNAL_MARGIN_INVALID")) / 10_000;
   if (margin <= 0 || margin > 0.25) fail("INTERNAL_MARGIN_OUT_OF_RANGE");
+  // A proportional overround can push a very strong favourite above 100%
+  // implied probability, producing decimal odds below 1.00. Reduce only the
+  // effective margin for that market so every selection remains a valid price.
+  const maxFairProbability=Math.max(...rows.map(row=>row.fairProbability));
+  const maxImpliedProbability=0.99; // minimum decimal price: 1.01
+  if(maxFairProbability>=maxImpliedProbability)fail("INTERNAL_ODDS_OUT_OF_RANGE");
+  const effectiveMargin=Math.min(margin,maxImpliedProbability/maxFairProbability-1);
   return rows.map(row => {
-    const odds = 1 / (row.fairProbability * (1 + margin));
+    const odds = 1 / (row.fairProbability * (1 + effectiveMargin));
     const micros = BigInt(Math.floor(odds * Number(SCALE)));
-    if (micros <= SCALE || micros > MAX_ODDS) fail("INTERNAL_ODDS_OUT_OF_RANGE");
+    if (micros < 1_010_000n || micros > MAX_ODDS) fail("INTERNAL_ODDS_OUT_OF_RANGE");
     return { key: row.key, fairProbability: row.fairProbability, oddsDecimal: microsToDecimal(micros) };
   });
 }

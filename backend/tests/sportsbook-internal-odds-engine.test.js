@@ -87,3 +87,24 @@ test("bet acceptance rejects suspended, live, betstopped and expired markets", (
   assert.throws(() => assertMarketAcceptingBets({ ...base, eventStatus: "live" }), { code: "INTERNAL_EVENT_NOT_PREMATCH" });
   assert.throws(() => assertMarketAcceptingBets({ ...base, oddsExpiresAt: "2026-12-15T09:59:00Z" }), { code: "INTERNAL_ODDS_EXPIRED" });
 });
+
+
+test("extreme favourites retain valid decimal prices with a feasibility-capped margin", () => {
+  const prices=priceMarket({
+    marketType:"SOCCER_TOTALS_2WAY",marginBps:500,
+    selections:[
+      {key:"OVER",fairProbability:0.97},
+      {key:"UNDER",fairProbability:0.03}
+    ]
+  });
+  assert.ok(prices.every(row=>Number(row.oddsDecimal)>=1.01));
+  assert.ok(Number(prices[0].oddsDecimal)<=1.011);
+  assert.ok(Number(prices[1].oddsDecimal)>25);
+  assert.throws(()=>priceMarket({
+    marketType:"SOCCER_TOTALS_2WAY",marginBps:500,
+    selections:[
+      {key:"OVER",fairProbability:0.995},
+      {key:"UNDER",fairProbability:0.005}
+    ]
+  }),{code:"INTERNAL_ODDS_OUT_OF_RANGE"});
+});

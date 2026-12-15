@@ -75,13 +75,26 @@ export function calculateSoccerFairMarkets({
      homeMatches<0||awayMatches<0||homeGoalsFor<0||homeGoalsAgainst<0||
      awayGoalsFor<0||awayGoalsAgainst<0)
     throw new TypeError("INTERNAL_MODEL_INPUT_INVALID");
-  const homeAttack=homeMatches>0?clamp(Math.sqrt((homeGoalsFor/homeMatches)/1.30),0.70,1.35):1;
-  const homeDefence=homeMatches>0?clamp(Math.sqrt((homeGoalsAgainst/homeMatches)/1.30),0.70,1.35):1;
-  const awayAttack=awayMatches>0?clamp(Math.sqrt((awayGoalsFor/awayMatches)/1.30),0.70,1.35):1;
-  const awayDefence=awayMatches>0?clamp(Math.sqrt((awayGoalsAgainst/awayMatches)/1.30),0.70,1.35):1;
-  const ratingDelta=homeRating-awayRating+homeAdvantage;
-  const homeMean=clamp(homeGoalBaseline*Math.exp(clamp(ratingDelta/650,-0.45,0.45))*homeAttack*awayDefence,0.20,4.50);
-  const awayMean=clamp(awayGoalBaseline*Math.exp(clamp(-ratingDelta/650,-0.45,0.45))*awayAttack*homeDefence,0.15,4.00);
+  // Shrink small-sample goal rates toward the neutral league prior. Without this,
+  // one or two extreme scorelines can saturate attack/defence multipliers and
+  // produce implausible prices across an entire fixture batch.
+  const LEAGUE_GOALS_PER_TEAM=1.30;
+  const PRIOR_MATCHES=10;
+  const teamFactor=(goals,matches)=>{
+    if(matches<=0)return 1;
+    const shrunkRate=(goals+LEAGUE_GOALS_PER_TEAM*PRIOR_MATCHES)/(matches+PRIOR_MATCHES);
+    return clamp(Math.sqrt(shrunkRate/LEAGUE_GOALS_PER_TEAM),0.80,1.20);
+  };
+  const homeAttack=teamFactor(homeGoalsFor,homeMatches);
+  const homeDefence=teamFactor(homeGoalsAgainst,homeMatches);
+  const awayAttack=teamFactor(awayGoalsFor,awayMatches);
+  const awayDefence=teamFactor(awayGoalsAgainst,awayMatches);
+  // Elo is only trusted in proportion to the smaller team's verified sample.
+  // This prevents a newly-created team rating from dominating goal expectation.
+  const ratingReliability=Math.sqrt(Math.min(1,Math.min(homeMatches,awayMatches)/PRIOR_MATCHES));
+  const ratingDelta=(homeRating-awayRating+homeAdvantage)*ratingReliability;
+  const homeMean=clamp(homeGoalBaseline*Math.exp(clamp(ratingDelta/900,-0.30,0.30))*homeAttack*awayDefence,0.20,4.50);
+  const awayMean=clamp(awayGoalBaseline*Math.exp(clamp(-ratingDelta/900,-0.30,0.30))*awayAttack*homeDefence,0.15,4.00);
   function distribution(scale=1){
     const home=poisson(homeMean*scale),away=poisson(awayMean*scale);
     const matrix=[];

@@ -119,3 +119,48 @@ test("hybrid pricing de-vigs complete markets and blends aligned probabilities",
     marketWeight:0.9,modelWeight:0.1,maxProbabilityDelta:0.2
   }),/HYBRID_MODEL_MARKET_DIVERGENCE/);
 });
+
+
+test("small-sample team goal rates are shrunk toward the league prior", () => {
+  const sparse=calculateSoccerFairMarkets({
+    homeRating:1850,awayRating:1150,
+    homeMatches:1,awayMatches:1,
+    homeGoalsFor:5,homeGoalsAgainst:4,
+    awayGoalsFor:0,awayGoalsAgainst:5
+  });
+  assert.ok(sparse.expectedHomeGoals < 2.5, "one extreme result must not saturate home expected goals");
+  assert.ok(sparse.expectedAwayGoals < 2.0, "one extreme result must not saturate away expected goals");
+  assert.ok(sparse.expectedHomeGoals+sparse.expectedAwayGoals < 4.5,
+    "sparse samples must not create an extreme total-goals expectation");
+});
+
+test("unearned Elo differences are ignored until both teams have a verified sample", () => {
+  const noSample=calculateSoccerFairMarkets({
+    homeRating:1900,awayRating:1100,homeMatches:0,awayMatches:0
+  });
+  const neutral=calculateSoccerFairMarkets();
+  assert.equal(noSample.expectedHomeGoals,neutral.expectedHomeGoals);
+  assert.equal(noSample.expectedAwayGoals,neutral.expectedAwayGoals);
+});
+
+test("the full-time totals ladder remains priceable for sparse-sample fixtures", async () => {
+  const { priceMarket } = await import("../src/sportsbook-next/internal-odds-engine.js");
+  const result=calculateSoccerFairMarkets({
+    homeRating:1850,awayRating:1150,
+    homeMatches:1,awayMatches:1,
+    homeGoalsFor:5,homeGoalsAgainst:4,
+    awayGoalsFor:0,awayGoalsAgainst:5
+  });
+  const totals=result.markets.filter(m=>m.periodCode==="FT"&&m.marketCode==="SOCCER_TOTALS_2WAY");
+  assert.equal(totals.length,16);
+  for(const market of totals){
+    const prices=priceMarket({
+      marketType:"SOCCER_TOTALS_2WAY",marginBps:500,
+      selections:market.selections.map(item=>({
+        key:item.selectionCode,fairProbability:item.fairProbability
+      }))
+    });
+    assert.equal(prices.length,2);
+    assert.ok(prices.every(item=>Number(item.oddsDecimal)<=1000));
+  }
+});

@@ -99,7 +99,7 @@ test("internal Elo/Poisson model produces normalized 1X2, totals and Asian Handi
   assert.ok(Math.abs(handicap.selections.reduce((sum,item)=>sum+item.fairProbability,0)-1)<1e-7);
   assert.ok(balanced.markets.some(item=>item.periodCode==="FT"));
   assert.ok(balanced.markets.some(item=>item.periodCode==="HT"));
-  const strongerHome = model.calculateSoccerFairMarkets({homeRating:1700,awayRating:1300});
+  const strongerHome = model.calculateSoccerFairMarkets({homeRating:1700,awayRating:1300,homeMatches:10,awayMatches:10});
   const strongerHome1x2 = strongerHome.markets.find(item=>item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="FT");
   assert.ok(strongerHome1x2.selections.find(item=>item.selectionCode==="HOME").fairProbability >
     oneXTwo.selections.find(item=>item.selectionCode==="HOME").fairProbability);
