@@ -724,6 +724,13 @@ export async function recordInternalBetstop({eventId,incidentType,reason,sourceE
   assert(typeof sourceEventKey==="string"&&sourceEventKey.trim().length>=8&&sourceEventKey.length<=256,
     400,"Kunci insiden tidak valid.","INTERNAL_BETSTOP_SOURCE_KEY_INVALID");
   return tx(async client=>{
+    // Serialize incident suspension against ticket acceptance's FOR SHARE
+    // event guard, so a detected incident cannot race a new debit.
+    const event = await client.query(
+      "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR UPDATE",
+      [eventId]
+    );
+    assert(event.rowCount===1,404,"Pertandingan tidak ditemukan.","INTERNAL_EVENT_NOT_FOUND");
     await client.query(`
       INSERT INTO sportsbook_internal_betstops(
         id,provider_event_id,incident_type,reason,active,source_event_key
