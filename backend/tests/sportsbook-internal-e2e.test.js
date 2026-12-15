@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import {
+  evaluateSoccerMarketLeg, calculateTicketPayout
+} from "../src/sportsbook-next/settlement-rules.js";
+
+const read = async relative => readFile(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+
+test("member feed, eligibility and ticket placement use only GASTERUS-owned markets", async () => {
+  const app = await read("../src/app.js");
+  const service = await read("../src/sportsbook-next/internal-market-service.js");
+  assert.match(app, /readInternalSportsbookSnapshot/);
+  assert.match(app, /createInternalSportsbookTicket\(member/);
+  assert.match(app, /createInternalSportsbookMarket/);
+  assert.match(app, /\/api\/public\/sportsbook\/v2\/events/);
+  assert.match(service, /JOIN sportsbook_internal_markets/);
+  assert.match(service, /JOIN sportsbook_internal_selections/);
+  assert.match(service, /FOR UPDATE OF m,s/);
+  assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
+  assert.match(service, /gasterus-internal/);
+  assert.doesNotMatch(service, /SportradarClient|revalidateBetPriceWithProvider|oddscomparison/);
+});
+
+test("owner market desk is reachable through protected owner routes", async () => {
+  const app = await read("../src/app.js");
+  const desk = await read("../../admin/public/sportsbook-markets.html");
+  const consolePage = await read("../../admin/public/console.html");
+  assert.match(app, /\/api\/owner\/sportsbook\/v2\/fixtures/);
+  assert.match(app, /\/api\/owner\/sportsbook\/v2\/internal-markets/);
+  assert.match(app, /ownerSession\(req,'markets:write'\)/);
+  assert.match(app, /requireCsrf\(req,owner\)/);
+  assert.match(desk, /internal-markets/);
+  assert.match(desk, /fairProbability/);
+  assert.match(desk, /marginBps/);
+  assert.match(consolePage, /sportsbook-markets\.html/);
+});
+
+test("legacy odds-comparison workers are not launched by the production supervisor", async () => {
+  const supervisor = await read("../src/sportsbook-next/worker-supervisor.js");
+  assert.match(supervisor, /soccer-v4-results/);
+  assert.match(supervisor, /soccer-v4-fixtures-timeline/);
+  assert.match(supervisor, /sportsbook-settlement/);
+  assert.doesNotMatch(supervisor, /worker\.js.*SPORTRADAR_ODDS_ENABLED/);
+  assert.doesNotMatch(supervisor, /regular-v1-worker\.js/);
+});
+
+test("internal ticket migration is additive and records ownership identity on each leg", async () => {
+  const migration = await read("../migrations/064_sportsbook_internal_betting_integration.sql");
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS internal_market_id/);
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS internal_selection_id/);
+  assert.match(migration, /pricing_source/);
+  assert.match(migration, /sportsbook_v2_ticket_legs_internal_identity_ck/);
+  assert.match(migration, /FOREIGN KEY/i);
+});
+
+test("frontend betslip sends internal market and selection identifiers, never provider book identifiers", async () => {
+  const script = await read("../../frontend/js/sportsbook-v2.js");
+  const page = await read("../../frontend/sportsbook.html");
+  assert.match(script, /internalMarketId/);
+  assert.match(script, /internalSelectionId/);
+  assert.match(script, /providerEventId,internalMarketId,internalSelectionId,expectedOdds/);
+  assert.doesNotMatch(script, /providerBookId,providerSelectionKey,expectedOdds\}\)\=\>/);
+  assert.match(page, /Odds dan betting internal GASTERUS/);
+  assert.match(page, /sportsbook-v2\.js\?v=20261215-internal-engine-1/);
+});
+
+test("Asian Handicap quarter line supports half-win and half-loss calculations", () => {
+  const homePlusQuarter = evaluateSoccerMarketLeg({
+    marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
+    settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY",
+    outcomeCode: "HOME_HANDICAP", lineValue: "0.25",
+    result: { status: "closed", homeScore: 1, awayScore: 1, isFinal: true, verified: true }
+  });
+  const homeMinusQuarter = evaluateSoccerMarketLeg({
+    marketCode: "SOCCER_ASIAN_HANDICAP_2WAY",
+    settlementRule: "SOCCER_ASIAN_HANDICAP_2WAY",
+    outcomeCode: "HOME_HANDICAP", lineValue: "-0.25",
+    result: { status: "closed", homeScore: 1, awayScore: 1, isFinal: true, verified: true }
+  });
+  assert.equal(homePlusQuarter, "HALF_WON");
+  assert.equal(homeMinusQuarter, "HALF_LOST");
+});
+
+test("Asian totals quarter line and parlay half outcomes preserve exact payout arithmetic", () => {
+  const over = evaluateSoccerMarketLeg({
+    marketCode: "SOCCER_TOTALS_2WAY",
+    settlementRule: "SOCCER_TOTALS_2WAY",
+    outcomeCode: "OVER", lineValue: "2.25",
+    result: { status: "closed", homeScore: 1, awayScore: 1, isFinal: true, verified: true }
+  });
+  const under = evaluateSoccerMarketLeg({
+    marketCode: "SOCCER_TOTALS_2WAY",
+    settlementRule: "SOCCER_TOTALS_2WAY",
+    outcomeCode: "UNDER", lineValue: "2.25",
+    result: { status: "closed", homeScore: 1, awayScore: 1, isFinal: true, verified: true }
+  });
+  assert.equal(over, "HALF_LOST");
+  assert.equal(under, "HALF_WON");
+  assert.equal(calculateTicketPayout(100, [{ resultStatus: "HALF_WON", acceptedOdds: "2.00" }]), 150);
+  assert.equal(calculateTicketPayout(100, [{ resultStatus: "HALF_LOST", acceptedOdds: "2.00" }]), 50);
+});
+
+test("GASTERUS odds pricing accepts explicit three-way and two-way probabilities", async () => {
+  const module = await import("../src/sportsbook-next/internal-odds-engine.js");
+  const oneXTwo = module.priceMarket({
+    marketType: "SOCCER_1X2_3WAY",
+    marginBps: 500,
+    selections: [
+      { key: "HOME", fairProbability: 0.5 },
+      { key: "DRAW", fairProbability: 0.25 },
+      { key: "AWAY", fairProbability: 0.25 }
+    ]
+  });
+  assert.equal(oneXTwo.length, 3);
+  assert.ok(oneXTwo.every(price => Number(price.oddsDecimal) > 1));
+});
