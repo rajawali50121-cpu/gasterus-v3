@@ -646,9 +646,21 @@ export class SportradarClient {
       for (let index = 0; index < rows.length; index += 1) {
         const rawEventId = rows[index]?.sport_event?.id ?? rows[index]?.id;
         if (typeof rawEventId !== "string" || !/^sr:(?:sport_event|match):\d+$/.test(rawEventId)) {
+          const row = rows[index];
+          const sportEvent = row?.sport_event;
           throw providerError("SPORTRADAR_REGULAR_EVENT_ID_INVALID",
             "Regular v1 page contains an event without a canonical provider identity",
-            { offset:start, pageItemIndex:index });
+            {
+              offset:start,
+              pageItemIndex:index,
+              eventRowKeys:row && typeof row === "object" ? Object.keys(row).sort().slice(0,20) : [],
+              sportEventType:Array.isArray(sportEvent) ? "array" : typeof sportEvent,
+              sportEventKeys:sportEvent && typeof sportEvent === "object" && !Array.isArray(sportEvent)
+                ? Object.keys(sportEvent).sort().slice(0,30) : [],
+              sportEventIdType:Array.isArray(rawEventId) ? "array" : typeof rawEventId,
+              sportEventIdPreview:typeof rawEventId === "string" ? rawEventId.slice(0,48) : null,
+              sportEventIdLength:typeof rawEventId === "string" ? rawEventId.length : null
+            });
         }
         const canonicalEventId = rawEventId.replace(/^sr:match:/, "sr:sport_event:");
         const firstSeen = seenEventIds.get(canonicalEventId);
