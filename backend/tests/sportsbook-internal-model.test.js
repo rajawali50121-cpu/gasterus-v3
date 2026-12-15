@@ -26,7 +26,7 @@ test("Poisson model emits normalized FT/HT 1X2, Asian Handicap and totals fair p
   });
   assert.ok(result.expectedHomeGoals > 0);
   assert.ok(result.expectedAwayGoals > 0);
-  assert.equal(result.markets.length,57);
+  assert.equal(result.markets.length,88);
   for (const market of result.markets) {
     assert.ok(["FT","HT"].includes(market.periodCode));
     const expected = market.marketCode === "SOCCER_1X2_3WAY" ? 3 : 2;
@@ -84,14 +84,38 @@ test("quarter-line fair probabilities use full/half win, push and loss settlemen
   assert.ok(Math.abs(wholeLine.first.PUSH-0.3)<1e-12);
 });
 
-test("model publishes quarter-line ladders for both FT and HT", () => {
+test("model publishes complete FT and HT quarter-line ladders", () => {
   const result=calculateSoccerFairMarkets();
   for(const period of ["FT","HT"]){
     const totals=result.markets.filter(m=>m.periodCode===period&&m.marketCode==="SOCCER_TOTALS_2WAY");
     const handicaps=result.markets.filter(m=>m.periodCode===period&&m.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY");
-    assert.ok(totals.some(m=>m.lineValue===2.25));
-    assert.ok(totals.some(m=>m.lineValue===2.75));
+    const expectedTotals = period === "FT"
+      ? [0.25,0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75,4]
+      : [0.25,0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3];
+    assert.deepEqual(totals.map(m=>m.lineValue),expectedTotals);
+    assert.ok(totals.every(m=>m.selections.length===2));
     assert.ok(handicaps.some(m=>m.lineValue===-0.25));
     assert.ok(handicaps.some(m=>m.lineValue===-0.75));
   }
+});
+
+test("hybrid pricing de-vigs complete markets and blends aligned probabilities", async () => {
+  const { devigDecimalOdds, blendFairProbabilities } = await import("../src/sportsbook-next/hybrid-pricing.js");
+  const source = devigDecimalOdds(["1.90","1.90"]);
+  assert.ok(Math.abs(source.overround - (2/1.9)) < 1e-12);
+  assert.ok(Math.abs(source.fairProbabilities[0] - 0.5) < 1e-12);
+  const threeWay = devigDecimalOdds(["2.10","3.40","3.60"]);
+  assert.ok(Math.abs(threeWay.fairProbabilities.reduce((sum,p)=>sum+p,0)-1)<1e-12);
+  const blended = blendFairProbabilities({
+    marketProbabilities:[0.5,0.5],
+    modelProbabilities:[0.6,0.4],
+    marketWeight:0.9,modelWeight:0.1
+  });
+  assert.ok(Math.abs(blended.probabilities[0]-0.51)<1e-12);
+  assert.ok(Math.abs(blended.probabilities[1]-0.49)<1e-12);
+  assert.throws(()=>devigDecimalOdds(["1.01"]),/HYBRID_ODDS_SELECTION_COUNT_INVALID/);
+  assert.throws(()=>blendFairProbabilities({
+    marketProbabilities:[0.5,0.5],modelProbabilities:[0.9,0.1],
+    marketWeight:0.9,modelWeight:0.1,maxProbabilityDelta:0.2
+  }),/HYBRID_MODEL_MARKET_DIVERGENCE/);
 });

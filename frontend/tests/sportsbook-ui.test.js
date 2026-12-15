@@ -336,3 +336,29 @@ test("background refresh is single-flight, visible-only, timed out and retains t
   assert.match(panel,/oddsChangeIndicator\(event,market,book,outcome\)/);
   assert.match(source,/refreshButton\.addEventListener\(\"click\",load\)/);
 });
+
+test("front card renders every line from separate GASTERUS market rows",()=>{
+  const lineCode=extractBetween("function lineGroups(markets,kind,period)","function handicapFavoredSide(market)");
+  const context={
+    primaryMarketBook:market=>market.books?.[0]||null,
+    isValidOdds:value=>Number.isFinite(Number(value))&&Number(value)>1,
+    outcomeSide:(outcome,kind)=>kind==="ou"
+      ?(["over","under"].includes(outcome.type)?outcome.type:null)
+      :(["home","away"].includes(outcome.type)?outcome.type:null)
+  };
+  const lineGroupsFn=vm.runInNewContext(lineCode+";lineGroups",context);
+  const markets=[0.25,0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75,4].map((line,index)=>({
+    key:"market-"+index,
+    books:[{id:"GASTERUS",outcomes:[
+      {type:"over",line,oddsDecimal:1.9,bettable:true,selectionKey:"over-"+index},
+      {type:"under",line,oddsDecimal:1.9,bettable:true,selectionKey:"under-"+index}
+    ]}]
+  }));
+  const groups=lineGroupsFn(markets,"ou","FT");
+  assert.equal(groups.length,16);
+  assert.deepEqual(Array.from(groups,group=>group.value),markets.map(market=>market.books[0].outcomes[0].line));
+  assert.equal(groups[15].market.key,"market-15");
+  assert.match(source,/byKind=\{hdp:\[\],ou:\[\], "1x2":\[\]\}/);
+  assert.match(source,/Object\.values\(byKind\)\.flat\(\)/);
+  assert.doesNotMatch(lineCode,/slice\(0,2\)/);
+});
