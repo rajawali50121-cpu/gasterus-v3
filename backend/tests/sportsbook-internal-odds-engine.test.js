@@ -171,3 +171,55 @@ test("three risk limits are required and enforced on aggregate exposure",()=>{
   }));
   assert.equal(readSportsbookRiskGuardLimits({}).configured,false);
 });
+
+
+test("provider baseline covers FT and HT 1X2, Asian Handicap and totals with exact line matching",()=>{
+  const eventId="sr:sport_event:456";
+  const cases=[
+    {marketCode:"SOCCER_1X2_3WAY",lineValue:null,specifiers:"",outcomes:["HOME","DRAW","AWAY"],lines:[null,null,null]},
+    {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:0.25,specifiers:"hcp=0.25",
+      outcomes:["HOME_HANDICAP","AWAY_HANDICAP"],lines:[0.25,-0.25]},
+    {marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.5,specifiers:"total=2.5",
+      outcomes:["OVER","UNDER"],lines:[2.5,2.5]}
+  ];
+  for(const periodCode of ["FT","HT"]){
+    const providerProduct=periodCode==="FT"?"oddscomparison-prematch-v2":"oddscomparison-regular-v1";
+    for(const item of cases){
+      const rows=item.outcomes.map((outcome,index)=>({
+        provider_event_id:eventId,provider_product:providerProduct,period_code:periodCode,
+        market_code:item.marketCode,outcomes:Object.fromEntries(item.outcomes.map(code=>[code,code])),
+        expected_specifiers:item.specifiers,actual_specifiers:item.specifiers,
+        market_live:false,market_active:true,price_active:true,provider_book_id:"book-"+periodCode,
+        outcome_type:outcome,odds_decimal:index===0?"1.90":"1.95",line_value:item.lines[index],
+        source_updated_at:"2026-12-15T10:00:00Z"
+      }));
+      const result=deriveProviderBaseline(rows,{
+        eventId,marketCode:item.marketCode,periodCode,lineValue:item.lineValue,
+        now:Date.parse("2026-12-15T10:01:00Z"),maxAgeSeconds:300
+      });
+      assert.ok(result,periodCode+" "+item.marketCode+" should resolve a complete provider pair");
+      assert.equal(result.providerProduct,providerProduct);
+      assert.equal(result.periodCode,periodCode);
+      assert.equal(result.booksUsed,1);
+      assert.equal(result.selections.length,item.outcomes.length);
+      assert.ok(Math.abs(result.selections.reduce((sum,row)=>sum+row.fairProbability,0)-1)<1e-12);
+      assert.equal(deriveProviderBaseline(rows,{
+        eventId,marketCode:item.marketCode,periodCode,lineValue:item.lineValue,
+        now:Date.parse("2026-12-15T10:01:00Z"),maxAgeSeconds:300
+      }).providerProduct,providerProduct);
+      const wrongProduct=rows.map(row=>({...row,provider_product:periodCode==="FT"?
+        "oddscomparison-regular-v1":"oddscomparison-prematch-v2"}));
+      assert.equal(deriveProviderBaseline(wrongProduct,{
+        eventId,marketCode:item.marketCode,periodCode,lineValue:item.lineValue,
+        now:Date.parse("2026-12-15T10:01:00Z"),maxAgeSeconds:300
+      }),null);
+      if(item.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"){
+        const wrongLine=rows.map((row,index)=>({...row,line_value:index===0?0.5:-0.5}));
+        assert.equal(deriveProviderBaseline(wrongLine,{
+          eventId,marketCode:item.marketCode,periodCode,lineValue:item.lineValue,
+          now:Date.parse("2026-12-15T10:01:00Z"),maxAgeSeconds:300
+        }),null);
+      }
+    }
+  }
+});
