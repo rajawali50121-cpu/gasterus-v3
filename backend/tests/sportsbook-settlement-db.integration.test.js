@@ -11,7 +11,7 @@ import {
 } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 import {
-  createInternalSportsbookMarket, createInternalSportsbookTicket
+  createInternalSportsbookMarket, createInternalSportsbookTicket, recordInternalBetstop
 } from "../src/sportsbook-next/internal-market-service.js";
 
 const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
@@ -471,6 +471,66 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         expectedOdds:homeSelection.oddsDecimal
       }]
     };
+    // A betstop transaction queued ahead of ticket acceptance must win the
+    // event-row lock. The ticket then reads the committed stop in a fresh
+    // READ COMMITTED statement snapshot and must not debit the member.
+    const raceEventId=`sr:sport_event:${Date.now()}9003`;
+    const raceScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    eventIds.push(raceEventId);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Race Home','Race Away',now(),$3::jsonb)`,
+      [raceEventId,raceScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const raceMarket=await createInternalSportsbookMarket({
+      actorId:memberId,
+      input:{
+        providerEventId:raceEventId,marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",
+        marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"HOME",fairProbability:0.5},
+          {selectionCode:"DRAW",fairProbability:0.25},
+          {selectionCode:"AWAY",fairProbability:0.25}
+        ]
+      }
+    });
+    const raceHome=raceMarket.selections.find(item=>item.key==="HOME");
+    const blocker=await pool.connect();
+    let raceBetstop;
+    let raceTicket;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(
+        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR UPDATE",
+        [raceEventId]
+      );
+      raceBetstop=recordInternalBetstop({
+        eventId:raceEventId,incidentType:"GOAL",reason:"Integration test betstop serialization.",
+        sourceEventKey:`sportsbook-race:${suffix}:betstop`
+      });
+      await new Promise(resolve=>setTimeout(resolve,40));
+      raceTicket=createInternalSportsbookTicket(internalSession,{
+        stake:1000,idempotencyKey:`sportsbook-race:${suffix}:ticket`,
+        legs:[{
+          providerEventId:raceEventId,internalMarketId:raceMarket.marketId,
+          internalSelectionId:raceHome.internalSelectionId,expectedOdds:raceHome.oddsDecimal
+        }]
+      },{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"});
+      await new Promise(resolve=>setTimeout(resolve,40));
+    } finally {
+      await blocker.query("COMMIT");
+      blocker.release();
+    }
+    await raceBetstop;
+    await assert.rejects(raceTicket,error=>error?.code==="INTERNAL_BETSTOP_ACTIVE");
+    const raceDebit=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[memberId]
+    );
+    assert.equal(Number(raceDebit.rows[0].current_balance),10_000,
+      "A ticket rejected by a committed betstop must not debit the member.");
+
     const internalAccepted = await createInternalSportsbookTicket(
       internalSession,internalInput,{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
     );
