@@ -665,6 +665,30 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     if(duplicate.rows[0])return mapDuplicate(duplicate.rows[0],fingerprint);
 
     await assertNoPendingSportsbookEventReview(client,eventIds);
+
+    // Acquire event guards before market/selection locks. recordInternalBetstop()
+    // takes FOR UPDATE on the same rows, so an incident and ticket acceptance
+    // have a single PostgreSQL serialization order. Keep this as a separate
+    // statement from the betstop read: under READ COMMITTED the next statement
+    // receives a fresh snapshot after any lock wait.
+    const eventGuards=await client.query(
+      `SELECT provider_event_id FROM sportsbook_v2_events
+       WHERE provider_event_id = ANY($1::text[])
+       ORDER BY provider_event_id
+       FOR SHARE`,
+      [eventIds]
+    );
+    assert(eventGuards.rowCount===eventIds.length,409,
+      "Pertandingan tidak ditemukan atau sudah tidak tersedia.","INTERNAL_EVENT_NOT_FOUND");
+    const activeBetstops=await client.query(
+      `SELECT provider_event_id FROM sportsbook_internal_betstops
+       WHERE provider_event_id = ANY($1::text[]) AND active=TRUE
+       ORDER BY provider_event_id`,
+      [eventIds]
+    );
+    assert(activeBetstops.rowCount===0,409,
+      "Taruhan dihentikan sementara karena insiden pertandingan.","INTERNAL_BETSTOP_ACTIVE");
+
     const account=await memberAccount(client,session.userId,true);
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
@@ -678,9 +702,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
                m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
                m.margin_bps,m.status AS market_status,m.version AS market_version,m.odds_expires_at,
                s.id AS selection_id,s.selection_code,s.line_value AS line_value,
-               s.odds_decimal::text AS odds_decimal,s.status AS selection_status,s.version AS selection_version,
-               EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
-                      WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active
+               s.odds_decimal::text AS odds_decimal,s.status AS selection_status,s.version AS selection_version
         FROM sportsbook_v2_events e
         JOIN sportsbook_internal_markets m ON m.provider_event_id=e.provider_event_id
         JOIN sportsbook_internal_selections s ON s.market_id=m.id
@@ -695,7 +717,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         "Taruhan ditutup lima menit sebelum kick-off.","SPORTSBOOK_KICKOFF_CUTOFF");
       assertMarketAcceptingBets({
         marketActive:row.market_status==="ACTIVE",
-        eventStatus:row.event_status,betstopActive:row.betstop_active,
+        eventStatus:row.event_status,betstopActive:false,
         oddsStatus:row.selection_status,oddsExpiresAt:row.odds_expires_at
       });
       assert(row.start_time_confirmed===true&&!row.replaced_by,409,
