@@ -788,6 +788,10 @@ export async function recordInternalBetstop({eventId,incidentType,reason,sourceE
       UPDATE sportsbook_internal_markets SET status='SUSPENDED',version=version+1,updated_at=now()
       WHERE provider_event_id=$1 AND status='ACTIVE'
     `,[eventId]);
+    await client.query(`
+      UPDATE sportsbook_v2_markets SET is_active=FALSE,snapshot_at=now()
+      WHERE provider_event_id=$1 AND provider_market_key LIKE 'internal:%'
+    `,[eventId]);
     return {eventId,active:true,incidentType,sourceEventKey};
   });
 }
