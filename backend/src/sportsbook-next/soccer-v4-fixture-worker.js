@@ -14,6 +14,7 @@ const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v1";
 const STATUS_KEY="sportsbook:soccer-v4:fixture-status:v1";
 const HEARTBEAT_KEY="sportsbook:soccer-v4:fixture-heartbeat:v1";
 const LAST_DATE_PREFIX="sportsbook:soccer-v4:fixture-last-success:";
+const PAGE_CURSOR_PREFIX="sportsbook:soccer-v4:fixture-page-cursor:";
 const LAST_TIMELINE_KEY="sportsbook:soccer-v4:timeline-last-success:v1";
 const shutdown=new AbortController();
 let stopping=false;
@@ -136,8 +137,10 @@ async function persistTimelines(rows){
       `,[row.eventId,timelineId,type,
         event?.time&&Number.isFinite(Date.parse(event.time))?event.time:null,
         String(event?.description||"").slice(0,500),JSON.stringify(event)]);
-      if(!inserted.rowCount){duplicates++;continue;}
-      saved++;
+      if(!inserted.rowCount)duplicates++;
+      else saved++;
+      // Betstop is idempotently retried even when a timeline row was committed
+      // before a prior worker crash interrupted the separate betstop transaction.
       const incident=classifySoccerV4TimelineIncident(event);
       if(incident){
         incidents++;
@@ -165,31 +168,42 @@ async function runCycle(config,client,{now=Date.now()}={}){
     for(const date of candidates)lastPolls[date]=Number(await redis.get(LAST_DATE_PREFIX+date)||0);
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
     const futurePollMs=24*60*60*1000;
-    let fetched=0,received=0,inserted=0,updated=0,failedDates=[];
+    let fetched=0,received=0,inserted=0,updated=0,partialDates=[];
+    const attemptedDates=new Set();
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
-      const date=candidates.filter(value=>{
+      const dueDates=candidates.filter(value=>{
+        if(attemptedDates.has(value))return false;
         const interval=value===currentDate?currentPollMs:futurePollMs;
-        return !lastPolls[value]||now-lastPolls[value]>=interval;
-      }).sort((a,b)=>(lastPolls[a]||0)-(lastPolls[b]||0)||a.localeCompare(b))[0];
-      if(!date)break;
-      let start=0,complete=false,dateReceived=0;
-      for(let page=0;page<100;page++){
-        const response=await client.getDailySchedules(date,{start,limit:200});
-        const schedules=response.body.schedules;
-        const persisted=await persistFixtures(schedules);
-        received+=persisted.received;inserted+=persisted.inserted;updated+=persisted.updated;
-        dateReceived+=schedules.length;
-        const next=getSoccerNextPageStart({
-          start,limit:200,returned:response.metadata.pageResultCount??schedules.length,
-          maxResults:response.metadata.maxResults,resultCountHeader:response.metadata.resultCountHeader
-        });
-        if(next===0){complete=true;break;}
-        start=next;
+        return !lastPolls[value]||now-lastPolls[value]>=interval||
+          Number(redis.get(PAGE_CURSOR_PREFIX+value)||0)>0;
+      });
+      const cursors={};
+      for(const value of dueDates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
+      const date=dueDates.sort((a,b)=>{
+        const aCursor=cursors[a]>0,bCursor=cursors[b]>0;
+        if(aCursor!==bCursor)return aCursor?-1:1;
+        return (lastPolls[a]||0)-(lastPolls[b]||0)||a.localeCompare(b);
+      })[0];
+      if(!date||client.cycleCalls>=config.maxCallsPerCycle)break;
+      attemptedDates.add(date);
+      const start=cursors[date]||0;
+      const response=await client.getDailySchedules(date,{start,limit:200});
+      const schedules=response.body.schedules;
+      const persisted=await persistFixtures(schedules);
+      received+=persisted.received;inserted+=persisted.inserted;updated+=persisted.updated;
+      const nextStart=getSoccerNextPageStart({
+        start,limit:200,returned:response.metadata.pageResultCount??schedules.length,
+        maxResults:response.metadata.maxResults,resultCountHeader:response.metadata.resultCountHeader
+      });
+      if(nextStart===0){
+        fetched++;
+        lastPolls[date]=now;
+        await redis.del(PAGE_CURSOR_PREFIX+date);
+        await redis.set(LAST_DATE_PREFIX+date,String(now),{EX:45*24*60*60});
+      }else{
+        partialDates.push(date);
+        await redis.set(PAGE_CURSOR_PREFIX+date,String(nextStart),{EX:45*24*60*60});
       }
-      if(!complete){failedDates.push(date);continue;}
-      fetched++;
-      lastPolls[date]=now;
-      await redis.set(LAST_DATE_PREFIX+date,String(now),{EX:45*24*60*60});
       await redis.set(HEARTBEAT_KEY,new Date(now).toISOString(),{EX:26*60*60});
     }
 
@@ -212,11 +226,13 @@ async function runCycle(config,client,{now=Date.now()}={}){
       await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
     }
     const status={
-      healthy:failedDates.length===0,
-      complete:failedDates.length===0,
+      healthy:true,
+      complete:partialDates.length===0,
+      paginationComplete:partialDates.length===0,
+      partialDates,
       completedAt:new Date(now).toISOString(),
       datesFetched:fetched,events:received,eventsInserted:inserted,eventsUpdated:updated,
-      failedDates,timeline,liveTimelinePollMinutes:timelinePollMinutes,
+      timeline,liveTimelinePollMinutes:timelinePollMinutes,
       calls:client.cycleCalls,quotaRemaining:quota.remaining
     };
     await redis.set(STATUS_KEY,JSON.stringify(status),{EX:48*60*60});
