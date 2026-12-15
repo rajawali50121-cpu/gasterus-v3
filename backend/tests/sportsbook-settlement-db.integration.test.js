@@ -1026,11 +1026,17 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
     assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
     const settledInternal = await pool.query(
-      "SELECT status,settled_payout,settled_at FROM sportsbook_v2_tickets WHERE id=$1",
+      `SELECT t.status,t.settled_at,r.payout_amount
+       FROM sportsbook_v2_tickets t
+       JOIN LATERAL (
+         SELECT payout_amount FROM sportsbook_v2_settlement_revisions
+         WHERE ticket_id=t.id ORDER BY revision_no DESC LIMIT 1
+       ) r ON TRUE
+       WHERE t.id=$1`,
       [internalAccepted.id]
     );
     assert.equal(settledInternal.rows[0].status,"WON");
-    assert.equal(Number(settledInternal.rows[0].settled_payout),expectedInternalPayout);
+    assert.equal(Number(settledInternal.rows[0].payout_amount),expectedInternalPayout);
     assert.ok(settledInternal.rows[0].settled_at);
     const internalExposureAfterSettlement = await pool.query(
       `SELECT stake_total,gross_liability FROM sportsbook_internal_exposure
