@@ -470,6 +470,13 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalLeg.rows[0].pricing_source,"gasterus-internal");
     assert.equal(internalLeg.rows[0].market_code,"SOCCER_1X2_3WAY");
     assert.equal(internalLeg.rows[0].outcome_code,"HOME");
+    const internalExposureBeforeSettlement = await pool.query(
+      `SELECT stake_total,gross_liability FROM sportsbook_internal_exposure
+       WHERE market_id=$1 AND selection_id=$2`,
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.equal(Number(internalExposureBeforeSettlement.rows[0].stake_total),10_000);
+    assert.equal(Number(internalExposureBeforeSettlement.rows[0].gross_liability),expectedInternalPayout-10_000);
     const internalMemberBalance = async () => {
       const result=await pool.query("SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[memberId]);
       return Number(result.rows[0].current_balance);
@@ -994,6 +1001,19 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(settledInternal.rows[0].status,"WON");
     assert.equal(Number(settledInternal.rows[0].settled_payout),expectedInternalPayout);
     assert.ok(settledInternal.rows[0].settled_at);
+    const internalExposureAfterSettlement = await pool.query(
+      `SELECT stake_total,gross_liability FROM sportsbook_internal_exposure
+       WHERE market_id=$1 AND selection_id=$2`,
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.equal(Number(internalExposureAfterSettlement.rows[0].stake_total),0);
+    assert.equal(Number(internalExposureAfterSettlement.rows[0].gross_liability),0);
+    const internalExposureMovement = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM sportsbook_internal_exposure_movements
+       WHERE ticket_id=$1 AND ticket_leg_id=(SELECT id FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1)`,
+      [internalAccepted.id]
+    );
+    assert.equal(internalExposureMovement.rows[0].count,1);
     const memberAfterInternalPayout = await internalMemberBalance();
     assert.equal(memberAfterInternalPayout,10_000+expectedInternalPayout);
     const settlementCount = await pool.query(
