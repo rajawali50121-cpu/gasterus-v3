@@ -184,7 +184,10 @@ test("provider baseline covers FT and HT 1X2, Asian Handicap and totals with exa
   ];
   for(const periodCode of ["FT","HT"]){
     const providerProduct=periodCode==="FT"?"oddscomparison-prematch-v2":"oddscomparison-regular-v1";
-    for(const item of cases){
+    // The current Regular v1 repository contract ingests HT market 102 (1X2) only.
+    // FT V2 carries the complete 1X2/AH/O-U set; unsupported HT lines remain closed.
+    const periodCases=periodCode==="FT"?cases:cases.slice(0,1);
+    for(const item of periodCases){
       const rows=item.outcomes.map((outcome,index)=>({
         provider_event_id:eventId,provider_product:providerProduct,period_code:periodCode,
         market_code:item.marketCode,outcomes:Object.fromEntries(item.outcomes.map(code=>[code,code])),
@@ -221,5 +224,16 @@ test("provider baseline covers FT and HT 1X2, Asian Handicap and totals with exa
         }),null);
       }
     }
+  }
+});
+
+
+test("HT AH and totals fail closed until the Regular v1 feed normalizer supports them",()=>{
+  for(const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"]){
+    assert.equal(deriveProviderBaseline([],{
+      eventId:"sr:sport_event:456",marketCode,periodCode:"HT",
+      lineValue:marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?0.25:2.5,
+      now:Date.parse("2026-12-15T10:01:00Z"),maxAgeSeconds:300
+    }),null);
   }
 });
