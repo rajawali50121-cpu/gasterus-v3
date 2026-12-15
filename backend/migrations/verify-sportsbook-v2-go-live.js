@@ -110,7 +110,8 @@ try {
     WHERE conname = ANY($1::text[])
   `, [[
     "sportsbook_v2_ticket_legs_internal_identity_ck",
-    "sportsbook_v2_ticket_legs_pricing_source_check"
+    "sportsbook_v2_ticket_legs_pricing_source_check",
+    "sportsbook_v2_ticket_legs_market_fk"
   ]]);
   const constraintNames = new Set(internalConstraints.rows.map(row => row.conname));
   if (!constraintNames.has("sportsbook_v2_ticket_legs_internal_identity_ck")) {
