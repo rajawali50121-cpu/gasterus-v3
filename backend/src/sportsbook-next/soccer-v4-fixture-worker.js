@@ -91,7 +91,8 @@ function normalizeTimelineItems(body){
   const rows=Array.isArray(body?.sport_events)?body.sport_events:[];
   return rows.map(item=>{
     const eventId=normalizeSportEventId(
-      item?.sport_event?.id||item?.sport_event_timeline?.id||item?.id
+      item?.sport_event_timeline_delta?.id||item?.sport_event?.id||
+      item?.sport_event_timeline?.id||item?.id
     );
     const timeline=Array.isArray(item?.timeline)?item.timeline:
       Array.isArray(item?.sport_event_timeline?.timeline)?item.sport_event_timeline.timeline:[];
@@ -101,15 +102,21 @@ function normalizeTimelineItems(body){
 function incidentFor(event){
   const type=String(event?.type||"").toLowerCase();
   const description=String(event?.description||"").toLowerCase();
+  const commentary=Array.isArray(event?.commentaries)
+    ? event.commentaries.map(item=>String(item?.text||"")).join(" ").toLowerCase()
+    : String(event?.commentary?.text||"").toLowerCase();
   if(["goal","own_goal","goal_scored"].includes(type))return {incidentType:"GOAL",reason:"Soccer v4 timeline: "+type};
   if(["penalty_awarded","penalty","penalty_kick"].includes(type)||
-     (type==="video_assistant_referee"&&description==="penalty"))
+     String(event?.method||"").toLowerCase()==="penalty"||description==="penalty"||
+     (type==="video_assistant_referee"&&commentary.includes("penalty")))
     return {incidentType:"PENALTY",reason:"Soccer v4 timeline: "+type+" "+description};
   if(["red_card","yellow_red_card","second_yellow"].includes(type)||
-     (type==="video_assistant_referee"&&description==="red_card"))
+     description==="red_card"||
+     (type==="video_assistant_referee"&&(description==="red_card"||commentary.includes("red card"))))
     return {incidentType:"RED_CARD",reason:"Soccer v4 timeline: "+type+" "+description};
-  if(type==="video_assistant_referee")return {incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review")};
-  if(/danger|unknown_incident|other_dangerous/.test(type))
+  if(type==="video_assistant_referee"||description==="no_goal"||description==="no_penalty"||description==="no_red_card")
+    return {incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review")};
+  if(/danger|unknown_incident|other_dangerous/.test(type)||/dangerous incident|dangerous situation/.test(commentary))
     return {incidentType:"UNKNOWN_INCIDENT",reason:"Soccer v4 timeline: unclassified dangerous incident "+type};
   return null;
 }
@@ -118,7 +125,7 @@ async function persistTimelines(rows){
   for(const row of rows){
     const registered=await query("SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1",[row.eventId]);
     if(!registered.rowCount)continue;
-    const status=row.item?.sport_event_status||{};
+    const status=row.item?.sport_event_status||row.item?.sport_event_timeline_delta?.sport_event_status||{};
     const liveStatus=String(status.status||"").toLowerCase();
     await query(`
       UPDATE sportsbook_v2_events
@@ -213,8 +220,9 @@ async function runCycle(config,client,{now=Date.now()}={}){
     let timeline=null;
     const hasLiveEvents=await query(`
       SELECT 1 FROM sportsbook_v2_events
-      WHERE sport_id='sr:sport:1' AND lower(event_status)='started'
-        AND scheduled_at > now()-interval '4 hours'
+      WHERE sport_id='sr:sport:1'
+        AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
+        AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
       LIMIT 1
     `);
     const quota=await getSoccerV4QuotaUsage(redis,config,now);
