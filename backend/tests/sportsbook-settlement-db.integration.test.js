@@ -549,7 +549,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     await assert.rejects(
       createInternalSportsbookTicket(internalSession,{
         ...internalInput,idempotencyKey:`sportsbook-internal:${suffix}:stale-price`
-      },{env:internalEnv}),
+      },{redis:internalReadinessRedis,env:internalEnv}),
       assertCode("SPORTSBOOK_PRICE_CHANGED")
     );
     assert.equal(await internalMemberBalance(),10_000,
