@@ -21,6 +21,8 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
   assert.match(service, /getInternalSportsbookReadiness\(\{redis,env\}\)/);
   assert.match(service, /preserve the owner's original odds expiry/);
+  assert.match(service, /Serialize incident suspension against ticket acceptance/);
+  assert.match(service, /SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=\$1 FOR UPDATE/);
   assert.match(service, /gasterus-internal/);
   assert.doesNotMatch(service, /SportradarClient|revalidateBetPriceWithProvider|oddscomparison/);
 });
