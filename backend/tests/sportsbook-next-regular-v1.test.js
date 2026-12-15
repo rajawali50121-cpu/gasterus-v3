@@ -722,9 +722,9 @@ test("the production worker supervisor launches only Soccer v4 feed/results and 
   assert.match(source,/name: "soccer-v4-fixtures-timeline"/);
   assert.match(source,/name: "sportsbook-settlement"/);
   assert.match(source,/name: "sportsbook-internal-model"/);
-  assert.match(source,/internal-model-worker\\.js/);
-  assert.doesNotMatch(source,/regular-v1-worker\\.js/);
-  assert.doesNotMatch(source,/worker\\.js.*SPORTRADAR_ODDS_ENABLED/);
+  assert.match(source,/internal-model-worker\.js/);
+  assert.doesNotMatch(source,/regular-v1-worker\.js/);
+  assert.doesNotMatch(source,/worker\.js.*SPORTRADAR_ODDS_ENABLED/);
 });
 test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
