@@ -111,7 +111,7 @@ export function balanceMarketLiability({
 }
 
 export function createAutoBetstop({ eventId, reason, incidentType, now = new Date().toISOString() }) {
-  if (typeof eventId !== "string" || !/^sr:sport_event:\\d+$/.test(eventId)) fail("INTERNAL_BETSTOP_EVENT_INVALID");
+  if (typeof eventId !== "string" || !/^sr:sport_event:\d+$/.test(eventId)) fail("INTERNAL_BETSTOP_EVENT_INVALID");
   if (!["GOAL", "PENALTY", "RED_CARD", "VAR", "UNKNOWN_INCIDENT"].includes(incidentType)) {
     fail("INTERNAL_BETSTOP_INCIDENT_INVALID");
   }
