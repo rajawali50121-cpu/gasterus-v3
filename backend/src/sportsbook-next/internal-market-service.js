@@ -172,6 +172,41 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
   };
 }
 
+export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
+  assert(Number.isSafeInteger(limit) && limit >= 1 && limit <= 200, 400,
+    "Batas fixture tidak valid.", "INTERNAL_FIXTURE_LIMIT_INVALID");
+  const { rows } = await query(`
+    SELECT e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
+           e.home_name,e.away_name,
+           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+           NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
+           COUNT(m.id)::int AS internal_market_count,
+           EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
+                  WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active
+    FROM sportsbook_v2_events e
+    LEFT JOIN sportsbook_internal_markets m
+      ON m.provider_event_id=e.provider_event_id AND m.status <> 'CLOSED'
+    WHERE e.sport_id='sr:sport:1'
+      AND e.scheduled_at > now()+interval '5 minutes'
+      AND lower(e.event_status) IN ('not_started','scheduled')
+    GROUP BY e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
+             e.home_name,e.away_name,e.provider_payload
+    ORDER BY e.scheduled_at ASC
+    LIMIT $1
+  `,[limit]);
+  return rows.map(row=>({
+    providerEventId:row.provider_event_id,
+    competition:row.competition_name,
+    scheduledAt:row.scheduled_at,
+    status:row.event_status,
+    home:row.home_name,away:row.away_name,
+    startTimeConfirmed:row.start_time_confirmed===true,
+    replacedBy:row.replaced_by||null,
+    internalMarketCount:Number(row.internal_market_count),
+    betstopActive:row.betstop_active===true
+  }));
+}
+
 function heartbeatHealthy(value, now, maxAgeMs) {
   const at = Date.parse(String(value || ""));
   return Number.isFinite(at) && at <= now + 60_000 && now - at <= maxAgeMs;
