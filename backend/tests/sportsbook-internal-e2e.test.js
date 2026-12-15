@@ -165,6 +165,8 @@ test("GASTERUS odds pricing accepts explicit three-way and two-way probabilities
 test("internal model treats only the explicit odds ceiling as an unpriceable skipped line", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.match(worker, /error\?\.code==="INTERNAL_ODDS_OUT_OF_RANGE"/);
+  assert.match(worker, /SOCCER_ASIAN_HANDICAP_2WAY.*SOCCER_TOTALS_2WAY/);
+  assert.match(worker, /Number\.isFinite\(market\.lineValue\)/);
   assert.match(worker, /unpriceable\+\+/);
   assert.match(worker, /maxDecimalOdds:1000/);
   assert.match(worker, /healthy:published\.failed===0/);
