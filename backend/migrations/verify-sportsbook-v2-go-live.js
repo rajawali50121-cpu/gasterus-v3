@@ -23,7 +23,11 @@ const requiredMigrations = [
   "059_sportsbook_regular_v1_ht_1x2_mapping.sql",
   "060_sportsbook_v2_remove_manual_result_review.sql",
   "061_sportsbook_v2_restore_result_correction_review.sql",
-  "062_sportsbook_v2_event_scoped_result_review.sql"
+  "062_sportsbook_v2_event_scoped_result_review.sql",
+  "051_sportsbook_internal_odds_engine.sql",
+  "052_sportsbook_internal_pricing_contract.sql",
+  "064_sportsbook_internal_betting_integration.sql",
+  "065_sportsbook_soccer_v4_timeline_events.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -66,7 +70,17 @@ try {
       ('sportsbook_v2_result_review_events','ticket_id'),
       ('sportsbook_v2_result_review_events','provider_event_id'),
       ('sportsbook_v2_result_review_events','review_reason'),
-      ('sportsbook_v2_result_review_events','review_detected_at')
+      ('sportsbook_v2_result_review_events','review_detected_at'),
+      ('sportsbook_internal_markets','odds_expires_at'),
+      ('sportsbook_internal_markets','line_value'),
+      ('sportsbook_internal_selections','line_value'),
+      ('sportsbook_internal_selections','odds_decimal'),
+      ('sportsbook_internal_exposure','gross_liability'),
+      ('sportsbook_internal_betstops','source_event_key'),
+      ('sportsbook_v2_ticket_legs','internal_market_id'),
+      ('sportsbook_v2_ticket_legs','internal_selection_id'),
+      ('sportsbook_v2_ticket_legs','pricing_source'),
+      ('sportsbook_soccer_v4_timeline_events','timeline_event_id')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
@@ -76,6 +90,19 @@ try {
   `);
   if (columns.rows.length) {
     throw new Error(`Missing sportsbook migration columns: ${columns.rows.map(row => `${row.table_name}.${row.column_name}`).join(", ")}`);
+  }
+
+  const internalConstraints = await pool.query(`
+    SELECT conname
+    FROM pg_constraint
+    WHERE conname = ANY($1::text[])
+  `, [[
+    "sportsbook_v2_ticket_legs_internal_identity_ck",
+    "sportsbook_v2_ticket_legs_pricing_source_check"
+  ]]);
+  const constraintNames = new Set(internalConstraints.rows.map(row => row.conname));
+  if (!constraintNames.has("sportsbook_v2_ticket_legs_internal_identity_ck")) {
+    throw new Error("Missing internal sportsbook ticket provenance constraint");
   }
 
   const migrations = await pool.query(
