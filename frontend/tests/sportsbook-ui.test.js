@@ -358,6 +358,7 @@ test("front card renders every line from separate GASTERUS market rows",()=>{
   assert.equal(groups.length,16);
   assert.deepEqual(Array.from(groups,group=>group.value),markets.map(market=>market.books[0].outcomes[0].line));
   assert.equal(groups[15].market.key,"market-15");
+  assert.equal(lineGroupsFn(markets[0],"ou","FT").length,1,"single-market callers remain supported");
   assert.match(source,/byKind=\{hdp:\[\],ou:\[\], "1x2":\[\]\}/);
   assert.match(source,/Object\.values\(byKind\)\.flat\(\)/);
   assert.doesNotMatch(lineCode,/slice\(0,2\)/);
