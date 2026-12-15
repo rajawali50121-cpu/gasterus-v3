@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
-  createAutoBetstop, assertMarketAcceptingBets
+  createAutoBetstop, assertMarketAcceptingBets,
+  deriveProviderBaseline, isPlayableTwoWayOddsPair,
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
 } from "../src/sportsbook-next/internal-odds-engine.js";
 
 const oneXTwo = [
@@ -107,4 +109,65 @@ test("extreme favourites retain valid decimal prices with a feasibility-capped m
       {key:"UNDER",fairProbability:0.005}
     ]
   }),{code:"INTERNAL_ODDS_OUT_OF_RANGE"});
+});
+
+test("provider baseline de-vigs complete bookmaker pairs with strict FT/HT product isolation",()=>{
+  const eventId="sr:sport_event:123";
+  const rows=[
+    {provider_event_id:eventId,provider_product:"oddscomparison-prematch-v2",period_code:"FT",
+      market_code:"SOCCER_TOTALS_2WAY",outcomes:{OVER:"OVER",UNDER:"UNDER"},
+      expected_specifiers:"total=2.5",actual_specifiers:"total=2.5",market_live:false,market_active:true,
+      price_active:true,provider_book_id:"book-a",outcome_type:"OVER",odds_decimal:"1.90",
+      line_value:"2.5",source_updated_at:"2026-12-15T10:00:00Z"},
+    {provider_event_id:eventId,provider_product:"oddscomparison-prematch-v2",period_code:"FT",
+      market_code:"SOCCER_TOTALS_2WAY",outcomes:{OVER:"OVER",UNDER:"UNDER"},
+      expected_specifiers:"total=2.5",actual_specifiers:"total=2.5",market_live:false,market_active:true,
+      price_active:true,provider_book_id:"book-a",outcome_type:"UNDER",odds_decimal:"1.95",
+      line_value:"2.5",source_updated_at:"2026-12-15T10:00:00Z"}
+  ];
+  const opts={eventId,marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.5,
+    now:Date.parse("2026-12-15T10:01:00Z"),maxAgeSeconds:300};
+  const baseline=deriveProviderBaseline(rows,opts);
+  assert.equal(baseline.providerProduct,"oddscomparison-prematch-v2");
+  assert.equal(baseline.booksUsed,1);
+  assert.deepEqual(baseline.selections.map(row=>row.key),["OVER","UNDER"]);
+  assert.ok(Math.abs(baseline.selections.reduce((sum,row)=>sum+row.fairProbability,0)-1)<1e-12);
+  assert.equal(deriveProviderBaseline(rows.slice(0,1),opts),null);
+  assert.equal(deriveProviderBaseline(rows.map(row=>({...row,source_updated_at:"2026-12-15T09:00:00Z"})),opts),null);
+  assert.equal(deriveProviderBaseline(rows.map(row=>({...row,provider_product:"oddscomparison-regular-v1"})),opts),null);
+  assert.equal(deriveProviderBaseline(rows.map(row=>({...row,actual_specifiers:"total=3.5"})),opts),null);
+});
+
+test("pair-level playable guard closes both sides outside inclusive 1.15-10.00",()=>{
+  assert.equal(isPlayableTwoWayOddsPair("SOCCER_TOTALS_2WAY",[
+    {key:"OVER",oddsDecimal:"1.15"},{key:"UNDER",oddsDecimal:"10.00"}]),true);
+  assert.equal(isPlayableTwoWayOddsPair("SOCCER_TOTALS_2WAY",[
+    {key:"OVER",oddsDecimal:"1.01"},{key:"UNDER",oddsDecimal:"60.81"}]),false);
+  assert.equal(isPlayableTwoWayOddsPair("SOCCER_ASIAN_HANDICAP_2WAY",[
+    {key:"HOME_HANDICAP",oddsDecimal:"1.50"},{key:"AWAY_HANDICAP",oddsDecimal:"10.01"}]),false);
+  assert.equal(isPlayableTwoWayOddsPair("SOCCER_1X2_3WAY",[]),true);
+});
+
+test("three risk limits are required and enforced on aggregate exposure",()=>{
+  const limits=readSportsbookRiskGuardLimits({
+    SPORTSBOOK_MAX_STAKE:"1000000",
+    SPORTSBOOK_MAX_MEMBER_EXPOSURE:"5000000",
+    SPORTSBOOK_MAX_MARKET_LIABILITY:"10000000"
+  });
+  assert.equal(limits.configured,true);
+  assert.equal(assertSportsbookRiskExposure({
+    stake:100000,maxStake:limits.maxStake,currentMemberExposure:0,newMemberExposure:200000,
+    maxMemberExposure:limits.maxMemberExposure,currentMarketLiability:0,newMarketLiability:200000,
+    maxMarketLiability:limits.maxMarketLiability
+  }),true);
+  for(const patch of [
+    {stake:1000001},
+    {currentMemberExposure:4900000,newMemberExposure:200000},
+    {currentMarketLiability:9900000,newMarketLiability:200000}
+  ]) assert.throws(()=>assertSportsbookRiskExposure({
+    stake:100000,maxStake:1000000,currentMemberExposure:0,newMemberExposure:200000,
+    maxMemberExposure:5000000,currentMarketLiability:0,newMarketLiability:200000,
+    maxMarketLiability:10000000,...patch
+  }));
+  assert.equal(readSportsbookRiskGuardLimits({}).configured,false);
 });
