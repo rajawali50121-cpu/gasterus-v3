@@ -363,6 +363,8 @@ function validateMarketInput(input, { skipPricing = false } = {}) {
     "Kode selection tidak sesuai market.","INTERNAL_SELECTION_CODE_INVALID");
   assert(new Set(normalized.map(item=>item.key)).size===normalized.length,400,
     "Selection duplikat.","INTERNAL_SELECTION_DUPLICATE");
+  assert(Math.abs(normalized.reduce((sum,item)=>sum+item.fairProbability,0)-1)<=0.000001,400,
+    "Probabilitas selection harus berjumlah satu.","INTERNAL_MARKET_PROBABILITIES_NOT_NORMALIZED");
   const odds=skipPricing ? [] : priceMarket({marketType:marketCode,selections:normalized,marginBps});
   return {marketCode,periodCode,lineValue,marginBps,selections:normalized,odds};
 }
@@ -405,6 +407,13 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
         AND COALESCE(line_value,-999999.0000)=COALESCE($4::numeric,-999999.0000)
       FOR UPDATE
     `,[providerEventId,normalized.marketCode,normalized.periodCode,normalized.lineValue]);
+    if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="OWNER"){
+      return {
+        marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
+        periodCode:normalized.periodCode,lineValue:normalized.lineValue,
+        skipped:true,reason:"OWNER_PRICED_MARKET"
+      };
+    }
     if (oddsOrigin === "MODEL") {
       let baseline = null;
       try {
@@ -469,13 +478,6 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       return {marketId:existing.rows[0]?.id||null,providerEventId,marketCode:normalized.marketCode,
         periodCode:normalized.periodCode,lineValue:normalized.lineValue,skipped:true,
         bettable:false,reason:"PAIR_ODDS_OUTSIDE_PLAYABLE_RANGE"};
-    }
-    if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="OWNER"){
-      return {
-        marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
-        periodCode:normalized.periodCode,lineValue:normalized.lineValue,
-        skipped:true,reason:"OWNER_PRICED_MARKET"
-      };
     }
     if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="MODEL" &&
        existing.rows[0].status==="ACTIVE" &&
