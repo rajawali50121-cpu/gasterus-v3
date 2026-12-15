@@ -1,7 +1,7 @@
 import { normalizeSportEventId } from "./results.js";
 
 export function normalizeSoccerV4TimelineItems(body) {
-  const rows = Array.isArray(body?.sport_events) ? body.sport_events
+  const rows = Array.isArray(body?.sport_event_timelines) ? body.sport_event_timelines
     : Array.isArray(body?.sport_event_timeline_deltas) ? body.sport_event_timeline_deltas
     : [];
   return rows.map(item => {
@@ -15,7 +15,7 @@ export function normalizeSoccerV4TimelineItems(body) {
       : [];
     return {
       eventId,item,timeline,
-      status:item?.sport_event_status||item?.sport_event_timeline_delta?.sport_event_status||{}
+      status:item?.sport_event_status||item?.sport_event_timeline_delta?.sport_event_status||item?.sport_event_timeline?.sport_event_status||{}
     };
   }).filter(row => row.eventId);
 }

@@ -116,12 +116,12 @@ export class SoccerV4Client {
 
   async getLiveTimelines() {
     if (this.beforeRequest) await this.beforeRequest();
-    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines.json", "sport_events");
+    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines.json", "sport_event_timelines");
   }
 
   async getLiveTimelinesDelta() {
     if (this.beforeRequest) await this.beforeRequest();
-    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines_delta.json", "sport_events");
+    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines_delta.json", "sport_event_timeline_deltas");
   }
 
   async requestJson(url, expectedArray) {
