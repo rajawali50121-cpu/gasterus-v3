@@ -103,7 +103,7 @@ export class SoccerV4Client {
     }
   }
   async getDailySchedules(date, { start = 0, limit = 200 } = {}) {
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z"))) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z"))) {
       throw new TypeError("SOCCER_V4_DATE_INVALID");
     }
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
