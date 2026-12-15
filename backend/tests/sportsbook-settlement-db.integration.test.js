@@ -81,7 +81,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       await postSystemTransfer(client, {
         fromCode: sourceCode,
         toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
-        amount: 30_000,
+        amount: 40_000,
         type: "TEST_SPORTSBOOK_RISK_RESERVE_FUNDING",
         referenceType: "SPORTSBOOK_TEST_FUNDING",
         referenceId: suffix,
