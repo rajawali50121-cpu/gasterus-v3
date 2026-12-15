@@ -26,7 +26,7 @@ test("Poisson model emits normalized FT/HT 1X2, Asian Handicap and totals fair p
   });
   assert.ok(result.expectedHomeGoals > 0);
   assert.ok(result.expectedAwayGoals > 0);
-  assert.equal(result.markets.length,54);
+  assert.equal(result.markets.length,57);
   for (const market of result.markets) {
     assert.ok(["FT","HT"].includes(market.periodCode));
     const expected = market.marketCode === "SOCCER_1X2_3WAY" ? 3 : 2;
