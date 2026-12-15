@@ -76,7 +76,7 @@ export function calculateSoccerFairMarkets({
   }
   for(const [period,model,lines] of [["FT",full,[-0.5,-1.5]],["HT",half,[-0.5]]]){
     for(const line of lines){
-      const home=roundProbability(model.homeCover(-line));
+      const home=roundProbability(model.homeCover(line));
       const [pHome,pAway]=normalizedPair(home);
       add("SOCCER_ASIAN_HANDICAP_2WAY",period,line,[
         {selectionCode:"HOME_HANDICAP",fairProbability:pHome},
