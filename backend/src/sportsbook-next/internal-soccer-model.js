@@ -13,10 +13,6 @@ function poisson(mean){
   return values.map(value=>value/total);
 }
 const roundProbability=value=>Number(clamp(value,0.000001,0.999999).toFixed(8));
-function normalizedPair(first){
-  const a=roundProbability(first);
-  return [a,Number((1-a).toFixed(8))];
-}
 function splitQuarterLine(value){
   if(!Number.isFinite(value)||Math.abs(value)>20||Math.abs(value*4-Math.round(value*4))>1e-8)
     throw new TypeError("INTERNAL_MODEL_LINE_INVALID");
@@ -73,8 +69,11 @@ export function calculateSoccerFairMarkets({
   awayGoalsFor=0,awayGoalsAgainst=0,
   homeAdvantage=65,homeGoalBaseline=1.45,awayGoalBaseline=1.15
 }={}){
-  const inputs=[homeRating,awayRating,homeAdvantage,homeGoalBaseline,awayGoalBaseline];
-  if(!inputs.every(Number.isFinite)||homeGoalBaseline<=0||awayGoalBaseline<=0)
+  const inputs=[homeRating,awayRating,homeAdvantage,homeGoalBaseline,awayGoalBaseline,
+    homeMatches,awayMatches,homeGoalsFor,homeGoalsAgainst,awayGoalsFor,awayGoalsAgainst];
+  if(!inputs.every(Number.isFinite)||homeGoalBaseline<=0||awayGoalBaseline<=0||
+     homeMatches<0||awayMatches<0||homeGoalsFor<0||homeGoalsAgainst<0||
+     awayGoalsFor<0||awayGoalsAgainst<0)
     throw new TypeError("INTERNAL_MODEL_INPUT_INVALID");
   const homeAttack=homeMatches>0?clamp(Math.sqrt((homeGoalsFor/homeMatches)/1.30),0.70,1.35):1;
   const homeDefence=homeMatches>0?clamp(Math.sqrt((homeGoalsAgainst/homeMatches)/1.30),0.70,1.35):1;
