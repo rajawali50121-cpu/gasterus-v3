@@ -1,6 +1,7 @@
 import { query } from "../db.js";
 import { AppError } from "../errors.js";
 import { FUTURE_MARKET_REFRESH_INTERVAL_MS } from "./market-date-cache.js";
+import { isPlayableTwoWayOddsPair } from "./hybrid-pricing.js";
 
 const MAX_SNAPSHOT_AGE_MS = 5 * 60 * 60 * 1000;
 const MAX_PREMATCH_ODDS_AGE_MS = 4 * 60 * 60 * 1000;
@@ -324,19 +325,28 @@ export async function readPublicSportsbookSnapshot({
             String(market.sourceEventStatus || "").toLowerCase() === "not_started" &&
             Date.parse(String(market.sourceEventScheduled || "")) > now
           : eventBettable;
-        const books = market.books.map(book => ({
-          ...book,
-          outcomes: book.outcomes.map(outcome => {
-            const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
-            return {
-              ...outcome,
-              bettable: Boolean(sourceEventBettable &&
-                (providerProduct !== "oddscomparison-regular-v1" || market.sourceWorkerReady === true) &&
-                market.freshForBetting === true && mapping && market.live === false &&
-                contract.outcomes.includes(outcomeCode))
-            };
-          })
-        }));
+        const books = market.books.map(book => {
+          const twoWayPlayable = !mapping || isPlayableTwoWayOddsPair(mapping.market_code,
+            book.outcomes.map(outcome => ({
+              key:String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase(),
+              oddsDecimal:outcome.oddsDecimal
+            })));
+          return {
+            ...book,
+            outcomes: book.outcomes.map(outcome => {
+              const outcomeCode = String(outcomeMap[String(outcome.type || "").toUpperCase()] || "").toUpperCase();
+              return {
+                ...outcome,
+                bettable: Boolean(sourceEventBettable &&
+                  (providerProduct !== "oddscomparison-regular-v1" || market.sourceWorkerReady === true) &&
+                  market.freshForBetting === true && mapping && market.live === false &&
+                  contract.outcomes.includes(outcomeCode) &&
+                  (["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(mapping.market_code)
+                    ? twoWayPlayable : true))
+              };
+            })
+          };
+        });
         return {
           ...market,
           periodCode: mapping?.period_code ?? market.periodCode ?? null,
