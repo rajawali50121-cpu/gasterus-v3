@@ -29,7 +29,7 @@ import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, 
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
 import {
-  readInternalSportsbookSnapshot, getInternalSportsbookReadiness,
+  readInternalSportsbookSnapshot, getInternalSportsbookReadiness, listInternalSportsbookFixtures,
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
   createInternalSportsbookTicket, clearInternalBetstop
 } from './sportsbook-next/internal-market-service.js';
@@ -114,6 +114,16 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/readiness$/,async({req,res})=>{
   await ownerSession(req);
   const {readiness,snapshotError}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
   ok(res,{...readiness,feedSnapshotAvailable:!snapshotError,feedSnapshotError:snapshotError?.code||null});
+});
+add('GET',/^\/api\/owner\/sportsbook\/v2\/fixtures$/,async({req,res,url})=>{
+  await ownerSession(req);
+  ok(res,await listInternalSportsbookFixtures({
+    limit:asInt(url.searchParams.get('limit'),100,1,200)
+  }));
+});
+add('GET',/^\/api\/owner\/sportsbook\/v2\/events$/,async({req,res})=>{
+  await ownerSession(req);
+  ok(res,await readInternalSportsbookSnapshot());
 });
 add('POST',/^\/api\/owner\/sportsbook\/v2\/internal-markets$/,async({req,res})=>{
   const owner=await ownerSession(req,'markets:write');
