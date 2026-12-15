@@ -711,6 +711,19 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       `,[leg.providerEventId,leg.internalMarketId,leg.internalSelectionId]);
       assert(result.rowCount===1,409,"Harga internal tidak ditemukan atau sudah diubah.","INTERNAL_PRICE_UNAVAILABLE");
       const row=result.rows[0];
+      if (["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(row.market_code)) {
+        const pair = await client.query(`
+          SELECT selection_code,odds_decimal::text AS odds_decimal
+          FROM sportsbook_internal_selections
+          WHERE market_id=$1 AND status='ACTIVE'
+          ORDER BY selection_code
+          FOR UPDATE
+        `,[row.market_id]);
+        assert(isPlayableTwoWayOddsPair(row.market_code,pair.rows.map(item=>({
+          key:item.selection_code,oddsDecimal:item.odds_decimal
+        }))),409,
+        "Kedua sisi line tidak memenuhi rentang odds yang dapat dimainkan.","INTERNAL_PAIR_ODDS_UNPLAYABLE");
+      }
       assert(row.sport_id==="sr:sport:1",409,"Olahraga belum diaktifkan.","SPORTSBOOK_SPORT_UNSUPPORTED");
       const scheduledAt=Date.parse(row.scheduled_at);
       assert(Number.isFinite(scheduledAt)&&scheduledAt-Date.now()>5*60_000,409,
@@ -870,6 +883,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         marketType:market.market_code,selections,marginBps:Number(market.margin_bps),
         exposureBySelection
       });
+      const pairPlayable=isPlayableTwoWayOddsPair(market.market_code,rebalanced);
       for(const price of rebalanced){
         const before=selectionRows.rows.find(row=>row.selection_code===price.key);
         await client.query(`
@@ -887,9 +901,21 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       // Liability repricing must not extend the owner's original odds expiry.
       await client.query(`
         UPDATE sportsbook_internal_markets
-        SET version=version+1,updated_at=now()
+        SET status=CASE WHEN $2 THEN status ELSE 'SUSPENDED' END,
+            version=version+1,updated_at=now()
         WHERE id=$1
-      `,[marketId]);
+      `,[marketId,pairPlayable]);
+      if (!pairPlayable) {
+        await client.query(`
+          UPDATE sportsbook_internal_selections
+          SET status='SUSPENDED',version=version+1,updated_at=now()
+          WHERE market_id=$1 AND status='ACTIVE'
+        `,[marketId]);
+        await client.query(`
+          UPDATE sportsbook_v2_markets SET is_active=FALSE,snapshot_at=now()
+          WHERE provider_market_key=$1
+        `,["internal:"+marketId]);
+      }
     }
     const ticketUpdate=await client.query(`
       UPDATE sportsbook_v2_tickets
