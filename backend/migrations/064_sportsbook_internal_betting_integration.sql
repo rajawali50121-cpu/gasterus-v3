@@ -3,7 +3,6 @@ BEGIN;
 -- Keep the settlement-compatible ticket ledger, while explicitly identifying
 -- GASTERUS-owned market and selection records. No Sportradar price FK is used.
 ALTER TABLE sportsbook_v2_ticket_legs
-  DROP CONSTRAINT IF EXISTS sportsbook_v2_ticket_legs_market_fk,
   ADD COLUMN IF NOT EXISTS internal_market_id UUID
     REFERENCES sportsbook_internal_markets(id) ON DELETE RESTRICT,
   ADD COLUMN IF NOT EXISTS internal_selection_id UUID
