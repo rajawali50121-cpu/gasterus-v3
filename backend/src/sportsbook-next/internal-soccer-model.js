@@ -51,7 +51,7 @@ export function calculateSoccerFairMarkets({
       homeMean:homeMean*scale,awayMean:awayMean*scale
     };
   }
-  const full=distribution(1),half=distribution(0.5);
+  const full=distribution(1);
   const markets=[];
   const add=(marketCode,periodCode,lineValue,selections)=>markets.push({marketCode,periodCode,lineValue,selections});
   add("SOCCER_1X2_3WAY","FT",null,[
@@ -59,30 +59,21 @@ export function calculateSoccerFairMarkets({
     {selectionCode:"DRAW",fairProbability:roundProbability(full.draw)},
     {selectionCode:"AWAY",fairProbability:roundProbability(1-roundProbability(full.homeWin)-roundProbability(full.draw))}
   ]);
-  add("SOCCER_1X2_3WAY","HT",null,[
-    {selectionCode:"HOME",fairProbability:roundProbability(half.homeWin)},
-    {selectionCode:"DRAW",fairProbability:roundProbability(half.draw)},
-    {selectionCode:"AWAY",fairProbability:roundProbability(1-roundProbability(half.homeWin)-roundProbability(half.draw))}
-  ]);
-  for(const [period,model,lines] of [["FT",full,[1.5,2.5,3.5]],["HT",half,[0.5,1.5]]]){
-    for(const line of lines){
-      const over=roundProbability(model.over(line));
-      const [pOver,pUnder]=normalizedPair(over);
-      add("SOCCER_TOTALS_2WAY",period,line,[
-        {selectionCode:"OVER",fairProbability:pOver},
-        {selectionCode:"UNDER",fairProbability:pUnder}
-      ]);
-    }
+  for(const line of [1.5,2.5,3.5]){
+    const over=roundProbability(full.over(line));
+    const [pOver,pUnder]=normalizedPair(over);
+    add("SOCCER_TOTALS_2WAY","FT",line,[
+      {selectionCode:"OVER",fairProbability:pOver},
+      {selectionCode:"UNDER",fairProbability:pUnder}
+    ]);
   }
-  for(const [period,model,lines] of [["FT",full,[-0.5,-1.5]],["HT",half,[-0.5]]]){
-    for(const line of lines){
-      const home=roundProbability(model.homeCover(line));
-      const [pHome,pAway]=normalizedPair(home);
-      add("SOCCER_ASIAN_HANDICAP_2WAY",period,line,[
-        {selectionCode:"HOME_HANDICAP",fairProbability:pHome},
-        {selectionCode:"AWAY_HANDICAP",fairProbability:pAway}
-      ]);
-    }
+  for(const line of [-0.5,-1.5]){
+    const home=roundProbability(full.homeCover(line));
+    const [pHome,pAway]=normalizedPair(home);
+    add("SOCCER_ASIAN_HANDICAP_2WAY","FT",line,[
+      {selectionCode:"HOME_HANDICAP",fairProbability:pHome},
+      {selectionCode:"AWAY_HANDICAP",fairProbability:pAway}
+    ]);
   }
   return {
     expectedHomeGoals:Number(full.homeMean.toFixed(4)),
