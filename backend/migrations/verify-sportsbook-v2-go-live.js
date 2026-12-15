@@ -28,7 +28,8 @@ const requiredMigrations = [
   "052_sportsbook_internal_pricing_contract.sql",
   "064_sportsbook_internal_betting_integration.sql",
   "065_sportsbook_soccer_v4_timeline_events.sql",
-  "066_sportsbook_internal_model_ratings.sql"
+  "066_sportsbook_internal_model_ratings.sql",
+  "067_sportsbook_internal_exposure_release.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -38,6 +39,7 @@ const requiredIndexes = [
   "sportsbook_v2_ticket_review_queue_idx",
   "sportsbook_v2_result_review_events_event_idx",
   "sportsbook_internal_model_results_processed_idx",
+  "sportsbook_internal_exposure_movements_ticket_idx",
 ];
 
 try {
@@ -87,7 +89,10 @@ try {
       ('sportsbook_internal_team_ratings','elo_rating'),
       ('sportsbook_internal_team_ratings','matches_played'),
       ('sportsbook_internal_model_results','home_elo_before'),
-      ('sportsbook_internal_model_results','away_elo_before')
+      ('sportsbook_internal_model_results','away_elo_before'),
+      ('sportsbook_internal_exposure_movements','ticket_leg_id'),
+      ('sportsbook_internal_exposure_movements','stake_released'),
+      ('sportsbook_internal_exposure_movements','liability_released')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
