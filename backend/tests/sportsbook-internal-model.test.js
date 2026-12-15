@@ -81,7 +81,7 @@ test("quarter-line fair probabilities use full/half win, push and loss settlemen
   const wholeLine=calculateAsianSettlementProbabilities([
     {home:0,away:0,p:0.2},{home:1,away:0,p:0.3},{home:2,away:0,p:0.5}
   ],{marketCode:"SOCCER_TOTALS_2WAY",lineValue:1});
-  assert.equal(wholeLine.first.PUSH,0.3);
+  assert.ok(Math.abs(wholeLine.first.PUSH-0.3)<1e-12);
 });
 
 test("model publishes quarter-line ladders for both FT and HT", () => {
