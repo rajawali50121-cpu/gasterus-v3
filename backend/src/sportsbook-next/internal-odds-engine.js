@@ -138,7 +138,7 @@ export function deriveProviderBaseline(rows,{
     periodCode==="HT"?"oddscomparison-regular-v1":null;
   const required=REQUIRED_OUTCOMES[marketCode];
   if(!providerProduct||!required||!Array.isArray(rows)||
-    !/^sr:sport_event:\\d+$/.test(String(eventId||""))||
+    !/^sr:sport_event:\d+$/.test(String(eventId||""))||
     !Number.isSafeInteger(maxAgeSeconds)||maxAgeSeconds<1)return null;
   const books=new Map();
   for(const row of rows){
@@ -193,7 +193,7 @@ export function isPlayableTwoWayOddsPair(marketCode,outcomes,{minOdds=1.15,maxOd
 export function readSportsbookRiskGuardLimits(env=process.env) {
   const names=["SPORTSBOOK_MAX_STAKE","SPORTSBOOK_MAX_MEMBER_EXPOSURE","SPORTSBOOK_MAX_MARKET_LIABILITY"];
   const values=Object.fromEntries(names.map(name=>{
-    const raw=String(env[name]??"").trim(),value=/^\\d+$/.test(raw)?Number(raw):null;
+    const raw=String(env[name]??"").trim(),value=/^\d+$/.test(raw)?Number(raw):null;
     return [name,Number.isSafeInteger(value)&&value>0?value:null];
   }));
   return {configured:names.every(name=>values[name]!==null),
