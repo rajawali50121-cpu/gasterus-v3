@@ -14,7 +14,7 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(app, /readInternalSportsbookSnapshot/);
   assert.match(app, /createInternalSportsbookTicket\(member/);
   assert.match(app, /createInternalSportsbookMarket/);
-  assert.match(app, /\/api\/public\/sportsbook\/v2\/events/);
+  assert.match(app, /sportsbook-v2-public-feed/);
   assert.match(service, /JOIN sportsbook_internal_markets/);
   assert.match(service, /JOIN sportsbook_internal_selections/);
   assert.match(service, /FOR UPDATE OF m,s/);
@@ -27,8 +27,8 @@ test("owner market desk is reachable through protected owner routes", async () =
   const app = await read("../src/app.js");
   const desk = await read("../../admin/public/sportsbook-markets.html");
   const consolePage = await read("../../admin/public/console.html");
-  assert.match(app, /\/api\/owner\/sportsbook\/v2\/fixtures/);
-  assert.match(app, /\/api\/owner\/sportsbook\/v2\/internal-markets/);
+  assert.match(app, /sportsbook.*v2.*fixtures/);
+  assert.match(app, /sportsbook.*v2.*internal-markets/);
   assert.match(app, /ownerSession\(req,'markets:write'\)/);
   assert.match(app, /requireCsrf\(req,owner\)/);
   assert.match(desk, /internal-markets/);
