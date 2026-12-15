@@ -11,7 +11,7 @@ import {
   assertMarketAcceptingBets, createAutoBetstop
 } from "./internal-odds-engine.js";
 import {
-  getSportsbookTicketLimits, calculateSportsbookBetAmounts,
+  getSportsbookBetLimits, getSportsbookTicketLimits, calculateSportsbookBetAmounts,
   calculateRequiredSportsbookRiskReserve, assertNoPendingSportsbookEventReview
 } from "./betting-service.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
@@ -185,7 +185,7 @@ export async function getInternalSportsbookReadiness({
   }
 } = {}) {
   const reasons = [];
-  const limits = (await import("./betting-service.js")).getSportsbookBetLimits(env);
+  const limits = getSportsbookBetLimits(env);
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
   if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
   let soccerConfig = null, soccerQuota = null;
@@ -323,6 +323,7 @@ export async function createInternalSportsbookMarket({ actorId, input }) {
     assert(event.rowCount===1,404,"Pertandingan tidak ditemukan di feed Soccer v4.","INTERNAL_EVENT_NOT_FOUND");
     const e=event.rows[0];
     assert(e.sport_id==="sr:sport:1"&&["not_started","scheduled"].includes(String(e.event_status).toLowerCase())&&
+      e.start_time_confirmed===true&&e.betstop_active!==true&&
       e.scheduled_at&&new Date(e.scheduled_at)>new Date(),409,
       "Market hanya dapat dibuat untuk pertandingan sepak bola yang belum dimulai.","INTERNAL_EVENT_NOT_PREMATCH");
     const existing=await client.query(`
@@ -609,7 +610,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     for(const marketId of marketIds){
       const market=resolved.find(item=>item.row.market_id===marketId).row;
       const selectionRows=await client.query(`
-        SELECT s.id,s.selection_code,s.fair_probability,e.gross_liability
+        SELECT s.id,s.selection_code,s.fair_probability,s.odds_decimal::text AS odds_decimal,e.gross_liability
         FROM sportsbook_internal_selections s
         JOIN sportsbook_internal_exposure e ON e.market_id=s.market_id AND e.selection_id=s.id
         WHERE s.market_id=$1 AND s.status='ACTIVE'
@@ -645,7 +646,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
           INSERT INTO sportsbook_internal_odds_audit(
             market_id,selection_id,actor_type,action,before_state,after_state
           ) VALUES($1,$2,'RISK_ENGINE','LIABILITY_REPRICE',$3::jsonb,$4::jsonb)
-        `,[marketId,before.id,JSON.stringify({oddsDecimal:before.gross_liability}),
+        `,[marketId,before.id,JSON.stringify({oddsDecimal:before.odds_decimal,grossLiability:before.gross_liability}),
           JSON.stringify(price)]);
       }
       await client.query(`
@@ -695,6 +696,8 @@ export async function recordInternalBetstop({eventId,incidentType,reason,sourceE
 }
 
 export async function clearInternalBetstop({eventId,actorId,reason}) {
+  assert(typeof eventId==="string"&&/^sr:sport_event:\\d+$/.test(eventId),400,
+    "ID event tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const note=String(reason||"").trim();
   assert(note.length>=20&&note.length<=500,400,"Alasan pembukaan kembali wajib 20–500 karakter.","INTERNAL_BETSTOP_CLEAR_REASON_INVALID");
   return tx(async client=>{
