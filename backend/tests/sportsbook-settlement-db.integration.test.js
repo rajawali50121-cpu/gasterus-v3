@@ -437,7 +437,26 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const internalEnv = {
       ...acceptanceEnv,
       SPORTSBOOK_BET_ACCEPTANCE_ENABLED:"true",
-      SPORTSBOOK_SETTLEMENT_ENABLED:"true"
+      SPORTSBOOK_SETTLEMENT_ENABLED:"true",
+      SPORTRADAR_SOCCER_ENABLED:"true",
+      SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS:"800",
+      SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE:"0",
+      SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED:"true"
+    };
+    const internalNow = new Date().toISOString();
+    const internalReadinessValues = new Map([
+      ["sportsbook:soccer-v4:status:v1",JSON.stringify({cycleComplete:true})],
+      ["sportsbook:soccer-v4:worker-heartbeat:v1",internalNow],
+      ["sportsbook:soccer-v4:fixture-status:v1",JSON.stringify({healthy:true,complete:true,events:1,incidents:0})],
+      ["sportsbook:soccer-v4:fixture-heartbeat:v1",internalNow],
+      ["sportsbook:settlement:status:v1",JSON.stringify({healthy:true,summary:{liquidityBlocked:0}})],
+      ["sportsbook:settlement:heartbeat:v1",internalNow],
+      ["sportsbook:internal-model:status:v1",JSON.stringify({healthy:true})],
+      ["sportsbook:internal-model:heartbeat:v1",internalNow]
+    ]);
+    const internalReadinessRedis = {
+      get:async key=>internalReadinessValues.get(key)??null,
+      eval:async()=>[0]
     };
     const internalInput = {
       stake:10_000,
@@ -450,7 +469,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }]
     };
     const internalAccepted = await createInternalSportsbookTicket(
-      internalSession,internalInput,{env:internalEnv,ip:"127.0.0.1"}
+      internalSession,internalInput,{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
     );
     fixtureTickets.push(internalAccepted.id);
     assert.equal(internalAccepted.status,"OPEN");
