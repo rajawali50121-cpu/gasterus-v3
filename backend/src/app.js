@@ -184,7 +184,12 @@ add('POST',/^\/api\/member\/sportsbook\/v2\/tickets$/,async({req,res,ip})=>{
   const member=await memberSession(req);
   requireCsrf(req,member);
   await rateLimit(req,'sportsbook-v2-bet',12,60);
-  const result=await createInternalSportsbookTicket(member,await body(req,65536),{redis,ip});
+  const payload=await body(req,65536);
+  const {readiness}=await getSportsbookReadinessWithSnapshot({snapshotOptional:true});
+  assert(readiness.enabled,503,
+    "Sportsbook sedang ditutup karena salah satu pemeriksaan operasional belum terpenuhi.",
+    "SPORTSBOOK_NOT_READY",{reasons:readiness.reasons});
+  const result=await createInternalSportsbookTicket(member,payload,{redis,ip});
   ok(res,result,201);
 });
 add('GET',/^\/health$/,async({res})=>ok(res,{status:'ok',service:'core',uptimeSeconds:Math.floor((Date.now()-startedAt)/1000)}));
