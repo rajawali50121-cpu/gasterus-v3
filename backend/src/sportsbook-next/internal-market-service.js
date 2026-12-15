@@ -327,7 +327,9 @@ function validateMarketInput(input) {
   const definition=MARKET[marketCode];
   assert(definition,400,"Jenis market belum didukung.","INTERNAL_MARKET_UNSUPPORTED");
   const periodCode=String(input.periodCode||"FT").toUpperCase();
-  assert(["FT","HT"].includes(periodCode),400,"Periode market tidak valid.","INTERNAL_PERIOD_INVALID");
+  assert(periodCode==="FT",400,
+    "Pasar internal hanya mendukung Full Time sampai feed hasil babak pertama tersedia.",
+    "INTERNAL_PERIOD_UNSUPPORTED");
   const lineValue=validateLine(marketCode,input.lineValue);
   const marginBps=Number(input.marginBps);
   assert(Number.isSafeInteger(marginBps)&&marginBps>=1&&marginBps<=2500,
