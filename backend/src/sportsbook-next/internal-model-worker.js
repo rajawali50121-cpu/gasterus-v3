@@ -48,15 +48,21 @@ async function ensureRating(client,team){
 }
 async function processVerifiedResults(limit=200){
   const candidates=await query(`
-    SELECT e.provider_event_id,e.provider_payload,r.event_status,r.home_score,r.away_score
+    SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
+           r.event_status,r.home_score,r.away_score
     FROM sportsbook_v2_events e
     JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
     LEFT JOIN sportsbook_internal_model_results processed
       ON processed.provider_event_id=e.provider_event_id
     WHERE processed.provider_event_id IS NULL
+      AND r.result_source='sportradar-soccer-v4'
       AND r.verified=TRUE AND lower(r.event_status)='closed'
       AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
-    ORDER BY r.source_updated_at NULLS LAST,r.received_at
+      AND COALESCE(r.provider_payload->'soccer_v4'->>'score_period','')='NORMAL_TIME'
+      AND COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')<>'true'
+      AND COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')<>'true'
+      AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
+    ORDER BY e.scheduled_at ASC
     LIMIT $1
   `,[limit]);
   let processed=0,skipped=0;
