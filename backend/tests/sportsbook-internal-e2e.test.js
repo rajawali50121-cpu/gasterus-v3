@@ -87,7 +87,7 @@ test("internal Elo/Poisson model produces normalized 1X2, totals and Asian Handi
     homeRating:1500,awayRating:1500,
     homeMatches:0,awayMatches:0
   });
-  assert.equal(balanced.markets.length,10);
+  assert.equal(balanced.markets.length,57);
   assert.ok(balanced.markets.some(item=>item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="HT"));
   assert.ok(balanced.markets.some(item=>item.marketCode==="SOCCER_TOTALS_2WAY"&&item.periodCode==="HT"));
   assert.ok(balanced.markets.some(item=>item.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&item.periodCode==="HT"));
