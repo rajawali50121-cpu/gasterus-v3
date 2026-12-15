@@ -122,7 +122,7 @@ export function calculateSoccerFairMarkets({
   addPeriod("FT",full,[0.5,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75,4,4.5],[-2,-1.75,-1.5,-1.25,-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1,1.25,1.5,1.75,2]);
   // Half-time goals are modelled at 45% of the full-match expected-goal rate.
   // These are distinct HT contracts and settle only against verified period 1 scores.
-  addPeriod("HT",half,[0.5,0.75,1,1.25,1.5,1.75,2],[-1.5,-1.25,-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1,1.25,1.5]);
+  addPeriod("HT",half,[0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75],[-1.5,-1.25,-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1,1.25,1.5]);
   return {
     expectedHomeGoals:Number(full.homeMean.toFixed(4)),
     expectedAwayGoals:Number(full.awayMean.toFixed(4)),
