@@ -220,7 +220,7 @@ async function runCycle(config,client,{now=Date.now()}={}){
     const keepForResults=Math.max(30,Math.floor(config.maxCallsPer30Days*0.25));
     if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
        quota.remaining>keepForResults&&client.cycleCalls<config.maxCallsPerCycle){
-      const response=await client.getLiveTimelinesDelta();
+      const response=await client.getLiveTimelines();
       timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
       await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
     }
