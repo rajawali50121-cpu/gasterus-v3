@@ -339,7 +339,12 @@ function validateMarketInput(input) {
   return {marketCode,periodCode,lineValue,marginBps,selections:normalized,odds};
 }
 
-export async function createInternalSportsbookMarket({ actorId, input }) {
+export async function createInternalSportsbookMarket({ actorId = null, actorType = "OWNER", input }) {
+  assert(["OWNER","RISK_ENGINE"].includes(actorType),400,
+    "Tipe aktor pricing tidak valid.","INTERNAL_MARKET_ACTOR_INVALID");
+  const oddsOrigin=String(input?.oddsOrigin||"OWNER").toUpperCase();
+  assert(["OWNER","MODEL"].includes(oddsOrigin),400,
+    "Sumber pricing tidak valid.","INTERNAL_MARKET_ORIGIN_INVALID");
   const providerEventId=String(input?.providerEventId||"");
   assert(/^sr:sport_event:\d+$/.test(providerEventId),400,
     "ID pertandingan Sportradar tidak valid.","INTERNAL_EVENT_ID_INVALID");
@@ -367,26 +372,33 @@ export async function createInternalSportsbookMarket({ actorId, input }) {
       normalized.lineValue ?? "NULL"].join(":");
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [marketIdentity]);
     const existing=await client.query(`
-      SELECT id FROM sportsbook_internal_markets
+      SELECT id,odds_origin FROM sportsbook_internal_markets
       WHERE provider_event_id=$1 AND market_code=$2 AND period_code=$3
         AND COALESCE(line_value,-999999.0000)=COALESCE($4::numeric,-999999.0000)
       FOR UPDATE
     `,[providerEventId,normalized.marketCode,normalized.periodCode,normalized.lineValue]);
+    if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="OWNER"){
+      return {
+        marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
+        periodCode:normalized.periodCode,lineValue:normalized.lineValue,
+        skipped:true,reason:"OWNER_PRICED_MARKET"
+      };
+    }
     const marketId=existing.rows[0]?.id||randomUUID();
     if(existing.rowCount){
       await client.query(`
         UPDATE sportsbook_internal_markets
-        SET margin_bps=$2,status='ACTIVE',version=version+1,
+        SET margin_bps=$2,status='ACTIVE',odds_origin=$4,version=version+1,
             odds_expires_at=now()+($3::text||' seconds')::interval,updated_at=now()
         WHERE id=$1
-      `,[marketId,normalized.marginBps,expirySeconds]);
+      `,[marketId,normalized.marginBps,expirySeconds,oddsOrigin]);
     }else{
       await client.query(`
         INSERT INTO sportsbook_internal_markets(
-          id,provider_event_id,market_code,period_code,line_value,margin_bps,status,odds_expires_at
-        ) VALUES($1,$2,$3,$4,$5,$6,'ACTIVE',now()+($7::text||' seconds')::interval)
+          id,provider_event_id,market_code,period_code,line_value,margin_bps,status,odds_origin,odds_expires_at
+        ) VALUES($1,$2,$3,$4,$5,$6,'ACTIVE',$7,now()+($8::text||' seconds')::interval)
       `,[marketId,providerEventId,normalized.marketCode,normalized.periodCode,
-        normalized.lineValue,normalized.marginBps,expirySeconds]);
+        normalized.lineValue,normalized.marginBps,oddsOrigin,expirySeconds]);
     }
     const beforeRows=await client.query(`
       SELECT id,selection_code,odds_decimal::text,fair_probability::text,adjusted_probability::text,status
@@ -442,8 +454,9 @@ export async function createInternalSportsbookMarket({ actorId, input }) {
       await client.query(`
         INSERT INTO sportsbook_internal_odds_audit(
           market_id,selection_id,actor_type,actor_id,action,before_state,after_state
-        ) VALUES($1,$2,'OWNER',$3,'MARKET_AUTHORED',$4::jsonb,$5::jsonb)
-      `,[marketId,idByCode.get(price.key),actorId,
+        ) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)
+      `,[marketId,idByCode.get(price.key),actorType,actorId,
+        actorType==="RISK_ENGINE"?"MODEL_PRICED":"MARKET_AUTHORED",
         JSON.stringify(beforeByCode.get(price.key)||null),
         JSON.stringify({...price,marketCode:normalized.marketCode,periodCode:normalized.periodCode,lineValue:marketSelectionLine(normalized.marketCode,normalized.lineValue,price.key)})]);
     }
