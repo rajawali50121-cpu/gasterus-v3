@@ -139,7 +139,7 @@ async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
     SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                   WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,
-           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed
     FROM sportsbook_v2_events e
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
