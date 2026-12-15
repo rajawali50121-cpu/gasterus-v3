@@ -27,7 +27,8 @@ const requiredMigrations = [
   "051_sportsbook_internal_odds_engine.sql",
   "052_sportsbook_internal_pricing_contract.sql",
   "064_sportsbook_internal_betting_integration.sql",
-  "065_sportsbook_soccer_v4_timeline_events.sql"
+  "065_sportsbook_soccer_v4_timeline_events.sql",
+  "066_sportsbook_internal_model_ratings.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -36,6 +37,7 @@ const requiredIndexes = [
   "sportsbook_v2_open_tickets_idx",
   "sportsbook_v2_ticket_review_queue_idx",
   "sportsbook_v2_result_review_events_event_idx",
+  "sportsbook_internal_model_results_processed_idx",
 ];
 
 try {
@@ -80,7 +82,12 @@ try {
       ('sportsbook_v2_ticket_legs','internal_market_id'),
       ('sportsbook_v2_ticket_legs','internal_selection_id'),
       ('sportsbook_v2_ticket_legs','pricing_source'),
-      ('sportsbook_soccer_v4_timeline_events','timeline_event_id')
+      ('sportsbook_soccer_v4_timeline_events','timeline_event_id'),
+      ('sportsbook_internal_markets','odds_origin'),
+      ('sportsbook_internal_team_ratings','elo_rating'),
+      ('sportsbook_internal_team_ratings','matches_played'),
+      ('sportsbook_internal_model_results','home_elo_before'),
+      ('sportsbook_internal_model_results','away_elo_before')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
