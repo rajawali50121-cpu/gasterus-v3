@@ -114,7 +114,7 @@ test("invalid numeric odds are rejected and the next complete priority book is s
   const incomplete=book("pinnacle","incomplete",[2.05,3.1,NaN]);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
   assert.match(source,/Harga belum lengkap/);
-  assert.match(source,/marketFilterSelect\?\.value!=="bettable"\|\|expectedOutcomeCount\(market\)>0\|\|marketHasVerifiedOutcome\(market\)/);
+  assert.match(source,/marketFilterSelect\?\.value!=="bettable"\|\|marketHasVerifiedOutcome\(market\)/);
   assert.match(source,/group\.events\.forEach\(event=>list\.append\(renderEvent\(event\)\)\)/);
 });
 
