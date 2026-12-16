@@ -186,6 +186,11 @@ async function publishMarkets({
     let eventMarkets=0;
     for(const baseline of baselines){
       baselineMarkets++;
+      if(!Number.isFinite(Date.parse(baseline.validUntil)) ||
+         Date.parse(baseline.validUntil) <= Date.now()+30_000){
+        skipped++;
+        continue;
+      }
       try{
         const modelMarket=modelByIdentity.get(marketIdentityKey(baseline));
         if(modelBlendBps>0&&!modelMarket){skipped++;continue;}
@@ -207,6 +212,7 @@ async function publishMarkets({
             pricingEvidence:{
               source:baseline.source,
               sourceUpdatedAt:baseline.sourceUpdatedAt,
+              validUntil:baseline.validUntil,
               providerMarketKeys:baseline.providerMarketKeys,
               bookCount:baseline.bookCount,
               modelBlendBps
