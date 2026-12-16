@@ -103,6 +103,16 @@ The baseline adapter accepts only complete, fresh books with supported outcome s
 
 FT 1X2, Asian Handicap and Totals are supported by the Prematch v2 baseline. HT 1X2 is available only through Regular v1 market 102 after complete pagination and freshness gates pass. HT Asian Handicap/Totals are not fabricated; they remain unavailable until a separately verified baseline source exists. The frontend reads only internal market codes and internal odds.
 
+## Current gaps — not GO-LIVE approved
+
+- The public frontend still lacks a dedicated live-score/timeline read endpoint. Soccer v4 timeline data is persisted, but the current public internal-market snapshot contains prematch fixtures only; the LIVE tab is therefore not yet a verified live scoreboard.
+- Soccer v4 timeline polling defaults to 120 minutes under the current Trial quota plan. The UI must display source freshness and must not imply real-time streaming.
+- Odds Comparison Prematch v2 and Regular v1 pollers are wired into the existing worker supervisor but remain default-off. Do not enable them until actual product entitlement, rolling quota and usage are verified in the provider account.
+- Regular v1 HT pagination remains unresolved. HT 1X2 must remain unpublished until a complete, non-overlapping date horizon is proven; a page-0 sample is not sufficient.
+- The internal baseline adapter and canonical market-code contract are in the draft implementation. They still require successful CI, staging DB integration, source-freshness tests and an end-to-end internal ticket/settlement test.
+- `SPORTSBOOK_MODEL_BLEND_BPS` defaults to zero. No non-zero Elo/Poisson influence is permitted until out-of-sample calibration and liability stress tests pass.
+- Real-money bet acceptance remains disabled until feed, baseline pricing, betstop, shared wallet, reserve, settlement, idempotency, void/rollback, restore and auditability gates all pass.
+
 ## Financial and settlement controls
 
 - Ticket acceptance, stake debit, risk-profit reservation, ticket legs, and audit record share one PostgreSQL transaction.
