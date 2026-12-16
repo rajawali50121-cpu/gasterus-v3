@@ -28,9 +28,9 @@ const MODEL_HEARTBEAT = "sportsbook:internal-model:heartbeat:v1";
 const SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const MARKET = Object.freeze({
-  SOCCER_1X2_3WAY: { id: "sr:market:1", name: "1x2", selections: ["HOME","DRAW","AWAY"], line: false },
-  SOCCER_ASIAN_HANDICAP_2WAY: { id: "sr:market:16", name: "handicap", selections: ["HOME_HANDICAP","AWAY_HANDICAP"], line: true },
-  SOCCER_TOTALS_2WAY: { id: "sr:market:18", name: "total", selections: ["OVER","UNDER"], line: true }
+  SOCCER_1X2_3WAY: { id: "SOCCER_1X2_3WAY", name: "1x2", selections: ["HOME","DRAW","AWAY"], line: false },
+  SOCCER_ASIAN_HANDICAP_2WAY: { id: "SOCCER_ASIAN_HANDICAP_2WAY", name: "handicap", selections: ["HOME_HANDICAP","AWAY_HANDICAP"], line: true },
+  SOCCER_TOTALS_2WAY: { id: "SOCCER_TOTALS_2WAY", name: "total", selections: ["OVER","UNDER"], line: true }
 });
 const LABEL = Object.freeze({
   HOME: "Home", DRAW: "Draw", AWAY: "Away",
@@ -87,7 +87,8 @@ function parseMarketRows(rows, now) {
       const active = row.market_status === "ACTIVE" && row.odds_expires_at &&
         Date.parse(row.odds_expires_at) > now && !event.betstopActive;
       market = {
-        id: definition.id,
+        id: row.market_code,
+        marketCode: row.market_code,
         key: "internal:" + row.market_id,
         name: row.market_name || definition.name,
         providerProduct: "gasterus-internal",
