@@ -2,13 +2,16 @@ import pg from 'pg';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { configurePostgresTypeParsers } from './postgres-types.js';
-import { shouldUsePostgresSsl } from './postgres-ssl.js';
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection } from './postgres-ssl.js';
 const { Pool, types } = pg;
 // BIGINT values are safe here because all configured limits remain below Number.MAX_SAFE_INTEGER.
 types.setTypeParser(20, value => Number(value));
 // Keep PostgreSQL DATE values as YYYY-MM-DD strings. DATE is a calendar value, not an instant.
 configurePostgresTypeParsers(types);
 const connectionString = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
+if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
+  assertSupabaseSessionConnection(connectionString);
+}
 export const pool = new Pool({
   connectionString,
   max: config.pgPoolMax,
