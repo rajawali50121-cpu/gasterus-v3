@@ -57,7 +57,7 @@ Before pointing Railway at Supabase:
 3. Test the complete migration chain on an isolated PostgreSQL 17 database.
 4. Set `DATABASE_PROVIDER=supabase` so the backend rejects non-Supabase hosts and Supabase transaction-mode pooling. Use a Supabase direct connection or Session Pooler on port `5432`; the migration runner uses a session-level advisory lock, so transaction-mode pooling on port `6543` is incompatible.
 5. The backend now detects Supabase hosts and enables TLS with certificate verification by default. `DATABASE_SSL` may explicitly override TLS for other providers, but `DATABASE_PROVIDER=supabase` rejects TLS being disabled.
-6. Configure `DATABASE_URL` only in Railway's private service variables. Never place the connection string in Cloudflare Pages or frontend code.
+6. Set `DATABASE_PROVIDER=supabase` and the same Supabase Session Pooler `DATABASE_URL` on both Railway API and sportsbook worker services. Both processes must use the same database and TLS connection. Configure these only in Railway's private service variables; never place the connection string in Cloudflare Pages or frontend code.
 7. Run migrations only after the reviewed migration set and recovery plan are approved. The existing Railway predeploy command is `node deploy/predeploy.js`; it runs migrations, seed, owner bootstrap, schema readiness, and sportsbook readiness verification.
 8. Do not enable `SUPABASE_MEMBER_HISTORY_SYNC_ENABLED` or `SUPABASE_MEMBER_HISTORY_READS_ENABLED` for Supabase-primary mode. Migration 068 disables the old cross-database outbox triggers and the API reads member history directly from the primary operational tables.
 
