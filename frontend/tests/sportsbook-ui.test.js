@@ -12,7 +12,7 @@ function extractBetween(startMarker,endMarker){
   return source.slice(start,end);
 }
 const helperCode=extractBetween("function isValidOdds(value)","function validOutcomeCount(event)");
-const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,normalizeBookmakerName,expectedOutcomeCount,hasCompleteOutcomes,hasBettableCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition,marketPeriod,compactOutcomeLabel})`);
+const helpers=vm.runInNewContext(`${helperCode};({isValidOdds,expectedOutcomeCount,hasCompleteOutcomes,hasBettableCompleteOutcomes,selectPrimaryBook,groupEventsByCompetition,marketPeriod,compactOutcomeLabel})`);
 const legCode=extractBetween("function makeLeg(event,market,book,outcome)","function renderEvent(event)");
 const toggleCode=extractBetween("function toggleSelection(event,market,book,outcome)","function syncSelectionButtons()");
 const legContext={
@@ -42,50 +42,48 @@ test("combined FT+HT and standalone HT events remain in competition groups",()=>
   assert.deepEqual(Array.from(groups[0].events,event=>event.id),["event-combined","event-ht-only"]);
   assert.equal(groups[0].events[0].markets.length,2);
   assert.equal(groups[0].events[1].markets.length,1);
-  assert.match(source,/allEvents=snapshot\.events/);
+  assert.match(source,/allEvents=\[\.\.\.eventMap\.values\(\)\]/);
 });
 
-test("bookmaker name matching is normalized but priceSourceId remains unchanged",()=>{
+test("internal price source order is preserved and ticket leg carries the internal source ID",()=>{
   const market={...ft,books:[
-    book("bwin","provider-id-W",undefined),
-    book("BET365","provider-id-B",undefined),
-    book("bet365","provider-id-b",undefined)
+    book("GASTERUS-PRIMARY","internal-source-a",undefined),
+    book("GASTERUS-SECONDARY","internal-source-b",undefined)
   ]};
   const selected=helpers.selectPrimaryBook(market);
-  assert.equal(helpers.normalizeBookmakerName(" BET365 "),"bet365");
-  assert.equal(selected.id,"provider-id-B");
-  const pinnacleFirst=helpers.selectPrimaryBook({...ft,books:[book("BET365","bet365-id"),book("pinnacle","pinnacle-id")]});
-  assert.equal(pinnacleFirst.id,"pinnacle-id");
+  assert.equal(selected.id,"internal-source-a");
+  const firstSource=helpers.selectPrimaryBook({...ft,books:[book("GASTERUS-SECONDARY","source-b"),book("GASTERUS-PRIMARY","source-a")]});
+  assert.equal(firstSource.id,"source-b");
   const leg=makeLeg({id:"event-1",home:"A",away:"B"},ft,selected,{...outcomes("P")[0]});
-  assert.equal(leg.priceSourceId,"provider-id-B");
+  assert.equal(leg.priceSourceId,"internal-source-a");
 });
 
-test("bettable complete bookmaker outranks a locked priority bookmaker; locked remains display-only",()=>{
-  const locked=book("pinnacle","locked");
+test("bettable complete internal price source outranks a locked internal price sourcemaker; locked remains display-only",()=>{
+  const locked=book("GASTERUS-A","locked");
   locked.outcomes.forEach(outcome=>{outcome.bettable=false;});
-  const active=book("bet365","active");
+  const active=book("GASTERUS-B","active");
   const selected=helpers.selectPrimaryBook({...ft,books:[locked,active]});
   assert.equal(selected.id,"active");
   assert.equal(helpers.hasBettableCompleteOutcomes(locked,ft),false);
   assert.equal(helpers.hasCompleteOutcomes(locked,ft),true);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[locked]}).id,"locked");
 });
-test("incomplete 1X2 outcome sets are not selected ahead of a complete bookmaker",()=>{
-  const incomplete=book("pinnacle","incomplete");
+test("incomplete 1X2 outcome sets are not selected ahead of a complete internal price source",()=>{
+  const incomplete=book("GASTERUS-A","incomplete");
   incomplete.outcomes=incomplete.outcomes.filter(outcome=>outcome.type!=="away");
-  const complete=book("bet365","complete");
+  const complete=book("GASTERUS-B","complete");
   assert.equal(helpers.hasCompleteOutcomes(incomplete,ft),false);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete,complete]}).id,"complete");
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
 });
 test("AH and Totals require a complete same-line pair",()=>{
   const ah={id:"SOCCER_ASIAN_HANDICAP_2WAY",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",books:[]};
-  const ahSameLine=book("pinnacle","ah-same");
+  const ahSameLine=book("GASTERUS-A","ah-same");
   ahSameLine.outcomes=[
     {type:"home",line:-0.5,oddsDecimal:1.95,bettable:true},
     {type:"away",line:0.5,oddsDecimal:1.95,bettable:true}
   ];
-  const ahDifferentLine=book("bet365","ah-different");
+  const ahDifferentLine=book("GASTERUS-B","ah-different");
   ahDifferentLine.outcomes=[
     {type:"home",line:-0.5,oddsDecimal:1.95,bettable:true},
     {type:"away",line:1.5,oddsDecimal:1.95,bettable:true}
@@ -94,7 +92,7 @@ test("AH and Totals require a complete same-line pair",()=>{
   assert.equal(helpers.hasCompleteOutcomes(ahDifferentLine,ah),false);
   assert.equal(helpers.selectPrimaryBook({...ah,books:[ahDifferentLine,ahSameLine]}).id,"ah-same");
   const totals={id:"SOCCER_TOTALS_2WAY",marketCode:"SOCCER_TOTALS_2WAY",books:[]};
-  const totalsDifferentLine=book("pinnacle","totals-different");
+  const totalsDifferentLine=book("GASTERUS-A","totals-different");
   totalsDifferentLine.outcomes=[
     {type:"over",line:2.5,oddsDecimal:1.95,bettable:true},
     {type:"under",line:3.5,oddsDecimal:1.95,bettable:true}
@@ -102,16 +100,16 @@ test("AH and Totals require a complete same-line pair",()=>{
   assert.equal(helpers.hasCompleteOutcomes(totalsDifferentLine,totals),false);
   assert.equal(helpers.selectPrimaryBook({...totals,books:[totalsDifferentLine]}),null);
 });
-test("invalid numeric odds are rejected and the next complete priority book is selected",()=>{
+test("invalid numeric odds are rejected and the next complete internal price source is selected",()=>{
   for(const invalid of [NaN,Infinity,null,"",1,0,-1,"2.25"])assert.equal(helpers.isValidOdds(invalid),false);
   assert.equal(helpers.isValidOdds(1.01),true);
-  const invalidPreferred=book("pinnacle","bad",[NaN,3.1,3.4]);
+  const invalidPreferred=book("GASTERUS-A","bad",[NaN,3.1,3.4]);
   const fallback=book("BET365","valid",[2.05,3.1,3.4]);
   const selected=helpers.selectPrimaryBook({...ft,books:[invalidPreferred,fallback]});
   assert.equal(selected.id,"valid");
   const firstValid=book("unknown sportsbook","first-valid");
   assert.equal(helpers.selectPrimaryBook({...ft,books:[firstValid]}).id,"first-valid");
-  const incomplete=book("pinnacle","incomplete",[2.05,3.1,NaN]);
+  const incomplete=book("GASTERUS-A","incomplete",[2.05,3.1,NaN]);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
   assert.match(source,/Harga belum lengkap/);
   assert.match(source,/marketFilterSelect\?\.value!=="bettable"\|\|marketHasBettableOutcome\(market\)/);
@@ -120,8 +118,8 @@ test("invalid numeric odds are rejected and the next complete priority book is s
 
 test("HT and FT makeLeg payloads retain UI keys plus internal pricing IDs",()=>{
   const event={id:"same-event",home:"Home",away:"Away"};
-  const ftBook=book("pinnacle","book-ft");
-  const htBook=book("bet365","book-ht");
+  const ftBook=book("GASTERUS-A","book-ft");
+  const htBook=book("GASTERUS-B","book-ht");
   const ftLeg=makeLeg(event,ft,ftBook,ftBook.outcomes[0]);
   const htLeg=makeLeg(event,ht,htBook,htBook.outcomes[1]);
   assert.deepEqual(Object.keys(htLeg).slice(0,7),[
@@ -154,7 +152,7 @@ test("competition grouping is unique and uses a neutral fallback instead of a fa
   assert.doesNotMatch(source,/event\?\.competition\s*\|\|\s*"SEPAK BOLA"/);
 });
 
-test("front cards hide bookmaker labels and operational metrics while drawer retains bookmaker comparison",()=>{
+test("front cards hide price-source labels and operational metrics while drawer retains internal price source details",()=>{
   const render=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasBettableOutcome(market)");
   assert.match(render,/if\(!compact\)block\.append\(el\("div","book-label"/);
   assert.match(source,/renderMarketPanel\(event,market,\{allBooks:true\}\)/);
@@ -256,7 +254,7 @@ test("HT-only events are excluded from all-period main tabs and included by HT f
     primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
     outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";"+filterCode+";({hasPeriodBlock,hasFullTimeBlock,eventsMatchingPeriod})",context);
-  const completeBook=book("pinnacle","complete");
+  const completeBook=book("GASTERUS-A","complete");
   const htOnly={id:"ht-only",markets:[{...ht,books:[completeBook]}]};
   const ftAndHt={id:"ft-ht",markets:[{...ft,books:[completeBook]},{...ht,books:[completeBook]}]};
   assert.equal(fns.hasFullTimeBlock(htOnly),false);
@@ -269,7 +267,7 @@ test("DNB-only market cannot satisfy hasFullTimeBlock",()=>{
   const context={...helpers,primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
     outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";({hasFullTimeBlock})",context);
-  const dnbOnly={markets:[{id:"UNSUPPORTED",marketCode:"UNSUPPORTED",books:[book("pinnacle","dnb")]}]};
+  const dnbOnly={markets:[{id:"UNSUPPORTED",marketCode:"UNSUPPORTED",books:[book("GASTERUS-A","dnb")]}]};
   assert.equal(fns.hasFullTimeBlock(dnbOnly),false);
 });
 test("event ordering remains popular-league grouping followed by kickoff time",()=>{
@@ -303,7 +301,7 @@ test("odds movement does not mutate the selected Bet Slip expectedOdds",()=>{
   const trackerCode=extractBetween("function oddsChangeKey","const oddsSnapshotTracker");
   const tracker=vm.runInNewContext(trackerCode+";createOddsSnapshotTracker",{isValidOdds:value=>typeof value==="number"&&Number.isFinite(value)&&value>1})();
   const event={id:"event-immutable",home:"Home",away:"Away"},market={...ft,key:"market-ft"};
-  const selectedBook=book("pinnacle","book-a"),selectedOutcome=selectedBook.outcomes[0];
+  const selectedBook=book("GASTERUS-A","book-a"),selectedOutcome=selectedBook.outcomes[0];
   const leg=makeLeg(event,market,selectedBook,selectedOutcome);
   legContext.selectedLegs.set(event.id,leg);
   const expectedBefore=legContext.selectedLegs.get(event.id).expectedOdds;
