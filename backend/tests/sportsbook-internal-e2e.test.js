@@ -105,7 +105,7 @@ test("frontend betslip sends internal market and selection identifiers, never pr
   assert.match(script, /providerEventId:sportEventId,internalMarketId,internalSelectionId,expectedOdds/);
   assert.doesNotMatch(script, /providerBookId,providerSelectionKey,expectedOdds\}\)\=\>/);
   assert.match(page, /Odds dan betting internal GASTERUS/);
-  assert.match(page, /sportsbook-v2\.js\?v=20261215-internal-engine-1/);
+  assert.match(page, /sportsbook-v2\.js\?v=20261216-internal-engine-2/);
 });
 
 test("internal Elo/Poisson model produces normalized 1X2, totals and Asian Handicap prices", async () => {
