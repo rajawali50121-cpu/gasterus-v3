@@ -782,14 +782,16 @@ test("normalizer preserves unknown is_live values instead of silently treating t
 });
 
 
-test("primary sportsbook panels include Regular v1 HT 1X2 without hardcoding an OC Core market ID", async () => {
+test("primary sportsbook panels use canonical GASTERUS market codes and period identity", async () => {
   const { readFile } = await import("node:fs/promises");
   const { fileURLToPath } = await import("node:url");
   const path = fileURLToPath(new URL("../../frontend/js/sportsbook-v2.js", import.meta.url));
   const source = await readFile(path, "utf8");
-  assert.match(source, /"102"\s*:\s*3/);
-  assert.match(source, /market\??\.providerProduct\s*===\s*"oddscomparison-regular-v1"/);
-  assert.match(source, /market\??\.periodCode\s*===\s*"HT"/);
+  assert.match(source, /market\\??\\.marketCode/);
+  assert.match(source, /SOCCER_1X2_3WAY/);
+  assert.match(source, /SOCCER_ASIAN_HANDICAP_2WAY/);
+  assert.match(source, /SOCCER_TOTALS_2WAY/);
+  assert.match(source, /market\\??\\.periodCode/);
   assert.match(source, /HASIL BABAK PERTAMA/);
-  assert.doesNotMatch(source, /sr:market:(60|66|68)/);
+  assert.doesNotMatch(source, /sr:market:|oddscomparison-regular-v1|providerProduct/);
 });
