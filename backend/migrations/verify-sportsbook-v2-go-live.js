@@ -30,7 +30,8 @@ const requiredMigrations = [
   "064_sportsbook_internal_betting_integration.sql",
   "065_sportsbook_soccer_v4_timeline_events.sql",
   "066_sportsbook_internal_model_ratings.sql",
-  "067_sportsbook_internal_exposure_release.sql"
+  "067_sportsbook_internal_exposure_release.sql",
+  "068_supabase_primary_disable_history_outbox.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
