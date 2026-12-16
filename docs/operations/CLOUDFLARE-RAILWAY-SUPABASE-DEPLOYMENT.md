@@ -57,6 +57,7 @@ The application uses node-postgres and reads `DATABASE_URL`; the prior Supabase 
 Before pointing Railway at Supabase:
 
 1. Audit all backend migrations in numeric order, including duplicate prefixes, dependencies, extensions, triggers, indexes, functions, and seed/owner bootstrap behavior.
+   - The existing Supabase CLI migration ledger is separate from the backend runner. The backend runner records its applied filenames in `public.schema_migrations`; do not copy the backend SQL files into Supabase CLI migrations or apply them twice.
 2. Verify every production code path uses the intended schema and the same database connection.
 3. Test the complete migration chain on an isolated PostgreSQL 17 database.
 4. Set `DATABASE_PROVIDER=supabase` so the backend rejects non-Supabase hosts and Supabase transaction-mode pooling. Use a Supabase direct connection or Session Pooler on port `5432`; the migration runner uses a session-level advisory lock, so transaction-mode pooling on port `6543` is incompatible.
