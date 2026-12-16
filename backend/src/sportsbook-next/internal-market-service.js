@@ -322,6 +322,34 @@ export function combineInternalSportsbookReadiness(readiness, snapshot) {
   };
 }
 
+function normalizePricingEvidence(value, actorType) {
+  if (value == null) return null;
+  assert(actorType === "RISK_ENGINE" && value && typeof value === "object" && !Array.isArray(value),
+    400,"Bukti sumber harga hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
+  const source=String(value.source||"");
+  assert(["ODDS_COMPARISON_PREMATCH_V2","ODDS_COMPARISON_REGULAR_V1"].includes(source),
+    400,"Sumber baseline odds tidak dikenal.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
+  const timestamp=Date.parse(String(value.sourceUpdatedAt||""));
+  assert(Number.isFinite(timestamp) && timestamp<=Date.now()+60_000,
+    400,"Waktu sumber baseline tidak valid.","INTERNAL_PRICING_EVIDENCE_TIMESTAMP_INVALID");
+  const bookCount=Number(value.bookCount);
+  assert(Number.isSafeInteger(bookCount)&&bookCount>=1&&bookCount<=1000,
+    400,"Jumlah sumber pembanding tidak valid.","INTERNAL_PRICING_EVIDENCE_BOOK_COUNT_INVALID");
+  const modelBlendBps=Number(value.modelBlendBps);
+  assert(Number.isSafeInteger(modelBlendBps)&&modelBlendBps>=0&&modelBlendBps<=5000,
+    400,"Bobot model tidak valid.","INTERNAL_PRICING_EVIDENCE_BLEND_INVALID");
+  const providerMarketKeys=value.providerMarketKeys;
+  assert(Array.isArray(providerMarketKeys)&&providerMarketKeys.length>=1&&providerMarketKeys.length<=50&&
+    providerMarketKeys.every(key=>typeof key==="string"&&key.length>0&&key.length<=255),
+    400,"Identitas market sumber tidak valid.","INTERNAL_PRICING_EVIDENCE_MARKET_KEYS_INVALID");
+  return {
+    source,
+    sourceUpdatedAt:new Date(timestamp).toISOString(),
+    providerMarketKeys:[...new Set(providerMarketKeys)],
+    bookCount,
+    modelBlendBps
+  };
+}
 function validateMarketInput(input) {
   assert(input && typeof input==="object",400,"Payload market tidak valid.","INTERNAL_MARKET_INPUT_INVALID");
   const marketCode=String(input.marketCode||"").toUpperCase();
@@ -360,6 +388,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   assert(/^sr:sport_event:\d+$/.test(providerEventId),400,
     "ID pertandingan Sportradar tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const normalized=validateMarketInput(input);
+  const pricingEvidence=normalizePricingEvidence(input?.pricingEvidence,actorType);
   const expirySeconds=Number(input.expirySeconds??300);
   assert(Number.isSafeInteger(expirySeconds)&&expirySeconds>=30&&expirySeconds<=900,400,
     "Masa berlaku odds harus 30–900 detik.","INTERNAL_ODDS_EXPIRY_INVALID");
@@ -493,11 +522,12 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       `,[marketId,idByCode.get(price.key),actorType,actorId,
         actorType==="RISK_ENGINE"?"MODEL_PRICED":"MARKET_AUTHORED",
         JSON.stringify(beforeByCode.get(price.key)||null),
-        JSON.stringify({...price,marketCode:normalized.marketCode,periodCode:normalized.periodCode,lineValue:marketSelectionLine(normalized.marketCode,normalized.lineValue,price.key)})]);
+        JSON.stringify({...price,marketCode:normalized.marketCode,periodCode:normalized.periodCode,
+          lineValue:marketSelectionLine(normalized.marketCode,normalized.lineValue,price.key),pricingEvidence})]);
     }
     return {
       marketId,providerEventId,marketCode:normalized.marketCode,periodCode:normalized.periodCode,
-      lineValue:normalized.lineValue,marginBps:normalized.marginBps,
+      lineValue:normalized.lineValue,marginBps:normalized.marginBps,pricingEvidence,
       oddsExpiresAt:new Date(Date.now()+expirySeconds*1000).toISOString(),
       selections:balanced.map(row=>({...row,internalSelectionId:idByCode.get(row.key)}))
     };
