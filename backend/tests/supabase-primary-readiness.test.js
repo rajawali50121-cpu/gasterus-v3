@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+test("Supabase PostgreSQL 17 and TLS preflight runs before migration lock and DDL", async () => {
+  const source = await readFile(new URL("../migrations/migrate.js", import.meta.url), "utf8");
+  const providerGuard = source.indexOf('DATABASE_PROVIDER || ""');
+  const versionGuard = source.indexOf("server_version_num");
+  const tlsGuard = source.indexOf("pg_stat_ssl");
+  const advisoryLock = source.indexOf("pg_advisory_lock");
+  const migrationDdl = source.indexOf("await client.query(sql)");
+
+  assert.ok(providerGuard >= 0);
+  assert.ok(versionGuard > providerGuard);
+  assert.ok(tlsGuard > providerGuard);
+  assert.ok(advisoryLock > tlsGuard);
+  assert.ok(migrationDdl > advisoryLock);
+  assert.match(source, /Supabase migration target must run PostgreSQL 17/);
+  assert.match(source, /Supabase migration connection must use verified TLS/);
+});
+
+test("Supabase schema readiness verifies PostgreSQL 17, TLS and all expected backend migrations", async () => {
+  const source = await readFile(new URL("../migrations/schema-ready.js", import.meta.url), "utf8");
+  assert.match(source, /server_version_num/);
+  assert.match(source, /pg_stat_ssl/);
+  assert.match(source, /Supabase primary database must run PostgreSQL 17/);
+  assert.match(source, /Supabase primary database connection must use verified TLS/);
+  assert.match(source, /const missing = expected\.filter/);
+  assert.match(source, /Missing database migrations/);
+});
