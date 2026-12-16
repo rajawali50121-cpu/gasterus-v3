@@ -51,3 +51,15 @@ test("Supabase primary migration uses a scoped provider flag and disables the re
   const projection = await readFile(new URL("../src/supabase-member-history.js", import.meta.url), "utf8");
   assert.match(projection, /!isSupabasePrimaryDatabase\(\)/);
 });
+
+test("Supabase primary migration revokes current and future public-schema API grants", async () => {
+  const migration = await readFile(new URL("../migrations/069_supabase_primary_lockdown_public_schema.sql", import.meta.url), "utf8");
+  assert.match(migration, /REVOKE ALL ON SCHEMA public FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public/);
+  assert.match(migration, /REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated/);
+});
