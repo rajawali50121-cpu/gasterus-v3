@@ -48,6 +48,8 @@ test("internal odds are derived from fresh Odds Comparison baselines before in-h
   assert.match(baseline, /regular-v1:/);
   assert.match(marketService, /balanceMarketLiability/);
   assert.match(marketService, /priceMarket/);
+  assert.match(marketService, /normalizePricingEvidence/);
+  assert.match(marketService, /pricingEvidence/);
 });
 
 test("owner market desk is reachable through protected owner routes", async () => {
