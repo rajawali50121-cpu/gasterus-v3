@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18
+        image: postgres:17
         env:
           POSTGRES_DB: gasterus_test
           POSTGRES_USER: postgres
@@ -73,7 +73,7 @@ jobs:
         run: npm ci
       - name: Install backend dependencies
         run: npm ci --prefix backend
-      - name: Apply and verify migrations against isolated PostgreSQL 18
+      - name: Apply and verify migrations against isolated PostgreSQL 17
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
         run: |
