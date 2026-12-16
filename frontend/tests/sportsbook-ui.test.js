@@ -28,7 +28,7 @@ const legContext={
 vm.runInNewContext(`${legCode};${toggleCode};globalThis.makeLeg=makeLeg;globalThis.toggleSelection=toggleSelection;`,legContext);
 const makeLeg=legContext.makeLeg;
 const ft={id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",key:"ft-1x2",periodCode:"FT"};
-const ht={id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",key:"ht-1x2",,periodCode:"HT"};
+const ht={id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",key:"ht-1x2",periodCode:"HT"};
 const outcomes=(prefix,prices=[2.1,3.2,3.5])=>["home","draw","away"].map((type,index)=>({
   type,selectionKey:`${prefix}-${type}`,oddsDecimal:prices[index],bettable:true
 }));
@@ -171,7 +171,7 @@ test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/H
   assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_TOTALS_2WAY",marketCode:"SOCCER_TOTALS_2WAY"},{type:"over"}),"O");
   assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_TOTALS_2WAY",marketCode:"SOCCER_TOTALS_2WAY"},{type:"under"}),"U");
   assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_ASIAN_HANDICAP_2WAY",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY"},{type:"home"}),"H");
-  assert.equal(helpers.marketPeriod({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",}),"HT");
+  assert.equal(helpers.marketPeriod({marketCode:"SOCCER_1X2_3WAY",periodCode:"HT"}),"HT");
   assert.equal(helpers.marketPeriod({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",periodCode:"FT"}),"FT");
   assert.ok(source.includes('const columns=["hdp","ou","1x2"]'));
   assert.match(source,/periodFilterSelect\?\.addEventListener\("change",\(\)=>\{renderEventList\(\);updateTabCounts\(\);\}\)/);
@@ -252,7 +252,7 @@ test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
 test("HT-only events are excluded from all-period main tabs and included by HT filter",()=>{
   const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
   const filterCode=extractBetween("function eventsMatchingPeriod(events,period,tab=","function updateTabCounts()");
-  const context={...helpers,marketKind:market=>market.marketCode==="SOCCER_1X2_3WAY"?"1x2":market.marketCode==="SOCCER_1X2_3WAY"?"1x2":null,
+  const context={...helpers,marketKind:market=>market.marketCode==="SOCCER_1X2_3WAY"?"1x2":null,
     primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
     outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";"+filterCode+";({hasPeriodBlock,hasFullTimeBlock,eventsMatchingPeriod})",context);
