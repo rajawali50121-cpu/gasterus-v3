@@ -9,6 +9,20 @@ const expected = (await readdir(migrationDir)).filter(name => /^\d+_.*\.sql$/.te
 const redis = createClient({ url: config.redisUrl, socket: { connectTimeout: 5000, reconnectStrategy: false } });
 
 try {
+  if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
+    const runtime = await pool.query(`
+      SELECT current_setting('server_version_num')::integer AS version_num,
+             COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()), false) AS ssl
+    `);
+    const versionNum = Number(runtime.rows[0]?.version_num);
+    if (!Number.isSafeInteger(versionNum) || Math.floor(versionNum / 10000) !== 17) {
+      throw new Error("Supabase primary database must run PostgreSQL 17");
+    }
+    if (runtime.rows[0]?.ssl !== true) {
+      throw new Error("Supabase primary database connection must use verified TLS");
+    }
+  }
+
   const table = await pool.query("SELECT to_regclass('public.schema_migrations') AS table_name");
   if (!table.rows[0].table_name) throw new Error('schema_migrations table is missing; pre-deploy migration did not run');
   const applied = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
