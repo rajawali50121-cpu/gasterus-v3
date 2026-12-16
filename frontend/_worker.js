@@ -61,7 +61,10 @@ export default {
       return unavailable('BACKEND_URL_NOT_CONFIGURED', 'Backend origin is not configured for this Cloudflare environment.');
     }
 
-    const edgeTtlSeconds = request.method === 'GET' ? PUBLIC_EDGE_CACHE_TTL_SECONDS[url.pathname] || 0 : 0;
+    const hasPrivateRequestContext = request.headers.has('authorization') || request.headers.has('cookie');
+    const edgeTtlSeconds = request.method === 'GET' && !hasPrivateRequestContext
+      ? PUBLIC_EDGE_CACHE_TTL_SECONDS[url.pathname] || 0
+      : 0;
     if (edgeTtlSeconds) {
       try {
         const hit = await caches.default.match(new Request(url.toString()));
@@ -106,14 +109,20 @@ export default {
     }
 
     if (edgeTtlSeconds && upstream.status === 200) {
-      out.set('cache-control', `public, max-age=${edgeTtlSeconds}`);
-      out.delete('set-cookie');
-      out.set('x-gasterus-edge', 'MISS');
-      const cacheable = new Response(upstream.body, { status: upstream.status, headers: out });
-      try {
-        await caches.default.put(new Request(url.toString()), cacheable.clone());
-      } catch { /* Cache write failure must not fail the request. */ }
-      return cacheable;
+      const upstreamCacheControl = String(upstream.headers.get('cache-control') || '').toLowerCase();
+      const vary = String(upstream.headers.get('vary') || '').toLowerCase().split(',').map(value => value.trim());
+      const mayCache = !upstream.headers.has('set-cookie') &&
+        !/\\b(private|no-store|no-cache)\\b/.test(upstreamCacheControl) &&
+        !vary.includes('cookie');
+      if (mayCache) {
+        out.set('cache-control', `public, max-age=${edgeTtlSeconds}`);
+        out.set('x-gasterus-edge', 'MISS');
+        const cacheable = new Response(upstream.body, { status: upstream.status, headers: out });
+        try {
+          await caches.default.put(new Request(url.toString()), cacheable.clone());
+        } catch { /* Cache write failure must not fail the request. */ }
+        return cacheable;
+      }
     }
 
     return new Response(upstream.body, { status: upstream.status, headers: out });
