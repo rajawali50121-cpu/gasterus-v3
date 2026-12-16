@@ -34,6 +34,22 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.doesNotMatch(service, /SportradarClient|revalidateBetPriceWithProvider|oddscomparison/);
 });
 
+test("internal odds are derived from fresh Odds Comparison baselines before in-house margin and liability pricing", async () => {
+  const worker = await read("../src/sportsbook-next/internal-model-worker.js");
+  const baseline = await read("../src/sportsbook-next/baseline-pricing.js");
+  const marketService = await read("../src/sportsbook-next/internal-market-service.js");
+  assert.match(worker, /loadOddsComparisonBaseline/);
+  assert.match(worker, /blendBaselineProbabilities/);
+  assert.match(worker, /for\(const baseline of baselines\)/);
+  assert.match(worker, /SPORTSBOOK_MODEL_BLEND_BPS/);
+  assert.match(baseline, /sr:market:1/);
+  assert.match(baseline, /sr:market:16/);
+  assert.match(baseline, /sr:market:18/);
+  assert.match(baseline, /regular-v1:/);
+  assert.match(marketService, /balanceMarketLiability/);
+  assert.match(marketService, /priceMarket/);
+});
+
 test("owner market desk is reachable through protected owner routes", async () => {
   const app = await read("../src/app.js");
   const desk = await read("../../admin/public/sportsbook-markets.html");
