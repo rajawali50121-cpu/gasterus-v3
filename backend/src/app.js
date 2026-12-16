@@ -119,7 +119,8 @@ add('GET',/^\/api\/public\/sportsbook\/v2\/live$/,async({req,res})=>{
     const sourceTimestamp=Date.parse(String(row.source_updated_at||""));
     const sourceUpdatedAt=Number.isFinite(sourceTimestamp)?new Date(sourceTimestamp).toISOString():null;
     const sourceAgeSeconds=Number.isFinite(sourceTimestamp)?Math.max(0,Math.floor((now-sourceTimestamp)/1000)):null;
-    const homeScore=Number(row.home_score),awayScore=Number(row.away_score);
+    const homeScore=row.home_score==null||row.home_score===""?NaN:Number(row.home_score);
+    const awayScore=row.away_score==null||row.away_score===""?NaN:Number(row.away_score);
     return {
       id:row.id,competition:row.competition,home:row.home,away:row.away,
       scheduled:row.scheduled,status:String(row.status||"started").toLowerCase(),
