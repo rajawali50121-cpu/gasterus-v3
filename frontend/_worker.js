@@ -112,7 +112,7 @@ export default {
       const upstreamCacheControl = String(upstream.headers.get('cache-control') || '').toLowerCase();
       const vary = String(upstream.headers.get('vary') || '').toLowerCase().split(',').map(value => value.trim());
       const mayCache = !upstream.headers.has('set-cookie') &&
-        !/\\b(private|no-store|no-cache)\\b/.test(upstreamCacheControl) &&
+        !/\b(private|no-store|no-cache)\b/.test(upstreamCacheControl) &&
         !vary.includes('cookie');
       if (mayCache) {
         out.set('cache-control', `public, max-age=${edgeTtlSeconds}`);
