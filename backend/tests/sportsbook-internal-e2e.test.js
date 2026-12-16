@@ -17,6 +17,8 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(app, /sportsbook-v2-public-feed/);
   assert.match(service, /JOIN sportsbook_internal_markets/);
   assert.match(service, /JOIN sportsbook_internal_selections/);
+  assert.match(service, /marketCode: row\.market_code/);
+  assert.match(service, /id: row\.market_code/);
   assert.match(service, /FOR UPDATE OF m,s/);
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
   assert.match(service, /getInternalSportsbookReadiness\(\{redis,env\}\)/);
