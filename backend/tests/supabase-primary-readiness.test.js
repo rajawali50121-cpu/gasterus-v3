@@ -62,4 +62,5 @@ test("Supabase primary migration revokes current and future public-schema API gr
   assert.match(migration, /REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated/);
   assert.match(migration, /REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated/);
   assert.match(migration, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /ALTER DEFAULT PRIVILEGES FOR ROLE postgres\s+REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
 });
