@@ -18,3 +18,30 @@ export function shouldUsePostgresSsl(connectionString, override = process.env.DA
     return false;
   }
 }
+
+export function assertSupabaseSessionConnection(connectionString) {
+  let parsed;
+  try {
+    parsed = new URL(String(connectionString));
+  } catch {
+    throw new Error("DATABASE_URL is not a valid PostgreSQL connection URL");
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isDirect = host.endsWith(".supabase.co");
+  const isPooler = host.endsWith(".pooler.supabase.com");
+  if (!isDirect && !isPooler) {
+    throw new Error("DATABASE_PROVIDER=supabase requires a Supabase direct or session-pooler hostname");
+  }
+
+  const port = parsed.port || "5432";
+  if (port !== "5432") {
+    throw new Error("Supabase transaction-mode pooler is incompatible with session advisory-lock migrations; use direct or session pooler on port 5432");
+  }
+
+  if (!shouldUsePostgresSsl(connectionString)) {
+    throw new Error("Supabase PostgreSQL requires TLS; DATABASE_SSL=false is not allowed");
+  }
+
+  return Object.freeze({ host, port, mode: isPooler ? "session-pooler" : "direct", tls: true });
+}
