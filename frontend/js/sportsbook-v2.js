@@ -225,18 +225,9 @@ function hasBettableCompleteOutcomes(book,market){
   return completeOutcomeSet(book,market,true);
 }
 function selectPrimaryBook(market){
-  const books=Array.isArray(market?.books)?market.books:[];
-  const priority=["pinnacle","bet365","williamhill","bwin","draftkings","fanduel"];
-  const sortByPriority=(a,b)=>{
-    const ai=priority.indexOf(a.name),bi=priority.indexOf(b.name);
-    const ar=ai<0?priority.length:ai,br=bi<0?priority.length:bi;
-    return ar-br||a.index-b.index;
-  };
-  const candidates=books.map((book,index)=>({book,index,name:normalizeBookmakerName(book?.name)}));
-  const bettable=candidates.filter(item=>hasBettableCompleteOutcomes(item.book,market)).sort(sortByPriority);
-  if(bettable.length)return bettable[0].book;
-  const displayOnly=candidates.filter(item=>hasCompleteOutcomes(item.book,market)).sort(sortByPriority);
-  return displayOnly[0]?.book||null;
+  const priceSources=Array.isArray(market?.books)?market.books:[];
+  return priceSources.find(source=>hasBettableCompleteOutcomes(source,market))||
+    priceSources.find(source=>hasCompleteOutcomes(source,market))||null;
 }
 function marketPeriod(market){
   const period=String(market?.periodCode||"").toUpperCase();
@@ -366,7 +357,7 @@ function renderMarketPanel(event,market,{allBooks=false,compact=false}={}){
         item.dataset.bookId=book.id;
         item.dataset.selectionKey=outcome.selectionKey;
         const selected=selectedLegs.get(event.id);
-        item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));
+        item.dataset.selected=String(Boolean(selected&&selected.internalSelectionKey===outcome.selectionKey&&selected.internalMarketKey===market.key&&selected.priceSourceId===book.id));
         if(item.dataset.selected==="true")item.classList.add("selected");
         item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));
       }
@@ -386,7 +377,7 @@ function renderMarketPanel(event,market,{allBooks=false,compact=false}={}){
   });
   return panel;
 }
-function marketHasVerifiedOutcome(market){
+function marketHasBettableOutcome(market){
   return (market?.books||[]).some(book=>(book.outcomes||[]).some(outcome=>outcome.bettable===true&&isValidOdds(outcome.oddsDecimal)));
 }
 function eventMatchesSearch(event,query){
@@ -532,7 +523,7 @@ function renderBetslip(){
     const row=el("div","slip-leg");
     const info=el("div","slip-leg-info");
     info.append(el("strong","",leg.eventLabel));
-    info.append(el("span","",`${leg.selectionLabel} · ${leg.marketLabel} · ${leg.bookLabel}`));
+    info.append(el("span","",`${leg.selectionLabel} · ${leg.marketLabel} · ${leg.priceSourceLabel}`));
     row.append(info);
     const price=el("b","",Number(leg.expectedOdds).toFixed(2));
     const remove=el("button","slip-remove","×");
@@ -558,7 +549,7 @@ function toggleSelection(event,market,book,outcome){
   const hadSelections=selectedLegs.size>0;
   if(selectedLegs.has(event.id)){
     const old=selectedLegs.get(event.id);
-    if(old.providerSelectionKey===outcome.selectionKey&&old.providerMarketKey===market.key&&old.providerBookId===book.id){
+    if(old.internalSelectionKey===outcome.selectionKey&&old.internalMarketKey===market.key&&old.priceSourceId===book.id){
       selectedLegs.delete(event.id);
     }else{
       selectedLegs.set(event.id,makeLeg(event,market,book,outcome));
@@ -574,8 +565,8 @@ function toggleSelection(event,market,book,outcome){
 function syncSelectionButtons(){
   document.querySelectorAll(".outcome-select").forEach(button=>{
     const selected=selectedLegs.get(button.dataset.eventId);
-    const active=Boolean(selected&&selected.providerMarketKey===button.dataset.marketKey&&
-      selected.providerBookId===button.dataset.bookId&&selected.providerSelectionKey===button.dataset.selectionKey);
+    const active=Boolean(selected&&selected.internalMarketKey===button.dataset.marketKey&&
+      selected.priceSourceId===button.dataset.bookId&&selected.internalSelectionKey===button.dataset.selectionKey);
     button.classList.toggle("selected",active);
     button.dataset.selected=String(active);
   });
@@ -585,15 +576,15 @@ function makeLeg(event,market,book,outcome){
   const lineLabel=line?` (${line.text})`:"";
   return {
     providerEventId:event.id,
-    providerMarketKey:market.key,
-    providerBookId:book.id,
-    providerSelectionKey:outcome.selectionKey,
+    internalMarketKey:market.key,
+    priceSourceId:book.id,
+    internalSelectionKey:outcome.selectionKey,
     internalMarketId:outcome.internalMarketId,
     internalSelectionId:outcome.internalSelectionId,
     expectedOdds:String(outcome.oddsDecimal),
     eventLabel:[event.home,event.away].filter(Boolean).join(" vs ")||event.id,
     marketLabel:marketDisplayName(market),
-    bookLabel:book.name||"GASTERUS Internal",
+    priceSourceLabel:book.name||"GASTERUS Internal",
     selectionLabel:`${outcomeDisplayName(outcome,event)}${lineLabel}`
   };
 }
@@ -620,14 +611,14 @@ function outcomeSide(outcome,kind){const type=String(outcome?.type||"").toLowerC
 function primaryMarketBook(market){const book=selectPrimaryBook(market);return book&&Array.isArray(book.outcomes)?book:null;}
 function lineGroups(markets,kind,period){const rows=Array.isArray(markets)?markets:markets?[markets]:[];const groups=new Map();for(const market of rows){const book=primaryMarketBook(market);if(!book)continue;for(const outcome of book.outcomes){if(!isValidOdds(outcome?.oddsDecimal))continue;const side=outcomeSide(outcome,kind);if(!side)continue;const raw=Number(outcome.line);if(!Number.isFinite(raw))continue;const key=(kind==="hdp"?Math.abs(raw):raw).toFixed(3);if(!groups.has(key))groups.set(key,{value:kind==="hdp"?Math.abs(raw):raw,items:{},market,book});groups.get(key).items[side]=outcome;}}return [...groups.values()].filter(group=>kind==="hdp"?group.items.home&&group.items.away:group.items.over&&group.items.under).sort((x,y)=>x.value-y.value);}
 function handicapFavoredSide(market){const book=primaryMarketBook(market);for(const outcome of book?.outcomes||[]){if(!isValidOdds(outcome?.oddsDecimal)||!Number.isFinite(Number(outcome.line))||Number(outcome.line)>=0)continue;const side=outcomeSide(outcome,"hdp");if(side)return side;}return null;}
-function makeMatrixSelection(event,market,book,outcome,kind,marker){const selectable=outcome?.bettable===true&&Boolean(event.id&&market?.key&&book?.id&&outcome.selectionKey);const item=selectable?el("button","sb-odds-button outcome-select"):el("span","sb-odds-button is-display-only");if(selectable){item.type="button";item.dataset.eventId=event.id;item.dataset.marketKey=market.key;item.dataset.bookId=book.id;item.dataset.selectionKey=outcome.selectionKey;const selected=selectedLegs.get(event.id);item.dataset.selected=String(Boolean(selected&&selected.providerSelectionKey===outcome.selectionKey&&selected.providerMarketKey===market.key&&selected.providerBookId===book.id));if(item.dataset.selected==="true")item.classList.add("selected");item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));}const line=kind==="1x2"?null:linePresentation(outcome,market);if(line)item.append(el("span","sb-line-value",line.text));const price=oddsPresentation(outcome.oddsDecimal);item.append(el("b",`sb-odds-value ${price.className}`,price.text));const indicator=oddsChangeIndicator(event,market,book,outcome);if(indicator)item.append(indicator);item.setAttribute("aria-label",`${marker} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());const row=el("div","sb-selection-row");row.append(el("span","sb-side-label",marker),item);return row;}
+function makeMatrixSelection(event,market,book,outcome,kind,marker){const selectable=outcome?.bettable===true&&Boolean(event.id&&market?.key&&book?.id&&outcome.selectionKey);const item=selectable?el("button","sb-odds-button outcome-select"):el("span","sb-odds-button is-display-only");if(selectable){item.type="button";item.dataset.eventId=event.id;item.dataset.marketKey=market.key;item.dataset.bookId=book.id;item.dataset.selectionKey=outcome.selectionKey;const selected=selectedLegs.get(event.id);item.dataset.selected=String(Boolean(selected&&selected.internalSelectionKey===outcome.selectionKey&&selected.internalMarketKey===market.key&&selected.priceSourceId===book.id));if(item.dataset.selected==="true")item.classList.add("selected");item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));}const line=kind==="1x2"?null:linePresentation(outcome,market);if(line)item.append(el("span","sb-line-value",line.text));const price=oddsPresentation(outcome.oddsDecimal);item.append(el("b",`sb-odds-value ${price.className}`,price.text));const indicator=oddsChangeIndicator(event,market,book,outcome);if(indicator)item.append(indicator);item.setAttribute("aria-label",`${marker} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());const row=el("div","sb-selection-row");row.append(el("span","sb-side-label",marker),item);return row;}
 function renderMatrixColumn(event,markets,kind,period){if(!markets.length)return null;const market=markets[0];const book=primaryMarketBook(market);if(!book)return null;const label=period==="HT"?"B1":"BP";const titles={hdp:`Handicap ${label}`,ou:`Atas/Bawah ${label}`,"1x2":`1X2 ${label}`};const column=el("section",`sb-market-column sb-market-${kind}`);column.dataset.marketKind=kind;column.append(el("h4","sb-market-title",titles[kind]));if(kind==="1x2"){const order=[["home","H"],["away","A"],["draw","D"]];const outcomes=order.map(([side])=>book.outcomes.find(outcome=>outcomeSide(outcome,kind)===side&&isValidOdds(outcome?.oddsDecimal))).filter(Boolean);outcomes.forEach(outcome=>column.append(makeMatrixSelection(event,market,book,outcome,kind,({home:"H",away:"A",draw:"D"})[outcomeSide(outcome,kind)])));return outcomes.length?column:null;}const groups=lineGroups(markets,kind,period);if(!groups.length)return null;column.dataset.lineCount=String(groups.length);const lines=el("div","sb-lines-grid");groups.forEach(group=>{const lineColumn=el("div","sb-line-column");lineColumn.dataset.line=String(group.value);const order=kind==="hdp"?[["home","H"],["away","A"]]:[["over","O"],["under","U"]];order.forEach(([side,marker])=>{const outcome=group.items[side];if(outcome)lineColumn.append(makeMatrixSelection(event,group.market,group.book,outcome,kind,marker));});lines.append(lineColumn);});column.append(lines);return column;}
 function renderPeriodBlock(event,markets,period){const byKind={hdp:[],ou:[], "1x2":[]};for(const market of markets){if(marketPeriod(market)!==period)continue;const kind=marketKind(market);if(kind&&byKind[kind])byKind[kind].push(market);}const columns=["hdp","ou","1x2"].map(kind=>renderMatrixColumn(event,byKind[kind],kind,period)).filter(Boolean);if(!columns.length)return null;const block=el("section",`sb-period-block sb-period-${period.toLowerCase()} sb-columns-${columns.length}`);if(period==="HT"&&columns.length===1&&columns[0].dataset.marketKind==="1x2"&&(periodFilterSelect?.value||"all")==="all")block.classList.add("sb-period-single-1x2");block.append(el("div","sb-period-heading",period==="HT"?"BABAK PERTAMA · B1":"BABAK PENUH · BP"));const grid=el("div","sb-period-grid");columns.forEach(column=>grid.append(column));block.append(grid);return {element:block,markets:Object.values(byKind).flat()};}
 function renderEvent(event){
   const card=el("article","event sb-event-card");
   const selectedPeriod=periodFilterSelect?.value||"all";
   const markets=(event.markets||[]).filter(market=>selectedPeriod==="all"||marketPeriod(market)===selectedPeriod)
-    .filter(market=>marketFilterSelect?.value!=="bettable"||marketHasVerifiedOutcome(market));
+    .filter(market=>marketFilterSelect?.value!=="bettable"||marketHasBettableOutcome(market));
   const isLive=isLiveEvent(event)||markets.some(market=>market.live===true);
   const today=dateKey(event.scheduled)===dateKey(Date.now());
   const top=el("div","sb-event-top "+(isLive?"is-live":"is-prematch"));
@@ -699,8 +690,8 @@ function openEventDetails(event){
       if(activeDetailTab==="ht")return period==="HT";
       return true;
     });
-    const verified=matches.filter(market=>marketHasVerifiedOutcome(market));
-    const displayOnly=matches.filter(market=>!marketHasVerifiedOutcome(market));
+    const verified=matches.filter(market=>marketHasBettableOutcome(market));
+    const displayOnly=matches.filter(market=>!marketHasBettableOutcome(market));
     verified.forEach(market=>marketList.append(renderMarketPanel(event,market,{allBooks:true})));
     if(displayOnly.length){
       marketList.append(el("h3","display-only-heading","Hanya tampilan (belum bisa dipasang)"));
