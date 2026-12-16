@@ -50,6 +50,9 @@ test("internal odds are derived from fresh Odds Comparison baselines before in-h
   assert.match(marketService, /priceMarket/);
   assert.match(marketService, /normalizePricingEvidence/);
   assert.match(marketService, /pricingEvidence/);
+  assert.match(marketService, /validUntil/);
+  assert.match(marketService, /effectiveExpiryAt=Math\.min\(requestedExpiryAt,sourceExpiryAt\)/);
+  assert.match(worker, /Date\.parse\(baseline\.validUntil\) <= Date\.now\(\)\+30_000/);
 });
 
 test("owner market desk is reachable through protected owner routes", async () => {
