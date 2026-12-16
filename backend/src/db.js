@@ -2,17 +2,19 @@ import pg from 'pg';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { configurePostgresTypeParsers } from './postgres-types.js';
+import { shouldUsePostgresSsl } from './postgres-ssl.js';
 const { Pool, types } = pg;
 // BIGINT values are safe here because all configured limits remain below Number.MAX_SAFE_INTEGER.
 types.setTypeParser(20, value => Number(value));
 // Keep PostgreSQL DATE values as YYYY-MM-DD strings. DATE is a calendar value, not an instant.
 configurePostgresTypeParsers(types);
+const connectionString = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
 export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL_OVERRIDE || config.databaseUrl,
+  connectionString,
   max: config.pgPoolMax,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
-  ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
+  ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined,
   application_name: 'gasterus-core'
 });
 pool.on('error', error => logger.error('Unexpected PostgreSQL pool error', { error: error.message }));
