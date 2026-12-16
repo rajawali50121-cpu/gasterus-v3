@@ -33,6 +33,7 @@ Target topology should reuse the existing repository and its current runtime ent
 - Pre-deploy command: `node deploy/predeploy.js`.
 - Healthcheck: `/healthz`, timeout 300 seconds; graceful draining: 15 seconds.
 - Required runtime configuration includes `DATABASE_URL`, `DATABASE_PROVIDER=supabase`, `REDIS_URL`, and the unique secrets validated by `deploy/launcher.js`.
+- Set a private `OWNER_PASSWORD` (14–128 characters) and optionally `OWNER_USERNAME` before the first predeploy if the initial OWNER account must be bootstrapped. Do not put this password in Cloudflare variables or source control.
 - Keep the launcher's existing `worker.js` and `feed-worker.js` enabled: they handle the shared platform job queue/lottery settlement and TOTO feed polling. The separate sportsbook worker service is not a replacement for these platform workers.
 
 ### Soccer feed worker
