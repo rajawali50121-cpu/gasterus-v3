@@ -1,10 +1,11 @@
 import pg from "pg";
+import { shouldUsePostgresSsl } from "../src/postgres-ssl.js";
 
 const { Pool } = pg;
 const connectionString = String(process.env.DATABASE_URL || "").trim();
 if (!connectionString) throw new Error("DATABASE_URL is required for sportsbook migration verification");
 
-const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10_000 });
+const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10_000, ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined });
 const requiredMigrations = [
   "045_sportsbook_v2_result_receipt_times.sql",
   "046_sportsbook_v2_bet_acceptance.sql",
