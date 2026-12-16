@@ -34,6 +34,11 @@ export function assertSupabaseSessionConnection(connectionString) {
     throw new Error("DATABASE_PROVIDER=supabase requires a Supabase direct or session-pooler hostname");
   }
 
+  const sslMode = String(parsed.searchParams.get("sslmode") || "").trim().toLowerCase();
+  if (["disable", "allow", "prefer"].includes(sslMode)) {
+    throw new Error("Supabase DATABASE_URL must not request a non-verifying or optional TLS mode");
+  }
+
   const port = parsed.port || "5432";
   if (port !== "5432") {
     throw new Error("Supabase transaction-mode pooler is incompatible with session advisory-lock migrations; use direct or session pooler on port 5432");
