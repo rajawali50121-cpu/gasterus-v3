@@ -83,7 +83,13 @@ Keep the configured non-live Soccer v4 Daily Summaries poll interval at 60 minut
 
 Odds Comparison, Regular V1, Soccer v4 results, and Soccer v4 timeline clients already route request admission through the same Redis-backed 1.1-second QPS reservation and shared 429 cooldown. A new unit test and Redis integration test now verify that cross-product gate. Keep Odds Comparison and Regular V1 disabled unless their separate trial entitlements are confirmed; Soccer v4 trial access does not imply Odds Comparison access.
 
-## 5. In-house model acceptance gate
+## 5. Cross-product release gates
+
+- **Sportsbook:** do not enable real-money bet acceptance until the model and risk/settlement gates below are evidenced.
+- **TOTO/Lottery:** keep `TOTO_AUTO_SETTLEMENT_ENABLED=false`, `TOTO_SINGLE_SOURCE_CAN_PUBLISH_VERIFIED=false`, and `TOTO_PUBLISH_SINGLE_SOURCE=false` until source authority, independent result reconciliation, draw correction handling, and rollback have been verified.
+- **Casino:** keep `BETNEX_REAL_MONEY_ENABLED=false` until the seamless-wallet protocol, callback amount precision, currency units, and idempotent duplicate/reversal behavior are explicitly verified. The code defaults real-money mode off unless the protocol-verification flag is true.
+
+## 6. In-house model acceptance gate
 
 The current in-house soccer model is a deterministic Elo + Poisson baseline with small-sample shrinkage and a fixed 45% first-half goal-share prior. It is not yet a validated ML model and no out-of-sample calibration/backtest evidence has been produced from a representative historical dataset.
 
@@ -91,7 +97,7 @@ The current in-house soccer model is a deterministic Elo + Poisson baseline with
 - Before accepting real stakes, run a historical replay/backtest by competition and period; report calibration (Brier/log loss), market pricing error, drawdown/liability simulation, and drift.
 - Keep HT markets closed or explicitly marked unavailable if first-half result coverage or calibration is insufficient. Do not label the fixed 45% prior as learned or AI-calibrated.
 
-## 6. Merge and deployment gates
+## 7. Merge and deployment gates
 
 This branch is not ready to merge or deploy until all of the following are evidenced:
 
