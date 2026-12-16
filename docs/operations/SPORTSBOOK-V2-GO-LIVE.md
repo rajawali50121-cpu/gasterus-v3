@@ -2,13 +2,15 @@
 
 ## Architecture
 
-Sportradar Trial is the only match/market/odds/result data supplier in this design. No paid upgrade is assumed or required. The provider supplies source data; all member betting decisions, payout calculation, grading and settlement remain in GASTERUS. The provider and financial paths are deliberately separate:
+Sportradar Trial is the match, baseline-market and result data supplier. No paid upgrade is assumed. Sportradar does not calculate GASTERUS member prices, accept tickets, manage liability, hold balances or settle bets. GASTERUS owns those functions end-to-end.
 
-1. **Odds Comparison Prematch v2 worker** remains the FT market/odds source and imports event metadata and prices from every page of the official Daily Sport Event Markets feed, joined only by exact `sr:sport_event` URN. **Odds Comparison Regular v1** is an independent HT 1X2 source; neither worker changes the other's market rows or active state. Change Log polling and separate Prematch v2 Daily Schedules polling are disabled.
-2. **Soccer API v4 result worker** independently polls daily summaries for tracked events after the configured result buffer. It stores provider time separately from local receipt time. FT grading uses `home_normaltime_score` and `away_normaltime_score`; HT grading uses exactly one `sport_event_status.period_scores` entry with `type=regular_period` and `number=1`. `home_score`/`away_score` are total-match scores and may include extra time. Missing/duplicate/malformed period scores, federation-decided results, and scout-abandoned results remain unverified and are automatically polled again. They cannot settle until the provider returns a valid result. Provider-confirmed `cancelled` events may follow the normal void settlement rule. `abandoned` and `postponed` events are never auto-voided or auto-refunded; they enter the Owner review queue.
-3. **Member API** exposes only exact, verified mappings: FT from Prematch v2 and HT 1X2 from Regular v1. OC Core-derived Soccer HT v2 candidates (60/66/68) remain retired and rejected. Before opening a financial transaction, the server revalidates the exact provider event, market, book, outcome, live/removed state and unchanged decimal odds; any provider, quota, timeout, price or snapshot failure rejects the ticket.
-4. **Settlement worker** settles only verified result contracts, using the existing GASTERUS double-entry ledger. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. Unused reserve is released atomically.
-5. **Result correction review** compares later provider revisions with the exact snapshot used at settlement. A changed result opens an Owner review queue. Only the affected provider event is blocked for new bet acceptance; unrelated healthy events remain available. If the event-review state cannot be read from PostgreSQL, acceptance fails closed globally. Acknowledgement is allowed only when the financial outcome is unchanged. A financially material correction is not silently acknowledged or auto-reversed; that ticket remains in review for explicit ledger reconciliation. The event-scoped guard blocks new bets only on the affected event, not the entire sportsbook. Provider-confirmed postponed/abandoned events have an explicit Owner void/refund workflow.
+1. **Feed pollers** ingest Soccer API v4 fixtures, live-status/timeline and final summaries, plus Odds Comparison Prematch v2 baseline markets. Regular v1 is a separate, optional HT 1X2 baseline source. Each poller is default-off, shares the Redis global 1-QPS limiter, and has its own product quota ledger.
+2. **SRID normalizer** joins only by exact `sr:sport_event` identity. Provider market ID and specifier are used only at the feed boundary. Distinct specifier lines remain distinct records; they are converted to internal `marketCode`, `periodCode` and `lineValue`.
+3. **In-house pricing engine** reads only complete, fresh baseline markets. It removes bookmaker overround, aggregates fair probabilities across complete books, optionally blends the calibrated Elo/Poisson model, then applies GASTERUS margin and liability balancing. The member frontend receives only GASTERUS internal odds and internal selection IDs, never bookmaker prices.
+4. **Betting API** validates the current internal market/selection version, event status, betstop, limits, wallet balance and risk reserve. Ticket, stake hold, profit reserve, exposure and ledger writes are atomic in PostgreSQL. Ticket placement does not call Sportradar.
+5. **Soccer API v4 timeline worker** persists live status, score snapshots and incidents. Goal, penalty and red-card incidents trigger idempotent internal Auto-Betstop. Trial quota limits timeline refresh cadence; the current default is 120 minutes, so this is not a real-time streaming guarantee.
+6. **Settlement worker** grades only verified Soccer v4 result contracts, using the existing GASTERUS double-entry ledger. FT uses normal-time score; HT uses exactly one `regular_period/1` score. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. Unused reserve is released atomically.
+7. **Result correction review** compares later provider revisions with the exact snapshot used at settlement. A changed result opens an Owner review queue. Only the affected provider event is blocked for new bet acceptance; unrelated healthy events remain available. A financially material correction is never silently auto-reversed; it requires explicit ledger reconciliation. Provider-confirmed postponed/abandoned events have an explicit Owner void/refund workflow.
 
 ## Official provider contracts
 
@@ -33,16 +35,18 @@ Official references:
 
 ## Production worker topology
 
-The existing Railway production topology uses one combined sportsbook worker service in addition to the existing API, PostgreSQL and Redis. The combined service uses `deploy/Dockerfile.sportsbook-v2-worker`; `worker-supervisor.js` launches four isolated child processes:
+The target Railway topology uses one API service and one combined sportsbook worker service, backed by PostgreSQL and Redis. The combined service uses `deploy/Dockerfile.sportsbook-v2-worker`; `worker-supervisor.js` launches six isolated child processes:
 
 | Child process | Entrypoint | Independent switch |
 |---|---|---|
-| Odds discovery | `backend/src/sportsbook-next/worker.js` | `SPORTRADAR_ODDS_ENABLED` |
-| Regular v1 HT schedule | `backend/src/sportsbook-next/regular-v1-worker.js` | `SPORTRADAR_REGULAR_ENABLED` |
+| Odds Comparison Prematch v2 baseline | `backend/src/sportsbook-next/worker.js` | `SPORTRADAR_ODDS_ENABLED` |
+| Odds Comparison Regular v1 HT baseline | `backend/src/sportsbook-next/regular-v1-worker.js` | `SPORTRADAR_REGULAR_ENABLED` |
 | Soccer v4 results | `backend/src/sportsbook-next/soccer-v4-worker.js` | `SPORTRADAR_SOCCER_ENABLED` |
+| Soccer v4 fixtures/timeline | `backend/src/sportsbook-next/soccer-v4-fixture-worker.js` | `SPORTRADAR_SOCCER_ENABLED` |
+| GASTERUS internal pricing/model | `backend/src/sportsbook-next/internal-model-worker.js` | `SPORTSBOOK_INTERNAL_MODEL_ENABLED` |
 | GASTERUS settlement | `backend/src/sportsbook-next/settlement-worker.js` | `SPORTSBOOK_SETTLEMENT_ENABLED` |
 
-The combined production worker must remain at one replica. The child processes have independent status/heartbeat keys and shared Redis QPS pacing; Regular v1 has its own product quota keys. CI builds the combined sportsbook, Soccer, and settlement worker images; the latter two are not additional Railway production services in the current topology. Enabling a feed does not enable bets; the API readiness gate independently blocks bet acceptance until every provider and financial control passes.
+All provider workers reserve requests through the same Redis global 1-QPS gate; Regular v1 also has an independent product quota ledger. Feed switches remain false until the account-specific Trial quota and access are verified. The combined worker must remain at one replica. Enabling a feed does not enable bets: the API readiness gate independently blocks bet acceptance until internal odds, limits, reserve, results and settlement controls pass. The Docker image explicitly keeps Odds Comparison and Regular v1 disabled by default.
 
 ## Regular v1 HT contract and safety gates
 
