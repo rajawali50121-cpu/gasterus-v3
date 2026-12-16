@@ -171,6 +171,8 @@ export function buildBaselineMarkets(rows, {
       lineValue: group.lineValue,
       source: group.source,
       sourceUpdatedAt: new Date(group.sourceUpdatedAt).toISOString(),
+      validUntil: new Date(group.sourceUpdatedAt +
+        (group.source === "ODDS_COMPARISON_REGULAR_V1" ? regularMaxAgeMs : prematchMaxAgeMs)).toISOString(),
       providerMarketKeys: [...group.providerMarketKeys].sort(),
       bookCount: completeBooks.length,
       selections: expected.map(selectionCode => ({
