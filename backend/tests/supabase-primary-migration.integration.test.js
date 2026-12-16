@@ -7,12 +7,12 @@ const { Pool } = pg;
 const enabled = String(process.env.SUPABASE_PRIMARY_MIGRATION_TEST || "").toLowerCase() === "true";
 const connectionString = String(process.env.DATABASE_URL || "").trim();
 
-test("Supabase-primary migration disables redundant history outbox triggers on PostgreSQL 17", {
+test("Supabase-primary migrations disable history outbox and public API grants on PostgreSQL 17", {
   skip: !enabled || !connectionString
 }, async () => {
   const pool = new Pool({ connectionString, max: 1 });
   const client = await pool.connect();
-  const names = [
+  const triggerNames = [
     "supabase_member_history_sportsbook_ticket",
     "supabase_member_history_settlement_revision",
     "supabase_member_history_ledger_transaction",
@@ -23,20 +23,35 @@ test("Supabase-primary migration disables redundant history outbox triggers on P
   try {
     const before = await client.query(
       "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
-      [names]
+      [triggerNames]
     );
-    assert.equal(before.rows[0].count, names.length, "all legacy projection triggers must exist before the primary-mode migration");
+    assert.equal(before.rows[0].count, triggerNames.length, "all legacy projection triggers must exist before primary-mode migrations");
 
-    await client.query(`DO $ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $;`);
-    await client.query(`DO $ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $;`);
-    await client.query(`DO $ BEGIN CREATE ROLE service_role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $;`);
+    await client.query(`DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
+    await client.query(`DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
+    await client.query(`DO $$ BEGIN CREATE ROLE service_role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
 
-    const migration = await readFile(new URL("../migrations/068_supabase_primary_disable_history_outbox.sql", import.meta.url), "utf8");
+    // Reproduce Supabase's permissive public-schema ACL defaults in this isolated
+    // PostgreSQL instance so the lockdown migration is tested against the actual risk.
+    await client.query(`
+      GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+      GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+      GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated, service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+        GRANT ALL ON TABLES TO anon, authenticated, service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+        GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+        GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+    `);
+
+    const historyMigration = await readFile(new URL("../migrations/068_supabase_primary_disable_history_outbox.sql", import.meta.url), "utf8");
     const securityMigration = await readFile(new URL("../migrations/069_supabase_primary_lockdown_public_schema.sql", import.meta.url), "utf8");
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL app.gasterus_database_provider = 'supabase'");
-      await client.query(migration);
+      await client.query(historyMigration);
       await client.query(securityMigration);
       await client.query("COMMIT");
     } catch (error) {
@@ -44,11 +59,11 @@ test("Supabase-primary migration disables redundant history outbox triggers on P
       throw error;
     }
 
-    const after = await client.query(
+    const triggersAfter = await client.query(
       "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
-      [names]
+      [triggerNames]
     );
-    assert.equal(after.rows[0].count, 0, "Supabase primary mode must remove all redundant projection triggers");
+    assert.equal(triggersAfter.rows[0].count, 0, "Supabase primary mode must remove redundant projection triggers");
 
     const access = await client.query(`
       SELECT has_schema_privilege('anon','public','USAGE') AS anon_schema,
