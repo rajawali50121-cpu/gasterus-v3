@@ -48,7 +48,7 @@ Do not add more Railway services merely to mirror folders or code modules. A pro
 
 ## 3. Supabase PostgreSQL primary database
 
-The application currently uses node-postgres and reads `DATABASE_URL`; the visible Supabase integration in the existing code is member-history synchronization, not proof that the full application has already migrated to Supabase.
+The application uses node-postgres and reads `DATABASE_URL`; the prior Supabase integration was only a member-history projection, not the operational database. When `DATABASE_PROVIDER=supabase`, member-history projection reads/sync are disabled and migration `068_supabase_primary_disable_history_outbox.sql` removes the redundant Railway-to-Supabase outbox triggers. Member history then reads directly from the operational PostgreSQL tables.
 
 Before pointing Railway at Supabase:
 
