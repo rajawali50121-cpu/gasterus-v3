@@ -787,11 +787,11 @@ test("primary sportsbook panels use canonical GASTERUS market codes and period i
   const { fileURLToPath } = await import("node:url");
   const path = fileURLToPath(new URL("../../frontend/js/sportsbook-v2.js", import.meta.url));
   const source = await readFile(path, "utf8");
-  assert.match(source, /market\\??\\.marketCode/);
+  assert.match(source, /market\??\.marketCode/);
   assert.match(source, /SOCCER_1X2_3WAY/);
   assert.match(source, /SOCCER_ASIAN_HANDICAP_2WAY/);
   assert.match(source, /SOCCER_TOTALS_2WAY/);
-  assert.match(source, /market\\??\\.periodCode/);
+  assert.match(source, /market\??\.periodCode/);
   assert.match(source, /HASIL BABAK PERTAMA/);
   assert.doesNotMatch(source, /sr:market:|oddscomparison-regular-v1|providerProduct/);
 });
