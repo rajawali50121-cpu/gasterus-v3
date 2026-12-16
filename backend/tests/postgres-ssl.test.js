@@ -44,4 +44,8 @@ test("Supabase database target rejects transaction pooler port and non-Supabase 
     () => assertSupabaseSessionConnection("postgresql://postgres.railway.internal:5432/gasterus"),
     /requires a Supabase direct or session-pooler hostname/
   );
+  assert.throws(
+    () => assertSupabaseSessionConnection("postgresql://db.project-ref.supabase.co:5432/postgres?sslmode=disable"),
+    /must not request a non-verifying or optional TLS mode/
+  );
 });
