@@ -443,7 +443,7 @@ function renderEventList(){
   }
   if(!events.length){
     const messages={
-      live:["Pasar langsung belum tersedia","Feed sportsbook yang aktif saat ini menyajikan pasar awal/prematch. Tab LIVE akan menampilkan event hanya saat feed live tersedia."],
+      live:["Belum ada pertandingan live terdeteksi","Tab LIVE menampilkan skor dan timeline terakhir dari Soccer v4. Odds in-play belum dibuka; data yang tampil bukan streaming real-time."],
       outright:["Pasar outright belum tersedia","Feed saat ini tidak mengirimkan kategori outright. Tidak ada data contoh yang ditampilkan."],
       today:["Belum ada pertandingan hari ini","Belum ada pertandingan berodds yang dijadwalkan hari ini menurut waktu Indonesia Barat."],
       early:["Pertandingan tidak ditemukan","Ubah kata pencarian atau filter market untuk melihat data yang tersedia."]
