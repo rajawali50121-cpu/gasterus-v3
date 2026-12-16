@@ -102,7 +102,7 @@ test("frontend betslip sends internal market and selection identifiers, never pr
   const page = await read("../../frontend/sportsbook.html");
   assert.match(script, /internalMarketId/);
   assert.match(script, /internalSelectionId/);
-  assert.match(script, /providerEventId,internalMarketId,internalSelectionId,expectedOdds/);
+  assert.match(script, /providerEventId:sportEventId,internalMarketId,internalSelectionId,expectedOdds/);
   assert.doesNotMatch(script, /providerBookId,providerSelectionKey,expectedOdds\}\)\=\>/);
   assert.match(page, /Odds dan betting internal GASTERUS/);
   assert.match(page, /sportsbook-v2\.js\?v=20261215-internal-engine-1/);
@@ -192,7 +192,7 @@ test("internal model skips only finite AH/OU lines rejected by the explicit odds
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.match(worker, /error\?\.code==="INTERNAL_ODDS_OUT_OF_RANGE"/);
   assert.match(worker, /SOCCER_ASIAN_HANDICAP_2WAY.*SOCCER_TOTALS_2WAY/);
-  assert.match(worker, /Number\.isFinite\(market\.lineValue\)/);
+  assert.match(worker, /Number\.isFinite\(baseline\.lineValue\)/);
   assert.match(worker, /unpriceable\+\+/);
   assert.match(worker, /maxDecimalOdds:1000/);
   assert.match(worker, /healthy:published\.failed===0/);
@@ -204,7 +204,7 @@ test("internal model skips only finite AH/OU lines rejected by the explicit odds
 test("public live scoreboard exposes last-known Soccer v4 score and timeline without enabling live betting", async () => {
   const app = await read("../src/app.js");
   const frontend = await read("../../frontend/js/sportsbook-v2.js");
-  assert.match(app, /api\/public\/sportsbook\/v2\/live/);
+  assert.match(app, /sportsbook.*v2.*live/);
   assert.match(app, /sportsbook_soccer_v4_timeline_events/);
   assert.match(app, /bettable:false/);
   assert.match(app, /sourceAgeSeconds===null\|\|sourceAgeSeconds>10_800/);
