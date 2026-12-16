@@ -48,16 +48,23 @@ test("owner market desk is reachable through protected owner routes", async () =
   assert.match(consolePage, /sportsbook-markets\.html/);
 });
 
-test("legacy odds-comparison workers are not launched by the production supervisor", async () => {
+test("Sportradar odds feeds are wired into the existing supervisor behind explicit default-off flags", async () => {
   const supervisor = await read("../src/sportsbook-next/worker-supervisor.js");
+  assert.match(supervisor, /odds-comparison-prematch-v2/);
+  assert.match(supervisor, /worker\.js/);
+  assert.match(supervisor, /isSportradarOddsEnabled\(\)/);
+  assert.match(supervisor, /odds-comparison-regular-v1/);
+  assert.match(supervisor, /regular-v1-worker\.js/);
+  assert.match(supervisor, /SPORTRADAR_REGULAR_ENABLED/);
   assert.match(supervisor, /soccer-v4-results/);
   assert.match(supervisor, /soccer-v4-fixtures-timeline/);
   assert.match(supervisor, /sportsbook-settlement/);
   assert.match(supervisor, /internal-model-worker\.js/);
   const workerImage = await read("../../deploy/Dockerfile.sportsbook-v2-worker");
-  assert.match(workerImage, /internal-model-worker\.js/);
-  assert.doesNotMatch(supervisor, /worker\.js.*SPORTRADAR_ODDS_ENABLED/);
-  assert.doesNotMatch(supervisor, /regular-v1-worker\.js/);
+  assert.match(workerImage, /SPORTRADAR_ODDS_ENABLED=false/);
+  assert.match(workerImage, /SPORTRADAR_REGULAR_ENABLED=false/);
+  assert.match(workerImage, /node --check backend\/src\/sportsbook-next\/worker\.js/);
+  assert.match(workerImage, /node --check backend\/src\/sportsbook-next\/regular-v1-worker\.js/);
 });
 
 test("internal ticket migration is additive and records ownership identity on each leg", async () => {
