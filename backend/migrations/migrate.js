@@ -59,6 +59,27 @@ try {
       throw new Error(`Migration ${file} failed: ${error.message}`, { cause: error });
     }
   }
+
+  // On Supabase-as-primary, member history is queried from the same operational
+  // database. The legacy Railway-to-Supabase projection outbox would otherwise
+  // enqueue every financial write forever without a separate replica to sync to.
+  if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
+    await client.query("BEGIN");
+    try {
+      await client.query(`
+        DROP TRIGGER IF EXISTS supabase_member_history_sportsbook_ticket ON sportsbook_v2_tickets;
+        DROP TRIGGER IF EXISTS supabase_member_history_settlement_revision ON sportsbook_v2_settlement_revisions;
+        DROP TRIGGER IF EXISTS supabase_member_history_ledger_transaction ON ledger_transactions;
+        DROP TRIGGER IF EXISTS supabase_member_history_wallet_request ON wallet_requests;
+        DROP TRIGGER IF EXISTS supabase_member_history_money_event ON money_transaction_events;
+        DROP TRIGGER IF EXISTS supabase_member_history_legacy_bet_order ON bet_orders;
+      `);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw new Error(`Supabase primary member-history trigger cleanup failed: ${error.message}`, { cause: error });
+    }
+  }
 } finally {
   await client.query('SELECT pg_advisory_unlock(hashtext($1))', [lockName]).catch(() => {});
   client.release();
