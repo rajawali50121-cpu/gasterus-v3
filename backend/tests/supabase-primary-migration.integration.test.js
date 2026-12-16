@@ -105,6 +105,17 @@ test("Supabase-primary migrations disable history outbox and public API grants o
     assert.equal(futureFunctionAccess.rows[0].service_execute, true);
     await client.query("DROP FUNCTION public.supabase_primary_privilege_probe_fn()");
 
+    await client.query("CREATE SEQUENCE public.supabase_primary_privilege_probe_seq");
+    const futureSequenceAccess = await client.query(`
+      SELECT has_sequence_privilege('anon','public.supabase_primary_privilege_probe_seq','USAGE') AS anon_usage,
+             has_sequence_privilege('authenticated','public.supabase_primary_privilege_probe_seq','USAGE') AS authenticated_usage,
+             has_sequence_privilege('service_role','public.supabase_primary_privilege_probe_seq','USAGE') AS service_usage
+    `);
+    assert.equal(futureSequenceAccess.rows[0].anon_usage, false);
+    assert.equal(futureSequenceAccess.rows[0].authenticated_usage, false);
+    assert.equal(futureSequenceAccess.rows[0].service_usage, true);
+    await client.query("DROP SEQUENCE public.supabase_primary_privilege_probe_seq");
+
   } finally {
     client.release();
     await pool.end();
