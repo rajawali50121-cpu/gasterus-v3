@@ -631,7 +631,7 @@ function renderEvent(event){
   const isLive=isLiveEvent(event)||markets.some(market=>market.live===true);
   const today=dateKey(event.scheduled)===dateKey(Date.now());
   const top=el("div","sb-event-top "+(isLive?"is-live":"is-prematch"));
-  top.append(el("strong","sb-event-state",isLive?"LANGSUNG":today?"HARI INI":"PASAR AWAL"));
+  top.append(el("strong","sb-event-state",isLive?(event.stale?"SKOR TERAKHIR":"LANGSUNG"):today?"HARI INI":"PASAR AWAL"));
   top.append(el("span","sb-event-competition",event.competition||"Kompetisi belum tersedia"));
   card.append(top);
   const mainHdp=markets.find(market=>marketPeriod(market)==="FT"&&marketKind(market)==="hdp")||
