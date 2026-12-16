@@ -45,7 +45,7 @@ test("combined FT+HT and standalone HT events remain in competition groups",()=>
   assert.match(source,/allEvents=snapshot\.events/);
 });
 
-test("bookmaker name matching is normalized but providerBookId remains unchanged",()=>{
+test("bookmaker name matching is normalized but priceSourceId remains unchanged",()=>{
   const market={...ft,books:[
     book("bwin","provider-id-W",undefined),
     book("BET365","provider-id-B",undefined),
@@ -57,7 +57,7 @@ test("bookmaker name matching is normalized but providerBookId remains unchanged
   const pinnacleFirst=helpers.selectPrimaryBook({...ft,books:[book("BET365","bet365-id"),book("pinnacle","pinnacle-id")]});
   assert.equal(pinnacleFirst.id,"pinnacle-id");
   const leg=makeLeg({id:"event-1",home:"A",away:"B"},ft,selected,{...outcomes("P")[0]});
-  assert.equal(leg.providerBookId,"provider-id-B");
+  assert.equal(leg.priceSourceId,"provider-id-B");
 });
 
 test("bettable complete bookmaker outranks a locked priority bookmaker; locked remains display-only",()=>{
@@ -114,7 +114,7 @@ test("invalid numeric odds are rejected and the next complete priority book is s
   const incomplete=book("pinnacle","incomplete",[2.05,3.1,NaN]);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
   assert.match(source,/Harga belum lengkap/);
-  assert.match(source,/marketFilterSelect\?\.value!=="bettable"\|\|marketHasVerifiedOutcome\(market\)/);
+  assert.match(source,/marketFilterSelect\?\.value!=="bettable"\|\|marketHasBettableOutcome\(market\)/);
   assert.match(source,/group\.events\.forEach\(event=>list\.append\(renderEvent\(event\)\)\)/);
 });
 
@@ -125,17 +125,17 @@ test("HT and FT makeLeg payloads retain UI keys plus internal pricing IDs",()=>{
   const ftLeg=makeLeg(event,ft,ftBook,ftBook.outcomes[0]);
   const htLeg=makeLeg(event,ht,htBook,htBook.outcomes[1]);
   assert.deepEqual(Object.keys(htLeg).slice(0,7),[
-    "providerEventId","providerMarketKey","providerBookId","providerSelectionKey",
+    "providerEventId","internalMarketKey","priceSourceId","internalSelectionKey",
     "internalMarketId","internalSelectionId","expectedOdds"
   ]);
-  assert.equal(ftLeg.providerMarketKey,"ft-1x2");
-  assert.equal(htLeg.providerMarketKey,"ht-1x2");
-  assert.equal(htLeg.providerBookId,"book-ht");
+  assert.equal(ftLeg.internalMarketKey,"ft-1x2");
+  assert.equal(htLeg.internalMarketKey,"ht-1x2");
+  assert.equal(htLeg.priceSourceId,"book-ht");
   legContext.selectedLegs.set(event.id,ftLeg);
   legContext.toggleSelection(event,ht,htBook,htBook.outcomes[1]);
   assert.equal(legContext.selectedLegs.size,1);
-  assert.equal(legContext.selectedLegs.get(event.id).providerMarketKey,"ht-1x2");
-  assert.equal(legContext.selectedLegs.get(event.id).providerBookId,"book-ht");
+  assert.equal(legContext.selectedLegs.get(event.id).internalMarketKey,"ht-1x2");
+  assert.equal(legContext.selectedLegs.get(event.id).priceSourceId,"book-ht");
   assert.match(source,/item\.addEventListener\("click",\(\)=>toggleSelection\(event,market,book,outcome\)\)/);
   assert.match(source,/selectedLegs\.set\(event\.id,makeLeg\(event,market,book,outcome\)\)/);
   assert.match(source,/const requestPayload=\{[\s\S]*?providerEventId,internalMarketId,internalSelectionId,expectedOdds/);
@@ -155,7 +155,7 @@ test("competition grouping is unique and uses a neutral fallback instead of a fa
 });
 
 test("front cards hide bookmaker labels and operational metrics while drawer retains bookmaker comparison",()=>{
-  const render=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasVerifiedOutcome(market)");
+  const render=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasBettableOutcome(market)");
   assert.match(render,/if\(!compact\)block\.append\(el\("div","book-label"/);
   assert.match(source,/renderMarketPanel\(event,market,\{allBooks:true\}\)/);
   const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
@@ -332,7 +332,7 @@ test("background refresh is single-flight, visible-only, timed out and retains t
   const matrixSelection=extractBetween("function makeMatrixSelection(event,market,book,outcome,kind,marker)","function renderMatrixColumn(");
   assert.match(source,/function renderMatrixColumn\([\s\S]*?makeMatrixSelection\(event,market,book,outcome,kind/);
   assert.match(matrixSelection,/oddsChangeIndicator\(event,market,book,outcome\)/);
-  const panel=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasVerifiedOutcome(market)");
+  const panel=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasBettableOutcome(market)");
   assert.match(panel,/oddsChangeIndicator\(event,market,book,outcome\)/);
   assert.match(source,/refreshButton\.addEventListener\(\"click\",load\)/);
 });
