@@ -199,3 +199,18 @@ test("internal model skips only finite AH/OU lines rejected by the explicit odds
   assert.match(worker, /unpriceable,failed/);
   assert.match(worker, /failed\+\+/);
 });
+
+
+test("public live scoreboard exposes last-known Soccer v4 score and timeline without enabling live betting", async () => {
+  const app = await read("../src/app.js");
+  const frontend = await read("../../frontend/js/sportsbook-v2.js");
+  assert.match(app, /api\\/public\\/sportsbook\\/v2\\/live/);
+  assert.match(app, /sportsbook_soccer_v4_timeline_events/);
+  assert.match(app, /bettable:false/);
+  assert.match(app, /sourceAgeSeconds===null\\|\\|sourceAgeSeconds>10_800/);
+  assert.match(frontend, /fetchLiveSportsbookSnapshot/);
+  assert.match(frontend, /api\\/public\\/sportsbook\\/v2\\/live/);
+  assert.match(frontend, /event\\.liveScore/);
+  assert.match(frontend, /event\\.timeline/);
+  assert.match(frontend, /SKOR TERAKHIR/);
+});
