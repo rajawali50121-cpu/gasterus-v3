@@ -707,3 +707,69 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
 .odds-change-indicator.is-down{color:#d64b59}
 @keyframes odds-change-pulse{from{opacity:.55;transform:translateY(1px)}to{opacity:1;transform:translateY(-1px)}}
 @media(prefers-reduced-motion:reduce){.odds-change-indicator{animation:none}}
+
+
+/* Internal Soccer v4 live snapshot */
+.sb-live-score {
+  justify-self: center;
+  min-width: 72px;
+  text-align: center;
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: .04em;
+  color: var(--sb-accent, #f4c542);
+  font-variant-numeric: tabular-nums;
+}
+.sb-live-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .45rem .75rem;
+  border-top: 1px solid rgba(255,255,255,.08);
+  color: var(--sb-muted, #aeb8c5);
+  font-size: .72rem;
+}
+.sb-live-fresh,
+.sb-live-stale,
+.sb-live-betstop {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: .2rem .5rem;
+  font-size: .65rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+.sb-live-fresh {
+  color: #9be7bd;
+  background: rgba(30,150,90,.16);
+}
+.sb-live-stale {
+  color: #ffd58a;
+  background: rgba(190,125,20,.18);
+}
+.sb-live-betstop {
+  color: #ffb3b3;
+  background: rgba(190,45,45,.2);
+}
+.sb-live-timeline {
+  display: flex;
+  gap: .4rem;
+  overflow-x: auto;
+  padding: .5rem .75rem .7rem;
+  border-top: 1px solid rgba(255,255,255,.06);
+}
+.sb-live-timeline-item {
+  flex: 0 0 auto;
+  max-width: 230px;
+  padding: .3rem .5rem;
+  border-radius: .45rem;
+  background: rgba(255,255,255,.055);
+  color: var(--sb-muted, #c3ccd6);
+  font-size: .68rem;
+}
+@media (max-width: 520px) {
+  .sb-live-score { font-size: 1.1rem; min-width: 54px; }
+  .sb-live-timeline-item { max-width: 180px; }
+}
