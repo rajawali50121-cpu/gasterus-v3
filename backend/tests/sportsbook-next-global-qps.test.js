@@ -36,6 +36,6 @@ test("every enabled provider client gates each HTTP request through the shared Q
   for (const path of paths) {
     const source = await readFile(new URL(path, import.meta.url), "utf8");
     assert.match(source, /beforeRequest:\s*async\s*\(\)\s*=>/);
-    assert.match(source, /await waitFor(?:RegularV1|SoccerV4|Sportradar)RequestSlot\(redis\)/);
+    assert.match(source, /await waitFor(?:RegularV1Request|SoccerV4RequestSlot|SportradarRequestSlot)\(redis\)/);
   }
 });
