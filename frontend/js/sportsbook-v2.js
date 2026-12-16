@@ -183,7 +183,6 @@ function oddsChangeIndicator(event,market,book,outcome){
   indicator.setAttribute("aria-label",direction==="up"?"Odds naik":"Odds turun");
   return indicator;
 }
-function normalizeBookmakerName(value){return String(value??"").trim().toLowerCase();}
 function expectedOutcomeCount(market){
   const code=String(market?.marketCode||"");
   if(code==="SOCCER_1X2_3WAY")return 3;
