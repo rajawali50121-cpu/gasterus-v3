@@ -123,7 +123,7 @@ test("HT and FT makeLeg payloads retain UI keys plus internal pricing IDs",()=>{
   const ftLeg=makeLeg(event,ft,ftBook,ftBook.outcomes[0]);
   const htLeg=makeLeg(event,ht,htBook,htBook.outcomes[1]);
   assert.deepEqual(Object.keys(htLeg).slice(0,7),[
-    "providerEventId","internalMarketKey","priceSourceId","internalSelectionKey",
+    "sportEventId","internalMarketKey","priceSourceId","internalSelectionKey",
     "internalMarketId","internalSelectionId","expectedOdds"
   ]);
   assert.equal(ftLeg.internalMarketKey,"ft-1x2");
@@ -136,7 +136,7 @@ test("HT and FT makeLeg payloads retain UI keys plus internal pricing IDs",()=>{
   assert.equal(legContext.selectedLegs.get(event.id).priceSourceId,"book-ht");
   assert.match(source,/item\.addEventListener\("click",\(\)=>toggleSelection\(event,market,book,outcome\)\)/);
   assert.match(source,/selectedLegs\.set\(event\.id,makeLeg\(event,market,book,outcome\)\)/);
-  assert.match(source,/const requestPayload=\{[\s\S]*?providerEventId,internalMarketId,internalSelectionId,expectedOdds/);
+  assert.match(source,/const requestPayload=\{[\s\S]*?sportEventId,internalMarketId,internalSelectionId,expectedOdds/);
 });
 
 test("competition grouping is unique and uses a neutral fallback instead of a fake soccer league",()=>{
