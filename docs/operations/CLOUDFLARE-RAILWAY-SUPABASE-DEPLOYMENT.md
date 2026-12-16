@@ -55,9 +55,10 @@ Before pointing Railway at Supabase:
 1. Audit all backend migrations in numeric order, including duplicate prefixes, dependencies, extensions, triggers, indexes, functions, and seed/owner bootstrap behavior.
 2. Verify every production code path uses the intended schema and the same database connection.
 3. Test the complete migration chain on an isolated PostgreSQL 17 database.
-4. Use a Supabase direct connection or Session Pooler connection compatible with session-level advisory locks. Do not use transaction-mode pooling for the current migration runner, which takes a session advisory lock.
-5. Configure `DATABASE_URL` only in Railway's private service variables. Require TLS; never place the connection string in Cloudflare Pages or frontend code.
-6. Run migrations only after the reviewed migration set and recovery plan are approved. The existing Railway predeploy script automatically runs migrations, seed, owner bootstrap, and sportsbook readiness verification; understand this before the first deployment.
+4. Set `DATABASE_PROVIDER=supabase` so the backend rejects non-Supabase hosts and Supabase transaction-mode pooling. Use a Supabase direct connection or Session Pooler on port `5432`; the migration runner uses a session-level advisory lock, so transaction-mode pooling on port `6543` is incompatible.
+5. The backend now detects Supabase hosts and enables TLS with certificate verification by default. `DATABASE_SSL` may explicitly override TLS for other providers, but `DATABASE_PROVIDER=supabase` rejects TLS being disabled.
+6. Configure `DATABASE_URL` only in Railway's private service variables. Never place the connection string in Cloudflare Pages or frontend code.
+7. Run migrations only after the reviewed migration set and recovery plan are approved. The existing Railway predeploy command is `node deploy/predeploy.js`; it runs migrations, seed, owner bootstrap, schema readiness, and sportsbook readiness verification.
 
 No schema changes or production migrations are performed by this branch.
 
@@ -74,7 +75,7 @@ The Soccer v4 worker already has quota-aware polling and requires explicit quota
 
 Keep the configured non-live Soccer v4 Daily Summaries poll interval at 60 minutes. Do not infer Odds Comparison market entitlement from Soccer API access. Do not open betting on a market whose feed entitlement, mapping, freshness, or result contract is unverified.
 
-The current Soccer v4 and Odds Comparison code paths have separate quota modules. A single global 1-QPS gate across both products is still a required implementation/verification item before enabling both pollers concurrently.
+Odds Comparison, Regular V1, Soccer v4 results, and Soccer v4 timeline clients already route request admission through the same Redis-backed 1.1-second QPS reservation and shared 429 cooldown. A new unit test and Redis integration test now verify that cross-product gate. Keep Odds Comparison and Regular V1 disabled unless their separate trial entitlements are confirmed; Soccer v4 trial access does not imply Odds Comparison access.
 
 ## 5. Merge and deployment gates
 
