@@ -93,7 +93,7 @@ test("Supabase-primary migrations disable history outbox and public API grants o
 
     await client.query(`
       CREATE FUNCTION public.supabase_primary_privilege_probe_fn()
-      RETURNS integer LANGUAGE sql AS $ SELECT 1 $;
+      RETURNS integer LANGUAGE sql AS $fn$ SELECT 1 $fn$;
     `);
     const futureFunctionAccess = await client.query(`
       SELECT has_function_privilege('anon','public.supabase_primary_privilege_probe_fn()','EXECUTE') AS anon_execute,
