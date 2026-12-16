@@ -239,7 +239,7 @@ test("SBOTOP cards expose BP and B1 matrix columns with side labels outside odds
 test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
  const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
  assert.ok(card.includes("if(extras.length)"));
- assert.ok(card.includes("${extras.length} +"));
+ assert.ok(card.includes('extras.length+" +"'));
  const responsive=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
  assert.ok(responsive.includes(".betslip.is-collapsed{display:none!important}"));
  assert.ok(responsive.includes(".betslip.is-expanded{position:fixed"));
