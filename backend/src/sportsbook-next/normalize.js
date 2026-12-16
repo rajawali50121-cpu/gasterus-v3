@@ -4,6 +4,13 @@ function cleanProviderName(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+function normalizeSpecifiers(value) {
+  if (typeof value === "string") return value.trim();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+  return Object.entries(value).sort((a,b) => String(a[0]).localeCompare(String(b[0])))
+    .map(([key,item]) => `${key}=${String(item)}`).join("&");
+}
+
 function competitionMetadata(item, event) {
   const context = item?.sport_event_context ?? event?.sport_event_context ?? {};
   const competition = context.competition ?? item?.competition ?? event?.competition ?? null;
@@ -99,8 +106,10 @@ export function normalizeEventMarkets(payload, fetchedAt = new Date().toISOStrin
       }
     }
     const name = market.name ?? marketId;
+    const specifierKey = normalizeSpecifiers(market.specifiers);
+    const marketKey = `${marketId}|${name}${specifierKey ? `|${specifierKey}` : ""}`;
     return [{
-      id: marketId, key: `${marketId}|${name}`, name,
+      id: marketId, key: marketKey, name,
       specifiers: market.specifiers ?? null,
       removed: isRemoved(market.removed),
       live: typeof market.is_live === "boolean" ? market.is_live : null, books, removedBooks
