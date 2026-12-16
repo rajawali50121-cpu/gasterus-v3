@@ -372,5 +372,7 @@ test("sportsbook frontend reads live score/timeline snapshots and marks stale da
   assert.match(source, /event\.timeline/);
   assert.match(source, /SKOR TERAKHIR/);
   assert.match(source, /DATA TERTUNDA/);
+  assert.match(source, /markets:\[\]/);
+  assert.match(source, /selectedLegs\.delete\(liveEvent\.id\)/);
   assert.match(source, /if\(tab==="live"\)return events/);
 });
