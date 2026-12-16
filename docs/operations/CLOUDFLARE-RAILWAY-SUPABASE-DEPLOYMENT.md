@@ -30,17 +30,19 @@ Target topology should reuse the existing repository and its current runtime ent
 - Repository: `rajawali50121-cpu/gasterus-v3`.
 - Dockerfile: `deploy/Dockerfile`.
 - Runtime: `node deploy/launcher.js` (Dockerfile default).
-- Health endpoint: verify the API health route against the actual launcher configuration before setting Railway's healthcheck.
-- Required runtime configuration includes `DATABASE_URL`, `REDIS_URL`, and the unique secrets validated by `deploy/launcher.js`.
+- Pre-deploy command: `node deploy/predeploy.js`.
+- Healthcheck: `/healthz`, timeout 300 seconds; graceful draining: 15 seconds.
+- Required runtime configuration includes `DATABASE_URL`, `DATABASE_PROVIDER=supabase`, `REDIS_URL`, and the unique secrets validated by `deploy/launcher.js`.
 
 ### Soccer feed worker
-- Dockerfile: `deploy/Dockerfile.soccer-v4-worker`.
-- Runtime: `node backend/src/sportsbook-next/soccer-v4-worker.js`.
-- Requires the same primary PostgreSQL and Redis instances as the API, plus the Sportradar Soccer v4 key and explicit quota baseline variables.
+- Dockerfile: `deploy/Dockerfile.sportsbook-v2-worker` (existing supervisor runtime; no extra worker service is required).
+- Runtime: `node backend/src/sportsbook-next/worker-supervisor.js` (Dockerfile default).
+- Requires the same `DATABASE_URL`, `DATABASE_PROVIDER=supabase`, and `REDIS_URL` as the API, plus the Sportradar Soccer v4 key and explicit quota baseline variables.
+- The worker is monitored through Redis heartbeats; do not add a public domain solely for liveness.
 - Do not enable the feed until the account's exact trial entitlement, quota remaining, and endpoint access have been checked.
 
 ### Redis
-- One shared Redis instance is required by API/worker coordination, quota reservations, locks, and queues.
+- One shared Redis instance (existing image baseline: `redis:8.2`) is required by API/worker coordination, quota reservations, locks, and queues.
 - API and worker must use the same `REDIS_URL`.
 - Confirm that the chosen Railway plan and workspace can host it within the approved cost limit before provisioning.
 
