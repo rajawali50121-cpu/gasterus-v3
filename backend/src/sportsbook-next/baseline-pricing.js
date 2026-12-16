@@ -1,4 +1,4 @@
-import { query } from "./db.js";
+import { query } from "../db.js";
 
 const MARKET_DEFINITIONS = Object.freeze({
   "sr:market:1": { marketCode: "SOCCER_1X2_3WAY", periodCode: "FT", selections: ["HOME", "DRAW", "AWAY"] },
