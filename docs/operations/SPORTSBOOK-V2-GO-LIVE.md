@@ -105,7 +105,7 @@ FT 1X2, Asian Handicap and Totals are supported by the Prematch v2 baseline. HT 
 
 ## Current gaps — not GO-LIVE approved
 
-- The public frontend still lacks a dedicated live-score/timeline read endpoint. Soccer v4 timeline data is persisted, but the current public internal-market snapshot contains prematch fixtures only; the LIVE tab is therefore not yet a verified live scoreboard.
+- A dedicated `/api/public/sportsbook/v2/live` endpoint and display-only LIVE scoreboard now expose the last-known Soccer v4 score, source timestamp, timeline events and active betstop state. It publishes no live odds and returns `bettable=false`. The 180-minute stale threshold is visible in the UI; this is a last-known snapshot, not real-time streaming.
 - Soccer v4 timeline polling defaults to 120 minutes under the current Trial quota plan. The UI must display source freshness and must not imply real-time streaming.
 - Odds Comparison Prematch v2 and Regular v1 pollers are wired into the existing worker supervisor but remain default-off. Do not enable them until actual product entitlement, rolling quota and usage are verified in the provider account.
 - Regular v1 HT pagination remains unresolved. HT 1X2 must remain unpublished until a complete, non-overlapping date horizon is proven; a page-0 sample is not sufficient.
