@@ -131,3 +131,21 @@ test("primary sportsbook panels use canonical GASTERUS market codes, not provide
   assert.match(source, /market\??\.periodCode/);
   assert.doesNotMatch(source, /sr:market:|oddscomparison-regular-v1|providerProduct/);
 });
+
+
+test("provider market identity preserves distinct specifier lines without changing unqualified keys", () => {
+  const normalized = normalizeEventMarkets({
+    sport_event: { id: "sr:sport_event:specifiers", start_time: "2099-01-01T00:00:00Z" },
+    markets: [
+      { id: "sr:market:16", name: "Handicap", specifiers: { hcp: "-0.5" }, books: [] },
+      { id: "sr:market:16", name: "Handicap", specifiers: { hcp: "-1.0" }, books: [] },
+      { id: "sr:market:18", name: "Total", specifiers: "total=2.5", books: [] },
+      { id: "sr:market:1", name: "1X2", books: [] }
+    ]
+  });
+  assert.equal(new Set(normalized.markets.map(market => market.key)).size, 4);
+  assert.ok(normalized.markets.some(market => market.key === "sr:market:16|Handicap|hcp=-0.5"));
+  assert.ok(normalized.markets.some(market => market.key === "sr:market:16|Handicap|hcp=-1.0"));
+  assert.ok(normalized.markets.some(market => market.key === "sr:market:18|Total|total=2.5"));
+  assert.ok(normalized.markets.some(market => market.key === "sr:market:1|1X2"));
+});
