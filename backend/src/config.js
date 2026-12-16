@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bool, boundedInt, int, naturalInt, optionalSecret, requiredSecret, text, unboundedInt } from './env.js';
+import { shouldUsePostgresSsl } from './postgres-ssl.js';
 
 // Local development: muat backend/.env (gitignored) jika ada. process.loadEnvFile
 // TIDAK menimpa variabel yang sudah ada di process.env, jadi variabel produksi
@@ -24,15 +25,16 @@ const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAP
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const databaseUrl = testSecret('DATABASE_URL', 12, 'postgresql://user:pass@localhost:5432/gasterus_test');
 
 
 export const config = Object.freeze({
   nodeEnv: isProduction ? 'production' : (process.env.NODE_ENV || 'development'),
   host: process.env.HOST || '0.0.0.0',
   port: int('PORT', 8080, 1, 65535),
-  databaseUrl: testSecret('DATABASE_URL', 12, 'postgresql://user:pass@localhost:5432/gasterus_test'),
+  databaseUrl,
   redisUrl: testSecret('REDIS_URL', 12, 'redis://localhost:6379/0'),
-  databaseSsl: bool('DATABASE_SSL', false),
+  databaseSsl: shouldUsePostgresSsl(databaseUrl),
   pgPoolMax: int('PG_POOL_MAX', 15, 2, 100),
   memberProxySecret: testSecret('MEMBER_PROXY_SECRET', 32, 'test-member-proxy-secret-0123456789'),
   adminProxySecret: testSecret('ADMIN_PROXY_SECRET', 32, 'test-admin-proxy-secret-0123456789'),
