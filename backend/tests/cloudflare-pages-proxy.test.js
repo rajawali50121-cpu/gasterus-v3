@@ -60,3 +60,62 @@ test('Cloudflare Pages rejects non-HTTPS production backend origins', async t =>
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'BACKEND_URL_NOT_CONFIGURED');
 });
+
+test('Cloudflare Pages never edge-caches a public-path response requested with member credentials', async t => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  let matches = 0;
+  let puts = 0;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  });
+  globalThis.caches = { default: {
+    match: async () => { matches += 1; return null; },
+    put: async () => { puts += 1; }
+  } };
+  globalThis.fetch = async () => new Response('{"ok":true}', {
+    status: 200,
+    headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }
+  });
+
+  const response = await worker.fetch(
+    new Request('https://gasterus-v3.pages.dev/api/public/markets', {
+      headers: { authorization: 'Bearer test-token', cookie: 'member_session=test' }
+    }),
+    { BACKEND_URL: RAILWAY_BACKEND, ASSETS: { fetch: async () => new Response('asset') } }
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(matches, 0);
+  assert.equal(puts, 0);
+});
+
+test('Cloudflare Pages respects upstream private and no-store cache directives', async t => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  let puts = 0;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  });
+  globalThis.caches = { default: {
+    match: async () => null,
+    put: async () => { puts += 1; }
+  } };
+  globalThis.fetch = async () => new Response('{"ok":true}', {
+    status: 200,
+    headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' }
+  });
+
+  const response = await worker.fetch(
+    new Request('https://gasterus-v3.pages.dev/api/public/markets'),
+    { BACKEND_URL: RAILWAY_BACKEND, ASSETS: { fetch: async () => new Response('asset') } }
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(puts, 0);
+});
