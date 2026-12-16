@@ -12,7 +12,7 @@ export const pool = new Pool({
   max: config.pgPoolMax,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
-  ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined,
+  ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
   application_name: 'gasterus-core'
 });
 pool.on('error', error => logger.error('Unexpected PostgreSQL pool error', { error: error.message }));
