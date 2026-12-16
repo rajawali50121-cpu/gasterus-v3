@@ -330,8 +330,11 @@ function normalizePricingEvidence(value, actorType) {
   assert(["ODDS_COMPARISON_PREMATCH_V2","ODDS_COMPARISON_REGULAR_V1"].includes(source),
     400,"Sumber baseline odds tidak dikenal.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
   const timestamp=Date.parse(String(value.sourceUpdatedAt||""));
+  const validUntil=Date.parse(String(value.validUntil||""));
   assert(Number.isFinite(timestamp) && timestamp<=Date.now()+60_000,
     400,"Waktu sumber baseline tidak valid.","INTERNAL_PRICING_EVIDENCE_TIMESTAMP_INVALID");
+  assert(Number.isFinite(validUntil) && validUntil>timestamp && validUntil>Date.now()+30_000,
+    409,"Baseline sumber sudah kedaluwarsa.","INTERNAL_BASELINE_STALE");
   const bookCount=Number(value.bookCount);
   assert(Number.isSafeInteger(bookCount)&&bookCount>=1&&bookCount<=1000,
     400,"Jumlah sumber pembanding tidak valid.","INTERNAL_PRICING_EVIDENCE_BOOK_COUNT_INVALID");
@@ -345,6 +348,7 @@ function normalizePricingEvidence(value, actorType) {
   return {
     source,
     sourceUpdatedAt:new Date(timestamp).toISOString(),
+    validUntil:new Date(validUntil).toISOString(),
     providerMarketKeys:[...new Set(providerMarketKeys)],
     bookCount,
     modelBlendBps
@@ -392,6 +396,13 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   const expirySeconds=Number(input.expirySeconds??300);
   assert(Number.isSafeInteger(expirySeconds)&&expirySeconds>=30&&expirySeconds<=900,400,
     "Masa berlaku odds harus 30–900 detik.","INTERNAL_ODDS_EXPIRY_INVALID");
+  const pricingNow=Date.now();
+  const requestedExpiryAt=pricingNow+expirySeconds*1000;
+  const sourceExpiryAt=pricingEvidence?Date.parse(pricingEvidence.validUntil):Number.POSITIVE_INFINITY;
+  const effectiveExpiryAt=Math.min(requestedExpiryAt,sourceExpiryAt);
+  assert(effectiveExpiryAt>=pricingNow+30_000,409,
+    "Baseline odds sudah melewati batas kesegaran sumber.","INTERNAL_BASELINE_STALE");
+  const effectiveOddsExpiresAt=new Date(effectiveExpiryAt);
   return tx(async client=>{
     const event=await client.query(`
       SELECT provider_event_id,sport_id,event_status,scheduled_at,
@@ -453,16 +464,16 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       await client.query(`
         UPDATE sportsbook_internal_markets
         SET margin_bps=$2,status='ACTIVE',odds_origin=$4,version=version+1,
-            odds_expires_at=now()+($3::text||' seconds')::interval,updated_at=now()
+            odds_expires_at=$3::timestamptz,updated_at=now()
         WHERE id=$1
-      `,[marketId,normalized.marginBps,expirySeconds,oddsOrigin]);
+      `,[marketId,normalized.marginBps,effectiveOddsExpiresAt,oddsOrigin]);
     }else{
       await client.query(`
         INSERT INTO sportsbook_internal_markets(
           id,provider_event_id,market_code,period_code,line_value,margin_bps,status,odds_origin,odds_expires_at
-        ) VALUES($1,$2,$3,$4,$5,$6,'ACTIVE',$7,now()+($8::text||' seconds')::interval)
+        ) VALUES($1,$2,$3,$4,$5,$6,'ACTIVE',$7,$8::timestamptz)
       `,[marketId,providerEventId,normalized.marketCode,normalized.periodCode,
-        normalized.lineValue,normalized.marginBps,oddsOrigin,expirySeconds]);
+        normalized.lineValue,normalized.marginBps,oddsOrigin,effectiveOddsExpiresAt]);
     }
     const beforeRows=await client.query(`
       SELECT id,selection_code,odds_decimal::text,fair_probability::text,adjusted_probability::text,status
@@ -528,7 +539,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
     return {
       marketId,providerEventId,marketCode:normalized.marketCode,periodCode:normalized.periodCode,
       lineValue:normalized.lineValue,marginBps:normalized.marginBps,pricingEvidence,
-      oddsExpiresAt:new Date(Date.now()+expirySeconds*1000).toISOString(),
+      oddsExpiresAt:effectiveOddsExpiresAt.toISOString(),
       selections:balanced.map(row=>({...row,internalSelectionId:idByCode.get(row.key)}))
     };
   });
