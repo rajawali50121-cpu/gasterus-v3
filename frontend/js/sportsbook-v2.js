@@ -835,6 +835,7 @@ async function refreshSnapshot({background=false}={}){
       for(const liveEvent of liveSnapshot.events){
         const existing=eventMap.get(liveEvent.id);
         eventMap.set(liveEvent.id,{...(existing||{}),...liveEvent,markets:[]});
+        selectedLegs.delete(liveEvent.id);
       }
       allEvents=[...eventMap.values()];
       const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>isValidOdds(outcome.oddsDecimal)))).length,0);
