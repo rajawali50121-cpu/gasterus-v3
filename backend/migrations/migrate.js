@@ -15,6 +15,20 @@ function unwrapTransaction(sql) {
 
 const client = await pool.connect();
 try {
+  if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
+    const runtime = await client.query(`
+      SELECT current_setting('server_version_num')::integer AS version_num,
+             COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()), false) AS ssl
+    `);
+    const versionNum = Number(runtime.rows[0]?.version_num);
+    if (!Number.isSafeInteger(versionNum) || Math.floor(versionNum / 10000) !== 17) {
+      throw new Error("Supabase migration target must run PostgreSQL 17");
+    }
+    if (runtime.rows[0]?.ssl !== true) {
+      throw new Error("Supabase migration connection must use verified TLS");
+    }
+  }
+
   await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockName]);
 
   for (const file of files) {
