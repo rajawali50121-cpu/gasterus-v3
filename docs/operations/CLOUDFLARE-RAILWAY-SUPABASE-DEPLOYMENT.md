@@ -1,0 +1,94 @@
+# GASTERUS Deployment Baseline: Cloudflare, Railway, Supabase
+
+Status: implementation baseline only. This document does not authorize a production deployment.
+
+## 1. Cloudflare Pages
+
+The repository already contains a Pages Advanced Mode worker at `frontend/_worker.js`. Do not create a second gateway Worker or replace it with a separate Pages Function without a demonstrated need.
+
+Configure the existing Pages project as follows:
+
+- Production branch: `master` until the reviewed deployment branch is merged.
+- Root directory: `frontend`.
+- Build command: none (the frontend is currently static HTML/CSS/JS).
+- Build output directory: `.`.
+- Advanced Mode: keep `frontend/_worker.js` at the output root.
+- Required environment binding for both Preview and Production: `BACKEND_URL=https://<new-railway-api-domain>`.
+- Do not put Supabase credentials, Sportradar keys, or Railway secrets in Pages variables or browser-visible frontend variables.
+
+The Pages worker proxies API/member/admin paths to `BACKEND_URL`; static assets continue through `env.ASSETS`. It only caches the explicitly allow-listed public GET endpoints. Member, admin, betting, quote, cashout, settlement, and internal paths must remain uncached.
+
+The worker now fails closed with HTTP 503 if `BACKEND_URL` is missing or is not a valid HTTPS origin (localhost is permitted for local development). There is deliberately no fallback to the old Railway production hostname.
+
+## 2. Railway project in the new account
+
+The new Railway account/workspace must be connected and selected before provisioning. No project or service is created by this branch.
+
+Target topology should reuse the existing repository and its current runtime entrypoints:
+
+### API service
+- Repository: `rajawali50121-cpu/gasterus-v3`.
+- Dockerfile: `deploy/Dockerfile`.
+- Runtime: `node deploy/launcher.js` (Dockerfile default).
+- Health endpoint: verify the API health route against the actual launcher configuration before setting Railway's healthcheck.
+- Required runtime configuration includes `DATABASE_URL`, `REDIS_URL`, and the unique secrets validated by `deploy/launcher.js`.
+
+### Soccer feed worker
+- Dockerfile: `deploy/Dockerfile.soccer-v4-worker`.
+- Runtime: `node backend/src/sportsbook-next/soccer-v4-worker.js`.
+- Requires the same primary PostgreSQL and Redis instances as the API, plus the Sportradar Soccer v4 key and explicit quota baseline variables.
+- Do not enable the feed until the account's exact trial entitlement, quota remaining, and endpoint access have been checked.
+
+### Redis
+- One shared Redis instance is required by API/worker coordination, quota reservations, locks, and queues.
+- API and worker must use the same `REDIS_URL`.
+- Confirm that the chosen Railway plan and workspace can host it within the approved cost limit before provisioning.
+
+Do not add more Railway services merely to mirror folders or code modules. A process split is justified only where the existing entrypoints and resource isolation require it.
+
+## 3. Supabase PostgreSQL primary database
+
+The application currently uses node-postgres and reads `DATABASE_URL`; the visible Supabase integration in the existing code is member-history synchronization, not proof that the full application has already migrated to Supabase.
+
+Before pointing Railway at Supabase:
+
+1. Audit all backend migrations in numeric order, including duplicate prefixes, dependencies, extensions, triggers, indexes, functions, and seed/owner bootstrap behavior.
+2. Verify every production code path uses the intended schema and the same database connection.
+3. Test the complete migration chain on an isolated PostgreSQL 17 database.
+4. Use a Supabase direct connection or Session Pooler connection compatible with session-level advisory locks. Do not use transaction-mode pooling for the current migration runner, which takes a session advisory lock.
+5. Configure `DATABASE_URL` only in Railway's private service variables. Require TLS; never place the connection string in Cloudflare Pages or frontend code.
+6. Run migrations only after the reviewed migration set and recovery plan are approved. The existing Railway predeploy script automatically runs migrations, seed, owner bootstrap, and sportsbook readiness verification; understand this before the first deployment.
+
+No schema changes or production migrations are performed by this branch.
+
+## 4. Sportradar Free Trial controls
+
+The Soccer v4 worker already has quota-aware polling and requires explicit quota values when enabled. Set and verify, from the actual provider dashboard/contract:
+
+- `SPORTRADAR_SOCCER_ENABLED`
+- `SPORTRADAR_SOCCER_API_KEY`
+- `SPORTRADAR_SOCCER_ACCESS_LEVEL=trial`
+- `SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS`
+- `SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE`
+- `SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED=true` only after checking the provider usage report when a key is shared with another product.
+
+Keep the configured non-live Soccer v4 Daily Summaries poll interval at 60 minutes. Do not infer Odds Comparison market entitlement from Soccer API access. Do not open betting on a market whose feed entitlement, mapping, freshness, or result contract is unverified.
+
+The current Soccer v4 and Odds Comparison code paths have separate quota modules. A single global 1-QPS gate across both products is still a required implementation/verification item before enabling both pollers concurrently.
+
+## 5. Merge and deployment gates
+
+This branch is not ready to merge or deploy until all of the following are evidenced:
+
+- Cloudflare Pages worker tests pass, including missing/invalid backend origin cases.
+- Full backend test suite and syntax checks pass on the branch.
+- CI is green.
+- Supabase migration compatibility and RLS/security audit are complete.
+- API and worker use the same Supabase database and Redis instances.
+- Global Sportradar 1-QPS coordination is implemented across all active Sportradar products.
+- Trial endpoint and market entitlements are verified.
+- Settlement concurrency, duplicate delivery, rollback/void, and Asian Handicap quarter-line tests pass.
+- New Railway account/workspace and cost boundary are confirmed.
+- A deployment and rollback checklist is reviewed.
+
+Never merge, deploy, change DNS, or run production migrations solely because this document exists.
