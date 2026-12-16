@@ -28,3 +28,20 @@ test("Supabase schema readiness verifies PostgreSQL 17, TLS and all expected bac
   assert.match(source, /const missing = expected\.filter/);
   assert.match(source, /Missing database migrations/);
 });
+
+test("Supabase primary migration runner disables the redundant Railway-to-Supabase outbox triggers", async () => {
+  const source = await readFile(new URL("../migrations/migrate.js", import.meta.url), "utf8");
+  assert.match(source, /DATABASE_PROVIDER \|\| ""\)\.trim\(\)\.toLowerCase\(\) === "supabase"/);
+  for (const trigger of [
+    "supabase_member_history_sportsbook_ticket",
+    "supabase_member_history_settlement_revision",
+    "supabase_member_history_ledger_transaction",
+    "supabase_member_history_wallet_request",
+    "supabase_member_history_money_event",
+    "supabase_member_history_legacy_bet_order"
+  ]) {
+    assert.match(source, new RegExp(`DROP TRIGGER IF EXISTS ${trigger}`));
+  }
+  const projection = await readFile(new URL("../src/supabase-member-history.js", import.meta.url), "utf8");
+  assert.match(projection, /!isSupabasePrimaryDatabase\(\)/);
+});
