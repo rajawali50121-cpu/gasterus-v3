@@ -59,6 +59,7 @@ Before pointing Railway at Supabase:
 5. The backend now detects Supabase hosts and enables TLS with certificate verification by default. `DATABASE_SSL` may explicitly override TLS for other providers, but `DATABASE_PROVIDER=supabase` rejects TLS being disabled.
 6. Configure `DATABASE_URL` only in Railway's private service variables. Never place the connection string in Cloudflare Pages or frontend code.
 7. Run migrations only after the reviewed migration set and recovery plan are approved. The existing Railway predeploy command is `node deploy/predeploy.js`; it runs migrations, seed, owner bootstrap, schema readiness, and sportsbook readiness verification.
+8. Do not enable `SUPABASE_MEMBER_HISTORY_SYNC_ENABLED` or `SUPABASE_MEMBER_HISTORY_READS_ENABLED` for Supabase-primary mode. Migration 068 disables the old cross-database outbox triggers and the API reads member history directly from the primary operational tables.
 
 No schema changes or production migrations are performed by this branch.
 
