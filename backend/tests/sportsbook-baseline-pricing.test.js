@@ -37,6 +37,7 @@ test("FT 1X2 baseline de-vigs complete bookmaker books and aggregates fair proba
   assert.equal(baseline.periodCode, "FT");
   assert.equal(baseline.lineValue, null);
   assert.equal(baseline.bookCount, 2);
+  assert.equal(Date.parse(baseline.validUntil), Date.parse(timestamp) + 6 * 60 * 60 * 1000);
   assert.deepEqual(baseline.selections.map(item => item.selectionCode), ["HOME", "DRAW", "AWAY"]);
   assert.ok(Math.abs(baseline.selections.reduce((sum, item) => sum + item.fairProbability, 0) - 1) < 1e-12);
 });
@@ -85,6 +86,7 @@ test("Regular v1 market 102 maps to HT 1X2 with its own freshness window", () =>
   assert.equal(baseline.periodCode, "HT");
   assert.equal(baseline.marketCode, "SOCCER_1X2_3WAY");
   assert.equal(baseline.source, "ODDS_COMPARISON_REGULAR_V1");
+  assert.equal(Date.parse(baseline.validUntil), Date.parse(oldTimestamp) + 78 * 60 * 60 * 1000);
 });
 
 test("stale FT prices, incomplete books and unsupported provider markets fail closed", () => {
