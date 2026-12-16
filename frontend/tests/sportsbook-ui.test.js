@@ -27,8 +27,8 @@ const legContext={
 };
 vm.runInNewContext(`${legCode};${toggleCode};globalThis.makeLeg=makeLeg;globalThis.toggleSelection=toggleSelection;`,legContext);
 const makeLeg=legContext.makeLeg;
-const ft={id:"sr:market:1",key:"ft-1x2"};
-const ht={id:"102",key:"ht-1x2",providerProduct:"oddscomparison-regular-v1",periodCode:"HT"};
+const ft={id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",key:"ft-1x2",periodCode:"FT"};
+const ht={id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",key:"ht-1x2",,periodCode:"HT"};
 const outcomes=(prefix,prices=[2.1,3.2,3.5])=>["home","draw","away"].map((type,index)=>({
   type,selectionKey:`${prefix}-${type}`,oddsDecimal:prices[index],bettable:true
 }));
@@ -79,7 +79,7 @@ test("incomplete 1X2 outcome sets are not selected ahead of a complete bookmaker
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
 });
 test("AH and Totals require a complete same-line pair",()=>{
-  const ah={id:"sr:market:16",books:[]};
+  const ah={id:"SOCCER_ASIAN_HANDICAP_2WAY",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",books:[]};
   const ahSameLine=book("pinnacle","ah-same");
   ahSameLine.outcomes=[
     {type:"home",line:-0.5,oddsDecimal:1.95,bettable:true},
@@ -93,7 +93,7 @@ test("AH and Totals require a complete same-line pair",()=>{
   assert.equal(helpers.hasCompleteOutcomes(ahSameLine,ah),true);
   assert.equal(helpers.hasCompleteOutcomes(ahDifferentLine,ah),false);
   assert.equal(helpers.selectPrimaryBook({...ah,books:[ahDifferentLine,ahSameLine]}).id,"ah-same");
-  const totals={id:"sr:market:18",books:[]};
+  const totals={id:"SOCCER_TOTALS_2WAY",marketCode:"SOCCER_TOTALS_2WAY",books:[]};
   const totalsDifferentLine=book("pinnacle","totals-different");
   totalsDifferentLine.outcomes=[
     {type:"over",line:2.5,oddsDecimal:1.95,bettable:true},
@@ -114,7 +114,7 @@ test("invalid numeric odds are rejected and the next complete priority book is s
   const incomplete=book("pinnacle","incomplete",[2.05,3.1,NaN]);
   assert.equal(helpers.selectPrimaryBook({...ft,books:[incomplete]}),null);
   assert.match(source,/Harga belum lengkap/);
-  assert.match(source,/marketFilterSelect\?\.value!=="verified"\|\|expectedOutcomeCount\(market\)>0\|\|marketHasVerifiedOutcome\(market\)/);
+  assert.match(source,/marketFilterSelect\?\.value!=="bettable"\|\|expectedOutcomeCount\(market\)>0\|\|marketHasVerifiedOutcome\(market\)/);
   assert.match(source,/group\.events\.forEach\(event=>list\.append\(renderEvent\(event\)\)\)/);
 });
 
@@ -165,14 +165,14 @@ test("front cards hide bookmaker labels and operational metrics while drawer ret
 });
 
 test("Asian grid uses compact 1X2, handicap and totals labels with explicit FT/HT selection",()=>{
-  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:1"},{type:"home"}),"1");
-  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:1"},{type:"draw"}),"X");
-  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:1"},{type:"away"}),"2");
-  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:18"},{type:"over"}),"O");
-  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:18"},{type:"under"}),"U");
-  assert.equal(helpers.compactOutcomeLabel({id:"sr:market:16"},{type:"home"}),"H");
-  assert.equal(helpers.marketPeriod({id:"102",providerProduct:"oddscomparison-regular-v1"}),"HT");
-  assert.equal(helpers.marketPeriod({id:"sr:market:1",periodCode:"FT"}),"FT");
+  assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY"},{type:"home"}),"1");
+  assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY"},{type:"draw"}),"X");
+  assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY"},{type:"away"}),"2");
+  assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_TOTALS_2WAY",marketCode:"SOCCER_TOTALS_2WAY"},{type:"over"}),"O");
+  assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_TOTALS_2WAY",marketCode:"SOCCER_TOTALS_2WAY"},{type:"under"}),"U");
+  assert.equal(helpers.compactOutcomeLabel({id:"SOCCER_ASIAN_HANDICAP_2WAY",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY"},{type:"home"}),"H");
+  assert.equal(helpers.marketPeriod({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",}),"HT");
+  assert.equal(helpers.marketPeriod({id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",periodCode:"FT"}),"FT");
   assert.ok(source.includes('const columns=["hdp","ou","1x2"]'));
   assert.match(source,/periodFilterSelect\?\.addEventListener\("change",\(\)=>\{renderEventList\(\);updateTabCounts\(\);\}\)/);
 });
@@ -190,11 +190,11 @@ test("390px layout prevents line wrapping and uses bounded two-zone grid tracks"
 
 test("FT+HT markets stay on one event card and an unmatched HT-only event remains renderable",()=>{
   const merged={id:"sr:sport_event:123",competition:"England · Premier League",competitionId:"sr:competition:17",markets:[
-    {id:"sr:market:1",periodCode:"FT"},
-    {id:"102",periodCode:"HT",providerProduct:"oddscomparison-regular-v1"}
+    {id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",periodCode:"FT"},
+    {id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",periodCode:"HT",}
   ]};
   const htOnly={id:"sr:sport_event:999",competition:"Indonesia · National Cup",competitionId:"sr:tournament:8",markets:[
-    {id:"102",periodCode:"HT",providerProduct:"oddscomparison-regular-v1"}
+    {id:"SOCCER_1X2_3WAY",marketCode:"SOCCER_1X2_3WAY",periodCode:"HT",}
   ]};
   const groups=helpers.groupEventsByCompetition([merged,htOnly]);
   assert.equal(groups.reduce((count,group)=>count+group.events.length,0),2);
@@ -252,7 +252,7 @@ test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
 test("HT-only events are excluded from all-period main tabs and included by HT filter",()=>{
   const periodCode=extractBetween("function hasPeriodBlock(event,period)","function outcomeSide(outcome,kind)");
   const filterCode=extractBetween("function eventsMatchingPeriod(events,period,tab=","function updateTabCounts()");
-  const context={...helpers,marketKind:market=>market.id==="102"?"1x2":market.id==="sr:market:1"?"1x2":null,
+  const context={...helpers,marketKind:market=>market.marketCode==="SOCCER_1X2_3WAY"?"1x2":market.marketCode==="SOCCER_1X2_3WAY"?"1x2":null,
     primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
     outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";"+filterCode+";({hasPeriodBlock,hasFullTimeBlock,eventsMatchingPeriod})",context);
@@ -269,7 +269,7 @@ test("DNB-only market cannot satisfy hasFullTimeBlock",()=>{
   const context={...helpers,primaryMarketBook:market=>helpers.selectPrimaryBook(market),lineGroups:()=>[],
     outcomeSide:outcome=>["home","draw","away"].includes(outcome.type)?outcome.type:null};
   const fns=vm.runInNewContext(periodCode+";({hasFullTimeBlock})",context);
-  const dnbOnly={markets:[{id:"sr:market:11",books:[book("pinnacle","dnb")]}]};
+  const dnbOnly={markets:[{id:"UNSUPPORTED",marketCode:"UNSUPPORTED",books:[book("pinnacle","dnb")]}]};
   assert.equal(fns.hasFullTimeBlock(dnbOnly),false);
 });
 test("event ordering remains popular-league grouping followed by kickoff time",()=>{
