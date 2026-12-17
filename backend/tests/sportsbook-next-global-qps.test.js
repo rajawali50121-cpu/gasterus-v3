@@ -5,7 +5,7 @@ import { waitForSportradarRequestSlot, __qps } from "../src/sportsbook-next/quot
 import { waitForRegularV1Request } from "../src/sportsbook-next/regular-v1-quota.js";
 import { waitForSoccerV4RequestSlot } from "../src/sportsbook-next/soccer-v4-quota.js";
 
-test("Odds Comparison, Regular v1 and Soccer v4 reserve from the same distributed QPS keys", async () => {
+test("retained Sportradar feeds reserve from the same distributed QPS keys", async () => {
   const calls = [];
   const redis = {
     eval: async (script, options) => {
@@ -28,7 +28,6 @@ test("Odds Comparison, Regular v1 and Soccer v4 reserve from the same distribute
 
 test("every enabled provider client gates each HTTP request through the shared QPS scheduler", async () => {
   const paths = [
-    "../src/sportsbook-next/worker.js",
     "../src/sportsbook-next/regular-v1-worker.js",
     "../src/sportsbook-next/soccer-v4-worker.js",
     "../src/sportsbook-next/soccer-v4-fixture-worker.js"

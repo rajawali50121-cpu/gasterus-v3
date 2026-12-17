@@ -730,7 +730,7 @@ test("the production worker supervisor launches only current trial and internal 
   assert.equal(source.includes("SPORTSBOOK_INTERNAL_MODEL_ENABLED"),true);
   const image=fileURLToPath(new URL("../../deploy/Dockerfile.sportsbook-v2-worker",import.meta.url));
   const dockerfile=await readFile(image,"utf8");
-  assert.doesNotMatch(dockerfile,/SPORTRADAR_ODDS_ENABLED|sportsbook-next\\/worker\\.js/);
+  assert.doesNotMatch(dockerfile,/SPORTRADAR_ODDS_ENABLED|sportsbook-next\/worker\.js/);
   assert.match(dockerfile,/SPORTRADAR_REGULAR_ENABLED=false/);
 });
 test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
