@@ -5,12 +5,17 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v2";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
 const shutdown=new AbortController();
 let stopping=false;
+let latestCycleStatus=null;
+let cycleInProgress=false;
+let heartbeatTimer=null;
+let heartbeatWriteInFlight=false;
 
 const parseJson=value=>{
   if(value&&typeof value==="object")return value;
@@ -221,10 +226,24 @@ async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
   };
 }
 
+async function refreshHeartbeat(){
+  if(heartbeatWriteInFlight||stopping)return;
+  heartbeatWriteInFlight=true;
+  try{
+    await writeInternalModelHeartbeat(redis,latestCycleStatus,{
+      now:Date.now(),
+      cycleInProgress
+    });
+  }finally{
+    heartbeatWriteInFlight=false;
+  }
+}
+
 async function runCycle(){
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:4*60*1000});
   if(!locked)return {skipped:"another internal model worker owns the lease"};
+  cycleInProgress=true;
   try{
     const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
     const published=await publishMarkets({
@@ -237,18 +256,27 @@ async function runCycle(){
       completedAt:new Date().toISOString(),
       resultSync,published
     };
-    await redis.set(STATUS_KEY,JSON.stringify(status),{EX:15*60});
-    await redis.set(HEARTBEAT_KEY,status.completedAt,{EX:15*60});
+    latestCycleStatus=status;
+    await refreshHeartbeat();
     return status;
   }finally{
+    cycleInProgress=false;
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",{
       keys:[LOCK_KEY],arguments:[token]
     });
+    await refreshHeartbeat().catch(error=>logger.warn("Internal model heartbeat refresh failed",{code:error?.code||"INTERNAL_MODEL_HEARTBEAT_FAILED"}));
   }
 }
 
 async function main(){
   await connectRedis();
+  const previousStatus=parseJson(await redis.get(STATUS_KEY));
+  latestCycleStatus=previousStatus&&typeof previousStatus==="object"?previousStatus:null;
+  await refreshHeartbeat();
+  heartbeatTimer=setInterval(()=>{
+    void refreshHeartbeat().catch(error=>logger.warn("Internal model heartbeat refresh failed",{code:error?.code||"INTERNAL_MODEL_HEARTBEAT_FAILED"}));
+  },60_000);
+  heartbeatTimer.unref?.();
   const intervalMs=safeInt("SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",300,60,900)*1000;
   logger.info("GASTERUS internal Soccer Elo/Poisson model worker started",{
     intervalSeconds:intervalMs/1000,
@@ -262,10 +290,12 @@ async function main(){
       logger.error("GASTERUS internal model cycle failed",{
         code:error?.code||error?.message||"INTERNAL_MODEL_CYCLE_FAILED"
       });
-      await redis.set(STATUS_KEY,JSON.stringify({
+      latestCycleStatus={
         healthy:false,completedAt:new Date().toISOString(),
         errorCode:error?.code||"INTERNAL_MODEL_CYCLE_FAILED"
-      }),{EX:15*60}).catch(()=>{});
+      };
+      cycleInProgress=false;
+      await refreshHeartbeat().catch(()=>{});
     }
     await sleep(intervalMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
@@ -275,4 +305,4 @@ process.once("SIGINT",()=>{stopping=true;shutdown.abort();});
 main().catch(error=>{
   logger.error("GASTERUS internal model worker failed to start",{code:error?.code||"INTERNAL_MODEL_WORKER_START_FAILED"});
   process.exitCode=1;
-}).finally(async()=>{await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});});
+}).finally(async()=>{if(heartbeatTimer)clearInterval(heartbeatTimer);await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});});
