@@ -25,3 +25,18 @@ export async function writeInternalModelHeartbeat(redis, lastCycleStatus, {
   await redis.set(HEARTBEAT_KEY, heartbeatAt, { EX: HEARTBEAT_TTL_SECONDS });
   return status;
 }
+
+export function recoverInternalModelStatus(row) {
+  const freshMarkets = Number(row?.fresh_markets);
+  const completedAt = Date.parse(String(row?.last_updated_at || ""));
+  if (!Number.isSafeInteger(freshMarkets) || freshMarkets < 1 || !Number.isFinite(completedAt)) {
+    return null;
+  }
+  return {
+    healthy: true,
+    lastCycleHealthy: true,
+    completedAt: new Date(completedAt).toISOString(),
+    published: { markets: freshMarkets, failed: 0 },
+    recoveredFromDatabase: true
+  };
+}
