@@ -17,7 +17,8 @@ test("refreshes status and heartbeat every pulse while a healthy model cycle is 
   const redis = fakeRedis();
   const now = Date.parse("2026-12-17T12:00:00.000Z");
   const previous = {
-    healthy: true,
+    healthy: false,
+    lastCycleHealthy: true,
     completedAt: "2026-12-17T11:25:00.000Z",
     published: { markets: 500, failed: 0 }
   };
@@ -42,7 +43,8 @@ test("refreshes status and heartbeat every pulse while a healthy model cycle is 
 test("does not keep a completed but stale model cycle healthy when no cycle is running", async () => {
   const redis = fakeRedis();
   const status = await writeInternalModelHeartbeat(redis, {
-    healthy: true,
+    healthy: false,
+    lastCycleHealthy: true,
     completedAt: "2026-12-17T11:40:00.000Z"
   }, {
     now: Date.parse("2026-12-17T12:00:00.000Z"),
