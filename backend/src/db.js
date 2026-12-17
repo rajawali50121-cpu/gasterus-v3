@@ -2,22 +2,22 @@ import pg from 'pg';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { configurePostgresTypeParsers } from './postgres-types.js';
-import { shouldUsePostgresSsl, assertSupabaseSessionConnection } from './postgres-ssl.js';
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString } from './postgres-ssl.js';
 const { Pool, types } = pg;
 // BIGINT values are safe here because all configured limits remain below Number.MAX_SAFE_INTEGER.
 types.setTypeParser(20, value => Number(value));
 // Keep PostgreSQL DATE values as YYYY-MM-DD strings. DATE is a calendar value, not an instant.
 configurePostgresTypeParsers(types);
-const connectionString = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
-if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
-  assertSupabaseSessionConnection(connectionString);
-}
+const databaseProvider = String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase();
+const rawConnectionString = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
+if (databaseProvider === "supabase") assertSupabaseSessionConnection(rawConnectionString);
+const connectionString = normalizeSupabasePgConnectionString(rawConnectionString, databaseProvider);
 export const pool = new Pool({
   connectionString,
   max: config.pgPoolMax,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
-  ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined,
+  ...(databaseProvider === 'supabase' ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }),
   application_name: 'gasterus-core'
 });
 pool.on('error', error => logger.error('Unexpected PostgreSQL pool error', { error: error.message }));
