@@ -270,9 +270,16 @@ async function main(){
     callsPerCycle:config.maxCallsPerCycle
   });
   while(!stopping){
-    try{const status=await runCycle(config,client);logger.info("Soccer v4 fixture/timeline cycle",status);}
-    catch(error){logger.warn("Soccer v4 fixture/timeline cycle failed safely",{code:error?.code||"SOCCER_V4_FIXTURE_FEED_FAILED",retryAfter:error?.retryAfter||null});}
-    await sleep(pollMs,undefined,{signal:shutdown.signal}).catch(()=>{});
+    let nextPollMs=pollMs;
+    try{
+      const status=await runCycle(config,client);
+      logger.info("Soccer v4 fixture/timeline cycle",status);
+      if(status?.skipped)nextPollMs=30_000;
+      else if(status?.complete===false)nextPollMs=60_000;
+    }catch(error){
+      logger.warn("Soccer v4 fixture/timeline cycle failed safely",{code:error?.code||"SOCCER_V4_FIXTURE_FEED_FAILED",retryAfter:error?.retryAfter||null});
+    }
+    await sleep(nextPollMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
 }
 process.once("SIGTERM",()=>{stopping=true;shutdown.abort();});
