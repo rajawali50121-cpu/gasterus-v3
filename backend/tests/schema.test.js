@@ -24,6 +24,7 @@ const internal=await read("../src/sportsbook-next/internal-market-service.js");
 const model=await read("../src/sportsbook-next/internal-model-worker.js");
 const supervisor=await read("../src/sportsbook-next/worker-supervisor.js");
 const settlementService=await read("../src/sportsbook-next/settlement-service.js");
+const verifier=await read("../migrations/verify-sportsbook-v2-go-live.js");
 
 test("platform schema preserves PostgreSQL ledger and approval controls",()=>{
   for(const token of ["ledger_accounts","ledger_transactions","ledger_entries","approval_requests","approved_by <> requested_by","prevent_audit_mutation"])assert.ok(platform.includes(token),token);
@@ -92,4 +93,9 @@ test("worker supervisor launches only retained feeds and in-house services",()=>
 });
 test("settlement remains row-locked, idempotent and ledger-backed",()=>{
   for(const token of ["FOR UPDATE OF t SKIP LOCKED","evaluateSoccerMarketLeg","calculateTicketPayout","SPORTSBOOK_HOLD","SPORTSBOOK_RISK_RESERVE","postSystemTransfer","postTransfer"])assert.ok(settlementService.includes(token),token);
+});
+
+test("go-live verifier checks internal schema without provider odds mapping prerequisites",()=>{
+  for(const token of ["sportsbook_internal_markets","sportsbook_internal_selections","sportsbook_internal_exposure","sportsbook_v2_result_review_events"])assert.ok(verifier.includes(token),token);
+  assert.doesNotMatch(verifier,/oddscomparison-prematch|SPORTRADAR_ODDS_ENABLED|provider_market_mappings/i);
 });

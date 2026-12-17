@@ -17,6 +17,48 @@ function safeProviderMessage(body, apiKey) {
   return message.slice(0, 240) || null;
 }
 
+export function summarizeRegularV1MarketCoverage(payload) {
+  const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
+  const outcomeCounts = { home:0, draw:0, away:0 };
+  let htEventCount = 0;
+  let htMarketCount = 0;
+  let htBookCount = 0;
+  let htCompleteBookCount = 0;
+
+  for (const event of events) {
+    const markets = Array.isArray(event?.markets) ? event.markets : [];
+    let hasHtMarket = false;
+    for (const market of markets) {
+      if (Number(market?.odds_type_id) !== 102 ||
+          market?.name !== "1x2_half_time" ||
+          market?.removed === true ||
+          String(market?.removed || "").trim().toLowerCase() === "true") continue;
+      hasHtMarket = true;
+      htMarketCount += 1;
+      for (const book of Array.isArray(market.books) ? market.books : []) {
+        if (!book || book.removed === true ||
+            String(book.removed || "").trim().toLowerCase() === "true") continue;
+        htBookCount += 1;
+        const validOutcomes = new Set();
+        for (const outcome of Array.isArray(book.outcomes) ? book.outcomes : []) {
+          if (!outcome || outcome.removed === true ||
+              String(outcome.removed || "").trim().toLowerCase() === "true" ||
+              !Number.isFinite(Number(outcome.odds)) || Number(outcome.odds) <= 1) continue;
+          const type = String(outcome.type || "").toLowerCase();
+          if (Object.hasOwn(outcomeCounts, type)) {
+            outcomeCounts[type] += 1;
+            validOutcomes.add(type);
+          }
+        }
+        if (validOutcomes.size === 3) htCompleteBookCount += 1;
+      }
+    }
+    if (hasHtMarket) htEventCount += 1;
+  }
+
+  return { eventCount:events.length, htEventCount, htMarketCount, htBookCount, htCompleteBookCount, htOutcomeCounts:outcomeCounts };
+}
+
 function decodeXmlValue(value) {
   return String(value ?? "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_match, entity) => {
     const normalized = entity.toLowerCase();

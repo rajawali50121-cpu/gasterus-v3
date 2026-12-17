@@ -2,6 +2,7 @@ import { query } from "../db.js";
 import { AppError, assert } from "../errors.js";
 
 const MAX_LEGS = 10;
+const ODDS_SCALE = 1_000_000n;
 function safeIntegerEnv(env, name) {
   const value = String(env[name] ?? "").trim();
   if (!/^\d+$/.test(value)) return null;
@@ -61,6 +62,55 @@ export function calculateRequiredSportsbookRiskReserve(limits) {
     parlay.maxPayoutIdr - parlay.minStakeIdr
   );
 }
+
+export function decimalOddsToMicros(value) {
+  const input = String(value ?? "").trim();
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(input);
+  if (!match) throw new AppError(400, "Format odds tidak valid.", "SPORTSBOOK_ODDS_INVALID");
+  const whole = BigInt(match[1]);
+  const fraction = BigInt((match[2] || "").padEnd(6, "0") || "0");
+  const micros = whole * ODDS_SCALE + fraction;
+  if (micros <= ODDS_SCALE || micros > 1000n * ODDS_SCALE) {
+    throw new AppError(400, "Nilai odds di luar batas aman.", "SPORTSBOOK_ODDS_OUT_OF_RANGE");
+  }
+  return micros;
+}
+
+function microsToDecimal(value) {
+  const whole = value / ODDS_SCALE;
+  const fraction = String(value % ODDS_SCALE).padStart(6, "0");
+  return `${whole}.${fraction}`;
+}
+
+export function calculateSportsbookBetAmounts(stake, odds, maxPayout, betType = "tiket") {
+  if (!Number.isSafeInteger(stake) || stake <= 0) {
+    throw new AppError(400, "Nominal taruhan harus bilangan bulat positif.", "SPORTSBOOK_STAKE_INVALID");
+  }
+  if (!Array.isArray(odds) || odds.length < 1 || odds.length > MAX_LEGS) {
+    throw new AppError(400, "Jumlah pilihan taruhan tidak valid.", "SPORTSBOOK_LEGS_INVALID");
+  }
+  if (!Number.isSafeInteger(maxPayout) || maxPayout <= 0) {
+    throw new AppError(503, "Batas payout sportsbook belum dikonfigurasi.", "SPORTSBOOK_RISK_LIMIT_MISSING");
+  }
+  const values = odds.map(decimalOddsToMicros);
+  const numerator = values.reduce((total, value) => total * value, 1n);
+  const divisor = ODDS_SCALE ** BigInt(values.length - 1);
+  const totalOddsMicros = numerator / divisor;
+  const payout = (BigInt(stake) * totalOddsMicros) / ODDS_SCALE;
+  if (payout > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new AppError(400, "Potensi payout melebihi batas numerik.", "SPORTSBOOK_PAYOUT_OVERFLOW");
+  }
+  const potentialPayout = Number(payout);
+  if (potentialPayout > maxPayout) {
+    throw new AppError(400, `Potensi payout ${betType} melebihi batas maksimum yang diizinkan.`, "SPORTSBOOK_PAYOUT_LIMIT");
+  }
+  return {
+    totalOdds: microsToDecimal(totalOddsMicros),
+    potentialPayout,
+    oddsMicros: values.map(String)
+  };
+}
+
 
 export async function assertNoPendingSportsbookEventReview(client, eventIds) {
   const runQuery = typeof client === "function"
