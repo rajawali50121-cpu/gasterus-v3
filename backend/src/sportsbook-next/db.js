@@ -7,11 +7,11 @@ if (databaseProvider === "supabase") assertSupabaseSessionConnection(rawConnecti
 const connectionString = normalizeSupabasePgConnectionString(rawConnectionString, databaseProvider);
 const pool = new pg.Pool({
   ...(connectionString ? { connectionString } : {}),
-  max: 3,
+  max: 1,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
   ...(databaseProvider === "supabase" ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }),
-  application_name: "gasterus-sportsbook-v2"
+  application_name: "gasterus-sportsbook-worker"
 });
 pool.on("error", error => process.stderr.write(JSON.stringify({
   ts: new Date().toISOString(), level: "error",

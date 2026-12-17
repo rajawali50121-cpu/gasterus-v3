@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bool, boundedInt, int, naturalInt, optionalSecret, requiredSecret, text, unboundedInt } from './env.js';
 import { shouldUsePostgresSsl } from './postgres-ssl.js';
+import { resolvePgPoolMax } from './postgres-pool-budget.js';
 
 // Local development: muat backend/.env (gitignored) jika ada. process.loadEnvFile
 // TIDAK menimpa variabel yang sudah ada di process.env, jadi variabel produksi
@@ -35,7 +36,7 @@ export const config = Object.freeze({
   databaseUrl,
   redisUrl: testSecret('REDIS_URL', 12, 'redis://localhost:6379/0'),
   databaseSsl: shouldUsePostgresSsl(databaseUrl),
-  pgPoolMax: int('PG_POOL_MAX', 15, 2, 100),
+  pgPoolMax: resolvePgPoolMax(process.env.PG_POOL_MAX),
   memberProxySecret: testSecret('MEMBER_PROXY_SECRET', 32, 'test-member-proxy-secret-0123456789'),
   adminProxySecret: testSecret('ADMIN_PROXY_SECRET', 32, 'test-admin-proxy-secret-0123456789'),
   opsInternalSecret: testSecret('OPS_INTERNAL_SECRET', 32, 'test-ops-internal-secret-0123456789'),
