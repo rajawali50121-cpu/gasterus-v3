@@ -10,13 +10,14 @@ const here=dirname(fileURLToPath(import.meta.url));
 const root=resolve(here,'../..');
 const read=p=>readFileSync(resolve(root,p),'utf8');
 
-test('stale non-executable Railway snapshot is removed and the canonical deployment branch is documented',()=>{
+test('current Railway topology is documented and the retired provider feed stays excluded',()=>{
   assert.equal(existsSync(resolve(root,'.railway/railway.ts')),false);
   const workflow=read('.github/workflows/backend-tests.yml');
   const architecture=read('docs/operations/RAILWAY-ARCHITECTURE.md');
   assert.match(workflow,/railway-migration-fix-039/);
-  assert.match(architecture,/release candidate from `feat\/sportsbook-bet-acceptance-core` \(PR #106/);
-  assert.match(architecture,/Odds Comparison Prematch v2/);
+  assert.match(architecture,/Railway `gasterus-api`/);
+  assert.match(architecture,/Odds Comparison Regular v1 is an optional, isolated reference feed/);
+  assert.match(architecture,/Odds Comparison Prematch V2 is not part of the target system/);
 });
 
 
