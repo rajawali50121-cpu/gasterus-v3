@@ -6,7 +6,7 @@ import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
 
-const LOCK_KEY="sportsbook:internal-model:lock:v1";
+const LOCK_KEY="sportsbook:internal-model:lock:v2";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
 const shutdown=new AbortController();
