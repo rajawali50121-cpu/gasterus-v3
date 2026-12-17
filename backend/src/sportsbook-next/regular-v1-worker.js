@@ -313,7 +313,7 @@ async function main() {
   }
   await connectRedis();
   if (String(process.env.SPORTRADAR_REGULAR_CLEAR_FAILURE_BACKOFF_ON_START || "").toLowerCase() === "true") {
-    const resetMarker = "sportsbook:regular-v1:failure-reset-once:v1";
+    const resetMarker = "sportsbook:regular-v1:failure-reset-once:v2";
     const claimed = await redis.set(resetMarker, new Date().toISOString(), { NX: true, EX: 30 * 24 * 60 * 60 });
     if (claimed) {
       const resetDates = [];
