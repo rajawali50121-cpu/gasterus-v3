@@ -5,7 +5,6 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
-import { loadOddsComparisonBaseline, blendBaselineProbabilities } from "./baseline-pricing.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v1";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -13,7 +12,6 @@ const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
 const shutdown=new AbortController();
 let stopping=false;
 
-const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const parseJson=value=>{
   if(value&&typeof value==="object")return value;
   try{return value?JSON.parse(value):{};}catch{return {};}
@@ -141,83 +139,53 @@ async function loadRatings(home,away){
     awayGoalsFor:Number(a.goals_for),awayGoalsAgainst:Number(a.goals_against)
   };
 }
-function marketIdentityKey(market) {
-  const line = market.lineValue == null ? "NULL" : Number(market.lineValue).toFixed(4);
-  return [market.marketCode, market.periodCode, line].join("|");
+
+const PUBLISHED_TOTAL_LINES=new Set([1.5,2,2.5,3,3.5]);
+const PUBLISHED_HANDICAP_LINES=new Set([-1.5,-1,-0.5,0,0.5,1,1.5]);
+function isPublishedMarket(market){
+  if(market.marketCode==="SOCCER_1X2_3WAY")return true;
+  if(market.marketCode==="SOCCER_TOTALS_2WAY")return PUBLISHED_TOTAL_LINES.has(Number(market.lineValue));
+  if(market.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY")return PUBLISHED_HANDICAP_LINES.has(Number(market.lineValue));
+  return false;
 }
 
-async function publishMarkets({
-  limit=40,
-  marginBps=500,
-  expirySeconds=600,
-  modelBlendBps=0,
-  prematchBaselineMaxAgeMs=6*60*60*1000,
-  regularBaselineMaxAgeMs=78*60*60*1000
-}={}) {
+async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
   const fixtures=await query(
-    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload, " +
-    "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b " +
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active, " +
-    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed " +
-    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' " +
-    "AND e.scheduled_at > now()+interval '5 minutes' " +
-    "AND e.scheduled_at < now()+interval '72 hours' " +
-    "AND lower(e.event_status) IN ('not_started','scheduled') " +
-    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE " +
-    "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b " +
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) " +
+    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload, "+
+    "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active, "+
+    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
+    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
+    "AND e.scheduled_at > now()+interval '5 minutes' "+
+    "AND e.scheduled_at < now()+interval '72 hours' "+
+    "AND lower(e.event_status) IN ('not_started','scheduled') "+
+    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
+    "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
     "ORDER BY e.scheduled_at ASC LIMIT $1",
     [limit]
   );
-  const baselineByEvent=await loadOddsComparisonBaseline(
-    fixtures.rows.map(event=>event.provider_event_id),
-    {prematchMaxAgeMs:prematchBaselineMaxAgeMs,regularMaxAgeMs:regularBaselineMaxAgeMs}
-  );
   let events=0,markets=0,selections=0,skipped=0,unpriceable=0,failed=0;
-  let baselineMarkets=0,baselineMissing=0,modelBlendedMarkets=0;
   for(const event of fixtures.rows){
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
-    const baselines=baselineByEvent.get(event.provider_event_id)||[];
-    if(!baselines.length){baselineMissing++;skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
-    const modelByIdentity=new Map(model.markets.map(market=>[marketIdentityKey(market),market]));
+    const selectedMarkets=model.markets.filter(isPublishedMarket);
     let eventMarkets=0;
-    for(const baseline of baselines){
-      baselineMarkets++;
-      if(!Number.isFinite(Date.parse(baseline.validUntil)) ||
-         Date.parse(baseline.validUntil) <= Date.now()+30_000){
-        skipped++;
-        continue;
-      }
+    for(const market of selectedMarkets){
       try{
-        const modelMarket=modelByIdentity.get(marketIdentityKey(baseline));
-        if(modelBlendBps>0&&!modelMarket){skipped++;continue;}
-        const fairSelections=blendBaselineProbabilities({
-          baselineSelections:baseline.selections,
-          modelSelections:modelMarket?.selections||[],
-          modelBlendBps
-        });
         const published=await createInternalSportsbookMarket({
           actorType:"RISK_ENGINE",
           input:{
             providerEventId:event.provider_event_id,
-            marketCode:baseline.marketCode,
-            periodCode:baseline.periodCode,
-            lineValue:baseline.lineValue,
+            marketCode:market.marketCode,
+            periodCode:market.periodCode,
+            lineValue:market.lineValue,
             marginBps,
             expirySeconds,
             oddsOrigin:"MODEL",
-            pricingEvidence:{
-              source:baseline.source,
-              sourceUpdatedAt:baseline.sourceUpdatedAt,
-              validUntil:baseline.validUntil,
-              providerMarketKeys:baseline.providerMarketKeys,
-              bookCount:baseline.bookCount,
-              modelBlendBps
-            },
-            selections:fairSelections.map(item=>({
+            selections:market.selections.map(item=>({
               selectionCode:item.selectionCode,
               fairProbability:item.fairProbability
             }))
@@ -225,25 +193,22 @@ async function publishMarkets({
         });
         if(published.skipped){skipped++;continue;}
         markets++;selections+=published.selections?.length||0;eventMarkets++;
-        if(modelBlendBps>0)modelBlendedMarkets++;
       }catch(error){
         if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
-           ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(baseline.marketCode)&&
-           Number.isFinite(baseline.lineValue)){
-          skipped++;
-          unpriceable++;
-          logger.info("Internal baseline market skipped: outside supported odds range",{
-            eventId:event.provider_event_id,marketCode:baseline.marketCode,
-            periodCode:baseline.periodCode,lineValue:baseline.lineValue,
-            code:error.code,maxDecimalOdds:1000
+           ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
+           Number.isFinite(market.lineValue)){
+          skipped++;unpriceable++;
+          logger.info("Internal model market skipped: outside supported odds range",{
+            eventId:event.provider_event_id,marketCode:market.marketCode,
+            periodCode:market.periodCode,lineValue:market.lineValue,code:error.code,maxDecimalOdds:1000
           });
           continue;
         }
         failed++;
-        logger.warn("Internal baseline market publish rejected",{
-          eventId:event.provider_event_id,marketCode:baseline.marketCode,
-          periodCode:baseline.periodCode,lineValue:baseline.lineValue,
-          code:error?.code||"INTERNAL_BASELINE_MARKET_PUBLISH_FAILED"
+        logger.warn("Internal model market publish rejected",{
+          eventId:event.provider_event_id,marketCode:market.marketCode,
+          periodCode:market.periodCode,lineValue:market.lineValue,
+          code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED"
         });
       }
     }
@@ -251,11 +216,10 @@ async function publishMarkets({
   }
   return {
     fixtures:Number(fixtures.rowCount||0),events,markets,selections,skipped,
-    unpriceable,failed,baselineEvents:baselineByEvent.size,baselineMarkets,
-    baselineMissing,modelBlendBps,modelBlendedMarkets
+    unpriceable,failed,pricingSource:"gasterus-elo-poisson-internal",
+    providerBaselineRequired:false
   };
 }
-function candidatesCount(value){return Number(value||0);}
 
 async function runCycle(){
   const token=randomUUID();
@@ -264,12 +228,9 @@ async function runCycle(){
   try{
     const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
     const published=await publishMarkets({
-      limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",40,1,200),
+      limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",20,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
-      expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900),
-      modelBlendBps:safeInt("SPORTSBOOK_MODEL_BLEND_BPS",0,0,5000),
-      prematchBaselineMaxAgeMs:safeInt("SPORTSBOOK_ODDS_BASELINE_MAX_AGE_SECONDS",21600,60,86400)*1000,
-      regularBaselineMaxAgeMs:safeInt("SPORTSBOOK_REGULAR_BASELINE_MAX_AGE_SECONDS",280800,3600,604800)*1000
+      expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900)
     });
     const status={
       healthy:published.failed===0,
@@ -293,9 +254,7 @@ async function main(){
     intervalSeconds:intervalMs/1000,
     marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
     oddsExpirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900),
-    modelBlendBps:safeInt("SPORTSBOOK_MODEL_BLEND_BPS",0,0,5000),
-    prematchBaselineMaxAgeSeconds:safeInt("SPORTSBOOK_ODDS_BASELINE_MAX_AGE_SECONDS",21600,60,86400),
-    regularBaselineMaxAgeSeconds:safeInt("SPORTSBOOK_REGULAR_BASELINE_MAX_AGE_SECONDS",280800,3600,604800)
+    providerBaselineRequired:false
   });
   while(!stopping){
     try{logger.info("GASTERUS internal model cycle",await runCycle());}
