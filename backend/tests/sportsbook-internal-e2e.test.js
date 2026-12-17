@@ -11,6 +11,7 @@ const read = async relative => readFile(fileURLToPath(new URL(relative, import.m
 test("member feed, eligibility and ticket placement use only GASTERUS-owned markets", async () => {
   const app = await read("../src/app.js");
   const service = await read("../src/sportsbook-next/internal-market-service.js");
+  const oddsEngine = await read("../src/sportsbook-next/internal-odds-engine.js");
   assert.match(app, /readInternalSportsbookSnapshot/);
   assert.match(app, /createInternalSportsbookTicket\(member/);
   assert.match(app, /createInternalSportsbookMarket/);
@@ -23,8 +24,8 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
   assert.match(service, /FOR UPDATE OF e,s/);
   assert.match(service, /SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED/);
-  assert.match(service, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
-  assert.match(service, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
+  assert.match(oddsEngine, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
+  assert.match(oddsEngine, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
   const ticketAcceptance = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
   const riskGuardPosition = ticketAcceptance.indexOf("assertSportsbookRiskExposure");
   const ticketInsertPosition = ticketAcceptance.indexOf("INSERT INTO sportsbook_v2_tickets");
