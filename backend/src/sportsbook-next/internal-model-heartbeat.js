@@ -11,8 +11,11 @@ export async function writeInternalModelHeartbeat(redis, lastCycleStatus, {
   const ageMs = now - completedAt;
   const completedRecently = Number.isFinite(completedAt) &&
     ageMs >= -60_000 && ageMs <= MAX_COMPLETED_CYCLE_AGE_MS;
+  const inferredSuccessfulCycle = lastCycleStatus?.errorCode == null &&
+    Number.isSafeInteger(lastCycleStatus?.published?.failed) &&
+    lastCycleStatus.published.failed === 0;
   const lastCycleHealthy = lastCycleStatus?.lastCycleHealthy ??
-    (lastCycleStatus?.healthy === true);
+    (lastCycleStatus?.healthy === true || inferredSuccessfulCycle);
   const healthy = lastCycleHealthy === true &&
     (cycleInProgress === true || completedRecently);
   const heartbeatAt = new Date(now).toISOString();
