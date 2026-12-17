@@ -11,7 +11,7 @@ import { normalizeSportEventId } from "./results.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 
-const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v1";
+const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v2";
 const STATUS_KEY="sportsbook:soccer-v4:fixture-status:v1";
 const HEARTBEAT_KEY="sportsbook:soccer-v4:fixture-heartbeat:v1";
 const LAST_DATE_PREFIX="sportsbook:soccer-v4:fixture-last-success:";
