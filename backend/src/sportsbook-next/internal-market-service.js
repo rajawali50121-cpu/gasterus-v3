@@ -327,7 +327,7 @@ function normalizePricingEvidence(value, actorType) {
   assert(actorType === "RISK_ENGINE" && value && typeof value === "object" && !Array.isArray(value),
     400,"Bukti sumber harga hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
   const source=String(value.source||"");
-  assert(["ODDS_COMPARISON_PREMATCH_V2","ODDS_COMPARISON_REGULAR_V1"].includes(source),
+  assert(["ODDS_COMPARISON_REGULAR_V1"].includes(source),
     400,"Sumber baseline odds tidak dikenal.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
   const timestamp=Date.parse(String(value.sourceUpdatedAt||""));
   const validUntil=Date.parse(String(value.validUntil||""));
