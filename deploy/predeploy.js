@@ -22,6 +22,7 @@ for (const name of requiredSecrets) {
 }
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { readSportsbookRiskGuardLimits } from './backend/src/sportsbook-next/internal-odds-engine.js';
 
 const ROOT = resolve(process.cwd());
 const coreDir = resolve(ROOT, 'backend');
@@ -55,4 +56,15 @@ await run('database seed', 'migrations/seed.js', 3, 3000);
 await run('ensure initial owner', 'migrations/ensure-owner.js', 2, 2000);
 await run('schema readiness', 'migrations/schema-ready.js', 5, 2000);
 await run('sportsbook go-live verification', 'migrations/verify-sportsbook-v2-go-live.js', 2, 2000);
-console.log(JSON.stringify({ service:'gasterus-predeploy', version:'6.9.0', status:'ok' }));
+const riskCaps = readSportsbookRiskGuardLimits(process.env);
+if (!riskCaps.configured) {
+  throw new Error('[sportsbook] SPORTSBOOK_MAX_STAKE, SPORTSBOOK_MAX_MEMBER_EXPOSURE and SPORTSBOOK_MAX_MARKET_LIABILITY must be valid positive integers before deployment.');
+}
+console.log(JSON.stringify({
+  service:'gasterus-predeploy',
+  version:'6.9.1',
+  status:'risk-guard-ready',
+  riskCapsConfigured:true,
+  betAcceptanceEnabled:String(process.env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED||'').toLowerCase()==='true'
+}));
+console.log(JSON.stringify({ service:'gasterus-predeploy', version:'6.9.1', status:'ok' }));
