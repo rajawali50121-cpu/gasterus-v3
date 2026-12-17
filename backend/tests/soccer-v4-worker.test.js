@@ -6,6 +6,7 @@ import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, class
 import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
+import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
   const config = loadSoccerV4Config({});
@@ -139,6 +140,22 @@ test("Soccer v4 429 stops the request and invokes the shared provider cooldown",
     error.code === "SOCCER_V4_RATE_LIMITED" && error.retryAfter === "300"
   );
   assert.deepEqual(cooldown, { retryAfter: "300", httpStatus: 429 });
+});
+
+test("fixture pagination resumes the same date before selecting a new date", () => {
+  const candidates=["2026-12-17","2026-12-18","2026-12-19"];
+  const lastPolls={"2026-12-17":0,"2026-12-18":0,"2026-12-19":0};
+  const cursors={"2026-12-17":0,"2026-12-18":0,"2026-12-19":0};
+  const input={candidates,lastPolls,cursors,currentDate:"2026-12-17",now:1000,currentPollMs:3600000,futurePollMs:86400000};
+  assert.equal(selectDueSoccerFixtureDate(input),"2026-12-17");
+  cursors["2026-12-17"]=200;
+  assert.equal(selectDueSoccerFixtureDate(input),"2026-12-17",
+    "a partial page cursor must be resumed before starting another date");
+  cursors["2026-12-17"]=0;
+  lastPolls["2026-12-17"]=1000;
+  assert.equal(selectDueSoccerFixtureDate(input),"2026-12-18");
+  cursors["2026-12-19"]=400;
+  assert.deepEqual(listPartialSoccerFixtureDates(candidates,cursors),["2026-12-19"]);
 });
 
 test("Soccer v4 paginates up to 200 events and does not silently drop later pages", () => {
