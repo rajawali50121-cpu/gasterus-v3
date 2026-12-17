@@ -1,9 +1,7 @@
 import { spawn } from "node:child_process";
 import { logger } from "../logger.js";
-import { isSportradarOddsEnabled } from "./config.js";
 
 const specs = [
-  { name: "odds-comparison-prematch-v2", path: "backend/src/sportsbook-next/worker.js", enabled: isSportradarOddsEnabled() },
   { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: String(process.env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" },
   { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
   { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
@@ -56,10 +54,7 @@ for (const spec of specs) {
   else logger.info("Sportsbook worker disabled by configuration", { worker: spec.name });
 }
 
-// A disabled feed must remain safely idle, not exit successfully with zero
-// running replicas. This keeps the service observable while provider credentials,
-// trial quota, and database readiness are being configured. No polling or bets
-// are started by this keep-alive.
+// Keep the service observable when all optional workers are disabled.
 if (children.size === 0) {
   logger.info("Sportsbook worker supervisor idle; all workers are disabled");
   idleTimer = setInterval(() => {}, 60_000);
