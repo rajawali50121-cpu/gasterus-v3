@@ -6,6 +6,7 @@ import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
+import { mapWithConcurrency } from "./bounded-map.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v2";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -172,62 +173,83 @@ async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
     "ORDER BY e.scheduled_at ASC LIMIT $1",
     [limit]
   );
-  let events=0,markets=0,selections=0,skipped=0,unpriceable=0,failed=0;
+
+  let skipped=0,unpriceable=0,failed=0;
+  const marketTasks=[];
   for(const event of fixtures.rows){
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
-    const selectedMarkets=model.markets.filter(isPublishedMarket);
-    let eventMarkets=0;
-    for(const market of selectedMarkets){
-      try{
-        const published=await createInternalSportsbookMarket({
-          actorType:"RISK_ENGINE",
-          input:{
-            providerEventId:event.provider_event_id,
-            marketCode:market.marketCode,
-            periodCode:market.periodCode,
-            lineValue:market.lineValue,
-            marginBps,
-            expirySeconds,
-            oddsOrigin:"MODEL",
-            selections:market.selections.map(item=>({
-              selectionCode:item.selectionCode,
-              fairProbability:item.fairProbability
-            }))
-          }
-        });
-        if(published.skipped){skipped++;continue;}
-        markets++;selections+=published.selections?.length||0;eventMarkets++;
-      }catch(error){
-        if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
-           ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
-           Number.isFinite(market.lineValue)){
-          skipped++;unpriceable++;
-          logger.info("Internal model market skipped: outside supported odds range",{
-            eventId:event.provider_event_id,marketCode:market.marketCode,
-            periodCode:market.periodCode,lineValue:market.lineValue,code:error.code,maxDecimalOdds:1000
-          });
-          continue;
-        }
-        failed++;
-        logger.warn("Internal model market publish rejected",{
-          eventId:event.provider_event_id,marketCode:market.marketCode,
-          periodCode:market.periodCode,lineValue:market.lineValue,
-          code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED"
-        });
-      }
+    for(const market of model.markets.filter(isPublishedMarket)){
+      marketTasks.push({eventId:event.provider_event_id,market});
     }
-    if(eventMarkets)events++;
   }
+
+  // The API pool is capped at 15 connections. Keep model writes bounded and
+  // leave capacity for feed/settlement work while avoiding a serial 500-write cycle.
+  const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",8,1,12);
+  const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
+    try{
+      const published=await createInternalSportsbookMarket({
+        actorType:"RISK_ENGINE",
+        input:{
+          providerEventId:eventId,
+          marketCode:market.marketCode,
+          periodCode:market.periodCode,
+          lineValue:market.lineValue,
+          marginBps,
+          expirySeconds,
+          oddsOrigin:"MODEL",
+          selections:market.selections.map(item=>({
+            selectionCode:item.selectionCode,
+            fairProbability:item.fairProbability
+          }))
+        }
+      });
+      return {eventId,market,published};
+    }catch(error){
+      return {eventId,market,error};
+    }
+  });
+
+  let markets=0,selections=0;
+  const publishedEvents=new Set();
+  for(const outcome of outcomes){
+    const {eventId,market}=outcome;
+    if(outcome.error){
+      const error=outcome.error;
+      if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
+         ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
+         Number.isFinite(market.lineValue)){
+        skipped++;unpriceable++;
+        logger.info("Internal model market skipped: outside supported odds range",{
+          eventId,marketCode:market.marketCode,
+          periodCode:market.periodCode,lineValue:market.lineValue,code:error.code,maxDecimalOdds:1000
+        });
+        continue;
+      }
+      failed++;
+      logger.warn("Internal model market publish rejected",{
+        eventId,marketCode:market.marketCode,
+        periodCode:market.periodCode,lineValue:market.lineValue,
+        code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED"
+      });
+      continue;
+    }
+    if(outcome.published.skipped){skipped++;continue;}
+    markets++;
+    selections+=outcome.published.selections?.length||0;
+    publishedEvents.add(eventId);
+  }
+
   return {
-    fixtures:Number(fixtures.rowCount||0),events,markets,selections,skipped,
-    unpriceable,failed,pricingSource:"gasterus-elo-poisson-internal",
+    fixtures:Number(fixtures.rowCount||0),events:publishedEvents.size,markets,selections,skipped,
+    unpriceable,failed,publishConcurrency,
+    pricingSource:"gasterus-elo-poisson-internal",
     providerBaselineRequired:false
   };
 }
-
 async function refreshHeartbeat(){
   if(heartbeatWriteInFlight||stopping)return;
   heartbeatWriteInFlight=true;
