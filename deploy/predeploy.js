@@ -22,7 +22,7 @@ for (const name of requiredSecrets) {
 }
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { readSportsbookRiskGuardLimits } from './backend/src/sportsbook-next/internal-odds-engine.js';
+import { readSportsbookRiskGuardLimits } from '../backend/src/sportsbook-next/internal-odds-engine.js';
 
 const ROOT = resolve(process.cwd());
 const coreDir = resolve(ROOT, 'backend');
