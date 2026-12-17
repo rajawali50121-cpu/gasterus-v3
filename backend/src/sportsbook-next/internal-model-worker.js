@@ -5,7 +5,7 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
-import { writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
+import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v2";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -292,7 +292,25 @@ async function runCycle(){
 async function main(){
   await connectRedis();
   const previousStatus=parseJson(await redis.get(STATUS_KEY));
-  latestCycleStatus=previousStatus&&typeof previousStatus==="object"?previousStatus:null;
+  const hasCycleEvidence=previousStatus&&typeof previousStatus==="object"&&(
+    previousStatus.completedAt||previousStatus.errorCode||
+    Number.isSafeInteger(previousStatus.published?.failed)
+  );
+  if(hasCycleEvidence){
+    latestCycleStatus=previousStatus;
+  }else{
+    const recovered=await query(`
+      SELECT COUNT(*) FILTER(
+        WHERE status='ACTIVE' AND odds_expires_at>now()
+      )::int AS fresh_markets,
+      MAX(updated_at) FILTER(
+        WHERE status='ACTIVE' AND odds_expires_at>now()
+      ) AS last_updated_at
+      FROM sportsbook_internal_markets
+      WHERE odds_origin='MODEL'
+    `);
+    latestCycleStatus=recoverInternalModelStatus(recovered.rows[0])||previousStatus||null;
+  }
   await refreshHeartbeat();
   heartbeatTimer=setInterval(()=>{
     void refreshHeartbeat().catch(error=>logger.warn("Internal model heartbeat refresh failed",{code:error?.code||"INTERNAL_MODEL_HEARTBEAT_FAILED"}));
