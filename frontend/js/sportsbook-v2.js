@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import { decimalOddsToMicros } from "./sportsbook-odds.js";
 
 const root=document.querySelector("#events");
+const SPORTSBOOK_API_BASE=String(window.GASTERUS_API_BASE||"/api").replace(/\\/+$/,"");
 const statusEl=document.querySelector("#feed-status");
 const notice=document.querySelector("#notice");
 const countEl=document.querySelector("#event-count");
@@ -786,7 +787,7 @@ async function fetchSportsbookSnapshot(){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),12000);
   try{
-    const response=await fetch("/api/public/sportsbook/v2/events",{
+    const response=await fetch(`${SPORTSBOOK_API_BASE}/public/sportsbook/v2/events`,{
       credentials:"same-origin",headers:{accept:"application/json"},signal:controller.signal
     });
     const payload=await response.json().catch(()=>({}));
@@ -800,7 +801,7 @@ async function fetchLiveSportsbookSnapshot(){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),8000);
   try{
-    const response=await fetch("/api/public/sportsbook/v2/live",{
+    const response=await fetch(`${SPORTSBOOK_API_BASE}/public/sportsbook/v2/live`,{
       credentials:"same-origin",headers:{accept:"application/json"},signal:controller.signal
     });
     const payload=await response.json().catch(()=>({}));
