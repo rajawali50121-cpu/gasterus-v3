@@ -117,6 +117,48 @@ export function balanceMarketLiability({
   }));
 }
 
+
+export function readSportsbookRiskGuardLimits(env = process.env) {
+  const names = [
+    "SPORTSBOOK_MAX_STAKE",
+    "SPORTSBOOK_MAX_MEMBER_EXPOSURE",
+    "SPORTSBOOK_MAX_MARKET_LIABILITY"
+  ];
+  const values = Object.fromEntries(names.map(name => {
+    const raw = String(env[name] ?? "").trim();
+    const value = /^\d+$/.test(raw) ? Number(raw) : null;
+    return [name, Number.isSafeInteger(value) && value > 0 ? value : null];
+  }));
+  return {
+    configured: names.every(name => values[name] !== null),
+    maxStake: values.SPORTSBOOK_MAX_STAKE,
+    maxMemberExposure: values.SPORTSBOOK_MAX_MEMBER_EXPOSURE,
+    maxMarketLiability: values.SPORTSBOOK_MAX_MARKET_LIABILITY
+  };
+}
+
+export function assertSportsbookRiskExposure({
+  stake, maxStake, currentMemberExposure, newMemberExposure, maxMemberExposure,
+  currentMarketLiability, newMarketLiability, maxMarketLiability
+}) {
+  const values = [
+    stake, maxStake, currentMemberExposure, newMemberExposure, maxMemberExposure,
+    currentMarketLiability, newMarketLiability, maxMarketLiability
+  ];
+  if (!values.every(Number.isSafeInteger) || values.some(value => value < 0) ||
+      maxStake === 0 || maxMemberExposure === 0 || maxMarketLiability === 0) {
+    fail("SPORTSBOOK_RISK_LIMIT_CONFIG_INVALID");
+  }
+  if (stake > maxStake) fail("SPORTSBOOK_MAX_STAKE_EXCEEDED");
+  if (BigInt(currentMemberExposure) + BigInt(newMemberExposure) > BigInt(maxMemberExposure)) {
+    fail("SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED");
+  }
+  if (BigInt(currentMarketLiability) + BigInt(newMarketLiability) > BigInt(maxMarketLiability)) {
+    fail("SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED");
+  }
+  return true;
+}
+
 export function createAutoBetstop({ eventId, reason, incidentType, now = new Date().toISOString() }) {
   if (typeof eventId !== "string" || !/^sr:sport_event:\d+$/.test(eventId)) fail("INTERNAL_BETSTOP_EVENT_INVALID");
   if (!["GOAL", "PENALTY", "RED_CARD", "VAR", "UNKNOWN_INCIDENT"].includes(incidentType)) {

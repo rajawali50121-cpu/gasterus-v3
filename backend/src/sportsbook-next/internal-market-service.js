@@ -8,7 +8,8 @@ import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
 import {
   priceMarket, balanceMarketLiability, decimalOddsToMicros,
-  assertMarketAcceptingBets, createAutoBetstop
+  assertMarketAcceptingBets, createAutoBetstop,
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
 } from "./internal-odds-engine.js";
 import {
   getSportsbookBetLimits, getSportsbookTicketLimits, calculateSportsbookBetAmounts,
@@ -224,6 +225,8 @@ export async function getInternalSportsbookReadiness({
 } = {}) {
   const reasons = [];
   const limits = getSportsbookBetLimits(env);
+  const riskGuardLimits = readSportsbookRiskGuardLimits(env);
+  if (!riskGuardLimits.configured) reasons.push("SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
   if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
   let soccerConfig = null, soccerQuota = null;
@@ -292,6 +295,7 @@ export async function getInternalSportsbookReadiness({
       parlay:{minStakeIdr:limits.parlay.minStakeIdr,maxStakeIdr:limits.parlay.maxStakeIdr,maxPayoutIdr:limits.parlay.maxPayoutIdr}
     },
     riskReserveBalance,requiredRiskReserveBalance:requiredReserve,
+    riskGuardLimitsConfigured:riskGuardLimits.configured,
     soccerQuota, pendingResultCorrectionReviews:pendingReviews,
     fixtureFeed: fixtureStatus ? {
       completedAt:fixtureStatus.completedAt||null,
@@ -657,6 +661,61 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       locked.set(row.market_id,true);
     }
     const amounts=calculateSportsbookBetAmounts(stake,resolved.map(item=>item.row.odds_decimal),limits.maxPayoutIdr,limits.label);
+    const riskLimits = readSportsbookRiskGuardLimits(env);
+    assert(riskLimits.configured,503,
+      "Batas risiko sportsbook belum dikonfigurasi.","SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
+    const newLiability = amounts.potentialPayout - stake;
+    const memberExposureResult = await client.query(`
+      SELECT COALESCE(SUM(GREATEST(potential_payout-stake,0)),0)::bigint AS exposure
+      FROM sportsbook_v2_tickets
+      WHERE member_id=$1 AND status='OPEN'
+    `,[session.userId]);
+    const currentMemberExposure = Number(memberExposureResult.rows[0]?.exposure);
+    assert(Number.isSafeInteger(currentMemberExposure) && currentMemberExposure >= 0,503,
+      "Eksposur member tidak dapat diverifikasi.","SPORTSBOOK_MEMBER_EXPOSURE_UNAVAILABLE");
+    const effectiveMaxStake = Math.min(riskLimits.maxStake,limits.maxStakeIdr);
+    for (const marketId of new Set(resolved.map(item=>item.row.market_id))) {
+      // The market row is already locked above. Lock its per-selection exposure rows too,
+      // then compute projected worst-case liability across mutually exclusive outcomes.
+      const exposureRows = await client.query(`
+        SELECT s.selection_code,e.gross_liability::bigint AS gross_liability
+        FROM sportsbook_internal_selections s
+        JOIN sportsbook_internal_exposure e
+          ON e.market_id=s.market_id AND e.selection_id=s.id
+        WHERE s.market_id=$1 AND s.status='ACTIVE'
+        ORDER BY s.selection_code
+        FOR UPDATE OF e,s
+      `,[marketId]);
+      const projectedBySelection = new Map();
+      for (const row of exposureRows.rows) {
+        const liability = Number(row.gross_liability);
+        assert(Number.isSafeInteger(liability) && liability >= 0,503,
+          "Liabilitas market tidak dapat diverifikasi.","SPORTSBOOK_MARKET_LIABILITY_UNAVAILABLE");
+        projectedBySelection.set(row.selection_code,liability);
+      }
+      for (const item of resolved.filter(item=>item.row.market_id===marketId)) {
+        const current = projectedBySelection.get(item.row.selection_code);
+        assert(Number.isSafeInteger(current) && current >= 0,503,
+          "Eksposur selection tidak tersedia.","SPORTSBOOK_MARKET_LIABILITY_UNAVAILABLE");
+        const projected = current + newLiability;
+        assert(Number.isSafeInteger(projected),503,
+          "Liabilitas market melampaui rentang numerik.","SPORTSBOOK_MARKET_LIABILITY_UNAVAILABLE");
+        projectedBySelection.set(item.row.selection_code,projected);
+      }
+      const projectedMarketLiability = Math.max(0,...projectedBySelection.values());
+      try {
+        assertSportsbookRiskExposure({
+          stake,maxStake:effectiveMaxStake,
+          currentMemberExposure,newMemberExposure:newLiability,
+          maxMemberExposure:riskLimits.maxMemberExposure,
+          currentMarketLiability:0,newMarketLiability:projectedMarketLiability,
+          maxMarketLiability:riskLimits.maxMarketLiability
+        });
+      } catch (error) {
+        const status = error?.code === "SPORTSBOOK_RISK_LIMIT_CONFIG_INVALID" ? 503 : 409;
+        fail(status,"Batas risiko sportsbook terlampaui.",error?.code||"SPORTSBOOK_RISK_LIMIT_REJECTED");
+      }
+    }
     const metadata={
       requestFingerprint:fingerprint,provider:"gasterus-internal",
       pricingSource:"gasterus-internal",acceptedIp:String(ip||"").slice(0,64),

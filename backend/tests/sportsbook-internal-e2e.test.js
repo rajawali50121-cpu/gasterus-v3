@@ -21,6 +21,16 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /id: row\.market_code/);
   assert.match(service, /FOR UPDATE OF m,s/);
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
+  assert.match(service, /FOR UPDATE OF e,s/);
+  assert.match(service, /SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED/);
+  assert.match(service, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
+  assert.match(service, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
+  const ticketAcceptance = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
+  const riskGuardPosition = ticketAcceptance.indexOf("assertSportsbookRiskExposure");
+  const ticketInsertPosition = ticketAcceptance.indexOf("INSERT INTO sportsbook_v2_tickets");
+  const ledgerDebitPosition = ticketAcceptance.indexOf("postTransfer(client");
+  assert.ok(riskGuardPosition > 0 && riskGuardPosition < ticketInsertPosition && riskGuardPosition < ledgerDebitPosition,
+    "aggregate risk guards must run before ticket insertion and ledger debit");
   assert.match(service, /getInternalSportsbookReadiness\(\{redis,env\}\)/);
   assert.match(service, /must not extend the owner's original odds expiry/);
   assert.match(service, /Serialize incident suspension against ticket acceptance/);
