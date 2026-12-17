@@ -19,7 +19,7 @@ try {
       throw new Error("Supabase primary database must run PostgreSQL 17");
     }
     if (runtime.rows[0]?.ssl !== true) {
-      throw new Error("Supabase primary database connection must use verified TLS");
+      throw new Error("Supabase primary database connection must use TLS encryption");
     }
   }
 
