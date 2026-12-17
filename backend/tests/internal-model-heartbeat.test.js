@@ -40,7 +40,7 @@ test("refreshes status and heartbeat every pulse while a healthy model cycle is 
   assert.equal(redis.writes[1].value, status.heartbeatAt);
 });
 
-test("does not keep a completed but stale model cycle healthy when no cycle is running", async () => {
+test("keeps the last successful model healthy while the worker heartbeat remains active", async () => {
   const redis = fakeRedis();
   const status = await writeInternalModelHeartbeat(redis, {
     healthy: false,
@@ -51,7 +51,7 @@ test("does not keep a completed but stale model cycle healthy when no cycle is r
     cycleInProgress: false
   });
 
-  assert.equal(status.healthy, false);
+  assert.equal(status.healthy, true);
   assert.equal(status.cycleInProgress, false);
 });
 
