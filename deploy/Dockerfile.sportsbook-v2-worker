@@ -9,6 +9,7 @@ RUN node --check backend/src/sportsbook-next/worker-supervisor.js \
  && node --check backend/src/sportsbook-next/regular-v1-worker.js \
  && node --check backend/src/sportsbook-next/soccer-v4-worker.js \
  && node --check backend/src/sportsbook-next/soccer-v4-fixture-worker.js \
+ && node --check backend/src/sportsbook-next/soccer-v4-fixture-scheduler.js \
  && node --check backend/src/sportsbook-next/internal-market-service.js \
  && node --check backend/src/sportsbook-next/internal-soccer-model.js \
  && node --check backend/src/sportsbook-next/baseline-pricing.js \
