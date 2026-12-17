@@ -12,6 +12,7 @@ const specs = [
 
 const children = new Map();
 const restartTimers = new Set();
+const SHUTDOWN_GRACE_MS = 8_000;
 let stopping = false;
 let idleTimer = null;
 
@@ -36,18 +37,42 @@ function launch(spec) {
   });
 }
 
-function shutdown(signal) {
+async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   if (idleTimer) clearInterval(idleTimer);
-  logger.info("Sportsbook worker supervisor shutting down", { signal });
+  logger.info("Sportsbook worker supervisor shutting down", { signal, graceMs: SHUTDOWN_GRACE_MS });
   for (const timer of restartTimers) clearTimeout(timer);
   restartTimers.clear();
-  for (const child of children.values()) child.kill(signal);
+
+  const activeChildren = [...children.values()];
+  for (const child of activeChildren) child.kill(signal);
+
+  const waitForExit = child => new Promise(resolve => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve();
+    child.once("exit", resolve);
+  });
+  let timeout;
+  const graceful = await Promise.race([
+    Promise.all(activeChildren.map(waitForExit)).then(() => true),
+    new Promise(resolve => {
+      timeout = setTimeout(() => resolve(false), SHUTDOWN_GRACE_MS);
+    })
+  ]);
+  if (timeout) clearTimeout(timeout);
+
+  if (!graceful) {
+    const stuck = activeChildren.filter(child => child.exitCode === null && child.signalCode === null);
+    logger.warn("Sportsbook worker shutdown grace period expired; forcing remaining children", {
+      workerCount: stuck.length, graceMs: SHUTDOWN_GRACE_MS
+    });
+    for (const child of stuck) child.kill("SIGKILL");
+    await Promise.all(stuck.map(waitForExit));
+  }
 }
 
-process.once("SIGTERM", () => shutdown("SIGTERM"));
-process.once("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+process.once("SIGINT", () => { void shutdown("SIGINT"); });
 
 for (const spec of specs) {
   if (spec.enabled) launch(spec);
