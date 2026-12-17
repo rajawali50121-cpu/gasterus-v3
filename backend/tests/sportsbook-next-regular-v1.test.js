@@ -713,21 +713,21 @@ test("V2 snapshot reconciliation explicitly excludes Regular v1 market and price
   assert.match(source,/p\.provider_market_key NOT LIKE 'regular-v1:%'/);
 });
 
-test("the production worker supervisor launches odds feeds only behind explicit default-off flags", async () => {
+test("the production worker supervisor launches only current trial and internal workers behind explicit flags", async () => {
   const { readFile }=await import("node:fs/promises");
   const { fileURLToPath }=await import("node:url");
   const path=fileURLToPath(new URL("../src/sportsbook-next/worker-supervisor.js",import.meta.url));
   const source=await readFile(path,"utf8");
-  assert.match(source,/name: "odds-comparison-prematch-v2"/);
-  assert.match(source,/path: "backend\/src\/sportsbook-next\/worker\.js"/);
-  assert.match(source,/isSportradarOddsEnabled\(\)/);
+  assert.doesNotMatch(source,/odds-comparison-prematch-v2/);
+  assert.doesNotMatch(source,/backend\\/src\\/sportsbook-next\\/worker\\.js/);
   assert.match(source,/name: "odds-comparison-regular-v1"/);
-  assert.match(source,/regular-v1-worker\.js/);
+  assert.match(source,/regular-v1-worker\\.js/);
   assert.match(source,/SPORTRADAR_REGULAR_ENABLED/);
   assert.match(source,/name: "soccer-v4-results"/);
   assert.match(source,/name: "soccer-v4-fixtures-timeline"/);
   assert.match(source,/name: "sportsbook-settlement"/);
   assert.match(source,/name: "sportsbook-internal-model"/);
+  assert.match(source,/SPORTSBOOK_INTERNAL_MODEL_ENABLED/);
   const image=fileURLToPath(new URL("../../deploy/Dockerfile.sportsbook-v2-worker",import.meta.url));
   const dockerfile=await readFile(image,"utf8");
   assert.match(dockerfile,/SPORTRADAR_ODDS_ENABLED=false/);
