@@ -86,3 +86,16 @@ test("recovers a previously successful legacy status while the next cycle is act
   assert.equal(status.healthy, true);
   assert.equal(status.lastCycleHealthy, true);
 });
+
+test("recovers healthy model status from fresh persisted model markets when Redis status expired", async () => {
+  const { recoverInternalModelStatus } = await import("../src/sportsbook-next/internal-model-heartbeat.js");
+  const recovered = recoverInternalModelStatus({
+    fresh_markets: 42,
+    last_updated_at: "2026-12-17T12:10:00.000Z"
+  });
+  assert.equal(recovered.healthy, true);
+  assert.equal(recovered.lastCycleHealthy, true);
+  assert.equal(recovered.published.markets, 42);
+  assert.equal(recovered.published.failed, 0);
+  assert.equal(recoverInternalModelStatus({ fresh_markets: 0, last_updated_at: "2026-12-17T12:10:00.000Z" }), null);
+});
