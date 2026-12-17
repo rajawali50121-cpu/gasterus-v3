@@ -6,6 +6,12 @@
  */
 
 (function detectApiBase() {
+  // The free Cloudflare Pages staging site calls the dedicated Railway staging API.
+  // Keep the production/custom-domain routing unchanged.
+  if (String(window.location.hostname || '').toLowerCase() === 'gasterus-v3.pages.dev') {
+    window.GASTERUS_API_BASE = 'https://gasterus-api-staging.up.railway.app/api';
+    return;
+  }
   // 1. Runtime config dari member-server (di-deploy sebagai /runtime-config.js)
   if (typeof window.ASEAN_RUNTIME_CONFIG === 'object' && window.ASEAN_RUNTIME_CONFIG.apiBaseUrl) {
     window.GASTERUS_API_BASE = window.ASEAN_RUNTIME_CONFIG.apiBaseUrl.replace(/\/+$/, '');
