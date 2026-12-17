@@ -10,12 +10,14 @@ import { writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 const LOCK_KEY="sportsbook:internal-model:lock:v2";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
+const LOCK_TTL_MS=4*60*1000;
 const shutdown=new AbortController();
 let stopping=false;
 let latestCycleStatus=null;
 let cycleInProgress=false;
 let heartbeatTimer=null;
 let heartbeatWriteInFlight=false;
+let leaseTimer=null;
 
 const parseJson=value=>{
   if(value&&typeof value==="object")return value;
@@ -239,11 +241,22 @@ async function refreshHeartbeat(){
   }
 }
 
+function startLeaseRenewal(token){
+  if(leaseTimer)clearInterval(leaseTimer);
+  leaseTimer=setInterval(()=>{
+    void redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end",{
+      keys:[LOCK_KEY],arguments:[token,String(LOCK_TTL_MS)]
+    }).catch(error=>logger.warn("Internal model lease renewal failed",{code:error?.code||"INTERNAL_MODEL_LEASE_RENEWAL_FAILED"}));
+  },60_000);
+  leaseTimer.unref?.();
+}
+
 async function runCycle(){
   const token=randomUUID();
-  const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:4*60*1000});
+  const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:LOCK_TTL_MS});
   if(!locked)return {skipped:"another internal model worker owns the lease"};
   cycleInProgress=true;
+  startLeaseRenewal(token);
   try{
     const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
     const published=await publishMarkets({
@@ -260,6 +273,7 @@ async function runCycle(){
     await refreshHeartbeat();
     return status;
   }finally{
+    if(leaseTimer){clearInterval(leaseTimer);leaseTimer=null;}
     cycleInProgress=false;
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",{
       keys:[LOCK_KEY],arguments:[token]
@@ -285,8 +299,12 @@ async function main(){
     providerBaselineRequired:false
   });
   while(!stopping){
-    try{logger.info("GASTERUS internal model cycle",await runCycle());}
-    catch(error){
+    let nextDelayMs=intervalMs;
+    try{
+      const cycle=await runCycle();
+      logger.info("GASTERUS internal model cycle",cycle);
+      if(cycle?.skipped)nextDelayMs=30_000;
+    }catch(error){
       logger.error("GASTERUS internal model cycle failed",{
         code:error?.code||error?.message||"INTERNAL_MODEL_CYCLE_FAILED"
       });
@@ -297,7 +315,7 @@ async function main(){
       cycleInProgress=false;
       await refreshHeartbeat().catch(()=>{});
     }
-    await sleep(intervalMs,undefined,{signal:shutdown.signal}).catch(()=>{});
+    await sleep(nextDelayMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
 }
 process.once("SIGTERM",()=>{stopping=true;shutdown.abort();});
