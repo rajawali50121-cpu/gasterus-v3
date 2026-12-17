@@ -25,7 +25,7 @@ try {
       throw new Error("Supabase migration target must run PostgreSQL 17");
     }
     if (runtime.rows[0]?.ssl !== true) {
-      throw new Error("Supabase migration connection must use verified TLS");
+      throw new Error("Supabase migration connection must use TLS encryption");
     }
   }
 
