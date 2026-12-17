@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shouldUsePostgresSsl, assertSupabaseSessionConnection } from "../src/postgres-ssl.js";
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString } from "../src/postgres-ssl.js";
 
 test("Supabase direct and session-pooler connection hosts require TLS by default", () => {
   assert.equal(shouldUsePostgresSsl("postgresql://db.project-ref.supabase.co:5432/postgres", undefined), true);
@@ -47,5 +47,23 @@ test("Supabase database target rejects transaction pooler port and non-Supabase 
   assert.throws(
     () => assertSupabaseSessionConnection("postgresql://db.project-ref.supabase.co:5432/postgres?sslmode=disable"),
     /must not request a non-verifying or optional TLS mode/
+  );
+});
+
+test("Supabase session-pooler URL uses node-postgres libpq-compatible encrypted TLS", () => {
+  const normalized = new URL(normalizeSupabasePgConnectionString(
+    "postgresql://postgres.project-ref@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=%2Ftmp%2Fprod-ca-2021.crt",
+    "supabase"
+  ));
+  assert.equal(normalized.port, "5432");
+  assert.equal(normalized.searchParams.get("sslmode"), "require");
+  assert.equal(normalized.searchParams.get("uselibpqcompat"), "true");
+  assert.equal(normalized.searchParams.has("sslrootcert"), false);
+});
+
+test("Supabase URL normalization rejects transaction-mode pooler", () => {
+  assert.throws(
+    () => normalizeSupabasePgConnectionString("postgresql://aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres", "supabase"),
+    /transaction-mode pooler is incompatible/
   );
 });
