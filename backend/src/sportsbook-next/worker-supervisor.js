@@ -15,6 +15,7 @@ const specs = [
 const children = new Map();
 const restartTimers = new Set();
 let stopping = false;
+let idleTimer = null;
 
 function launch(spec) {
   if (stopping || children.has(spec.name)) return;
@@ -40,6 +41,7 @@ function launch(spec) {
 function shutdown(signal) {
   if (stopping) return;
   stopping = true;
+  if (idleTimer) clearInterval(idleTimer);
   logger.info("Sportsbook worker supervisor shutting down", { signal });
   for (const timer of restartTimers) clearTimeout(timer);
   restartTimers.clear();
@@ -54,4 +56,11 @@ for (const spec of specs) {
   else logger.info("Sportsbook worker disabled by configuration", { worker: spec.name });
 }
 
-if (children.size === 0) process.exitCode = 0;
+// A disabled feed must remain safely idle, not exit successfully with zero
+// running replicas. This keeps the service observable while provider credentials,
+// trial quota, and database readiness are being configured. No polling or bets
+// are started by this keep-alive.
+if (children.size === 0) {
+  logger.info("Sportsbook worker supervisor idle; all workers are disabled");
+  idleTimer = setInterval(() => {}, 60_000);
+}
