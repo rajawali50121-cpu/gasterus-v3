@@ -367,7 +367,8 @@ test("sportsbook frontend reads live score/timeline snapshots and marks stale da
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../js/sportsbook-v2.js", import.meta.url), "utf8");
   assert.match(source, /fetchLiveSportsbookSnapshot/);
-  assert.match(source, /api\/public\/sportsbook\/v2\/live/);
+  assert.match(source, /SPORTSBOOK_API_BASE/);
+  assert.match(source, /public\/sportsbook\/v2\/live/);
   assert.match(source, /event\.liveScore/);
   assert.match(source, /event\.timeline/);
   assert.match(source, /SKOR TERAKHIR/);
