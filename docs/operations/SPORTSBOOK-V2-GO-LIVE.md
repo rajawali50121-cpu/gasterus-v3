@@ -4,6 +4,8 @@
 
 Sportradar Trial is the match, baseline-market and result data supplier. No paid upgrade is assumed. Sportradar does not calculate GASTERUS member prices, accept tickets, manage liability, hold balances or settle bets. GASTERUS owns those functions end-to-end.
 
+The sole operational PostgreSQL database is Supabase PostgreSQL 17. Railway hosts the API, combined sportsbook worker and Redis only; do not create or reference a Railway PostgreSQL service.
+
 1. **Feed pollers** ingest Soccer API v4 fixtures, live-status/timeline and final summaries, plus Odds Comparison Prematch v2 baseline markets. Regular v1 is a separate, optional HT 1X2 baseline source. Each poller is default-off, shares the Redis global 1-QPS limiter, and has its own product quota ledger.
 2. **SRID normalizer** joins only by exact `sr:sport_event` identity. Provider market ID and specifier are used only at the feed boundary. Distinct specifier lines remain distinct records; they are converted to internal `marketCode`, `periodCode` and `lineValue`.
 3. **In-house pricing engine** reads only complete, fresh baseline markets. It removes bookmaker overround, aggregates fair probabilities across complete books, optionally blends the calibrated Elo/Poisson model, then applies GASTERUS margin and liability balancing. The member frontend receives only GASTERUS internal odds and internal selection IDs, never bookmaker prices.
@@ -131,7 +133,7 @@ Member endpoints:
 ## Release checklist
 
 - [ ] PostgreSQL has a verified restore point and a tested restore path before any production schema migration.
-- [ ] The Railway-managed PostgreSQL image is on a patched release for CVE-2026-116328 (18.7 or later within major version 18); verify the managed auto-update completed.
+- [ ] Supabase PostgreSQL 17 is the only operational database; verify a recoverable export and a tested restore before live financial traffic. Do not provision Railway PostgreSQL.
 - [ ] Live quota readiness projects the next 30-day workload against the global cap: current unclassified usage + projected worker demand + the full ticket-time revalidation reserve. Current rolling worker and ticket calls must not be counted twice; runtime reservations still enforce the global ceiling and preserve the live revalidation reserve.
 - [ ] The live FT polling/horizon projection fits the actual remaining rolling budget without changing the confirmed provider baseline or exceeding the 800-call internal ceiling.
 - [ ] Regular v1 pagination is complete and provider-confirmed before enabling HT. If the provider discrepancy remains, HT stays disabled and must not be represented as available.
