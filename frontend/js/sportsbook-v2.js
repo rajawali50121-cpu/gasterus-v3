@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { decimalOddsToMicros } from "./sportsbook-odds.js";
 
 const root=document.querySelector("#events");
-const SPORTSBOOK_API_BASE=String(window.GASTERUS_API_BASE||"/api").replace(/\\/+$/,"");
+const SPORTSBOOK_API_BASE=String(window.GASTERUS_API_BASE||"/api").replace(/\/+$/,"");
 const statusEl=document.querySelector("#feed-status");
 const notice=document.querySelector("#notice");
 const countEl=document.querySelector("#event-count");
