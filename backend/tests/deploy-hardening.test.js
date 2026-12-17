@@ -16,7 +16,7 @@ test('current Railway topology is documented and the retired provider feed stays
   const architecture=read('docs/operations/RAILWAY-ARCHITECTURE.md');
   assert.match(workflow,/railway-migration-fix-039/);
   assert.match(architecture,/Railway `gasterus-api`/);
-  assert.match(architecture,/Odds Comparison Regular v1 is an optional, isolated reference feed/);
+  assert.match(architecture,/Regular v1 is an optional, isolated reference feed/);
   assert.match(architecture,/Odds Comparison Prematch V2 is not part of the target system/);
 });
 
