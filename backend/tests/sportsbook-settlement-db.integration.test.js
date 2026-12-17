@@ -61,19 +61,9 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       );
     });
 
-    // Exercise the real GASTERUS member ticket service and ledger with a
-    // mocked official Odds Comparison response in this disposable PostgreSQL DB.
+    // Seed the internal risk reserve; member funding is performed once below
+    // immediately before the GASTERUS-owned internal ticket is accepted.
     await tx(async client => {
-      await postTransfer(client, {
-        memberId,
-        systemCode: sourceCode,
-        memberDelta: 10_000,
-        type: "TEST_SPORTSBOOK_MEMBER_FUNDING",
-        referenceType: "SPORTSBOOK_TEST_FUNDING",
-        referenceId: suffix,
-        idempotencyKey: `sportsbook-test:${suffix}:member-fund`,
-        actorId
-      });
       await postSystemTransfer(client, {
         fromCode: sourceCode,
         toCode: SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,

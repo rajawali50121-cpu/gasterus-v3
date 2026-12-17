@@ -182,7 +182,7 @@ test("internal model skips only finite AH/OU lines rejected by the explicit odds
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.match(worker, /error\?\.code==="INTERNAL_ODDS_OUT_OF_RANGE"/);
   assert.match(worker, /SOCCER_ASIAN_HANDICAP_2WAY.*SOCCER_TOTALS_2WAY/);
-  assert.match(worker, /Number\.isFinite\(baseline\.lineValue\)/);
+  assert.match(worker, /Number\.isFinite\(market\.lineValue\)/);
   assert.match(worker, /unpriceable\+\+/);
   assert.match(worker, /maxDecimalOdds:1000/);
   assert.match(worker, /healthy:published\.failed===0/);
@@ -199,7 +199,8 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
   assert.match(app, /bettable:false/);
   assert.match(app, /sourceAgeSeconds===null\|\|sourceAgeSeconds>10_800/);
   assert.match(frontend, /fetchLiveSportsbookSnapshot/);
-  assert.match(frontend, /api\/public\/sportsbook\/v2\/live/);
+  assert.match(frontend, /SPORTSBOOK_API_BASE/);
+  assert.match(frontend, /public\/sportsbook\/v2\/live/);
   assert.match(frontend, /event\.liveScore/);
   assert.match(frontend, /event\.timeline/);
   assert.match(frontend, /SKOR TERAKHIR/);

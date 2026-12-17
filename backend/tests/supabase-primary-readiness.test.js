@@ -16,7 +16,7 @@ test("Supabase PostgreSQL 17 and TLS preflight runs before migration lock and DD
   assert.ok(advisoryLock > tlsGuard);
   assert.ok(migrationDdl > advisoryLock);
   assert.match(source, /Supabase migration target must run PostgreSQL 17/);
-  assert.match(source, /Supabase migration connection must use verified TLS/);
+  assert.match(source, /Supabase migration connection must use TLS encryption/);
 });
 
 test("Supabase schema readiness verifies PostgreSQL 17, TLS and all expected backend migrations", async () => {
@@ -24,7 +24,7 @@ test("Supabase schema readiness verifies PostgreSQL 17, TLS and all expected bac
   assert.match(source, /server_version_num/);
   assert.match(source, /pg_stat_ssl/);
   assert.match(source, /Supabase primary database must run PostgreSQL 17/);
-  assert.match(source, /Supabase primary database connection must use verified TLS/);
+  assert.match(source, /Supabase primary database connection must use TLS encryption/);
   assert.match(source, /const missing = expected\.filter/);
   assert.match(source, /Missing database migrations/);
 });

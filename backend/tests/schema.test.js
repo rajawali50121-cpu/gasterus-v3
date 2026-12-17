@@ -97,5 +97,6 @@ test("settlement remains row-locked, idempotent and ledger-backed",()=>{
 
 test("go-live verifier checks internal schema without provider odds mapping prerequisites",()=>{
   for(const token of ["sportsbook_internal_markets","sportsbook_internal_selections","sportsbook_internal_exposure","sportsbook_v2_result_review_events"])assert.ok(verifier.includes(token),token);
-  assert.doesNotMatch(verifier,/oddscomparison-prematch|SPORTRADAR_ODDS_ENABLED|provider_market_mappings/i);
+  assert.match(verifier,/oddscomparison-regular-v1/);
+  assert.doesNotMatch(verifier,/oddscomparison-prematch-v2|SPORTRADAR_ODDS_ENABLED|pendingHtMappingCount|retiredPrematch/i);
 });
