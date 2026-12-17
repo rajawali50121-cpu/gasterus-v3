@@ -71,3 +71,18 @@ test("never upgrades an unhealthy or missing model cycle to healthy", async () =
   assert.equal(failed.healthy, false);
   assert.equal(missing.healthy, false);
 });
+
+test("recovers a previously successful legacy status while the next cycle is active", async () => {
+  const redis = fakeRedis();
+  const status = await writeInternalModelHeartbeat(redis, {
+    healthy: false,
+    completedAt: "2026-12-17T11:25:00.000Z",
+    published: { markets: 500, failed: 0 }
+  }, {
+    now: Date.parse("2026-12-17T12:00:00.000Z"),
+    cycleInProgress: true
+  });
+
+  assert.equal(status.healthy, true);
+  assert.equal(status.lastCycleHealthy, true);
+});
