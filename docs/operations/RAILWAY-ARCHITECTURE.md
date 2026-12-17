@@ -1,44 +1,79 @@
-# Railway Architecture
+# GASTERUS — Railway and Feed Architecture
 
-## Production release topology
+## Target topology
 
-As recorded on 2026-12-03, the existing Railway production project `unique-possibility` runs the GASTERUS sportsbook release candidate from `feat/sportsbook-bet-acceptance-core` (PR #106, candidate commit `20fdf8e9c9ac671b606bfd4f849abfdde5920f75`). The API and combined sportsbook worker are each configured for one production replica.
-
-| Railway service | Responsibility |
+| Component | Responsibility |
 |---|---|
-| `gasterus-v3` | Public API, member/admin APIs, authentication, responsible-play, wallet and double-entry ledger |
-| `gasterus-sportradar-free-worker` | One combined supervisor for Odds Comparison discovery, Soccer API v4 results and GASTERUS settlement |
-| `Postgres` | Durable application, sportsbook ticket, result and financial records |
-| `Redis` | Cache, locks, quotas, pacing, worker status and heartbeats |
-| `gasterus-db-migration` | Existing migration service/tooling; migrations run through the reviewed release path |
+| Cloudflare Pages | Frontend delivery; staging/testing uses the Pages free URL |
+| Railway `gasterus-api` | Application API, authentication, member/admin routes, betting orchestration |
+| Railway `gasterus-soccer-worker` | Existing worker supervisor for Soccer v4, optional Regular v1, internal pricing and settlement workers |
+| Supabase PostgreSQL | Operational source of truth for sportsbook events, markets, bets, wallet, ledger and settlement |
+| Railway Redis | Cache, queue, distributed locks, global Sportradar pacing, product quota ledgers and worker heartbeats |
 
-The combined worker uses `deploy/Dockerfile.sportsbook-v2-worker`; `worker-supervisor.js` starts the odds, Soccer v4 result and GASTERUS settlement child processes with independent switches and heartbeats. Keep the production worker at one replica. CI may build isolated worker images, but they are not additional Railway production services in this topology.
+Do not create additional Railway services during stabilization unless a verified capacity or isolation requirement proves they are necessary. Keep the existing API and worker deployment topology.
 
-During the release, Cloudflare Pages and Railway are temporarily pinned to the same feature branch so the deployed frontend and backend stay aligned. Do not switch either production source back to `master` until PR #106 has been synchronized, validated and merged; then restore the Pages production branch to `master`.
+The currently inspected staging project is `gasterus`, environment `staging`. Staging deployment status is not proof of production readiness. Production domains and DNS are outside this staging change.
 
-## Sportradar data and betting boundary
+## Fixed Sportradar feed pipeline
 
-Sportradar Trial is the source for match, prematch market, odds and Soccer result data. GASTERUS owns member eligibility, bet acceptance, stake debit, payout calculation, grading, wallet posting and settlement. No paid Sportradar upgrade, Change Log polling, UOF/AMQP, Live Odds, player props or external settlement service is assumed.
+`Soccer API v4 + Odds Comparison Regular v1 (feed only) → shared 1-QPS Redis limiter → SRID normalizer → feed-scoped persistence → GASTERUS internal odds/risk engine → betting → atomic settlement`
 
-- Odds Comparison Prematch v2 is consumed server-side with `x-api-key`; credentials remain in Railway sealed variables.
-- The worker consumes the paginated Daily Sport Event Markets feed and only publishes complete snapshots. It preserves exact `sr:sport_event` identifiers, market/book/outcome identity, line/specifier and source timestamps.
-- Current-day feed polling is controlled by `SPORTSBOOK_POLL_MINUTES` (repository default 180 minutes). The 2026-12-03 production frontend smoke record displayed 150 minutes; the effective Railway value is authoritative. Future-date feeds are cached only after complete pagination and refreshed one due date per cycle.
-- Change Log and separate Daily Schedules polling are disabled. Trial quota usage is capped internally at 800 Odds Comparison calls per rolling 30 days; Soccer v4 has its own separate rolling quota. Every outbound request reserves from its Redis quota ledger and the shared 1.1-second pacer. HTTP 429 stops the cycle and honors `Retry-After`; no hidden retry loop or provider fallback is allowed.
-- Soccer API v4 Daily Summaries supply result data independently of Odds Comparison. FT settlement uses normal-time scores; HT settlement uses exactly one `regular_period` score with `number=1`; extra-time-inclusive scores are retained only for audit. Results requiring review are quarantined.
-- Before every ticket, the API synchronously revalidates the exact event's Sport Event Markets endpoint and checks a fresh `generated_at`, event status/schedule, market, book, outcome, line and unchanged decimal price. Provider errors, stale/missing timestamps, quota exhaustion or any mismatch reject the ticket.
-- Stored snapshots are selection/mapping references, not the ticket freshness authority. The ingestion age of an otherwise complete snapshot does not replace the synchronous provider check.
-- Production logs identify the current Odds Comparison v2 key as OC US (`MARKET_ORIGIN_MAGIC_CRAWLERS`). Soccer HT market IDs 60/66/68 belong to the Core catalogue and are not supplied by this key. GASTERUS must not request, configure, or depend on OC Core. The separate legacy Odds Comparison Regular v1 documentation lists Soccer `1x2_half_time` as `odds_type_id=102`; its endpoint is a different API contract and is not yet integrated or entitlement-verified for this key.
+### Soccer API v4
 
-## Market and settlement controls
+Soccer v4 supplies:
+- Fixtures and scheduled kickoff.
+- Event status and live state.
+- Timeline/incidents, including goal, penalty and red-card signals.
+- First-half and full-time period scores.
+- Verified regulation-time final results and correction observations.
 
-Verified Soccer FT 1X2, Asian Handicap and Totals contracts are implemented. OC Core-derived Soccer HT v2 candidates (market IDs 60/66/68) are retired and cannot be used for new bets. Soccer API v4 HT period scores and the HT settlement evaluator remain intact for historical/previously accepted ticket legs. The documented Regular v1 HT 1X2 market (`odds_type_id=102`) is a separate potential source; it must not be treated as a v2 `sr:market` ID and is not bettable until a dedicated v1 ingestion, mapping, and ticket-time revalidation path is implemented and verified.
+Use Soccer v4 as the result authority. FT settlement uses regulation-time scores. HT settlement uses the first `regular_period` score with `number=1`. Preserve source timestamps and quarantine ambiguous, incomplete or corrected results for the existing review process.
 
-Bet acceptance and settlement use the existing GASTERUS PostgreSQL ledger. Stake is held in `SYSTEM:SPORTSBOOK_HOLD`; potential profit is reserved atomically from `SYSTEM:SPORTSBOOK_RISK_RESERVE`. With the current IDR 10,000 minimum stake and IDR 5,000,000,000 maximum payout, the readiness reserve threshold is IDR 4,999,990,000. Insufficient reserve keeps bet acceptance disabled. Do not bypass this gate or fabricate reserve funds.
+### Odds Comparison Regular v1
 
-Ticket creation revalidates provider prices before the transaction, re-reads the exact selection in the ledger transaction, and commits ticket legs, member debit, profit reservation and audit record atomically. Settlement uses idempotent double-entry transfers, row locking and owner review for post-settlement result corrections. No automatic wallet reversal is performed for changed results.
+Regular v1 is an optional, isolated reference feed. It is not a member-facing odds engine and is not called during ticket placement.
 
-## Release safety
+- Use the Regular v1 endpoint and payload contract only.
+- Normalize its event ID to the canonical Soccer `sr:sport_event:{id}` key without fuzzy matching.
+- Keep source data and quota accounting isolated from Soccer v4.
+- Use the shared Redis QPS limiter for every Sportradar product request.
+- A disabled, stale, exhausted or unavailable Regular v1 feed must not block internal FT/HT pricing or betting readiness.
 
-- Keep `SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED`, `SPORTSBOOK_BET_ACCEPTANCE_ENABLED` and `SPORTSBOOK_SETTLEMENT_ENABLED` off until Trial quota baselines, provider mappings, heartbeats, stake/payout limits and finance-approved risk reserve are verified.
-- Public odds/feed availability does not imply that real-money bet acceptance is enabled.
-- Do not change Railway source branches, environment variables, worker replicas or financial ledger balances outside the reviewed release procedure.
+### Explicitly retired provider integration
+
+Odds Comparison Prematch V2 is not part of the target system. It must not exist as an active endpoint/client, worker, supervisor entry, runtime feature switch, quota reservation, readiness condition, ticket-time request, Docker build target or deployment dependency.
+
+Historical migration filenames and database audit records are retained as immutable migration history; they are not active provider integrations. Internal table names such as `sportsbook_v2_*` identify the existing GASTERUS schema generation and do not imply a dependency on a Sportradar Prematch V2 product.
+
+## GASTERUS-owned odds and risk engine
+
+GASTERUS calculates final member prices internally from its own model and permitted match/reference inputs.
+
+- Generate FT and HT 1X2, Asian Handicap and Over/Under markets with explicit market period and line/specifier.
+- Apply configured margin to the fair-price model.
+- Recalculate prices from member volume and open exposure using liability balancing.
+- Apply market-level and event-level risk limits.
+- Auto-betstop immediately on dangerous timeline incidents (goal, penalty, red card), stale event state, feed inconsistency or model failure.
+- Never silently fall back to provider odds as member-facing prices.
+- Persist price version, model version, source timestamps and risk decision for audit.
+
+## Betting and atomic settlement
+
+Ticket placement reads the internal market snapshot and performs no Sportradar request. The betting transaction must atomically validate market/selection state, limits, member balance and exposure; debit/hold stake; reserve liability; create ticket legs; and write ledger/audit records.
+
+Settlement uses Soccer v4 verified results and the existing PostgreSQL transaction boundary:
+- Idempotency keys and unique ledger references prevent duplicate settlement.
+- Row-level locks protect wallet, ticket, exposure and ledger state.
+- Asian Handicap and totals support push, half-win and half-loss.
+- Void/refund and rollback are atomic, auditable and idempotent.
+- Post-settlement result corrections follow the existing review path; never silently rewrite a completed ledger transaction.
+
+## Runtime and release controls
+
+- Soccer v4 workers are controlled by `SPORTRADAR_SOCCER_ENABLED`.
+- Regular v1 feed is controlled independently by `SPORTRADAR_REGULAR_ENABLED`.
+- Internal model, bet acceptance and settlement retain separate controls.
+- Product quotas are separate; the shared Redis pacer enforces global 1-QPS request spacing.
+- Keep secrets server-side in Railway sealed variables.
+- Do not use production databases for tests. Use isolated staging and virtual tickets.
+- Keep PR #211 Draft until the repository, staging variables, CI and end-to-end staging evidence are reconciled. No merge or production deployment without explicit approval.
