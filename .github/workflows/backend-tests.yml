@@ -105,6 +105,7 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
         run: node --test backend/tests/sportsbook-next-regular-v1-redis.integration.test.js
       - name: Run PostgreSQL sportsbook settlement integration
+        if: always()
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
           SPORTSBOOK_DB_INTEGRATION: "true"
