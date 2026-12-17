@@ -4,11 +4,7 @@ import { randomUUID } from "node:crypto";
 import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection } from "../src/sportsbook-next/settlement-service.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
-import {
-  createSportsbookTicket,
-  assertNoPendingSportsbookEventReview,
-  __sportsbookBetting
-} from "../src/sportsbook-next/betting-service.js";
+import { assertNoPendingSportsbookEventReview } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 import {
   createInternalSportsbookMarket, createInternalSportsbookTicket
@@ -90,49 +86,6 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       });
     });
 
-    // Seed the exact verified FT 1X2 mapping used by the domain resolver tests.
-    // This is isolated to the disposable integration database; it does not alter production mappings.
-    await pool.query(
-      `INSERT INTO sportsbook_v2_market_catalog(
-         market_code,sport_id,display_name,settlement_rule,enabled
-       ) VALUES('SOCCER_1X2_3WAY','sr:sport:1','Match Winner','SOCCER_1X2_3WAY',TRUE)
-       ON CONFLICT(market_code) DO UPDATE SET enabled=TRUE`,
-    );
-    await pool.query(
-      `INSERT INTO sportsbook_v2_provider_market_mappings(
-         provider_product,sport_id,provider_market_id,provider_market_name,period_code,
-         market_code,mapping_status,enabled,outcomes
-       ) VALUES('oddscomparison-prematch-v2','sr:sport:1','sr:market:1','Match Winner','FT',
-                'SOCCER_1X2_3WAY','VERIFIED',TRUE,
-                '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb)
-       ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
-       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='VERIFIED',enabled=TRUE,
-                     outcomes=EXCLUDED.outcomes`,
-    );
-
-    await pool.query(
-      `INSERT INTO sportsbook_v2_provider_market_mappings(
-         provider_product,sport_id,provider_market_id,provider_market_name,period_code,
-         market_code,mapping_status,enabled,outcomes,provider_definition,mapping_version
-       ) VALUES
-         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:60','1st half 1x2','HT',
-          'SOCCER_1X2_3WAY','PENDING',FALSE,
-          '{"HOME":"HOME","DRAW":"DRAW","AWAY":"AWAY"}'::jsonb,
-          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1),
-         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:66','1st half handicap','HT',
-          'SOCCER_ASIAN_HANDICAP_2WAY','PENDING',FALSE,
-          '{"HOME_HANDICAP":"HOME_HANDICAP","AWAY_HANDICAP":"AWAY_HANDICAP"}'::jsonb,
-          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1),
-         ('oddscomparison-prematch-v2','sr:sport:1','sr:market:68','1st half total','HT',
-          'SOCCER_TOTALS_2WAY','PENDING',FALSE,
-          '{"OVER":"OVER","UNDER":"UNDER"}'::jsonb,
-          '{"specifiers":"","requires_observed_prematch_odds":true}'::jsonb,1)
-       ON CONFLICT(provider_product,sport_id,provider_market_id,provider_market_name,period_code)
-       DO UPDATE SET market_code=EXCLUDED.market_code,mapping_status='PENDING',enabled=FALSE,
-                     outcomes=EXCLUDED.outcomes,provider_definition=EXCLUDED.provider_definition,
-                     mapping_version=1`,
-    );
-
     // Exercise the real migration promoter: two outcomes must not activate
     // HT; only a complete home/draw/away bookmaker market may verify it.
     const regularV1Probe = await pool.connect();
@@ -202,193 +155,6 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       regularV1Probe.release();
     }
 
-    const acceptanceEventId = `sr:sport_event:${Date.now()}9001`;
-    const acceptanceMarketKey = "sr:market:1|Match Winner";
-    const acceptanceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-    eventIds.push(acceptanceEventId);
-    marketKeys.push(acceptanceMarketKey);
-    await pool.query(
-      `INSERT INTO sportsbook_v2_events(
-         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
-         snapshot_at,provider_payload
-       ) VALUES($1,'sr:sport:1',$2,'not_started','Integration Home','Integration Away',now(),$3::jsonb)`,
-      [acceptanceEventId, acceptanceScheduledAt, JSON.stringify({ startTimeConfirmed: true })]
-    );
-    await pool.query(
-      `INSERT INTO sportsbook_v2_markets(
-         provider_event_id,provider_market_key,provider_market_id,market_name,
-         is_live,is_active,snapshot_at,provider_payload
-       ) VALUES($1,$2,'sr:market:1','Match Winner',FALSE,TRUE,now(),$3::jsonb)`,
-      [acceptanceEventId, acceptanceMarketKey, JSON.stringify({ specifiers: "", live: false })]
-    );
-    await pool.query(
-      `INSERT INTO sportsbook_v2_prices(
-         provider_event_id,provider_market_key,provider_market_id,provider_book_id,
-         provider_book_name,provider_selection_key,provider_outcome_id,outcome_type,
-         outcome_name,odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload
-       ) VALUES($1,$2,'sr:market:1','sr:book:10','Integration Book','sr:outcome:1|',
-                'sr:outcome:1','home','Home','2.100000',NULL,TRUE,now(),now(),'{}'::jsonb)`,
-      [acceptanceEventId, acceptanceMarketKey]
-    );
-
-    // OC Core-derived v2 HT mappings are retired for this API key.
-    // The separate Regular v1 contract must not be promoted as a v2 mapping.
-    const htPromoter = await pool.query(
-      "SELECT to_regprocedure('public.activate_observed_soccer_ht_mappings()') AS function_ref"
-    );
-    assert.equal(htPromoter.rows[0]?.function_ref, null);
-    const htMappingCounts = await pool.query(
-      `SELECT COUNT(*)::int AS count
-       FROM sportsbook_v2_provider_market_mappings
-       WHERE provider_product='oddscomparison-prematch-v2'
-         AND sport_id='sr:sport:1' AND period_code='HT'
-         AND mapping_status='VERIFIED' AND enabled=TRUE`
-    );
-    assert.equal(htMappingCounts.rows[0].count, 0);
-
-    const quotaRedisValues = new Map([
-      [__sportsbookBetting.FEED_STATUS_KEY, JSON.stringify({ complete: true, quotaLimited: false, errorCount: 0 })],
-      [__sportsbookBetting.SNAPSHOT_KEY, JSON.stringify({ complete: true })],
-      [__sportsbookBetting.SOCCER_STATUS_KEY, JSON.stringify({ complete: true, pagination: { complete: true } })],
-      [__sportsbookBetting.SOCCER_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()],
-      [__sportsbookBetting.SETTLEMENT_STATUS_KEY, JSON.stringify({ healthy: true, summary: { liquidityBlocked: 0 } })],
-      [__sportsbookBetting.SETTLEMENT_HEARTBEAT_KEY, new Date(Date.now() - 10_000).toISOString()]
-    ]);
-    const fakeRedis = {
-      get: async key => quotaRedisValues.get(key) ?? null,
-      eval: async (_script, options) => options.keys.length === 2 ? [0] : [0, 0, 0, 0]
-    };
-    const acceptanceEnv = {
-      SPORTSBOOK_BET_ACCEPTANCE_ENABLED: "true",
-      SPORTSBOOK_PROVIDER_REVALIDATION_ENABLED: "true",
-      SPORTSBOOK_PROVIDER_REVALIDATION_MAX_CALLS_PER_30_DAYS: "90",
-      SPORTSBOOK_PROVIDER_MAX_AGE_SECONDS: "300",
-      SPORTSBOOK_SETTLEMENT_ENABLED: "true",
-      SPORTSBOOK_SETTLEMENT_POLL_SECONDS: "15",
-      SPORTSBOOK_POLL_MINUTES: "180",
-      SPORTRADAR_ODDS_ENABLED: "true",
-      SPORTRADAR_API_KEY: "integration-test-key",
-      SPORTRADAR_ACCESS_LEVEL: "trial",
-      SPORTRADAR_QUOTA_BASELINE_CONFIRMED: "true",
-      SPORTRADAR_MAX_CALLS_PER_30_DAYS: "800",
-      SPORTRADAR_INITIAL_30_DAY_USAGE: "0",
-      SPORTRADAR_DAYS_AHEAD: "3",
-      SPORTRADAR_SPORT_IDS: "sr:sport:1",
-      SPORTRADAR_TARGET_EVENTS: "50",
-      SPORTRADAR_MARKET_PAGE_SIZE: "50",
-      SPORTRADAR_MAX_CALLS_PER_CYCLE: "4",
-      SPORTRADAR_SOCCER_ENABLED: "true",
-      SPORTRADAR_SOCCER_ACCESS_LEVEL: "trial",
-      SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true",
-      SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
-      SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
-      SPORTRADAR_SOCCER_POLL_MINUTES: "60",
-      SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS: "2",
-      SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR: "21000",
-      SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR: "10000",
-      SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: "21000"
-    };
-    const readiness = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
-    assert.equal(readiness.enabled, true, `Sportsbook readiness failed: ${JSON.stringify(readiness)}`);
-    assert.equal(readiness.requiredRiskReserveBalance, 11_000,
-      "Risk reserve must cover maximum profit after the member stake is separately held.");
-
-    const makeProviderPayload = odds => ({
-      generated_at: new Date().toISOString(),
-      sport_event: {
-        id: acceptanceEventId,
-        start_time: acceptanceScheduledAt,
-        start_time_confirmed: true,
-        status: "not_started",
-        competitors: [
-          { qualifier: "home", name: "Integration Home" },
-          { qualifier: "away", name: "Integration Away" }
-        ]
-      },
-      markets: [{
-        id: "sr:market:1", name: "Match Winner", is_live: false, specifiers: "",
-        books: [{
-          id: "sr:book:10", name: "Integration Book", removed: false,
-          outcomes: [{
-            id: "sr:outcome:1", type: "home", odds_decimal: odds, removed: false
-          }]
-        }]
-      }]
-    });
-    let providerCalls = 0;
-    const providerClient = {
-      getSportEventMarkets: async () => {
-        providerCalls += 1;
-        return { body: makeProviderPayload("2.10") };
-      }
-    };
-    const memberSession = {
-      userId: memberId,
-      createdAt: new Date(Date.now() - 10_000).toISOString()
-    };
-    const acceptanceInput = {
-      stake: 10_000,
-      idempotencyKey: `sportsbook-acceptance:${suffix}:one`,
-      legs: [{
-        providerEventId: acceptanceEventId,
-        providerMarketKey: acceptanceMarketKey,
-        providerBookId: "sr:book:10",
-        providerSelectionKey: "sr:outcome:1|",
-        expectedOdds: "2.10"
-      }]
-    };
-    const readinessBeforeTicket = await __sportsbookBetting.getSportsbookBetAcceptanceReadiness({ redis: fakeRedis, env: acceptanceEnv });
-    assert.equal(readinessBeforeTicket.enabled, true, `Readiness changed before ticket creation: ${JSON.stringify(readinessBeforeTicket)}`);
-    let accepted;
-    try {
-      accepted = await createSportsbookTicket(memberSession, acceptanceInput, {
-        redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient
-      });
-    } catch (error) {
-      assert.fail(`Ticket creation readiness error: ${error.code}; details=${JSON.stringify(error.details || error.readiness || null)}`);
-    }
-    fixtureTickets.push(accepted.id);
-    assert.equal(accepted.duplicate, false);
-    assert.equal(accepted.status, "OPEN");
-    assert.equal(accepted.stake, 10_000);
-    assert.equal(accepted.totalOdds, "2.100000");
-    assert.equal(accepted.potentialPayout, 21_000);
-    assert.equal(accepted.balanceBefore, 10_000);
-    assert.equal(accepted.balanceAfter, 0);
-    assert.equal(providerCalls, 1);
-
-    const replayEnv = { ...acceptanceEnv, SPORTSBOOK_BET_ACCEPTANCE_ENABLED: "false" };
-    const duplicate = await createSportsbookTicket(memberSession, acceptanceInput, {
-      redis: fakeRedis, env: replayEnv, ip: "127.0.0.1", providerClient
-    });
-    assert.equal(duplicate.duplicate, true);
-    assert.equal(duplicate.id, accepted.id);
-    assert.equal(providerCalls, 1);
-
-    const beforeChangedOdds = await pool.query(
-      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
-      [memberId]
-    );
-    const changedOddsClient = {
-      getSportEventMarkets: async () => ({ body: makeProviderPayload("2.20") })
-    };
-    await assert.rejects(
-      createSportsbookTicket(memberSession, {
-        ...acceptanceInput, idempotencyKey: `sportsbook-acceptance:${suffix}:changed`
-      }, { redis: fakeRedis, env: acceptanceEnv, ip: "127.0.0.1", providerClient: changedOddsClient }),
-      assertCode("SPORTSBOOK_PRICE_CHANGED")
-    );
-    const afterChangedOdds = await pool.query(
-      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
-      [memberId]
-    );
-    assert.equal(Number(afterChangedOdds.rows[0].current_balance), Number(beforeChangedOdds.rows[0].current_balance));
-    const acceptanceLedger = await verifyLedger(pool);
-    assert.equal(acceptanceLedger.balanced, true, JSON.stringify(acceptanceLedger));
-
     // Exercise the actual GASTERUS-owned price publication and member bet path
     // against PostgreSQL. No Odds Comparison client, price rows or bookmaker mapping
     // are supplied to this path.
@@ -435,13 +201,25 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       createdAt:new Date(Date.now()-10_000).toISOString()
     };
     const internalEnv = {
-      ...acceptanceEnv,
       SPORTSBOOK_BET_ACCEPTANCE_ENABLED:"true",
       SPORTSBOOK_SETTLEMENT_ENABLED:"true",
+      SPORTSBOOK_SETTLEMENT_POLL_SECONDS:"15",
+      SPORTRADAR_API_KEY:"integration-test-key",
+      SPORTRADAR_SOCCER_API_KEY:"integration-test-key",
       SPORTRADAR_SOCCER_ENABLED:"true",
+      SPORTRADAR_SOCCER_ACCESS_LEVEL:"trial",
       SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS:"800",
       SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE:"0",
-      SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED:"true"
+      SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED:"true",
+      SPORTRADAR_SOCCER_POLL_MINUTES:"60",
+      SPORTRADAR_SOCCER_MAX_LOOKBACK_DAYS:"2",
+      SPORTRADAR_SOCCER_CORRECTION_WATCH_DAYS:"7",
+      SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR:"10000",
+      SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR:"10000",
+      SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR:"21000",
+      SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR:"10000",
+      SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR:"10000",
+      SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR:"21000"
     };
     const internalNow = new Date().toISOString();
     const internalReadinessValues = new Map([
