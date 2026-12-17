@@ -254,7 +254,14 @@ function startLeaseRenewal(token){
 async function runCycle(){
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:LOCK_TTL_MS});
-  if(!locked)return {skipped:"another internal model worker owns the lease"};
+  if(!locked){
+    const [leaseTtlMs,ownerHeartbeatAt]=await Promise.all([
+      redis.pTTL(LOCK_KEY).catch(()=>null),
+      redis.get(HEARTBEAT_KEY).catch(()=>null)
+    ]);
+    logger.warn("Internal model cycle waiting for lease",{leaseTtlMs,ownerHeartbeatAt});
+    return {skipped:"another internal model worker owns the lease",leaseTtlMs};
+  }
   cycleInProgress=true;
   startLeaseRenewal(token);
   try{
