@@ -50,3 +50,26 @@ export function assertSupabaseSessionConnection(connectionString) {
 
   return Object.freeze({ host, port, mode: isPooler ? "session-pooler" : "direct", tls: true });
 }
+
+/**
+ * node-postgres 8.16 treats sslmode=require as verify-full unless
+ * libpq compatibility is explicitly enabled. Supabase's shared session
+ * pooler uses port 5432; normalize its URL to encrypted TLS without the
+ * accidental strict-verification mode that causes SELF_SIGNED_CERT_IN_CHAIN.
+ *
+ * This compatibility mode encrypts traffic but does not authenticate the
+ * server certificate. Use the project's downloadable CA certificate and
+ * sslmode=verify-full when the CA is provisioned as a trusted runtime secret.
+ */
+export function normalizeSupabasePgConnectionString(connectionString, provider = process.env.DATABASE_PROVIDER) {
+  const raw = String(connectionString || "").trim();
+  if (String(provider || "").trim().toLowerCase() !== "supabase") return raw;
+
+  assertSupabaseSessionConnection(raw);
+  const parsed = new URL(raw);
+  parsed.searchParams.set("sslmode", "require");
+  parsed.searchParams.set("uselibpqcompat", "true");
+  // Do not allow a stale path from a local filesystem to override driver TLS.
+  parsed.searchParams.delete("sslrootcert");
+  return parsed.toString();
+}
