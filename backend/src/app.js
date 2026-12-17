@@ -103,7 +103,7 @@ add('GET',/^\/api\/public\/sportsbook\/v2\/live$/,async({req,res})=>{
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
     "COALESCE((SELECT json_agg(json_build_object('eventType',t.event_type,'period',t.period,"+
     "'occurredAt',t.occurred_at,'description',t.description) ORDER BY t.occurred_at DESC) "+
-    "FROM (SELECT event_type,period,occurred_at,description "+
+    "FROM (SELECT event_type,payload->>'period' AS period,occurred_at,description "+
     "FROM sportsbook_soccer_v4_timeline_events "+
     "WHERE provider_event_id=e.provider_event_id "+
     "ORDER BY occurred_at DESC NULLS LAST LIMIT 8) t),'[]'::json) AS timeline "+
