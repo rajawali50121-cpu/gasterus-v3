@@ -54,7 +54,7 @@ test("Asian Handicap and totals settlement persist line and period with split ou
 });
 test("event-scoped result correction review remains append-only and isolated",()=>{
   for(const token of ["sportsbook_v2_result_review_events","provider_event_id","review_reason"])assert.ok(eventReview.includes(token),token);
-  assert.ok(reviewRestore.includes("sportsbook_v2_result_review_events"));
+  assert.doesNotMatch(reviewRestore,/DROP\s+TABLE|TRUNCATE|DELETE\s+FROM/i);
 });
 test("Regular v1 HT mapping remains explicitly pending until observed verification",()=>{
   assert.ok(regularMapping.includes("oddscomparison-regular-v1"));

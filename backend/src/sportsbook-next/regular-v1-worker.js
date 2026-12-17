@@ -335,7 +335,7 @@ async function main() {
   },{
     beforeRequest:async()=>{
       await waitForRegularV1Request(redis);
-      await reserveRegularV1Call(redis,config,Date.now(),{purpose:"worker"});
+      await reserveRegularV1Call(redis,config,Date.now());
     },
     onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter),
     onWarning:details=>logger.warn(details.code,details),
@@ -358,7 +358,7 @@ async function main() {
     providerQuota30Days:config.providerQuotaPer30Days,
     initialProviderUsage30Days:config.initialCallsUsed30Days,
     internalManagedBudget30Days:config.managedBudgetPer30Days,
-    revalidationReserve:config.betRevalidationCallsPer30Days
+    safetyHeadroom:config.headroomCallsPer30Days
   });
 
   while (!stopping) {

@@ -2,7 +2,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const INTERNAL_MAX_CALLS_PER_30_DAYS = 800;
 const WORKER_CALLS_PER_30_DAYS = 480;
-const BET_REVALIDATION_CALLS_PER_30_DAYS = 160;
 const HEADROOM_CALLS_PER_30_DAYS = 160;
 
 function positiveInteger(name, value, fallback) {
@@ -60,32 +59,20 @@ export function loadRegularV1Config(env = process.env) {
     throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
   }
 
-  const betRevalidationCallsPer30Days = positiveInteger(
-    "SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS",
-    env.SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS,
-    120
-  );
-  if (betRevalidationCallsPer30Days !== BET_REVALIDATION_CALLS_PER_30_DAYS) {
-    throw new Error("SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS must be 160 for the approved reserve");
-  }
-  if (betRevalidationCallsPer30Days >= managedBudgetPer30Days) {
-    throw new Error("Regular v1 ticket reserve must be smaller than the effective GASTERUS budget");
-  }
-
   const minimumWorkerCalls30Days = WORKER_CALLS_PER_30_DAYS;
-  if (managedBudgetPer30Days < minimumWorkerCalls30Days + betRevalidationCallsPer30Days + HEADROOM_CALLS_PER_30_DAYS) {
+  if (managedBudgetPer30Days < minimumWorkerCalls30Days + HEADROOM_CALLS_PER_30_DAYS) {
     throw new Error(
       "Regular v1 rolling budget is insufficient: projected worker calls " +
-      minimumWorkerCalls30Days + ", ticket revalidation reserve " +
-      betRevalidationCallsPer30Days + ", effective GASTERUS budget " +
+      minimumWorkerCalls30Days + ", safety headroom " +
+      HEADROOM_CALLS_PER_30_DAYS + ", effective GASTERUS budget " +
       managedBudgetPer30Days + ", provider remaining at baseline " +
       providerRemainingAtBaseline
     );
   }
   const workerCallsLimitPer30Days = WORKER_CALLS_PER_30_DAYS;
-  const headroomCallsPer30Days = managedBudgetPer30Days - workerCallsLimitPer30Days - betRevalidationCallsPer30Days;
+  const headroomCallsPer30Days = managedBudgetPer30Days - workerCallsLimitPer30Days;
   if (headroomCallsPer30Days < HEADROOM_CALLS_PER_30_DAYS) {
-    throw new Error("Regular v1 must preserve at least 160 calls of internal headroom");
+    throw new Error("Regular v1 must preserve at least 160 calls of safety headroom");
   }
 
   const packageType = String(env.SPORTRADAR_REGULAR_PACKAGE_TYPE || "row").toLowerCase();
@@ -102,7 +89,7 @@ export function loadRegularV1Config(env = process.env) {
     providerQuotaPer30Days, initialCallsUsed30Days,
     internalMaxCallsPer30Days: INTERNAL_MAX_CALLS_PER_30_DAYS,
     providerRemainingAtBaseline, managedBudgetPer30Days,
-    workerCallsLimitPer30Days, betRevalidationCallsPer30Days, headroomCallsPer30Days,
+    workerCallsLimitPer30Days, headroomCallsPer30Days,
     pollIntervalMs: pollMinutes * MINUTE_MS,
     futureRefreshIntervalMs: DAY_MS,
     daysAhead, pageSize, maxPagesPerDate, maxCallsPerCycle,
