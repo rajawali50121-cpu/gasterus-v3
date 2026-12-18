@@ -1,7 +1,10 @@
-import { spawn } from "node:child_process";
-import { logger } from "../logger.js";
+import { spawn as nodeSpawn } from "node:child_process";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { logger as defaultLogger } from "../logger.js";
 
-const specs = [
+const DEFAULT_GRACE_MS = 12_000;
+const defaultSpecs = [
   { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: String(process.env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" },
   { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
   { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
@@ -10,93 +13,143 @@ const specs = [
     enabled: String(process.env.SPORTSBOOK_INTERNAL_MODEL_ENABLED || process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" }
 ];
 
-const children = new Map();
-const restartTimers = new Set();
-const SHUTDOWN_GRACE_MS = 12_000;
-let stopping = false;
-let idleTimer = null;
+export function createWorkerSupervisor({
+  spawnProcess = nodeSpawn,
+  log = defaultLogger,
+  specs = defaultSpecs,
+  graceMs = DEFAULT_GRACE_MS,
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+  setIntervalFn = setInterval,
+  clearIntervalFn = clearInterval
+} = {}) {
+  const children = new Map();
+  const restartTimers = new Set();
+  let stopping = false;
+  let started = false;
+  let idleTimer = null;
 
-function launch(spec) {
-  if (stopping || children.has(spec.name)) return;
-  const child = spawn(process.execPath, [spec.path], { stdio: "inherit", env: process.env });
-  children.set(spec.name, child);
-  child.once("error", error => {
-    logger.error("Sportsbook worker process error", { worker: spec.name, error: error.message });
-  });
-  child.once("exit", (code, signal) => {
-    if (children.get(spec.name) === child) children.delete(spec.name);
-    if (stopping) {
-      logger.info("Sportsbook worker child exited during graceful shutdown", {
-        worker: spec.name, code, signal
+  function launch(spec) {
+    if (stopping || children.has(spec.name)) return;
+    const child = spawnProcess(process.execPath, [spec.path], {
+      stdio: "inherit", env: process.env
+    });
+    children.set(spec.name, child);
+    child.once("error", error => {
+      log.error("Sportsbook worker process error", {
+        worker: spec.name, error: error.message
       });
-      return;
-    }
-    logger.warn("Sportsbook worker process exited; restarting after cooldown", {
-      worker: spec.name, code, signal, restartDelaySeconds: 60
     });
-    const timer = setTimeout(() => {
-      restartTimers.delete(timer);
-      launch(spec);
-    }, 60_000);
-    restartTimers.add(timer);
-  });
-}
-
-async function shutdown(signal) {
-  if (stopping) return;
-  stopping = true;
-  if (idleTimer) clearInterval(idleTimer);
-  logger.info("Sportsbook worker supervisor shutting down", {
-    signal, graceMs: SHUTDOWN_GRACE_MS, workerCount: children.size
-  });
-  for (const timer of restartTimers) clearTimeout(timer);
-  restartTimers.clear();
-
-  const activeChildren = [...children.entries()];
-  for (const [, child] of activeChildren) child.kill(signal);
-
-  const waitForExit = ([, child]) => new Promise(resolve => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve();
-    child.once("exit", resolve);
-  });
-  let timeout;
-  const graceful = await Promise.race([
-    Promise.all(activeChildren.map(waitForExit)).then(() => true),
-    new Promise(resolve => {
-      timeout = setTimeout(() => resolve(false), SHUTDOWN_GRACE_MS);
-    })
-  ]);
-  if (timeout) clearTimeout(timeout);
-
-  if (graceful) {
-    logger.info("Sportsbook worker supervisor drained all children", {
-      workerCount: activeChildren.length, graceMs: SHUTDOWN_GRACE_MS
+    // close fires after the child has exited and its stdio streams have closed.
+    child.once("close", (code, signal) => {
+      if (children.get(spec.name) === child) children.delete(spec.name);
+      if (stopping) {
+        log.info("Sportsbook worker child exited during graceful shutdown", {
+          worker: spec.name, code, signal
+        });
+        return;
+      }
+      log.warn("Sportsbook worker process exited; restarting after cooldown", {
+        worker: spec.name, code, signal, restartDelaySeconds: 60
+      });
+      const timer = setTimeoutFn(() => {
+        restartTimers.delete(timer);
+        launch(spec);
+      }, 60_000);
+      restartTimers.add(timer);
     });
-    return;
   }
 
-  const stuck = activeChildren.filter(([, child]) =>
-    child.exitCode === null && child.signalCode === null
-  );
-  logger.error("Sportsbook worker shutdown grace period expired; forcing remaining children", {
-    workerCount: stuck.length,
-    workers: stuck.map(([name]) => name),
-    graceMs: SHUTDOWN_GRACE_MS
-  });
-  for (const [, child] of stuck) child.kill("SIGKILL");
-  await Promise.all(stuck.map(waitForExit));
+  function start() {
+    if (started) return;
+    started = true;
+    for (const spec of specs) {
+      if (spec.enabled) launch(spec);
+      else log.info("Sportsbook worker disabled by configuration", { worker: spec.name });
+    }
+    if (children.size === 0) {
+      log.info("Sportsbook worker supervisor idle; all workers are disabled");
+      idleTimer = setIntervalFn(() => {}, 60_000);
+    }
+  }
+
+  async function shutdown(signal = "SIGTERM") {
+    if (stopping) return { graceful: true, alreadyStopping: true };
+    stopping = true;
+    if (idleTimer) clearIntervalFn(idleTimer);
+    log.info("Sportsbook worker supervisor shutting down", {
+      signal, graceMs, workerCount: children.size
+    });
+    for (const timer of restartTimers) clearTimeoutFn(timer);
+    restartTimers.clear();
+
+    const activeChildren = [...children.entries()];
+    // Attach listeners before sending signals so a fast child cannot exit between
+    // kill() and listener registration. close also covers spawn errors.
+    const waitForClose = ([, child]) => new Promise(resolvePromise => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolvePromise();
+      child.once("close", resolvePromise);
+    });
+    const closePromises = activeChildren.map(waitForClose);
+    for (const [, child] of activeChildren) {
+      try { child.kill(signal); }
+      catch (error) {
+        log.error("Sportsbook worker signal delivery failed", {
+          error: error.message, signal
+        });
+      }
+    }
+
+    let timeout;
+    const graceful = await Promise.race([
+      Promise.all(closePromises).then(() => true),
+      new Promise(resolvePromise => {
+        timeout = setTimeoutFn(() => resolvePromise(false), graceMs);
+      })
+    ]);
+    if (timeout) clearTimeoutFn(timeout);
+
+    if (graceful) {
+      log.info("Sportsbook worker supervisor drained all children", {
+        workerCount: activeChildren.length, graceMs
+      });
+      return { graceful: true, workerCount: activeChildren.length };
+    }
+
+    const stuck = activeChildren.filter(([, child]) =>
+      child.exitCode === null && child.signalCode === null
+    );
+    log.error("Sportsbook worker shutdown grace period expired; forcing remaining children", {
+      workerCount: stuck.length,
+      workers: stuck.map(([name]) => name),
+      graceMs
+    });
+    const forceClosePromises = stuck.map(waitForClose);
+    for (const [, child] of stuck) {
+      try { child.kill("SIGKILL"); }
+      catch (error) {
+        log.error("Sportsbook worker force-kill delivery failed", { error: error.message });
+      }
+    }
+    await Promise.all(forceClosePromises);
+    return { graceful: false, forcedWorkers: stuck.map(([name]) => name) };
+  }
+
+  return {
+    start,
+    shutdown,
+    getState: () => ({
+      stopping, started, children: [...children.keys()],
+      pendingRestarts: restartTimers.size
+    })
+  };
 }
 
-process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
-process.once("SIGINT", () => { void shutdown("SIGINT"); });
-
-for (const spec of specs) {
-  if (spec.enabled) launch(spec);
-  else logger.info("Sportsbook worker disabled by configuration", { worker: spec.name });
-}
-
-// Keep the service observable when all optional workers are disabled.
-if (children.size === 0) {
-  logger.info("Sportsbook worker supervisor idle; all workers are disabled");
-  idleTimer = setInterval(() => {}, 60_000);
+const isMainModule = process.argv[1] &&
+  fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+if (isMainModule) {
+  const supervisor = createWorkerSupervisor();
+  supervisor.start();
+  process.once("SIGTERM", () => { void supervisor.shutdown("SIGTERM"); });
+  process.once("SIGINT", () => { void supervisor.shutdown("SIGINT"); });
 }
