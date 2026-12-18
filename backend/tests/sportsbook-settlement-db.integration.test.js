@@ -911,7 +911,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(settlementCountAfterReplay.rows[0].count,1);
 
-    // A changed provider result requires an append-only contra-entry and reopening.    const correctedToLoss = await persistSoccerResultRevisions([{
+    // A changed provider result requires an append-only contra-entry and reopening.
+    const correctedToLoss = await persistSoccerResultRevisions([{
       eventId:internalEventId,source:"sportradar-soccer-v4",status:"closed",
       homeScore:0,awayScore:2,verified:true,
       providerGeneratedAt:new Date(Date.now()+2_000).toISOString(),
