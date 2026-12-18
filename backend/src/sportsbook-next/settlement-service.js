@@ -872,9 +872,6 @@ export async function reverseSportsbookSettlement({
     const primaryLedgerId=targetState==="VOID"
       ? voidRefund.transactionId
       : contraIds[0];
-    const finalLedgerIds=targetState==="VOID"
-      ? [...contraIds,voidRefund.transactionId,reserveRelease?.transactionId].filter(Boolean)
-      : contraIds;
     await client.query(`
       INSERT INTO sportsbook_v2_settlement_revisions(
         id,ticket_id,revision_no,previous_status,new_status,payout_amount,
