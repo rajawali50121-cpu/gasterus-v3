@@ -619,6 +619,16 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     if(duplicate.rows[0])return mapDuplicate(duplicate.rows[0],fingerprint);
 
     await assertNoPendingSportsbookEventReview(client,eventIds);
+    // Lock every event before wallet, market, selection and exposure rows.
+    // Betstop takes FOR UPDATE on the same event row before suspending markets;
+    // this shared guard makes incident detection and ticket acceptance serializable.
+    // Sort event IDs so multi-event tickets acquire event locks in a stable order.
+    for (const providerEventId of [...eventIds].sort()) {
+      await client.query(
+        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR SHARE",
+        [providerEventId]
+      );
+    }
     const account=await memberAccount(client,session.userId,true);
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
