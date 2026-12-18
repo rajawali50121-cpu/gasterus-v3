@@ -22,6 +22,13 @@ export const pool = new Pool({
 });
 pool.on('error', error => logger.error('Unexpected PostgreSQL pool error', { error: error.message }));
 export const query = (text, values = []) => pool.query(text, values);
+export async function probeDatabaseRuntime(probeName) {
+  const allowed = new Set(['api_staging', 'worker_staging']);
+  if (!allowed.has(probeName)) throw new Error('Unsupported database runtime probe');
+  const alias = `probe_${probeName}`;
+  await pool.query(`SELECT 1 AS ${alias}`);
+  logger.info('PostgreSQL runtime probe executed', { probe: alias });
+}
 export async function tx(fn, { isolation = 'READ COMMITTED' } = {}) {
   const client = await pool.connect();
   try {
