@@ -807,7 +807,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     // Force a failure after ledger postings, at the exposure-release write.
     // PostgreSQL must roll back every ledger, exposure and ticket mutation in the batch.
     const failFunction = `sportsbook_test_fail_settlement_${suffix}`;
-    const failTrigger = `sportsbook_test_fail_settlement_trigger_${suffix}`;
+    const failTrigger = `sbt_fail_${suffix}`;
     await pool.query(`
       CREATE FUNCTION ${failFunction}() RETURNS trigger LANGUAGE plpgsql AS $function$
       BEGIN
