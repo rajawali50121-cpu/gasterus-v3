@@ -1106,11 +1106,13 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     await pool.query(`
       CREATE FUNCTION public.${atomicFailFunction}() RETURNS trigger
       LANGUAGE plpgsql AS $function$
-      DECLARE tx_type text; tx_reference text;
+      DECLARE tx_type text; tx_reference_type text; tx_reference text;
       BEGIN
-        SELECT transaction_type,reference_id INTO tx_type,tx_reference
+        SELECT transaction_type,reference_type,reference_id
+        INTO tx_type,tx_reference_type,tx_reference
         FROM ledger_transactions WHERE id=NEW.transaction_id;
-        IF tx_type='SPORTSBOOK_TICKET_SETTLEMENT'
+        IF tx_type='SPORTSBOOK_BET_PAYOUT'
+          AND tx_reference_type='SPORTSBOOK_TICKET_SETTLEMENT'
           AND tx_reference='${atomicTicket.id}' THEN
           RAISE EXCEPTION 'injected settlement ledger failure after first ledger write'
             USING ERRCODE='P0001';
