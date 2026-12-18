@@ -148,8 +148,8 @@ async function loadRatings(home,away){
   };
 }
 
-const PUBLISHED_TOTAL_LINES=new Set([1.5,2,2.5,3,3.5]);
-const PUBLISHED_HANDICAP_LINES=new Set([-1.5,-1,-0.5,0,0.5,1,1.5]);
+const PUBLISHED_TOTAL_LINES=new Set([2.5]);
+const PUBLISHED_HANDICAP_LINES=new Set([-0.5]);
 function isPublishedMarket(market){
   if(market.marketCode==="SOCCER_1X2_3WAY")return true;
   if(market.marketCode==="SOCCER_TOTALS_2WAY")return PUBLISHED_TOTAL_LINES.has(Number(market.lineValue));
@@ -157,21 +157,21 @@ function isPublishedMarket(market){
   return false;
 }
 
-async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
+async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
   const fixtures=await query(
-    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload, "+
+    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload, COUNT(*) OVER() AS eligible_fixture_count, "+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active, "+
     "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
     "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
-    "AND e.scheduled_at < now()+interval '72 hours' "+
+    "AND e.scheduled_at < now()+($2::int * interval '1 hour') "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
     "ORDER BY e.scheduled_at ASC LIMIT $1",
-    [limit]
+    [limit,lookaheadHours]
   );
 
   let skipped=0,unpriceable=0,failed=0;
@@ -186,9 +186,9 @@ async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
     }
   }
 
-  // The API pool is capped at 15 connections. Keep model writes bounded and
-  // leave capacity for feed/settlement work while avoiding a serial 500-write cycle.
-  const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",8,1,12);
+  // The shared Supabase session pool is intentionally capped at two connections.
+  // Keep model publication bounded to the actual database pool budget.
+  const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2);
   const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
     try{
       const published=await createInternalSportsbookMarket({
@@ -245,8 +245,30 @@ async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
     publishedEvents.add(eventId);
   }
 
+  const fixtureIds=fixtures.rows.map(row=>row.provider_event_id);
+  if(fixtureIds.length){
+    await query(`
+      WITH suspended_markets AS (
+        UPDATE sportsbook_internal_markets
+        SET status='SUSPENDED',version=version+1,updated_at=now()
+        WHERE provider_event_id=ANY($1::text[]) AND odds_origin='MODEL' AND status='ACTIVE'
+          AND NOT (
+            (market_code='SOCCER_1X2_3WAY' AND line_value IS NULL) OR
+            (market_code='SOCCER_ASIAN_HANDICAP_2WAY' AND line_value=-0.5) OR
+            (market_code='SOCCER_TOTALS_2WAY' AND line_value=2.5)
+          )
+        RETURNING id
+      )
+      UPDATE sportsbook_internal_selections
+      SET status='CLOSED',version=version+1,updated_at=now()
+      WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
+    `,[fixtureIds]);
+  }
+  const eligibleFixtures=Number(fixtures.rows[0]?.eligible_fixture_count||fixtures.rowCount||0);
+  const fixtureBatchTruncated=eligibleFixtures>fixtures.rowCount;
   return {
-    fixtures:Number(fixtures.rowCount||0),events:publishedEvents.size,markets,selections,skipped,
+    fixtures:Number(fixtures.rowCount||0),eligibleFixtures,fixtureBatchTruncated,
+    lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
     pricingSource:"gasterus-elo-poisson-internal",
     providerBaselineRequired:false
@@ -291,12 +313,13 @@ async function runCycle(){
   try{
     const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
     const published=await publishMarkets({
-      limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",20,1,100),
+      limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
-      expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900)
+      expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900),
+      lookaheadHours:safeInt("SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72)
     });
     const status={
-      healthy:published.failed===0,
+      healthy:published.failed===0&&published.unpriceable===0&&!published.fixtureBatchTruncated,
       completedAt:new Date().toISOString(),
       resultSync,published
     };
@@ -340,11 +363,11 @@ async function main(){
     void refreshHeartbeat().catch(error=>logger.warn("Internal model heartbeat refresh failed",{code:error?.code||"INTERNAL_MODEL_HEARTBEAT_FAILED"}));
   },60_000);
   heartbeatTimer.unref?.();
-  const intervalMs=safeInt("SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",300,60,900)*1000;
+  const intervalMs=safeInt("SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",60,30,900)*1000;
   logger.info("GASTERUS internal Soccer Elo/Poisson model worker started",{
     intervalSeconds:intervalMs/1000,
     marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
-    oddsExpirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900),
+    oddsExpirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900),
     providerBaselineRequired:false
   });
   while(!stopping){
