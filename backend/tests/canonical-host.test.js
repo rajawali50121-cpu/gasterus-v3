@@ -62,8 +62,8 @@ async function capturePagesProxyRequest(pathname, { env = {}, suppliedSecret } =
 }
 
 test('Pages preview uses same-origin API routing instead of bypassing the server-side proxy', () => {
-  assert.doesNotMatch(apiClient, /gasterus-api-staging\\.up\\.railway\\.app/i);
-  assert.match(apiClient, /window\\.GASTERUS_API_BASE = '\\/api'/);
+  assert.equal(apiClient.includes('https://gasterus-api-staging.up.railway.app'), false);
+  assert.ok(apiClient.includes("window.GASTERUS_API_BASE = '/api'"));
 });
 
 test('Pages proxy injects the member secret and overwrites any browser-supplied value', async () => {

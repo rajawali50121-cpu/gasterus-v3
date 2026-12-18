@@ -30,7 +30,10 @@ function resolveInternalProxySecret(pathname, env) {
     pathname === '/member-api' || pathname.startsWith('/member-api/');
   if (isMemberPath) return env?.MEMBER_PROXY_SECRET;
 
-  const customAdminPrefix = String(env?.ADMIN_PATH_PREFIX || '').trim().replace(/\\/+$/, '');
+  let customAdminPrefix = String(env?.ADMIN_PATH_PREFIX || '').trim();
+  while (customAdminPrefix.endsWith('/')) {
+    customAdminPrefix = customAdminPrefix.slice(0, -1);
+  }
   const isAdminPath =
     pathname === '/api/owner' || pathname.startsWith('/api/owner/') ||
     pathname === '/admin-api' || pathname.startsWith('/admin-api/') ||
