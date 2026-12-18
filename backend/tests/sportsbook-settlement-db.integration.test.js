@@ -1065,10 +1065,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
       [atomicTicket.id]
     );
-    const failFunction = `test_fail_settlement_${suffix}`;
-    const failTrigger = `test_fail_settlement_entries_${suffix}`;
+    const atomicFailFunction = `test_fail_settlement_${suffix}`;
+    const atomicFailTrigger = `test_fail_settlement_entries_${suffix}`;
     await pool.query(`
-      CREATE FUNCTION public.${failFunction}() RETURNS trigger
+      CREATE FUNCTION public.${atomicFailFunction}() RETURNS trigger
       LANGUAGE plpgsql AS $function$
       DECLARE tx_type text; tx_reference text;
       BEGIN
@@ -1084,9 +1084,9 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       $function$
     `);
     await pool.query(`
-      CREATE TRIGGER ${failTrigger}
+      CREATE TRIGGER ${atomicFailTrigger}
       AFTER INSERT ON ledger_entries
-      FOR EACH ROW EXECUTE FUNCTION public.${failFunction}()
+      FOR EACH ROW EXECUTE FUNCTION public.${atomicFailFunction}()
     `);
     try {
       await assert.rejects(
@@ -1094,8 +1094,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         /injected settlement ledger failure/
       );
     } finally {
-      await pool.query(`DROP TRIGGER IF EXISTS ${failTrigger} ON ledger_entries`).catch(()=>{});
-      await pool.query(`DROP FUNCTION IF EXISTS public.${failFunction}()`).catch(()=>{});
+      await pool.query(`DROP TRIGGER IF EXISTS ${atomicFailTrigger} ON ledger_entries`).catch(()=>{});
+      await pool.query(`DROP FUNCTION IF EXISTS public.${atomicFailFunction}()`).catch(()=>{});
     }
     const atomicTicketAfter = await pool.query(
       "SELECT status,settled_at,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
