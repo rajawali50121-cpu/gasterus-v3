@@ -24,6 +24,25 @@ function shouldProxyToBackend(pathname, env) {
   return false;
 }
 
+function resolveInternalProxySecret(pathname, env) {
+  const isMemberPath =
+    pathname === '/api/member' || pathname.startsWith('/api/member/') ||
+    pathname === '/member-api' || pathname.startsWith('/member-api/');
+  if (isMemberPath) return env?.MEMBER_PROXY_SECRET;
+
+  const customAdminPrefix = String(env?.ADMIN_PATH_PREFIX || '').trim().replace(/\\/+$/, '');
+  const isAdminPath =
+    pathname === '/api/owner' || pathname.startsWith('/api/owner/') ||
+    pathname === '/admin-api' || pathname.startsWith('/admin-api/') ||
+    pathname === '/admin' || pathname.startsWith('/admin/') ||
+    Boolean(customAdminPrefix && (
+      pathname === customAdminPrefix || pathname.startsWith(customAdminPrefix + '/')
+    ));
+  if (isAdminPath) return env?.ADMIN_PROXY_SECRET;
+
+  return null;
+}
+
 function resolveBackendOrigin(value) {
   const raw = String(value || '').trim();
   if (!raw) return null;
@@ -79,6 +98,13 @@ export default {
     const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for');
     const headers = new Headers(request.headers);
     for (const header of HOP_BY_HOP) headers.delete(header);
+    // Never trust a proxy-secret header supplied by the browser. The Pages
+    // environment injects the correct channel secret only on protected routes.
+    headers.delete('x-internal-proxy-secret');
+    const internalProxySecret = resolveInternalProxySecret(url.pathname, env);
+    if (typeof internalProxySecret === 'string' && internalProxySecret.trim()) {
+      headers.set('x-internal-proxy-secret', internalProxySecret.trim());
+    }
     headers.set('x-forwarded-proto', 'https');
     headers.set('x-forwarded-host', url.hostname);
     if (clientIp) {
