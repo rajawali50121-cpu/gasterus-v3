@@ -16,6 +16,8 @@ const enabled = process.env.SPORTSBOOK_DB_INTEGRATION === "true" &&
 test("PostgreSQL executes automatic result verification and ticket settlement transactions", { skip: !enabled }, async () => {
   const suffix = randomUUID().replaceAll("-", "");
   const memberId = randomUUID();
+  const internalMemberId = randomUUID();
+  const stalePriceMemberId = randomUUID();
   const actorId = null;
   const fixtureTickets = [];
   const eventIds = [];
@@ -32,6 +34,16 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       "INSERT INTO ledger_accounts(id,owner_user_id,account_code,account_type,current_balance) VALUES($1,$2,$3,'MEMBER',0)",
       [randomUUID(), memberId, `MEMBER:${suffix}`]
     );
+    for (const [isolatedMemberId, role] of [[internalMemberId, "internal-settlement"], [stalePriceMemberId, "stale-price"]]) {
+      await pool.query(
+        "INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3)",
+        [isolatedMemberId, `sportsbook-db-${suffix}-${role}`, "integration-test-only"]
+      );
+      await pool.query(
+        "INSERT INTO ledger_accounts(id,owner_user_id,account_code,account_type,current_balance) VALUES($1,$2,$3,'MEMBER',0)",
+        [randomUUID(), isolatedMemberId, `MEMBER:${suffix}:${role}`]
+      );
+    }
     await pool.query(
       "INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,'SYSTEM:SPORTSBOOK_HOLD','SYSTEM',0) ON CONFLICT(account_code) DO NOTHING",
       [randomUUID()]
@@ -179,7 +191,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const expectedInternalPayout = Math.floor(10_000 * Number(homeSelection.oddsDecimal));
     await tx(async client=>{
       await postTransfer(client,{
-        memberId,systemCode:sourceCode,memberDelta:10_000,
+        memberId:internalMemberId,systemCode:sourceCode,memberDelta:10_000,
         type:"TEST_INTERNAL_SPORTSBOOK_MEMBER_FUNDING",
         referenceType:"SPORTSBOOK_TEST_FUNDING",referenceId:suffix,
         idempotencyKey:`sportsbook-test:${suffix}:internal-member-fund`,
@@ -187,7 +199,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       });
     });
     const internalSession = {
-      userId:memberId,
+      userId:internalMemberId,
       createdAt:new Date(Date.now()-10_000).toISOString()
     };
     const internalEnv = {
@@ -277,7 +289,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(Number(internalExposureBeforeSettlement.rows[0].stake_total),10_000);
     assert.equal(Number(internalExposureBeforeSettlement.rows[0].gross_liability),expectedInternalPayout-10_000);
     const internalMemberBalance = async () => {
-      const result=await pool.query("SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[memberId]);
+      const result=await pool.query("SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[internalMemberId]);
       return Number(result.rows[0].current_balance);
     };
     assert.equal(await internalMemberBalance(),0);
@@ -297,8 +309,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       "SPORTSBOOK_BET_PLACED","SPORTSBOOK_PAYOUT_RESERVE"
     ]);
     const internalRiskReserved = await pool.query(
-      "SELECT current_balance FROM ledger_accounts WHERE account_code=$1",
-      [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]
+      "SELECT current_balance FROM ledger_accounts WHERE account_code=$1",      [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]
     );
     assert.ok(Number(internalRiskReserved.rows[0].current_balance)>=0);
 
@@ -320,20 +331,24 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.notEqual(repricedHome.oddsDecimal,homeSelection.oddsDecimal);
     await tx(async client=>{
       await postTransfer(client,{
-        memberId,systemCode:sourceCode,memberDelta:10_000,
+        memberId:stalePriceMemberId,systemCode:sourceCode,memberDelta:10_000,
         type:"TEST_INTERNAL_SPORTSBOOK_STALE_PRICE_FUNDING",
         referenceType:"SPORTSBOOK_TEST_FUNDING",referenceId:suffix,
         idempotencyKey:`sportsbook-test:${suffix}:stale-price-fund`,actorId
       });
     });
+    const stalePriceSession = {...internalSession,userId:stalePriceMemberId};
     await assert.rejects(
-      createInternalSportsbookTicket(internalSession,{
+      createInternalSportsbookTicket(stalePriceSession,{
         ...internalInput,idempotencyKey:`sportsbook-internal:${suffix}:stale-price`
       },{redis:internalReadinessRedis,env:internalEnv}),
       assertCode("SPORTSBOOK_PRICE_CHANGED")
     );
-    assert.equal(await internalMemberBalance(),10_000,
-      "A stale internal price must not debit the member balance.");
+    const stalePriceBalance = await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[stalePriceMemberId]
+    );
+    assert.equal(Number(stalePriceBalance.rows[0].current_balance),10_000,
+      "A stale internal price must not debit the isolated stale-price test account.");
     const finalInternalLedger = await verifyLedger(pool);
     assert.equal(finalInternalLedger.balanced,true,JSON.stringify(finalInternalLedger));
 
@@ -598,7 +613,6 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [parlayTicket]
     );
     assert.deepEqual(parlayLegs.rows.map(row => row.result_status), ["WON", "VOID"]);
-
     const beforeDuplicate = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
       [[winTicket, lossTicket, voidTicket, parlayTicket]]
@@ -897,8 +911,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(settlementCountAfterReplay.rows[0].count,1);
 
-    // A changed provider result requires an append-only contra-entry and reopening.
-    const correctedToLoss = await persistSoccerResultRevisions([{
+    // A changed provider result requires an append-only contra-entry and reopening.    const correctedToLoss = await persistSoccerResultRevisions([{
       eventId:internalEventId,source:"sportradar-soccer-v4",status:"closed",
       homeScore:0,awayScore:2,verified:true,
       providerGeneratedAt:new Date(Date.now()+2_000).toISOString(),
@@ -1021,7 +1034,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       LEFT JOIN ledger_transactions t ON t.id=e.transaction_id
       WHERE a.owner_user_id=$1
       ORDER BY t.created_at,e.id
-    `,[memberId]);
+    `,[internalMemberId]);
     const finalRevisionDiagnostics = await pool.query(`
       SELECT revision_no,previous_status,new_status,payout_amount,ledger_transaction_id,
              metadata->'ledgerTransactionIds' AS ledger_transaction_ids,
