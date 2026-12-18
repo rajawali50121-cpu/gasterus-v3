@@ -137,16 +137,29 @@ export async function postContraEntries(client, {
     "Sebagian transaksi settlement asal tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
 
   const alreadyReversed = await client.query(`
-    SELECT metadata->>'reversesTransactionId' AS original_id
+    SELECT DISTINCT metadata->>'reversesTransactionId' AS original_id
     FROM ledger_transactions
     WHERE transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY'
       AND metadata->>'reversesTransactionId'=ANY($1::text[])
-    LIMIT 1
   `, [originalTransactionIds]);
-  assert(alreadyReversed.rowCount === 0, 409,
-    "Transaksi settlement asal sudah memiliki contra-entry.", "LEDGER_CONTRA_ALREADY_POSTED");
+  const reversedIds = new Set(alreadyReversed.rows.map(row => String(row.original_id)));
+  const activeTransactionIds = originalTransactionIds.filter(id => !reversedIds.has(id));
+  assert(activeTransactionIds.length > 0, 409,
+    "Tidak ada transaksi settlement aktif yang belum di-contra.", "LEDGER_CONTRA_ALREADY_POSTED");
+  const activeOriginals = await client.query(`
+    SELECT t.id,t.transaction_type,e.id AS entry_id,e.account_id,e.amount_signed,
+           a.account_code
+    FROM ledger_transactions t
+    JOIN ledger_entries e ON e.transaction_id=t.id
+    JOIN ledger_accounts a ON a.id=e.account_id
+    WHERE t.id=ANY($1::uuid[])
+    ORDER BY t.id,e.account_id,e.id
+  `, [activeTransactionIds]);
+  const activeFoundIds = [...new Set(activeOriginals.rows.map(row => String(row.id)))];
+  assert(activeFoundIds.length === activeTransactionIds.length, 409,
+    "Transaksi settlement aktif tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
 
-  const accountIds = [...new Set(originals.rows.map(row => row.account_id))].sort();
+  const accountIds = [...new Set(activeOriginals.rows.map(row => row.account_id))].sort();
   const locked = await client.query(`
     SELECT id,account_code,current_balance
     FROM ledger_accounts
@@ -158,14 +171,14 @@ export async function postContraEntries(client, {
     "Akun ledger untuk contra-entry tidak lengkap.", "LEDGER_CONTRA_ACCOUNT_MISSING");
   const balances = new Map(locked.rows.map(row => [row.id, Number(row.current_balance)]));
   const entriesByTransaction = new Map();
-  for (const row of originals.rows) {
+  for (const row of activeOriginals.rows) {
     const group = entriesByTransaction.get(row.id) || [];
     group.push(row);
     entriesByTransaction.set(row.id, group);
   }
 
   const contraTransactionIds = [];
-  for (const originalId of originalTransactionIds) {
+  for (const originalId of activeTransactionIds) {
     const entries = entriesByTransaction.get(originalId) || [];
     const net = entries.reduce((sum, entry) => sum + Number(entry.amount_signed), 0);
     assert(entries.length >= 2 && net === 0, 409,
@@ -207,5 +220,5 @@ export async function postContraEntries(client, {
     }
     contraTransactionIds.push(contraId);
   }
-  return { contraTransactionIds, reversedTransactionIds: [...originalTransactionIds] };
+  return { contraTransactionIds, reversedTransactionIds: [...activeTransactionIds], skippedAlreadyReversedTransactionIds: [...reversedIds] };
 }
