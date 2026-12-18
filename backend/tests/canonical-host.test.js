@@ -82,6 +82,24 @@ test('Pages proxy injects the OWNER secret on owner routes', async () => {
   assert.equal(captured.headers.get('x-internal-proxy-secret'), 'admin-secret-for-test');
 });
 
+test('Pages proxy injects the OWNER secret on owner me and readiness routes', async () => {
+  for (const pathname of ['/api/owner/me', '/api/owner/sportsbook/v2/readiness']) {
+    const captured = await capturePagesProxyRequest(pathname, {
+      env: { ADMIN_PROXY_SECRET: 'admin-secret-for-test' },
+      suppliedSecret: 'attacker-controlled-value'
+    });
+    assert.equal(captured.url, `https://gasterus-api-staging.up.railway.app${pathname}`);
+    assert.equal(captured.headers.get('x-internal-proxy-secret'), 'admin-secret-for-test');
+  }
+});
+
+test('OWNER route source remains registered and does not use an OWNER catch-all', () => {
+  const app = readFileSync(resolve(import.meta.dirname, '..', '..', 'backend', 'src', 'app.js'), 'utf8');
+  assert.ok(app.includes("add('GET',/^\\/api\\/owner\\/me$/,"));
+  assert.ok(app.includes("add('GET',/^\\/api\\/owner\\/sportsbook\\/v2\\/readiness$/,"));
+  assert.doesNotMatch(app, /add\('(?:GET|POST)',\s*\/\^\\\/api\\\/owner\.\*\$\//);
+});
+
 test('Pages proxy strips browser-supplied internal secrets from public routes', async () => {
   const captured = await capturePagesProxyRequest('/api/public/sportsbook/v2/events', {
     suppliedSecret: 'attacker-controlled-value'
