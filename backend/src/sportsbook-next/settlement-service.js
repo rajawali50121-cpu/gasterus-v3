@@ -779,10 +779,21 @@ export async function reverseSportsbookSettlement({
              latest.metadata AS settlement_metadata
       FROM sportsbook_v2_tickets t
       JOIN LATERAL (
-        SELECT id,revision_no,ledger_transaction_id,metadata
-        FROM sportsbook_v2_settlement_revisions
-        WHERE ticket_id=t.id
-        ORDER BY revision_no DESC LIMIT 1
+        SELECT sr.id,sr.revision_no,sr.ledger_transaction_id,sr.metadata
+        FROM sportsbook_v2_settlement_revisions sr
+        WHERE sr.ticket_id=t.id
+          AND sr.new_status=t.status
+          AND jsonb_typeof(sr.metadata->'ledgerTransactionIds')='array'
+          AND jsonb_array_length(sr.metadata->'ledgerTransactionIds')>0
+          AND NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements_text(sr.metadata->'ledgerTransactionIds') AS source(transaction_id)
+            JOIN ledger_transactions contra
+              ON contra.transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY'
+             AND contra.metadata->>'reversesTransactionId'=source.transaction_id
+          )
+        ORDER BY sr.revision_no DESC
+        LIMIT 1
       ) latest ON TRUE
       WHERE t.id=$1
       FOR UPDATE OF t
