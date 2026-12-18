@@ -26,7 +26,8 @@ export async function probeDatabaseRuntime(probeName) {
   const allowed = new Set(['api_staging', 'worker_staging']);
   if (!allowed.has(probeName)) throw new Error('Unsupported database runtime probe');
   const alias = `probe_${probeName}`;
-  await pool.query(`SELECT 1 AS ${alias}`);
+  // Keep the approved marker literal in SQL so pg_stat_activity can identify the originating process.
+  await pool.query(`SELECT '${probeName}'::text AS runtime_probe`);
   logger.info('PostgreSQL runtime probe executed', { probe: alias });
 }
 export async function tx(fn, { isolation = 'READ COMMITTED' } = {}) {
