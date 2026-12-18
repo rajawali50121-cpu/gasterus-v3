@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection } from "../src/sportsbook-next/settlement-service.js";
+import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement } from "../src/sportsbook-next/settlement-service.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { assertNoPendingSportsbookEventReview } from "../src/sportsbook-next/betting-service.js";
@@ -795,6 +795,67 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     }]);
     assert.equal(internalResult.verified,1);
     const balanceBeforeInternalSettlement = await internalMemberBalance();
+    const systemBalancesBeforeSettlement = await pool.query(
+      "SELECT account_code,current_balance FROM ledger_accounts WHERE account_code=ANY($1::text[]) ORDER BY account_code",
+      [[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,SYSTEM_ACCOUNTS.CLEARING]]
+    );
+    const exposureBeforeSettlement = await pool.query(
+      "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+
+    // Force a failure after the member payout ledger write but before reserve release.
+    // PostgreSQL must roll back every ledger, exposure and ticket mutation in the batch.
+    const failFunction = `sportsbook_test_fail_settlement_${suffix}`;
+    const failTrigger = `sportsbook_test_fail_settlement_trigger_${suffix}`;
+    await pool.query(`
+      CREATE FUNCTION ${failFunction}() RETURNS trigger LANGUAGE plpgsql AS $
+      BEGIN
+        IF NEW.reference_type='SPORTSBOOK_TICKET_SETTLEMENT'
+          AND NEW.reference_id='${internalAccepted.id}'
+          AND NEW.transaction_type='SPORTSBOOK_PAYOUT_RESERVE_RELEASE' THEN
+          RAISE EXCEPTION 'forced atomic settlement rollback test';
+        END IF;
+        RETURN NEW;
+      END $;
+    `);
+    await pool.query(`CREATE TRIGGER ${failTrigger} BEFORE INSERT ON ledger_transactions
+      FOR EACH ROW EXECUTE FUNCTION ${failFunction}()`);
+    try {
+      await assert.rejects(
+        settleReadySportsbookTickets({limit:50,actorId}),
+        error => String(error?.message||"").includes("forced atomic settlement rollback test")
+      );
+    } finally {
+      await pool.query(`DROP TRIGGER IF EXISTS ${failTrigger} ON ledger_transactions`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${failFunction}()`);
+    }
+    const afterAtomicFailure = await pool.query(
+      "SELECT status,settled_at,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(afterAtomicFailure.rows[0].status,"OPEN");
+    assert.equal(afterAtomicFailure.rows[0].settled_at,null);
+    assert.equal(afterAtomicFailure.rows[0].settlement_ledger_transaction_id,null);
+    assert.equal(await internalMemberBalance(),balanceBeforeInternalSettlement);
+    const ledgerAfterAtomicFailure = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(ledgerAfterAtomicFailure.rows[0].count,0);
+    const exposureAfterAtomicFailure = await pool.query(
+      "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.deepEqual(exposureAfterAtomicFailure.rows[0],exposureBeforeSettlement.rows[0]);
+    const systemBalancesAfterFailure = await pool.query(
+      "SELECT account_code,current_balance FROM ledger_accounts WHERE account_code=ANY($1::text[]) ORDER BY account_code",
+      [[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,SYSTEM_ACCOUNTS.CLEARING]]
+    );
+    assert.deepEqual(systemBalancesAfterFailure.rows,systemBalancesBeforeSettlement.rows);
+    const ledgerAfterFailureCheck = await verifyLedger(pool);
+    assert.equal(ledgerAfterFailureCheck.balanced,true,JSON.stringify(ledgerAfterFailureCheck));
+
     const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
     assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
     const settledInternal = await pool.query(
@@ -837,6 +898,98 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [internalAccepted.id]
     );
     assert.equal(settlementCountAfterReplay.rows[0].count,1);
+
+    // A changed provider result requires an append-only contra-entry and reopening.
+    const correctedToLoss = await persistSoccerResultRevisions([{
+      eventId:internalEventId,source:"sportradar-soccer-v4",status:"closed",
+      homeScore:0,awayScore:2,verified:true,
+      providerGeneratedAt:new Date(Date.now()+2_000).toISOString(),
+      scorePeriod:"NORMAL_TIME",
+      payload:{sport_event:{id:internalEventId},sport_event_status:{
+        status:"closed",match_status:"ended",home_score:0,away_score:2
+      }}
+    }]);
+    assert.equal(correctedToLoss.verified,1);
+    await settleReadySportsbookTickets({limit:50,actorId});
+    const pendingCorrection = await pool.query(
+      "SELECT status,review_required FROM sportsbook_v2_tickets WHERE id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(pendingCorrection.rows[0].status,"WON");
+    assert.equal(pendingCorrection.rows[0].review_required,true);
+    const openReversal = await reverseSportsbookSettlement({
+      ticketId:internalAccepted.id,actorId,targetState:"OPEN",
+      confirmSettlementReversal:true,
+      reason:"Provider result changed after settlement and requires a full audited financial correction.",
+      evidenceReference:"ci-result-revision-open"
+    });
+    assert.equal(openReversal.status,"OPEN");
+    assert.equal(openReversal.targetState,"OPEN");
+    assert.equal(await internalMemberBalance(),balanceBeforeInternalSettlement);
+    const systemsAfterOpenReversal = await pool.query(
+      "SELECT account_code,current_balance FROM ledger_accounts WHERE account_code=ANY($1::text[]) ORDER BY account_code",
+      [[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,SYSTEM_ACCOUNTS.CLEARING]]
+    );
+    assert.deepEqual(systemsAfterOpenReversal.rows,systemBalancesBeforeSettlement.rows);
+    const restoredExposure = await pool.query(
+      "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.deepEqual(restoredExposure.rows[0],exposureBeforeSettlement.rows[0]);
+    const reinstatementCount = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM sportsbook_internal_exposure_reinstatements WHERE ticket_id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(reinstatementCount.rows[0].count,1);
+    const contraCount = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY' AND reference_type='SPORTSBOOK_SETTLEMENT_REVERSAL' AND reference_id LIKE $1",
+      [internalAccepted.id+":%"]
+    );
+    assert.equal(contraCount.rows[0].count,1);
+
+    // Re-settle the reopened ticket against the corrected result.
+    const resettled = await settleReadySportsbookTickets({limit:50,actorId});
+    assert.equal(resettled.settled,1,JSON.stringify(resettled));
+    const correctedTicket = await pool.query(
+      "SELECT status,review_required FROM sportsbook_v2_tickets WHERE id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(correctedTicket.rows[0].status,"LOST");
+    assert.equal(correctedTicket.rows[0].review_required,false);
+    const secondCorrection = await persistSoccerResultRevisions([{
+      eventId:internalEventId,source:"sportradar-soccer-v4",status:"closed",
+      homeScore:1,awayScore:0,verified:true,
+      providerGeneratedAt:new Date(Date.now()+3_000).toISOString(),
+      scorePeriod:"NORMAL_TIME",
+      payload:{sport_event:{id:internalEventId},sport_event_status:{
+        status:"closed",match_status:"ended",home_score:1,away_score:0
+      }}
+    }]);
+    assert.equal(secondCorrection.verified,1);
+    await settleReadySportsbookTickets({limit:50,actorId});
+    const pendingVoidCorrection = await pool.query(
+      "SELECT review_required FROM sportsbook_v2_tickets WHERE id=$1",
+      [internalAccepted.id]
+    );
+    assert.equal(pendingVoidCorrection.rows[0].review_required,true);
+    const voidReversal = await reverseSportsbookSettlement({
+      ticketId:internalAccepted.id,actorId,targetState:"VOID",
+      confirmSettlementReversal:true,
+      reason:"Owner confirms void after the second provider result correction and incident review.",
+      evidenceReference:"ci-result-revision-void"
+    });
+    assert.equal(voidReversal.status,"VOID");
+    assert.equal(voidReversal.targetState,"VOID");
+    assert.equal(await internalMemberBalance(),10_000);
+    const finalInternalExposure = await pool.query(
+      "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
+      [internalMarket.marketId,homeSelection.internalSelectionId]
+    );
+    assert.equal(Number(finalInternalExposure.rows[0].stake_total),0);
+    assert.equal(Number(finalInternalExposure.rows[0].gross_liability),0);
+    const finalReversalLedger = await verifyLedger(pool);
+    assert.equal(finalReversalLedger.balanced,true,JSON.stringify(finalReversalLedger));
+
     const finalVerifiedLedger = await verifyLedger(pool);
     assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
   } finally {
