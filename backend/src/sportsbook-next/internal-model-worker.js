@@ -233,7 +233,9 @@ async function publishMarkets({limit=20,marginBps=500,expirySeconds=600}={}){
       logger.warn("Internal model market publish rejected",{
         eventId,marketCode:market.marketCode,
         periodCode:market.periodCode,lineValue:market.lineValue,
-        code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED"
+        code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED",
+        errorName:String(error?.name||"Error").slice(0,80),
+        errorMessage:String(error?.message||"Unknown pricing publish failure").replace(/[\\r\\n]+/g," ").slice(0,240)
       });
       continue;
     }
