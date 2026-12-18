@@ -18,7 +18,7 @@ export const pool = new Pool({
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
   ...(databaseProvider === 'supabase' ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }),
-  application_name: 'gasterus-core'
+  application_name: String(process.env.PGAPPNAME || 'gasterus-core').trim().slice(0, 63) || 'gasterus-core'
 });
 pool.on('error', error => logger.error('Unexpected PostgreSQL pool error', { error: error.message }));
 export const query = (text, values = []) => pool.query(text, values);
