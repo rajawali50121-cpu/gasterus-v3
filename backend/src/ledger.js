@@ -103,3 +103,109 @@ export async function postSystemTransfer(client,{fromCode,toCode,amount,type,ref
     await client.query(`INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after) VALUES($1,$2,$3,$4,$5,$6),($7,$2,$8,$9,$10,$11)`,[randomUUID(),transactionId,from.id,-amount,Number(from.current_balance),fromAfter,randomUUID(),to.id,amount,Number(to.current_balance),toAfter]);return{transactionId};
   });
 }
+
+/**
+ * Append-only contra entries for an already-posted transaction set.
+ * The caller MUST hold the parent ticket row lock and run inside tx().
+ * Original ledger rows are never updated or deleted.
+ */
+export async function postContraEntries(client, {
+  originalTransactionIds, ticketId, settlementRevisionId, actorId = null,
+  reason, evidenceReference
+}) {
+  assert(Array.isArray(originalTransactionIds) && originalTransactionIds.length > 0 &&
+    originalTransactionIds.every(id => typeof id === "string"),
+    400, "Transaksi settlement asal tidak valid.", "LEDGER_CONTRA_ORIGINALS_INVALID");
+  assert(typeof ticketId === "string" && typeof settlementRevisionId === "string",
+    400, "Referensi reversal tidak valid.", "LEDGER_CONTRA_REFERENCE_INVALID");
+  assert(typeof reason === "string" && reason.trim().length >= 30,
+    400, "Alasan reversal wajib diisi.", "LEDGER_CONTRA_REASON_INVALID");
+  assert(typeof evidenceReference === "string" && evidenceReference.trim().length >= 5,
+    400, "Referensi bukti reversal wajib diisi.", "LEDGER_CONTRA_EVIDENCE_INVALID");
+
+  const originals = await client.query(`
+    SELECT t.id,t.transaction_type,e.id AS entry_id,e.account_id,e.amount_signed,
+           a.account_code
+    FROM ledger_transactions t
+    JOIN ledger_entries e ON e.transaction_id=t.id
+    JOIN ledger_accounts a ON a.id=e.account_id
+    WHERE t.id=ANY($1::uuid[])
+    ORDER BY t.id,e.account_id,e.id
+  `, [originalTransactionIds]);
+  const foundIds = [...new Set(originals.rows.map(row => row.id))];
+  assert(foundIds.length === originalTransactionIds.length, 409,
+    "Sebagian transaksi settlement asal tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
+
+  const alreadyReversed = await client.query(`
+    SELECT metadata->>'reversesTransactionId' AS original_id
+    FROM ledger_transactions
+    WHERE transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY'
+      AND metadata->>'reversesTransactionId'=ANY($1::text[])
+    LIMIT 1
+  `, [originalTransactionIds]);
+  assert(alreadyReversed.rowCount === 0, 409,
+    "Transaksi settlement asal sudah memiliki contra-entry.", "LEDGER_CONTRA_ALREADY_POSTED");
+
+  const accountIds = [...new Set(originals.rows.map(row => row.account_id))].sort();
+  const locked = await client.query(`
+    SELECT id,account_code,current_balance
+    FROM ledger_accounts
+    WHERE id=ANY($1::uuid[])
+    ORDER BY id
+    FOR UPDATE
+  `, [accountIds]);
+  assert(locked.rowCount === accountIds.length, 500,
+    "Akun ledger untuk contra-entry tidak lengkap.", "LEDGER_CONTRA_ACCOUNT_MISSING");
+  const balances = new Map(locked.rows.map(row => [row.id, Number(row.current_balance)]));
+  const entriesByTransaction = new Map();
+  for (const row of originals.rows) {
+    const group = entriesByTransaction.get(row.id) || [];
+    group.push(row);
+    entriesByTransaction.set(row.id, group);
+  }
+
+  const contraTransactionIds = [];
+  for (const originalId of originalTransactionIds) {
+    const entries = entriesByTransaction.get(originalId) || [];
+    const net = entries.reduce((sum, entry) => sum + Number(entry.amount_signed), 0);
+    assert(entries.length >= 2 && net === 0, 409,
+      "Transaksi asal tidak seimbang; reversal ditolak.", "LEDGER_CONTRA_SOURCE_UNBALANCED");
+
+    const contraId = randomUUID();
+    await client.query(`
+      INSERT INTO ledger_transactions(
+        id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by
+      ) VALUES($1,'SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY',
+        'SPORTSBOOK_SETTLEMENT_REVERSAL',$2,$3,$4::jsonb,$5)
+    `, [
+      contraId, `${ticketId}:${originalId}`,
+      `sportsbook:settlement-contra:${ticketId}:${originalId}:v1`,
+      JSON.stringify({
+        ticketId,settlementRevisionId,reversesTransactionId:originalId,
+        reason:reason.trim(),evidenceReference:evidenceReference.trim()
+      }), actorId
+    ]);
+
+    for (const entry of entries) {
+      const before = balances.get(entry.account_id);
+      const delta = -Number(entry.amount_signed);
+      const after = before + delta;
+      assert(Number.isSafeInteger(before) && Number.isSafeInteger(delta) &&
+        Number.isSafeInteger(after) && after >= 0, 409,
+      "Contra-entry akan membuat saldo akun negatif atau overflow.",
+      "LEDGER_CONTRA_BALANCE_INVALID");
+      await client.query(
+        "UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2",
+        [after,entry.account_id]
+      );
+      await client.query(`
+        INSERT INTO ledger_entries(
+          id,transaction_id,account_id,amount_signed,balance_before,balance_after
+        ) VALUES($1,$2,$3,$4,$5,$6)
+      `, [randomUUID(),contraId,entry.account_id,delta,before,after]);
+      balances.set(entry.account_id,after);
+    }
+    contraTransactionIds.push(contraId);
+  }
+  return { contraTransactionIds, reversedTransactionIds: [...originalTransactionIds] };
+}
