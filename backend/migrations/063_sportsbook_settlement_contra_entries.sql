@@ -26,7 +26,8 @@ ALTER TABLE sportsbook_internal_exposure_movements
   ADD COLUMN IF NOT EXISTS release_cycle INTEGER NOT NULL DEFAULT 1
   CHECK (release_cycle > 0);
 
-DROP INDEX IF EXISTS sportsbook_internal_exposure_movements_ticket_leg_id_key;
+ALTER TABLE sportsbook_internal_exposure_movements
+  DROP CONSTRAINT IF EXISTS sportsbook_internal_exposure_movements_ticket_leg_id_key;
 CREATE UNIQUE INDEX IF NOT EXISTS sportsbook_internal_exposure_movements_leg_cycle_uq
   ON sportsbook_internal_exposure_movements(ticket_leg_id,release_cycle);
 
