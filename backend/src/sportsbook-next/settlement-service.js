@@ -778,7 +778,7 @@ export async function reverseSportsbookSettlement({
              latest.ledger_transaction_id AS latest_ledger_transaction_id,
              latest.metadata AS settlement_metadata
       FROM sportsbook_v2_tickets t
-      JOIN LATERAL (
+      LEFT JOIN LATERAL (
         SELECT sr.id,sr.revision_no,sr.ledger_transaction_id,sr.metadata
         FROM sportsbook_v2_settlement_revisions sr
         WHERE sr.ticket_id=t.id
