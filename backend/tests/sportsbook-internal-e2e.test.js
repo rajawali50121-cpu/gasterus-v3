@@ -233,10 +233,10 @@ test("internal pricing publishes six canonical FT/HT market combinations and bou
   assert.ok(worker.includes("const PUBLISHED_HANDICAP_LINES=new Set([-0.5]);"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($2::int * interval '1 hour')"));
-  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",60,30,900')));
-  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900')));
-  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100')));
-  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72')));
+  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",60,30,900'));
+  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900'));
+  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
+  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
   assert.ok(worker.includes("fixtureBatchTruncated"));
   assert.ok(worker.includes("status='SUSPENDED'"));
   assert.ok(worker.includes("status='CLOSED'"));
