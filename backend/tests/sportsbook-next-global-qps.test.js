@@ -26,7 +26,16 @@ test("retained Sportradar feeds reserve from the same distributed QPS keys", asy
   }
 });
 
-test("every enabled provider client gates each HTTP request through the shared QPS scheduler", async () => {
+test("shared Sportradar QPS wait aborts immediately during worker shutdown", async () => {
+  const controller = new AbortController();
+  const redis = { eval: async () => 10_000 };
+  const waiting = waitForSportradarRequestSlot(redis, { signal: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(waiting, error => error.name === "AbortError");
+});
+
+test("every enabled provider client gates each HTTP request through the shared cancellable QPS scheduler", async () => {
   const paths = [
     "../src/sportsbook-next/regular-v1-worker.js",
     "../src/sportsbook-next/soccer-v4-worker.js",
@@ -34,7 +43,8 @@ test("every enabled provider client gates each HTTP request through the shared Q
   ];
   for (const path of paths) {
     const source = await readFile(new URL(path, import.meta.url), "utf8");
-    assert.match(source, /beforeRequest:\s*async\s*\(\)\s*=>/);
-    assert.match(source, /await waitFor(?:RegularV1Request|SoccerV4RequestSlot|SportradarRequestSlot)\(redis\)/);
+    assert.match(source, /signal:\s*(?:shutdown\.signal|shutdownController\.signal)/);
+    assert.match(source, /beforeRequest:\s*async\s*signal\s*=>/);
+    assert.match(source, /await waitFor(?:RegularV1Request|SoccerV4RequestSlot)\(redis,\s*\{\s*signal\s*\}\)/);
   }
 });

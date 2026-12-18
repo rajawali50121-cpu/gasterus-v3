@@ -94,8 +94,8 @@ export async function getRegularV1QuotaUsage(redis, config, now = Date.now()) {
   };
 }
 
-export async function waitForRegularV1Request(redis) {
-  return waitForSportradarRequestSlot(redis);
+export async function waitForRegularV1Request(redis, options) {
+  return waitForSportradarRequestSlot(redis, options);
 }
 
 export async function applyRegularV1RateLimitCooldown(redis, retryAfter) {

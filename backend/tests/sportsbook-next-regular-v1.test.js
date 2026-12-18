@@ -397,6 +397,30 @@ test("Regular v1 request timeout aborts the provider request without retry", asy
   assert.equal(requests,1);
 });
 
+test("Regular v1 in-flight HTTP requests abort immediately when the worker shutdown signal fires", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  const controller=new AbortController();
+  let requestStarted=false;
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:15_000
+  },{
+    signal:controller.signal,
+    beforeRequest:async()=>{},
+    fetchImpl:async(_url,{signal})=>{
+      requestStarted=true;
+      return new Promise((_resolve,reject)=>{
+        signal.addEventListener("abort",()=>reject(Object.assign(new Error("aborted"),{name:"AbortError"})),{once:true});
+      });
+    }
+  });
+  const request=client.getRegularDailySchedule("sr:sport:1","2026-12-11");
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requestStarted,true);
+  controller.abort();
+  await assert.rejects(request,error=>error.name==="AbortError");
+});
+
 test("Regular v1 quota reservations use isolated provider and worker keys with safety headroom", async () => {
   const config=loadRegularV1Config(enabledEnv);
   let args=null;

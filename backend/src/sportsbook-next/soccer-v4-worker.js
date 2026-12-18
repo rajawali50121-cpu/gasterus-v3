@@ -105,13 +105,16 @@ async function main() {
   }
   await connectRedis();
   const client = new SoccerV4Client(config, {
-    beforeRequest: async () => {
+    signal: shutdownController.signal,
+    beforeRequest: async signal => {
+      signal?.throwIfAborted();
       if (client.cycleCalls >= config.maxCallsPerCycle) {
         const error = new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");
         error.code = error.message;
         throw error;
       }
-      await waitForSoccerV4RequestSlot(redis);
+      await waitForSoccerV4RequestSlot(redis, { signal });
+      signal?.throwIfAborted();
       await reserveSoccerV4Call(redis, config);
     },
     onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),

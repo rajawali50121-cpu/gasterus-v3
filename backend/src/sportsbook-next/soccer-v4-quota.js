@@ -78,8 +78,8 @@ export async function reserveSoccerV4Call(redis, config, now = Date.now(), { pur
   throw error;
 }
 
-export async function waitForSoccerV4RequestSlot(redis) {
-  return waitForSportradarRequestSlot(redis);
+export async function waitForSoccerV4RequestSlot(redis, options) {
+  return waitForSportradarRequestSlot(redis, options);
 }
 
 export async function applySoccerV4RateLimitCooldown(redis, retryAfter) {

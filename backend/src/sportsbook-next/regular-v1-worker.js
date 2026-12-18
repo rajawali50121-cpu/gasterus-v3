@@ -333,8 +333,11 @@ async function main() {
     initialCallsUsed30Days:config.initialCallsUsed30Days,
     requestTimeoutMs:config.requestTimeoutMs
   },{
-    beforeRequest:async()=>{
-      await waitForRegularV1Request(redis);
+    signal:shutdown.signal,
+    beforeRequest:async signal=>{
+      signal?.throwIfAborted();
+      await waitForRegularV1Request(redis,{signal});
+      signal?.throwIfAborted();
       await reserveRegularV1Call(redis,config,Date.now());
     },
     onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter),

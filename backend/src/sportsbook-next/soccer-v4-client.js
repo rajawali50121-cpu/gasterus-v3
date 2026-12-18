@@ -35,12 +35,13 @@ export function getSoccerNextPageStart({ start, limit, returned, maxResults, res
 }
 
 export class SoccerV4Client {
-  constructor(config, { fetchImpl = fetch, beforeRequest = null, onRateLimit = null, onResponse = null } = {}) {
+  constructor(config, { fetchImpl = fetch, beforeRequest = null, onRateLimit = null, onResponse = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.beforeRequest = beforeRequest;
     this.onRateLimit = onRateLimit;
     this.onResponse = onResponse;
+    this.signal = signal;
     this.cycleCalls = 0;
   }
 
@@ -51,16 +52,20 @@ export class SoccerV4Client {
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
       throw new TypeError("SOCCER_V4_PAGINATION_INVALID");
     }
-    if (this.beforeRequest) await this.beforeRequest();
+    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    this.signal?.throwIfAborted();
     const url = this.config.baseUrl + "/schedules/" + encodeURIComponent(date) + "/summaries.json?start=" + start + "&limit=" + limit;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    const timeoutController = new AbortController();
+    const timeout = setTimeout(() => timeoutController.abort(), this.config.requestTimeoutMs);
+    const signal = this.signal
+      ? AbortSignal.any([this.signal, timeoutController.signal])
+      : timeoutController.signal;
     this.cycleCalls += 1;
     try {
       const response = await this.fetch(url, {
         method: "GET",
         headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
-        signal: controller.signal
+        signal
       });
       const retryAfter = response.headers.get("retry-after");
       const cacheControl = response.headers.get("cache-control");

@@ -571,6 +571,29 @@ test("Soccer v4 daily schedules use the documented schedules endpoint and valida
   await assert.rejects(() => client.getDailySchedules("not-a-date"), /SOCCER_V4_DATE_INVALID/);
 });
 
+test("Soccer v4 in-flight HTTP requests abort immediately when the worker shutdown signal fires", async () => {
+  const controller = new AbortController();
+  let requestStarted = false;
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 15_000
+  }, {
+    signal: controller.signal,
+    fetchImpl: async (_url, { signal }) => {
+      requestStarted = true;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+      });
+    }
+  });
+  const request = client.getDailySummaries("2026-12-18");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requestStarted, true);
+  controller.abort();
+  await assert.rejects(request, error => error.name === "AbortError");
+});
+
 test("Soccer v4 Live Timelines returns the complete live match timeline snapshot", async () => {
   let requestedUrl = "";
   const client = new SoccerV4Client({

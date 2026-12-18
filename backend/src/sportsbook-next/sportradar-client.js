@@ -188,7 +188,7 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
@@ -196,6 +196,7 @@ export class SportradarClient {
     this.onResponse = onResponse;
     this.onRateLimit = onRateLimit;
     this.onWarning = onWarning;
+    this.signal = signal;
     this.calls = [];
   }
 
@@ -215,15 +216,19 @@ export class SportradarClient {
     }
     const url = new URL(`${baseUrl}/${String(path).replace(/^\/+/, "")}.json`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    if (this.beforeRequest) await this.beforeRequest();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    this.signal?.throwIfAborted();
+    const timeoutController = new AbortController();
+    const timeout = setTimeout(() => timeoutController.abort(), this.config.requestTimeoutMs);
+    const requestSignal = this.signal
+      ? AbortSignal.any([this.signal, timeoutController.signal])
+      : timeoutController.signal;
     this.calls.push(this.now());
     try {
       const response = await this.fetch(url, {
         method: "GET",
         headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
-        signal: controller.signal
+        signal: requestSignal
       });
       const body = await response.json().catch(() => null);
       const topLevelKeys = body && typeof body === "object" && !Array.isArray(body)
@@ -308,14 +313,17 @@ export class SportradarClient {
     const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
     if (this.beforeRequest) await this.beforeRequest();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(),this.config.requestTimeoutMs);
+    const timeoutController = new AbortController();
+    const timeout = setTimeout(() => timeoutController.abort(),this.config.requestTimeoutMs);
+    const requestSignal = this.signal
+      ? AbortSignal.any([this.signal, timeoutController.signal])
+      : timeoutController.signal;
     this.calls.push(this.now());
     try {
       const response = await this.fetch(url,{
         method:"GET",
         headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
-        signal:controller.signal
+        signal:requestSignal
       });
       const body = await response.text().catch(()=>null);
       const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\s/>])[^>]*>/gi)].map(match => match[0]) : [];
