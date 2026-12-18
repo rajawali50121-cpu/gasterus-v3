@@ -6,6 +6,7 @@ import {
   ensureSystemAccounts,
   postSystemTransfer,
   postTransfer,
+  postContraEntries,
   SYSTEM_ACCOUNTS
 } from "../ledger.js";
 import { evaluateSoccerMarketLeg, evaluateTicketStatus, calculateTicketPayout, __sportsbookSettlementRules } from "./settlement-rules.js";
@@ -45,15 +46,21 @@ async function releaseInternalTicketExposure(client, {
   `,[ticketId]);
   let released=0;
   for(const leg of legs.rows){
+    const cycleResult=await client.query(`
+      SELECT COALESCE(MAX(release_cycle),0)+1 AS release_cycle
+      FROM sportsbook_internal_exposure_movements
+      WHERE ticket_leg_id=$1
+    `,[leg.ticket_leg_id]);
+    const releaseCycle=Number(cycleResult.rows[0]?.release_cycle||1);
     const movement=await client.query(`
       INSERT INTO sportsbook_internal_exposure_movements(
         id,ticket_id,ticket_leg_id,market_id,selection_id,
-        stake_released,liability_released,reason
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-      ON CONFLICT(ticket_leg_id) DO NOTHING
+        stake_released,liability_released,reason,release_cycle
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT(ticket_leg_id,release_cycle) DO NOTHING
       RETURNING id
     `,[randomUUID(),ticketId,leg.ticket_leg_id,leg.internal_market_id,
-      leg.internal_selection_id,stake,liability,reason]);
+      leg.internal_selection_id,stake,liability,reason,releaseCycle]);
     if(!movement.rowCount)continue;
     const updated=await client.query(`
       UPDATE sportsbook_internal_exposure
@@ -70,6 +77,49 @@ async function releaseInternalTicketExposure(client, {
     released++;
   }
   return {legs:released,stakeReleased:released*stake,liabilityReleased:released*liability};
+}
+
+async function reinstateInternalTicketExposure(client, {
+  ticketId, settlementRevisionId, actorId, reason
+}) {
+  const movements = await client.query(`
+    SELECT DISTINCT ON (m.ticket_leg_id)
+      m.ticket_leg_id,m.market_id,m.selection_id,m.stake_released,m.liability_released
+    FROM sportsbook_internal_exposure_movements m
+    JOIN sportsbook_v2_ticket_legs l ON l.id=m.ticket_leg_id
+    WHERE m.ticket_id=$1 AND m.reason='SETTLEMENT'
+      AND l.pricing_source='gasterus-internal'
+    ORDER BY m.ticket_leg_id,m.release_cycle DESC
+    FOR UPDATE OF m
+  `,[ticketId]);
+  let restored=0;
+  for(const movement of movements.rows) {
+    const inserted=await client.query(`
+      INSERT INTO sportsbook_internal_exposure_reinstatements(
+        id,ticket_id,ticket_leg_id,settlement_revision_id,market_id,selection_id,
+        stake_restored,liability_restored,actor_id,reason
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      ON CONFLICT(settlement_revision_id,ticket_leg_id) DO NOTHING
+      RETURNING id
+    `,[randomUUID(),ticketId,movement.ticket_leg_id,settlementRevisionId,
+      movement.market_id,movement.selection_id,Number(movement.stake_released),
+      Number(movement.liability_released),actorId,reason]);
+    if(!inserted.rowCount) continue;
+    const updated=await client.query(`
+      UPDATE sportsbook_internal_exposure
+      SET stake_total=stake_total+$3,
+          gross_liability=gross_liability+$4,
+          updated_at=now()
+      WHERE market_id=$1 AND selection_id=$2
+      RETURNING market_id
+    `,[movement.market_id,movement.selection_id,
+      Number(movement.stake_released),Number(movement.liability_released)]);
+    assert(updated.rowCount===1,500,
+      "Exposure internal tidak tersedia saat settlement reversal.",
+      "SPORTSBOOK_EXPOSURE_REINSTATE_MISSING");
+    restored++;
+  }
+  return {legs:restored};
 }
 
 function regularPeriodScore(providerStatus, periodNumber) {
