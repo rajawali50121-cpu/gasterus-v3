@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger as defaultLogger } from "../logger.js";
+import { probeDatabaseRuntime, closeDatabase } from "../db.js";
 
 const DEFAULT_GRACE_MS = 12_000;
 const defaultSpecs = [
@@ -149,7 +150,20 @@ const isMainModule = process.argv[1] &&
   fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMainModule) {
   const supervisor = createWorkerSupervisor();
-  supervisor.start();
+  const start = async () => {
+    try {
+      await probeDatabaseRuntime("worker_staging");
+      defaultLogger.info("Worker PostgreSQL runtime probe completed");
+    } catch (error) {
+      defaultLogger.warn("Worker PostgreSQL runtime probe unavailable", {
+        code: error?.code || "WORKER_DATABASE_PROBE_FAILED"
+      });
+    } finally {
+      await closeDatabase().catch(() => {});
+    }
+    supervisor.start();
+  };
+  void start();
   process.once("SIGTERM", () => { void supervisor.shutdown("SIGTERM"); });
   process.once("SIGINT", () => { void supervisor.shutdown("SIGINT"); });
 }
