@@ -33,7 +33,7 @@ import {
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
   createInternalSportsbookTicket, clearInternalBetstop
 } from './sportsbook-next/internal-market-service.js';
-import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
+import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
@@ -195,6 +195,18 @@ add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/ac
   const payload=await body(req);
   ok(res,await acknowledgeSportsbookResultCorrection({
     ticketId:params.id,actorId:s.userId,note:payload.note,evidenceReference:payload.evidenceReference
+  }));
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/reverse$/,async({req,res,params})=>{
+  const s=await ownerSession(req,'markets:write');
+  requireCsrf(req,s);
+  await rateLimit(req,'sportsbook-result-review',10,60);
+  const payload=await body(req);
+  ok(res,await reverseSportsbookSettlement({
+    ticketId:params.id,actorId:s.userId,reason:payload.reason,
+    evidenceReference:payload.evidenceReference,
+    targetState:payload.targetState,
+    confirmSettlementReversal:payload.confirmSettlementReversal
   }));
 });
 add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/void-refund$/,async({req,res,params,ip})=>{
