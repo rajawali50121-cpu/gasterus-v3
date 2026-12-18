@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement } from "../src/sportsbook-next/settlement-service.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
@@ -320,14 +321,22 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         expectedOdds:betstopRaceHome.oddsDecimal
       }]
     };
-    const blocker = await pool.connect();
+    // Use a dedicated barrier connection: the application pool is deliberately
+    // capped at two sessions, which are needed concurrently by betstop and acceptance.
+    const blocker = new pg.Client({
+      connectionString:process.env.DATABASE_URL_OVERRIDE||process.env.DATABASE_URL,
+      ssl:pool.options.ssl,
+      application_name:"gasterus-betstop-race-barrier",
+      connectionTimeoutMillis:10_000
+    });
+    await blocker.connect();
     let blockerInTransaction = false;
     let betstopPromise = null;
     let acceptancePromise = null;
     const waitForBlockedStatement = async fragment => {
       const deadline = Date.now()+5_000;
       while(Date.now()<deadline){
-        const waiting = await pool.query(
+        const waiting = await blocker.query(
           `SELECT EXISTS(
              SELECT 1 FROM pg_stat_activity
              WHERE pid<>pg_backend_pid()
@@ -388,7 +397,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       assert.equal(Number(betstopRaceBalance.rows[0].current_balance),10_000);
     }finally{
       if(blockerInTransaction)await blocker.query("ROLLBACK").catch(()=>{});
-      blocker.release();
+      await blocker.end().catch(()=>{});
       if(betstopPromise)await betstopPromise.catch(()=>{});
       if(acceptancePromise)await acceptancePromise.catch(()=>{});
     }
