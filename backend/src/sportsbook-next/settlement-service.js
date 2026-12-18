@@ -83,14 +83,18 @@ async function reinstateInternalTicketExposure(client, {
   ticketId, settlementRevisionId, actorId, reason
 }) {
   const movements = await client.query(`
-    SELECT DISTINCT ON (m.ticket_leg_id)
-      m.ticket_leg_id,m.market_id,m.selection_id,m.stake_released,m.liability_released
-    FROM sportsbook_internal_exposure_movements m
-    JOIN sportsbook_v2_ticket_legs l ON l.id=m.ticket_leg_id
-    WHERE m.ticket_id=$1 AND m.reason='SETTLEMENT'
-      AND l.pricing_source='gasterus-internal'
-    ORDER BY m.ticket_leg_id,m.release_cycle DESC
-    FOR UPDATE OF m
+    SELECT m.ticket_leg_id,m.market_id,m.selection_id,m.stake_released,m.liability_released
+    FROM sportsbook_v2_ticket_legs l
+    JOIN LATERAL (
+      SELECT movement.ticket_leg_id,movement.market_id,movement.selection_id,
+             movement.stake_released,movement.liability_released
+      FROM sportsbook_internal_exposure_movements movement
+      WHERE movement.ticket_leg_id=l.id AND movement.reason='SETTLEMENT'
+      ORDER BY movement.release_cycle DESC
+      LIMIT 1
+    ) m ON TRUE
+    WHERE l.ticket_id=$1 AND l.pricing_source='gasterus-internal'
+    ORDER BY l.leg_no
   `,[ticketId]);
   let restored=0;
   for(const movement of movements.rows) {
