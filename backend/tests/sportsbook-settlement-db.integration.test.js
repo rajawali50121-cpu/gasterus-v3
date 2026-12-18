@@ -988,6 +988,126 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const finalReversalLedger = await verifyLedger(pool);
     assert.equal(finalReversalLedger.balanced,true,JSON.stringify(finalReversalLedger));
 
+    // Inject a database failure after the settlement ledger transaction and
+    // ledger entries have started writing. The worker's enclosing tx() must
+    // roll back ticket state, exposure, balances, transaction and entries together.
+    const atomicMarket = await createInternalSportsbookMarket({
+      actorId:memberId,
+      input:{
+        providerEventId:internalEventId,marketCode:"SOCCER_1X2_3WAY",
+        periodCode:"FT",marginBps:500,expirySeconds:900,
+        selections:[
+          {selectionCode:"HOME",fairProbability:0.52},
+          {selectionCode:"DRAW",fairProbability:0.24},
+          {selectionCode:"AWAY",fairProbability:0.24}
+        ]
+      }
+    });
+    const atomicHome = atomicMarket.selections.find(item=>item.key==="HOME");
+    const atomicTicket = await createInternalSportsbookTicket(
+      internalSession,
+      {
+        stake:10_000,
+        idempotencyKey:`sportsbook-internal:${suffix}:atomic-rollback`,
+        legs:[{
+          providerEventId:internalEventId,
+          internalMarketId:atomicMarket.marketId,
+          internalSelectionId:atomicHome.internalSelectionId,
+          expectedOdds:atomicHome.oddsDecimal
+        }]
+      },
+      {redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
+    );
+    fixtureTickets.push(atomicTicket.id);
+    const atomicExposureBefore = await pool.query(
+      "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
+      [atomicMarket.marketId,atomicHome.internalSelectionId]
+    );
+    const atomicAccountsBefore = await pool.query(
+      "SELECT account_code,current_balance FROM ledger_accounts WHERE account_code=ANY($1::text[]) OR owner_user_id=$2 ORDER BY account_code NULLS FIRST",
+      [[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,SYSTEM_ACCOUNTS.CLEARING],memberId]
+    );
+    const atomicLedgerBefore = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [atomicTicket.id]
+    );
+    const failFunction = `test_fail_settlement_${suffix}`;
+    const failTrigger = `test_fail_settlement_entries_${suffix}`;
+    await pool.query(`
+      CREATE FUNCTION public.${failFunction}() RETURNS trigger
+      LANGUAGE plpgsql AS $function$
+      DECLARE tx_type text; tx_reference text;
+      BEGIN
+        SELECT transaction_type,reference_id INTO tx_type,tx_reference
+        FROM ledger_transactions WHERE id=NEW.transaction_id;
+        IF tx_type='SPORTSBOOK_TICKET_SETTLEMENT'
+          AND tx_reference='${atomicTicket.id}' THEN
+          RAISE EXCEPTION 'injected settlement ledger failure after first ledger write'
+            USING ERRCODE='P0001';
+        END IF;
+        RETURN NEW;
+      END;
+      $function$
+    `);
+    await pool.query(`
+      CREATE TRIGGER ${failTrigger}
+      AFTER INSERT ON ledger_entries
+      FOR EACH ROW EXECUTE FUNCTION public.${failFunction}()
+    `);
+    try {
+      await assert.rejects(
+        settleReadySportsbookTickets({limit:50,actorId}),
+        /injected settlement ledger failure/
+      );
+    } finally {
+      await pool.query(`DROP TRIGGER IF EXISTS ${failTrigger} ON ledger_entries`).catch(()=>{});
+      await pool.query(`DROP FUNCTION IF EXISTS public.${failFunction}()`).catch(()=>{});
+    }
+    const atomicTicketAfter = await pool.query(
+      "SELECT status,settled_at,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
+      [atomicTicket.id]
+    );
+    const atomicLegAfter = await pool.query(
+      "SELECT result_status FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1",
+      [atomicTicket.id]
+    );
+    const atomicExposureAfter = await pool.query(
+      "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
+      [atomicMarket.marketId,atomicHome.internalSelectionId]
+    );
+    const atomicAccountsAfter = await pool.query(
+      "SELECT account_code,current_balance FROM ledger_accounts WHERE account_code=ANY($1::text[]) OR owner_user_id=$2 ORDER BY account_code NULLS FIRST",
+      [[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,SYSTEM_ACCOUNTS.CLEARING],memberId]
+    );
+    const atomicLedgerAfter = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
+      [atomicTicket.id]
+    );
+    const atomicRevisionsAfter = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM sportsbook_v2_settlement_revisions WHERE ticket_id=$1",
+      [atomicTicket.id]
+    );
+    assert.equal(atomicTicketAfter.rows[0].status,"OPEN");
+    assert.equal(atomicTicketAfter.rows[0].settled_at,null);
+    assert.equal(atomicTicketAfter.rows[0].settlement_ledger_transaction_id,null);
+    assert.equal(atomicLegAfter.rows[0].result_status,"PENDING");
+    assert.deepEqual(atomicExposureAfter.rows[0],atomicExposureBefore.rows[0]);
+    assert.deepEqual(atomicAccountsAfter.rows,atomicAccountsBefore.rows);
+    assert.equal(atomicLedgerAfter.rows[0].count,atomicLedgerBefore.rows[0].count);
+    assert.equal(atomicRevisionsAfter.rows[0].count,0);
+
+    // Remove the injected failure and prove the exact same ticket can settle normally.
+    const atomicRetry = await settleReadySportsbookTickets({limit:50,actorId});
+    assert.equal(atomicRetry.settled,1,JSON.stringify(atomicRetry));
+    const atomicSettled = await pool.query(
+      "SELECT status,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
+      [atomicTicket.id]
+    );
+    assert.equal(atomicSettled.rows[0].status,"WON");
+    assert.ok(atomicSettled.rows[0].settlement_ledger_transaction_id);
+    const atomicFinalLedger = await verifyLedger(pool);
+    assert.equal(atomicFinalLedger.balanced,true,JSON.stringify(atomicFinalLedger));
+
     const finalVerifiedLedger = await verifyLedger(pool);
     assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
   } finally {
