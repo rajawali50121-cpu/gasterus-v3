@@ -373,11 +373,23 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         betstopRaceSession,betstopRaceInput,
         {redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
       ).then(value=>({value}),error=>({error}));
-      assert.equal(
-        await waitForBlockedStatement("FOR SHARE"),
-        true,
-        "ticket acceptance must wait on the same event row using FOR SHARE"
-      );
+      const acceptanceWaiting = await waitForBlockedStatement("FOR SHARE");
+      if (!acceptanceWaiting) {
+        const earlyOutcome = await Promise.race([
+          acceptancePromise,
+          new Promise(resolve=>setTimeout(()=>resolve(null),50))
+        ]);
+        const activeStatements = await blocker.query(
+          `SELECT pid,state,wait_event_type,wait_event,left(query,300) AS query
+           FROM pg_stat_activity
+           WHERE pid<>pg_backend_pid() AND datname=current_database() AND state='active'
+           ORDER BY query_start`
+        );
+        assert.fail(
+          "ticket acceptance did not reach its event FOR SHARE guard; " +
+          JSON.stringify({earlyOutcome,activeStatements:activeStatements.rows})
+        );
+      }
       await blocker.query("COMMIT");
       blockerInTransaction = false;
       const betstopResult = await betstopPromise;
