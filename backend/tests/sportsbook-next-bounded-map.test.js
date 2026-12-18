@@ -16,6 +16,21 @@ test("bounded map preserves input order while limiting active work", async () =>
   assert.equal(maximumActive, 3);
 });
 
+test("bounded map stops scheduling new tasks after shutdown is requested", async () => {
+  let stopping = false;
+  const started = [];
+  const results = await mapWithConcurrency([1, 2, 3, 4], 1, async value => {
+    started.push(value);
+    stopping = true;
+    return value;
+  }, { shouldStop: () => stopping });
+  assert.deepEqual(started, [1]);
+  assert.equal(results[0], 1);
+  assert.equal(results[1], undefined);
+  assert.equal(results[2], undefined);
+  assert.equal(results[3], undefined);
+});
+
 test("bounded map accepts an empty task list", async () => {
   assert.deepEqual(await mapWithConcurrency([], 4, async value => value), []);
 });

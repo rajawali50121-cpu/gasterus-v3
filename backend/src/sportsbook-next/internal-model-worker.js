@@ -7,6 +7,7 @@ import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
+import { closeWorkerResources } from "./worker-shutdown.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v2";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -74,6 +75,7 @@ async function processVerifiedResults(limit=200){
   `,[limit]);
   let processed=0,skipped=0;
   for(const row of candidates.rows){
+    if(stopping)break;
     const pair=parseTeamPair(row);
     if(!pair){skipped++;continue;}
     const result=await tx(async client=>{
@@ -158,6 +160,12 @@ function isPublishedMarket(market){
 }
 
 async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
+  if(stopping)return {
+    fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
+    events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
+    publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
+    pricingSource:"gasterus-elo-poisson-internal",providerBaselineRequired:false,interrupted:true
+  };
   const fixtures=await query(
     "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload, COUNT(*) OVER() AS eligible_fixture_count, "+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
@@ -177,6 +185,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   let skipped=0,unpriceable=0,failed=0;
   const marketTasks=[];
   for(const event of fixtures.rows){
+    if(stopping)break;
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
@@ -190,6 +199,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   // Keep model publication bounded to the actual database pool budget.
   const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2);
   const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
+    if(stopping)return {eventId,market,published:{skipped:true}};
     try{
       const published=await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
@@ -211,11 +221,12 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     }catch(error){
       return {eventId,market,error};
     }
-  });
+  },{shouldStop:()=>stopping});
 
   let markets=0,selections=0;
   const publishedEvents=new Set();
   for(const outcome of outcomes){
+    if(!outcome){skipped++;continue;}
     const {eventId,market}=outcome;
     if(outcome.error){
       const error=outcome.error;
@@ -246,7 +257,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   }
 
   const fixtureIds=fixtures.rows.map(row=>row.provider_event_id);
-  if(fixtureIds.length){
+  if(!stopping&&fixtureIds.length){
     await query(`
       WITH suspended_markets AS (
         UPDATE sportsbook_internal_markets
@@ -271,7 +282,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
     pricingSource:"gasterus-elo-poisson-internal",
-    providerBaselineRequired:false
+    providerBaselineRequired:false,interrupted:stopping
   };
 }
 async function refreshHeartbeat(){
@@ -298,6 +309,7 @@ function startLeaseRenewal(token){
 }
 
 async function runCycle(){
+  if(stopping)return {skipped:"shutdown"};
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:LOCK_TTL_MS});
   if(!locked){
@@ -312,12 +324,14 @@ async function runCycle(){
   startLeaseRenewal(token);
   try{
     const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
+    if(stopping)return {skipped:"shutdown",resultSync};
     const published=await publishMarkets({
       limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
       expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900),
       lookaheadHours:safeInt("SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72)
     });
+    if(stopping)return {skipped:"shutdown",resultSync,published};
     const status={
       healthy:published.failed===0&&published.unpriceable===0&&!published.fixtureBatchTruncated,
       completedAt:new Date().toISOString(),
@@ -390,9 +404,29 @@ async function main(){
     await sleep(nextDelayMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
 }
-process.once("SIGTERM",()=>{stopping=true;shutdown.abort();});
-process.once("SIGINT",()=>{stopping=true;shutdown.abort();});
+function requestShutdown(signal){
+  if(stopping)return;
+  stopping=true;
+  shutdown.abort();
+  logger.info("Internal model worker received shutdown signal",{signal,cycleInProgress});
+}
+process.once("SIGTERM",()=>requestShutdown("SIGTERM"));
+process.once("SIGINT",()=>requestShutdown("SIGINT"));
 main().catch(error=>{
   logger.error("GASTERUS internal model worker failed to start",{code:error?.code||"INTERNAL_MODEL_WORKER_START_FAILED"});
   process.exitCode=1;
-}).finally(async()=>{if(heartbeatTimer)clearInterval(heartbeatTimer);await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});});
+}).finally(async()=>{
+  if(heartbeatTimer)clearInterval(heartbeatTimer);
+  const closeResult=await closeWorkerResources({
+    closeRedis,closeDatabase,timeoutMs:4_000
+  });
+  if(closeResult.timedOut||closeResult.failed){
+    logger.error("Internal model worker resource shutdown exceeded its deadline; exiting after cycle drain",{
+      timeoutMs:4_000,timedOut:closeResult.timedOut,failed:closeResult.failed,
+      durationMs:closeResult.durationMs
+    });
+    await new Promise(resolve=>setTimeout(resolve,25));
+    process.exit(Number.isInteger(process.exitCode)?process.exitCode:0);
+  }
+  logger.info("Internal model worker shutdown complete",{durationMs:closeResult.durationMs});
+});
