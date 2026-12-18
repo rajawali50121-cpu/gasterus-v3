@@ -8,7 +8,7 @@ Status format: `PASS`, `FAIL`, `BLOCKED`, `BELUM TERBUKTI`, or `SUDAH DIPERIKSA`
 - PR: `#211`
 - Branch: `chore/prepare-gasterus-deployment-2026-12`
 - Base: `master`
-- Tested/observed head: `b7c5d8f7da7740b0c3e3880918ef053ae7611bbf`
+- Tested/observed head: `0447a8fa3e86db54118ebc0c7067e6c5b60dcc3f`
 - PR state: open Draft
 - Working tree: clean
 - Final decision: `NOT GO-LIVE READY`
@@ -20,14 +20,33 @@ Status format: `PASS`, `FAIL`, `BLOCKED`, `BELUM TERBUKTI`, or `SUDAH DIPERIKSA`
 
 | Item | Status | Evidence |
 |---|---|---|
-| Backend/repository checks at observed head | PASS | `50263362153` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362153 |
-| Sportsbook tests at observed head | PASS | `50263362058` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362058 |
-| Soccer v4 isolated worker at observed head | PASS | `50263362089` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362089 |
-| Cloudflare Pages deployment at observed head | PASS | Preview deployment `484bde2b-8490-4f4e-bd66-fa329b27d9c5`; commit `b7c5d8f` |
+| Backend/repository checks at previous head | PASS | `50263362153` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362153 |
+| Sportsbook tests at previous head | PASS | `50263362058` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362058 |
+| Soccer v4 isolated worker at previous head | PASS | `50263362089` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362089 |
+| Backend/repository checks at current head | BLOCKED | `50308545602`: `action_required`; completed with zero jobs and zero check runs |
+| Sportsbook tests at current head | BLOCKED | `50308545605`: `action_required`; completed with zero jobs and zero check runs |
+| Soccer v4 isolated worker at current head | BLOCKED | `50308545569`: `action_required`; completed with zero jobs and zero check runs |
+| Cloudflare Pages deployment at current head | PASS | Preview deployment `4ad0d577-eade-4e5d-a11e-ccf8023bc025`; commit `0447a8f` |
+| Railway staging API status at current head | PASS | Status context for staging service/environment; deployment reference `4617d838-8f96-4fd8-a736-cde21b8c7136` |
+| Railway staging Soccer worker status at current head | PASS | Status context for staging service/environment; deployment reference `f167623b-88a3-4f2e-8fb9-05236a30b194` |
 | Local OWNER/PAGES proxy regression suite | PASS | 19 tests passed, 0 failed |
 | Required branch status checks | SUDAH DIPERIKSA | `gh pr checks --required` reported no required checks configured |
 
-The CI and package counts are not runtime acceptance evidence. Staging and production gates remain independently unproven.
+The prior-head CI results are not current-head CI evidence. The three current-head `action_required` results are not PASS. Successful staging deployment status contexts are not proof that the domains or application runtime are reachable. Staging and production gates remain independently unproven.
+
+## 2.1 Final-SHA Actions diagnosis
+
+- All three runs are `pull_request` events on the same-repository PR #211, with the expected current head SHA.
+- Run metadata reports `status=completed`, `conclusion=action_required`; each Actions job list is empty.
+- Each associated GitHub Actions check suite reports `latest_check_runs_count=0`; no job/check run was created.
+- The three workflow files use `pull_request` triggers and contain no `environment:` declaration or workflow-level manual approval condition.
+- Repository environments visible to this session report no protection rules; each run's pending deployments endpoint returned an empty list. This rules out a pending environment deployment approval as the observed gate.
+- The workflow approval endpoint returned an empty list. The repository Actions permissions and workflow-permissions APIs returned HTTP 403 `Resource not accessible by integration`, so the session cannot inspect repository/org Actions policy or explain the exact policy label.
+- Diagnosis: `SUDAH DIPERIKSA` that the stop occurred before runner/job scheduling, not in test execution or a deployment environment gate. The precise repository/org approval policy remains `BELUM TERBUKTI` because settings access is denied.
+- Owner action: open each run link below while signed in as a repository/org administrator. If GitHub presents **Approve and run**, review the workflow diff and approve the expected PR run. If it does not, inspect repository and organization **Settings → Actions → General** for workflow approval/action restrictions, and ask an administrator to identify the policy that returned `action_required`. Do not loosen/bypass that policy. Re-run only after resolving the legitimate approval gate; require all three exact-SHA conclusions to be `success`.
+  - Backend: https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545602
+  - Sportsbook: https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545605
+  - Soccer v4: https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545569
 
 ## 3. Blocker register
 
@@ -51,11 +70,12 @@ The CI and package counts are not runtime acceptance evidence. Staging and produ
 ### GL-002 DNS and Preview reachability
 
 - Status: `BLOCKED`
-- Evidence: both the immutable and branch preview hostnames failed local DNS resolution:
+- Evidence: the immutable and branch preview hostnames failed local DNS resolution:
   - `381aebce.gasterus-v3.pages.dev`
   - `chore-prepare-gasterus-deplo.gasterus-v3.pages.dev`
+- The latest Pages status context reports a successful deployment on SHA `0447a8f`, Preview URL `https://4ad0d577.gasterus-v3.pages.dev`; that hostname also failed local DNS resolution. Railway staging API `/healthz` and `/ready` host lookups also failed from this environment.
 - Impact: Pages runtime response, Pages function handling, backend origin, and Railway log correlation cannot be tested from this environment.
-- Required evidence: an owner-accessible DNS/Pages status check, active Preview deployment URL, or an authorized runtime connector.
+- Required evidence: owner-accessible DNS resolution from an independent network and an authorized runtime/log connector. A deployment status alone is not request/response evidence.
 - No DNS or production domain change was made.
 
 ### GL-003 Staging database isolation
@@ -64,14 +84,37 @@ The CI and package counts are not runtime acceptance evidence. Staging and produ
 - Required evidence: Railway staging project/environment/service identity; runtime PostgreSQL metadata; API and worker database identity; staging Redis identity; migration history; and proof that no staging service uses production.
 - Current limitation: Railway/Supabase/PostgreSQL/Redis CLIs and credentials are unavailable in this execution environment.
 - Impact: synthetic member and virtual ticket creation remains prohibited.
-- Owner action: provide read-only runtime evidence or owner-executed SQL/CLI output with no secret values.
+- Read-only procedure:
+  1. Confirm the staging Supabase project ref from the Supabase Dashboard and the Railway staging project/environment/service IDs. Record the production project ref separately as a deny-list comparison.
+  2. From the running API service's own runtime connection (not a laptop or a fresh dashboard connection), issue:
+     ```sql
+     SELECT current_database() AS database_name,
+            inet_server_addr()::text AS server_address,
+            inet_server_port() AS server_port,
+            current_setting('server_version') AS server_version;
+     SELECT version, applied_at FROM public.schema_migrations ORDER BY applied_at DESC LIMIT 10;
+     ```
+     Do not print or copy `DATABASE_URL`, username/password, or full connection strings.
+  3. Repeat the same query through the running Soccer worker's own configured database connection. Compare database name, intended Supabase project identity, and migration rows. From the staging database, where permissions allow, inspect the existing runtime sessions:
+     ```sql
+     SELECT datname, application_name, state, count(*) AS connections
+     FROM pg_stat_activity
+     WHERE application_name IN ('gasterus-core', 'gasterus-sportsbook-worker')
+     GROUP BY datname, application_name, state
+     ORDER BY datname, application_name, state;
+     ```
+     The API and worker application names are set in `backend/src/db.js` and `backend/src/sportsbook-next/db.js`. Both must appear on the verified staging project/database; no production project identity may appear.
+  4. Capture only the redacted result, timestamp, service/deployment ID, environment ID, and database project ref. If server address/port is a pooler endpoint, corroborate the project ref through the Supabase Dashboard; do not treat an env-var name or `current_database()` alone as proof.
+  5. Confirm the API and worker runtime health/connection logs show database connected, with deployment IDs matching the services above. Read migration history only; do not run migrations as part of this verification.
+- Owner action: run this procedure using read-only runtime access and attach redacted output. If `pg_stat_activity` visibility is restricted, use the authorized database monitoring view and show the two application names connecting to the same staging project.
 
 ### GL-004 Staging Redis isolation
 
 - Status: `BLOCKED`
 - Required evidence: safe staging Redis identity and same-Redis evidence for API/worker.
 - Impact: queue, lease, and global 1-QPS isolation not runtime-proven.
-- Owner action: same runtime access as GL-003.
+- Read-only procedure: through each running service's existing Redis client (API and Soccer worker), issue `PING` and read `INFO server` (and `INFO replication` if supported). Compare `redis_version`, `redis_mode`, `run_id` and the non-secret endpoint identity reported by the service configuration. Do not print `REDIS_URL`, credentials, or raw environment dumps. For a managed proxy/cluster where node `run_id` differs, have the owner verify both runtime endpoints map to the same staging Redis resource in Railway and use its supported cluster identity/health panel. Confirm a staging resource identity distinct from production.
+- Owner action: capture redacted command output, Railway service/environment/resource IDs, timestamp, and the same identity from both runtime clients. `PING` alone proves reachability, not isolation.
 
 ### GL-005 Soccer v4 and Regular V1 actual entitlement
 
@@ -117,6 +160,14 @@ The CI and package counts are not runtime acceptance evidence. Staging and produ
 - Required evidence: project/environment identity, service/deployment state, DB/Redis identity, migration compatibility, health, secrets-presence-only check, betting flag OFF, settlement flag OFF, monitoring, and rollback plan.
 - No production activation or destructive service change was performed.
 
+## 2.2 Latest owner/runtime probes and staging deployment
+
+- PR checks for SHA `0447a8f` report Cloudflare Pages, Railway staging API, and Railway staging Soccer worker deployment contexts as `pass`.
+- Cloudflare reported Preview deployment ID `4ad0d577-eade-4e5d-a11e-ccf8023bc025`. Railway staging status contexts link API reference `4617d838-8f96-4fd8-a736-cde21b8c7136` and Soccer worker reference `f167623b-88a3-4f2e-8fb9-05236a30b194`.
+- Read-only `curl` probes from this execution environment failed DNS resolution for the current Pages Preview host and `gasterus-api-staging.up.railway.app`; no HTTP response or request correlation ID was obtained.
+- The successful external deployment contexts resulted from the normal PR branch integration after the documentation/test push; no production deployment was requested or observed.
+- No request was sent to OWNER or MEMBER endpoints because DNS resolution failed before a request could reach Cloudflare. No secret rotation or routing change was made.
+
 ## 4. Code and test changes
 
 ### Exact regression coverage added
@@ -132,21 +183,20 @@ No production code defect was changed because no live evidence proved that sourc
 
 ## 5. Current external owner actions
 
-1. Supply owner-accessible evidence that the active Pages Preview deployment exists and its DNS resolves.
-2. Confirm without revealing values that Preview `BACKEND_URL` targets the staging API and `ADMIN_PROXY_SECRET` is bound only server-side.
-3. Issue one harmless no-session `/api/owner/me` request with a unique correlation ID.
-4. Verify the same correlation ID at Pages and Railway; determine whether the request reaches the backend, whether internal auth accepts it, and whether the backend then returns 401 `AUTH_REQUIRED`.
-5. Do not rotate secrets unless runtime evidence proves mismatch.
-6. Provide safe Railway/Supabase runtime evidence for staging project/environment/service and database/Redis identities.
-7. Verify staging migration history and ledger read-only reconciliation.
-8. Provide backup existence and perform an isolated restore in a non-active target.
-9. Audit/authorize production recovery only after staging evidence is complete.
+1. For the three run URLs in §2.1, review/approve only if GitHub explicitly requests it and the exact code is expected; otherwise inspect repository/org Actions settings and identify the specific policy returning `action_required`. Preserve the policy and do not bypass it. Confirm all three runs are `success` on the same current SHA.
+2. Resolve and verify the current Preview and staging API DNS from an owner-controlled network. Confirm without revealing values that Preview `BACKEND_URL` targets the intended staging API and `ADMIN_PROXY_SECRET` is bound server-side.
+3. Issue one harmless no-session `GET /api/owner/me` request with a unique request/correlation ID. Capture the Cloudflare `cf-ray` (or equivalent), timestamp, status, and exact path. Correlate that same request in Pages and Railway logs to identify which layer returned 404.
+4. If backend receives the request and its internal proxy auth accepts it, no OWNER session should yield `401 AUTH_REQUIRED`; if it returns 404, inspect correlation evidence before changing any route/secret. Do not rotate secrets unless a mismatch is proven.
+5. Execute the read-only PostgreSQL and Redis procedures in GL-003 and GL-004. Provide safe Railway/Supabase project/environment/resource identities, service deployment IDs, runtime health, and migration history.
+6. Verify staging ledger read-only reconciliation; only proceed to test tickets after GL-001/GL-003/GL-004 pass and cleanup is reviewed.
+7. Provide backup existence and perform an isolated restore in a non-active target.
+8. Audit/authorize production recovery only after staging evidence is complete. Confirm production DB/Redis, service health, schema, monitoring, betting OFF, settlement policy, and rollback plan.
 
 ## 6. Rollback and residual risk
 
 - Code rollback: remove/omit test-only commit or revert only the test file if PR scope is later reduced.
-- Deployment rollback: no source deployment was initiated in this audit.
-- Staging rollback: no staging state changed.
+- Deployment rollback: Pages Preview and Railway staging deployment contexts report success on `0447a8f`; no production deployment was initiated. Runtime health could not be checked because DNS resolution failed.
+- Staging rollback: no explicit infrastructure action was performed in this follow-up. Deployment integration ran for the PR head; no database, member, balance, or ledger action was performed.
 - Production rollback: no production change was made; owner retains the staged-delete state and must not authorize forced recovery based on this report.
 - Residual risk: OWNER runtime auth, database/Redis isolation, live provider entitlement, staging HTTP E2E, restore, and current production health are all unresolved.
 
