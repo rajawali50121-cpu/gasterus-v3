@@ -1012,6 +1012,28 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     });
     assert.equal(voidReversal.status,"VOID");
     assert.equal(voidReversal.targetState,"VOID");
+    const finalBalanceDiagnostics = await pool.query(`
+      SELECT a.id AS account_id,a.current_balance,
+             t.id AS transaction_id,t.transaction_type,t.reference_type,t.reference_id,
+             t.idempotency_key,t.metadata,e.amount_signed,e.balance_before,e.balance_after
+      FROM ledger_accounts a
+      LEFT JOIN ledger_entries e ON e.account_id=a.id
+      LEFT JOIN ledger_transactions t ON t.id=e.transaction_id
+      WHERE a.owner_user_id=$1
+      ORDER BY t.created_at,e.id
+    `,[memberId]);
+    const finalRevisionDiagnostics = await pool.query(`
+      SELECT revision_no,previous_status,new_status,payout_amount,ledger_transaction_id,
+             metadata->'ledgerTransactionIds' AS ledger_transaction_ids,
+             metadata->'contraEntryTransactionIds' AS contra_entry_transaction_ids,
+             metadata->>'reversedSettlementRevisionId' AS reversed_revision_id
+      FROM sportsbook_v2_settlement_revisions
+      WHERE ticket_id=$1 ORDER BY revision_no
+    `,[internalAccepted.id]);
+    console.error("SPORTSBOOK_SETTLEMENT_FINAL_BALANCE_DIAGNOSTICS",JSON.stringify({
+      memberAccountLedger:finalBalanceDiagnostics.rows,
+      settlementRevisions:finalRevisionDiagnostics.rows
+    }));
     assert.equal(await internalMemberBalance(),10_000);
     const finalInternalExposure = await pool.query(
       "SELECT stake_total,gross_liability FROM sportsbook_internal_exposure WHERE market_id=$1 AND selection_id=$2",
