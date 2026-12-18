@@ -41,7 +41,24 @@ const route=(method,pattern,handler,options={})=>({method,pattern,handler,...opt
 const routes=[];
 const add=(method,pattern,handler,options)=>routes.push(route(method,pattern,handler,options));
 const asInt=(v,fallback,min=0,max=1000)=>{const n=Number(v);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback};
-function internal(request,channel){const expected=channel==='member'?config.memberProxySecret:channel==='admin'?config.adminProxySecret:config.opsInternalSecret;assert(request.headers['x-internal-proxy-secret']===expected,404,'Not found','NOT_FOUND');}
+function internal(request,channel){
+  const expected=channel==='member'?config.memberProxySecret:channel==='admin'?config.adminProxySecret:config.opsInternalSecret;
+  const header=request.headers?.['x-internal-proxy-secret'];
+  const headerValue=Array.isArray(header)?header[0]:header;
+  const secretMatch=headerValue===expected;
+  // TEMP: staging diagnostic metadata only; never log either secret value.
+  if(channel==='admin'&&!secretMatch){
+    logger.warn('OWNER internal proxy authentication rejected',{
+      method:String(request.method||'GET'),
+      request_path:String(request.url||'').split('?')[0].slice(0,200),
+      has_header:typeof headerValue==='string'&&headerValue.length>0,
+      header_len:typeof headerValue==='string'?headerValue.length:0,
+      expected_len:typeof expected==='string'?expected.length:0,
+      secret_match:secretMatch
+    });
+  }
+  assert(secretMatch,404,'Not found','NOT_FOUND');
+}
 async function rateLimit(request,key,limit,windowSec){const ip=clientIp(request);const redisKey=`rate:${key}:${ip}`;const count=await redis.incr(redisKey);if(count===1)await redis.expire(redisKey,windowSec);if(count>limit){metrics.rateLimited++;throw new AppError(429,'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.','RATE_LIMITED');}}
 async function memberSession(request){internal(request,'member');return session(request,'MEMBER');}
 async function optionalMemberSession(request){internal(request,'member');try{return await session(request,'MEMBER');}catch{return null;}}
@@ -599,7 +616,15 @@ function corsHeaders(req){
     'access-control-max-age': '600',
   };
 }
-export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){return fail(res,new AppError(404,'Not found','NOT_FOUND'));}try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
+export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){
+  if(url.pathname.startsWith('/api/owner/')){
+    logger.warn('OWNER route not registered for request',{
+      method:String(req.method||'GET'),
+      request_path:url.pathname.slice(0,200)
+    });
+  }
+  return fail(res,new AppError(404,'Not found','NOT_FOUND'));
+}try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
 export async function initialize(){await connectRedis();await checkDatabase();startSupabaseMemberHistorySyncWorker();}
 
 // Cron-like scheduler: checks every 30 seconds for markets whose closeAt has passed
