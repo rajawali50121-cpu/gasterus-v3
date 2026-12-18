@@ -751,6 +751,217 @@ export async function acknowledgeSportsbookResultCorrection({
   });
 }
 
+
+export async function reverseSportsbookSettlement({
+  ticketId, actorId, reason, evidenceReference, targetState = "OPEN",
+  confirmSettlementReversal
+}) {
+  assert(typeof ticketId === "string" && /^[0-9a-f-]{36}$/i.test(ticketId), 400,
+    "ID tiket tidak valid.", "SPORTSBOOK_REVERSAL_TICKET_ID_INVALID");
+  assert(confirmSettlementReversal === true, 400,
+    "Owner wajib mengonfirmasi reversal settlement.", "SPORTSBOOK_REVERSAL_CONFIRMATION_REQUIRED");
+  assert(["OPEN","VOID"].includes(targetState), 400,
+    "Tujuan reversal hanya OPEN atau VOID.", "SPORTSBOOK_REVERSAL_TARGET_INVALID");
+  const cleanReason = String(reason || "").trim();
+  const cleanEvidence = String(evidenceReference || "").trim();
+  assert(cleanReason.length >= 30 && cleanReason.length <= 1000, 400,
+    "Alasan reversal wajib 30–1000 karakter.", "SPORTSBOOK_REVERSAL_REASON_INVALID");
+  assert(cleanEvidence.length >= 5 && cleanEvidence.length <= 500, 400,
+    "Referensi bukti reversal wajib 5–500 karakter.", "SPORTSBOOK_REVERSAL_EVIDENCE_INVALID");
+
+  return tx(async client => {
+    const ticketResult = await client.query(`
+      SELECT t.id,t.invoice,t.member_id,t.stake,t.potential_payout,t.status,
+             t.review_required,t.review_reason,t.settled_at,
+             t.settlement_ledger_transaction_id,
+             latest.id AS latest_revision_id,latest.revision_no,
+             latest.ledger_transaction_id AS latest_ledger_transaction_id,
+             latest.metadata AS settlement_metadata
+      FROM sportsbook_v2_tickets t
+      JOIN LATERAL (
+        SELECT id,revision_no,ledger_transaction_id,metadata
+        FROM sportsbook_v2_settlement_revisions
+        WHERE ticket_id=t.id
+        ORDER BY revision_no DESC LIMIT 1
+      ) latest ON TRUE
+      WHERE t.id=$1
+      FOR UPDATE OF t
+    `,[ticketId]);
+    const ticket=ticketResult.rows[0];
+    assert(ticket,404,"Tiket settlement tidak ditemukan.","SPORTSBOOK_REVERSAL_TICKET_NOT_FOUND");
+    assert(ticket.status!=="OPEN" && ticket.settled_at &&
+      ticket.settlement_ledger_transaction_id && ticket.review_required===true,
+      409,"Hanya tiket yang sudah settle dan menunggu review koreksi yang dapat dibalik.",
+      "SPORTSBOOK_REVERSAL_NOT_ELIGIBLE");
+
+    const settlementMetadata=parseProviderPayload(ticket.settlement_metadata);
+    const originalTransactionIds=Array.isArray(settlementMetadata.ledgerTransactionIds)
+      ? [...new Set(settlementMetadata.ledgerTransactionIds.map(String))]
+      : [];
+    assert(originalTransactionIds.length>0 &&
+      originalTransactionIds.includes(String(ticket.latest_ledger_transaction_id)),
+      409,"Daftar transaksi settlement asal tidak lengkap; reversal ditolak.",
+      "SPORTSBOOK_REVERSAL_LEDGER_REFERENCE_MISSING");
+    const originals=await client.query(`
+      SELECT id FROM ledger_transactions
+      WHERE id=ANY($1::uuid[]) AND reference_type='SPORTSBOOK_TICKET_SETTLEMENT'
+        AND reference_id=$2
+    `,[originalTransactionIds,ticket.id]);
+    assert(originals.rowCount===originalTransactionIds.length,409,
+      "Transaksi ledger asal tidak cocok dengan tiket.", "SPORTSBOOK_REVERSAL_LEDGER_REFERENCE_MISMATCH");
+
+    const legsResult=await client.query(`
+      SELECT id,leg_no,provider_event_id,internal_market_id,internal_selection_id,
+             pricing_source,result_status
+      FROM sportsbook_v2_ticket_legs
+      WHERE ticket_id=$1 ORDER BY leg_no FOR UPDATE
+    `,[ticket.id]);
+    assert(legsResult.rowCount>0,409,
+      "Tiket tidak memiliki leg untuk dipulihkan.", "SPORTSBOOK_REVERSAL_LEGS_MISSING");
+
+    await ensureSystemAccounts(client);
+    const contra=await postContraEntries(client,{
+      originalTransactionIds,ticketId:ticket.id,
+      settlementRevisionId:randomUUID(),actorId,
+      reason:cleanReason,evidenceReference:cleanEvidence
+    });
+    const revisionIdForContra=undefined;
+    // postContraEntries stores the revision reference in every contra transaction.
+    // Create a distinct revision id above only after the ticket and ledger are locked.
+    const revisionNoResult=await client.query(`
+      SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
+      FROM sportsbook_v2_settlement_revisions WHERE ticket_id=$1
+    `,[ticket.id]);
+    const revisionNo=Number(revisionNoResult.rows[0].revision_no);
+    const reversalRevisionId=randomUUID();
+    // Rebind the contra reference to the actual audit revision through its metadata.
+    await client.query(`
+      UPDATE ledger_transactions
+      SET metadata=metadata || jsonb_build_object('settlementRevisionId',$2::text)
+      WHERE id=ANY($1::uuid[])
+    `,[contra.contraTransactionIds,reversalRevisionId]);
+
+    let voidRefund=null;
+    let reserveRelease=null;
+    if(targetState==="VOID") {
+      const stake=Number(ticket.stake);
+      const unusedReserve=Number(ticket.potential_payout)-stake;
+      assert(Number.isSafeInteger(stake)&&stake>0&&Number.isSafeInteger(unusedReserve)&&unusedReserve>=0,
+        500,"Nominal tiket untuk void tidak valid.","SPORTSBOOK_REVERSAL_FINANCIAL_DATA_INVALID");
+      voidRefund=await postTransfer(client,{
+        memberId:ticket.member_id,systemCode:SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+        memberDelta:stake,type:"SPORTSBOOK_SETTLEMENT_REVERSAL_VOID_REFUND",
+        referenceType:"SPORTSBOOK_SETTLEMENT_REVERSAL_VOID",referenceId:ticket.id,
+        idempotencyKey:`sportsbook:settlement-reversal-void-refund:${ticket.id}:v1`,
+        metadata:{invoice:ticket.invoice,reason:cleanReason,evidenceReference:cleanEvidence},
+        actorId,requireSystemAvailable:true
+      });
+      assert(voidRefund?.duplicate!==true&&voidRefund?.transactionId,409,
+        "Refund void terdeteksi duplikat; reversal dibatalkan untuk rekonsiliasi.",
+        "SPORTSBOOK_REVERSAL_VOID_REFUND_CONFLICT");
+      if(unusedReserve>0) {
+        reserveRelease=await postSystemTransfer(client,{
+          fromCode:SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+          toCode:SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE,
+          amount:unusedReserve,type:"SPORTSBOOK_SETTLEMENT_REVERSAL_RESERVE_RELEASE",
+          referenceType:"SPORTSBOOK_SETTLEMENT_REVERSAL_VOID",referenceId:ticket.id,
+          idempotencyKey:`sportsbook:settlement-reversal-void-reserve:${ticket.id}:v1`,
+          metadata:{invoice:ticket.invoice,reason:"OWNER_SETTLEMENT_REVERSAL_VOID",released:unusedReserve},
+          actorId,requireFromAvailable:true
+        });
+        assert(reserveRelease?.duplicate!==true&&reserveRelease?.transactionId,409,
+          "Pelepasan reserve saat void terdeteksi duplikat.",
+          "SPORTSBOOK_REVERSAL_RESERVE_CONFLICT");
+      }
+    }
+
+    const resultRevisionIds=await loadResultRevisionIds(client,
+      legsResult.rows.map(row=>row.provider_event_id));
+    const contraIds=contra.contraTransactionIds;
+    const primaryLedgerId=targetState==="VOID"
+      ? voidRefund.transactionId
+      : contraIds[0];
+    const finalLedgerIds=targetState==="VOID"
+      ? [...contraIds,voidRefund.transactionId,reserveRelease?.transactionId].filter(Boolean)
+      : contraIds;
+    await client.query(`
+      INSERT INTO sportsbook_v2_settlement_revisions(
+        id,ticket_id,revision_no,previous_status,new_status,payout_amount,
+        ledger_transaction_id,result_revision_ids,actor_type,actor_id,reason,metadata
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'OWNER',$9,$10,$11::jsonb)
+    `,[
+      reversalRevisionId,ticket.id,revisionNo,ticket.status,targetState,
+      targetState==="VOID"?Number(ticket.stake):0,primaryLedgerId,
+      JSON.stringify(resultRevisionIds),actorId,
+      targetState==="VOID"?"OWNER_SETTLEMENT_REVERSED_AND_VOIDED":"OWNER_SETTLEMENT_REVERSED_AND_REOPENED",
+      JSON.stringify({
+        invoice:ticket.invoice,financialImpact:"CONTRA_ENTRY",
+        reversedSettlementRevisionId:ticket.latest_revision_id,
+        originalLedgerTransactionIds:originalTransactionIds,
+        contraEntryTransactionIds:contraIds,
+        voidRefundTransactionId:voidRefund?.transactionId||null,
+        reserveReleaseTransactionId:reserveRelease?.transactionId||null,
+        reason:cleanReason,evidenceReference:cleanEvidence,targetState
+      })
+    ]);
+
+    if(targetState==="OPEN") {
+      await reinstateInternalTicketExposure(client,{
+        ticketId:ticket.id,settlementRevisionId:reversalRevisionId,
+        actorId,reason:cleanReason
+      });
+      await client.query(`
+        UPDATE sportsbook_v2_ticket_legs
+        SET result_status='PENDING',result_payload='{}'::jsonb
+        WHERE ticket_id=$1
+      `,[ticket.id]);
+    } else {
+      await client.query(`
+        UPDATE sportsbook_v2_ticket_legs
+        SET result_status='VOID',result_payload=$1::jsonb
+        WHERE ticket_id=$2
+      `,[JSON.stringify({
+        status:"VOID",source:"OWNER_SETTLEMENT_REVERSAL",
+        reason:cleanReason,evidenceReference:cleanEvidence
+      }),ticket.id]);
+    }
+
+    const updated=await client.query(`
+      UPDATE sportsbook_v2_tickets
+      SET status=$2,
+          settled_at=CASE WHEN $2='OPEN' THEN NULL ELSE now() END,
+          settlement_ledger_transaction_id=CASE WHEN $2='OPEN' THEN NULL ELSE $3 END,
+          review_required=FALSE,review_reason=NULL,review_detected_at=NULL,
+          reviewed_at=now(),reviewed_by=$4,review_note=$5,
+          reviewed_result_snapshot='[]'::jsonb
+      WHERE id=$1 AND status=$6 AND review_required=TRUE
+      RETURNING id,invoice,status,settled_at,settlement_ledger_transaction_id
+    `,[ticket.id,targetState,primaryLedgerId,actorId,cleanReason,ticket.status]);
+    assert(updated.rowCount===1,409,
+      "Status tiket berubah selama reversal.", "SPORTSBOOK_REVERSAL_STATE_CONFLICT");
+    await client.query("DELETE FROM sportsbook_v2_result_review_events WHERE ticket_id=$1",[ticket.id]);
+    await audit({
+      actorId,actorRole:"OWNER",action:"SPORTSBOOK_SETTLEMENT_REVERSED",
+      targetType:"SPORTSBOOK_TICKET",targetId:ticket.id,
+      details:{
+        invoice:ticket.invoice,previousStatus:ticket.status,targetState,
+        reversalRevisionId,originalSettlementRevisionId:ticket.latest_revision_id,
+        originalLedgerTransactionIds:originalTransactionIds,
+        contraEntryTransactionIds:contraIds,
+        voidRefundTransactionId:voidRefund?.transactionId||null,
+        reserveReleaseTransactionId:reserveRelease?.transactionId||null,
+        reason:cleanReason,evidenceReference:cleanEvidence
+      },client
+    });
+    return {
+      ...updated.rows[0],reversalRevisionId,targetState,
+      contraEntryTransactionIds:contraIds,
+      voidRefundTransactionId:voidRefund?.transactionId||null,
+      reserveReleaseTransactionId:reserveRelease?.transactionId||null
+    };
+  });
+}
+
 export async function ownerVoidRefundPostponedSportsbookTicket({
   ticketId, actorId, reason, evidenceReference, confirmFullTicketVoid
 }) {
