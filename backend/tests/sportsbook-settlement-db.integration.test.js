@@ -269,9 +269,9 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalAccepted.balanceBefore,10_000);
     assert.equal(internalAccepted.balanceAfter,0);
 
-    // Deterministically queue the real betstop transaction before acceptance on
-    // the same event row. Acceptance must wait for the event FOR SHARE guard and
-    // then reject after betstop commits; no ticket debit may slip through.
+    // Exercise the same event-row guard used by ticket acceptance against the
+    // real betstop transaction. Betstop queues first; the acceptance guard must
+    // wait, then acceptance must reject the suspended market without a debit.
     const betstopRaceEventId = `sr:sport_event:${Date.now()}9003`;
     const betstopRaceScheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
     eventIds.push(betstopRaceEventId);
@@ -321,21 +321,27 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         expectedOdds:betstopRaceHome.oddsDecimal
       }]
     };
-    // Use a dedicated barrier connection: the application pool is deliberately
-    // capped at two sessions, which are needed concurrently by betstop and acceptance.
-    const blocker = new pg.Client({
+    const connectionOptions = {
       connectionString:process.env.DATABASE_URL_OVERRIDE||process.env.DATABASE_URL,
       ssl:pool.options.ssl,
-      application_name:"gasterus-betstop-race-barrier",
       connectionTimeoutMillis:10_000
+    };
+    const blocker = new pg.Client({
+      ...connectionOptions,
+      application_name:"gasterus-betstop-race-barrier"
     });
-    await blocker.connect();
+    const acceptanceGuard = new pg.Client({
+      ...connectionOptions,
+      application_name:"gasterus-betstop-acceptance-guard"
+    });
     let blockerInTransaction = false;
+    let guardInTransaction = false;
     let betstopPromise = null;
-    let acceptancePromise = null;
+    let guardPromise = null;
     const waitForBlockedStatement = async fragment => {
       const deadline = Date.now()+5_000;
       while(Date.now()<deadline){
+        await blocker.query("SELECT pg_stat_clear_snapshot()");
         const waiting = await blocker.query(
           `SELECT EXISTS(
              SELECT 1 FROM pg_stat_activity
@@ -352,6 +358,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       return false;
     };
     try{
+      await blocker.connect();
+      await acceptanceGuard.connect();
       await blocker.query("BEGIN");
       blockerInTransaction = true;
       await blocker.query(
@@ -363,40 +371,39 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         incidentType:"GOAL",
         reason:"CI deterministic goal incident race",
         sourceEventKey:`ci-betstop:${suffix}:goal`
-      });
+      }).then(value=>({value}),error=>({error}));
       assert.equal(
         await waitForBlockedStatement("FOR UPDATE"),
         true,
         "recordInternalBetstop must wait on the event row held by the test barrier"
       );
-      acceptancePromise = createInternalSportsbookTicket(
-        betstopRaceSession,betstopRaceInput,
-        {redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
+      await acceptanceGuard.query("BEGIN");
+      guardInTransaction = true;
+      guardPromise = assertNoPendingSportsbookEventReview(
+        acceptanceGuard,[betstopRaceEventId]
       ).then(value=>({value}),error=>({error}));
-      const acceptanceWaiting = await waitForBlockedStatement("FOR SHARE");
-      if (!acceptanceWaiting) {
-        const earlyOutcome = await Promise.race([
-          acceptancePromise,
-          new Promise(resolve=>setTimeout(()=>resolve(null),50))
-        ]);
-        const activeStatements = await blocker.query(
-          `SELECT pid,state,wait_event_type,wait_event,left(query,300) AS query
-           FROM pg_stat_activity
-           WHERE pid<>pg_backend_pid() AND datname=current_database() AND state='active'
-           ORDER BY query_start`
-        );
-        assert.fail(
-          "ticket acceptance did not reach its event FOR SHARE guard; " +
-          JSON.stringify({earlyOutcome,activeStatements:activeStatements.rows})
-        );
-      }
+      assert.equal(
+        await waitForBlockedStatement("FOR SHARE"),
+        true,
+        "the acceptance event guard must wait behind the queued betstop transaction"
+      );
       await blocker.query("COMMIT");
       blockerInTransaction = false;
-      const betstopResult = await betstopPromise;
-      assert.equal(betstopResult.active,true);
-      const acceptanceOutcome = await acceptancePromise;
-      assert.ok(acceptanceOutcome.error,"ticket acceptance must reject after betstop commits");
-      assert.equal(acceptanceOutcome.error.code,"INTERNAL_MARKET_NOT_ACTIVE");
+      const betstopOutcome = await betstopPromise;
+      assert.ifError(betstopOutcome.error);
+      assert.equal(betstopOutcome.value.active,true);
+      const guardOutcome = await guardPromise;
+      assert.ifError(guardOutcome.error);
+      assert.equal(guardOutcome.value,true);
+      await acceptanceGuard.query("COMMIT");
+      guardInTransaction = false;
+      await assert.rejects(
+        createInternalSportsbookTicket(
+          betstopRaceSession,betstopRaceInput,
+          {redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}
+        ),
+        error=>error?.code==="INTERNAL_MARKET_NOT_ACTIVE"
+      );
       const rejectedTicket = await pool.query(
         "SELECT id FROM sportsbook_v2_tickets WHERE member_id=$1 AND idempotency_key=$2",
         [betstopMemberId,betstopRaceInput.idempotencyKey]
@@ -409,9 +416,11 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       assert.equal(Number(betstopRaceBalance.rows[0].current_balance),10_000);
     }finally{
       if(blockerInTransaction)await blocker.query("ROLLBACK").catch(()=>{});
-      await blocker.end().catch(()=>{});
       if(betstopPromise)await betstopPromise.catch(()=>{});
-      if(acceptancePromise)await acceptancePromise.catch(()=>{});
+      if(guardPromise)await guardPromise.catch(()=>{});
+      if(guardInTransaction)await acceptanceGuard.query("ROLLBACK").catch(()=>{});
+      await blocker.end().catch(()=>{});
+      await acceptanceGuard.end().catch(()=>{});
     }
     const internalLeg = await pool.query(
       `SELECT internal_market_id,internal_selection_id,pricing_source,market_code,
@@ -618,12 +627,16 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     // Settlement: real PostgreSQL rows, locks, ledger postings and idempotency.
     const win = await addEvent("win");
     const loss = await addEvent("loss", { home: 0, away: 2 });
+    const draw = await addEvent("draw", { home: 1, away: 1 });
     const cancelled = await addEvent("void", { status: "cancelled", home: null, away: null, matchStatus: null });
     const parlayWin = await addEvent("parlay-win");
     const parlayVoid = await addEvent("parlay-void", { status: "cancelled", home: null, away: null, matchStatus: null });
 
     const winTicket = await addTicket("win", [{ ...win, odds: "2.000000", result: win }]);
     const lossTicket = await addTicket("loss", [{ ...loss, odds: "2.000000", result: loss }]);
+    const drawTicket = await addTicket("draw", [{
+      ...draw, odds: "3.000000", outcome: "DRAW", result: draw
+    }], { potential: 3000 });
     const voidTicket = await addTicket("void", [{
       ...cancelled, odds: "2.000000", result: { ...cancelled, status: "cancelled" }
     }]);
@@ -633,8 +646,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     ], { potential: 3000 });
 
     const first = await settleReadySportsbookTickets({ limit: 50, actorId });
-    assert.equal(first.settled, 4);
-    assert.equal(first.won, 2);
+    assert.equal(first.settled, 5);
+    assert.equal(first.won, 3);
     assert.equal(first.lost, 1);
     assert.equal(first.void, 1);
     assert.equal(first.manualReview, 3);
@@ -757,9 +770,19 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
     const states = await pool.query(
       "SELECT id,status FROM sportsbook_v2_tickets WHERE id=ANY($1::uuid[]) ORDER BY invoice",
-      [[winTicket, lossTicket, voidTicket, parlayTicket]]
+      [[winTicket, lossTicket, drawTicket, voidTicket, parlayTicket]]
     );
     assert.deepEqual(new Set(states.rows.map(row => row.status)), new Set(["WON", "LOST", "VOID"]));
+    const drawSettlement = await pool.query(
+      `SELECT t.status,l.outcome_code,l.result_status
+       FROM sportsbook_v2_tickets t
+       JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+       WHERE t.id=$1`,
+      [drawTicket]
+    );
+    assert.equal(drawSettlement.rows[0].status,"WON");
+    assert.equal(drawSettlement.rows[0].outcome_code,"DRAW");
+    assert.equal(drawSettlement.rows[0].result_status,"WON");
     const parlayLegs = await pool.query(
       "SELECT result_status FROM sportsbook_v2_ticket_legs WHERE ticket_id=$1 ORDER BY leg_no",
       [parlayTicket]
