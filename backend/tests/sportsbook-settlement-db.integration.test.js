@@ -932,6 +932,20 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     });
     assert.equal(openReversal.status,"OPEN");
     assert.equal(openReversal.targetState,"OPEN");
+    await assert.rejects(
+      reverseSportsbookSettlement({
+        ticketId:internalAccepted.id,actorId,targetState:"OPEN",
+        confirmSettlementReversal:true,
+        reason:"Duplicate replay must not post a second contra-entry for the same settlement.",
+        evidenceReference:"ci-result-revision-open-replay"
+      }),
+      error => error?.code==="SPORTSBOOK_REVERSAL_NOT_ELIGIBLE"
+    );
+    const contraCountAfterReplay = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY' AND reference_type='SPORTSBOOK_SETTLEMENT_REVERSAL' AND reference_id LIKE $1",
+      [internalAccepted.id+":%"]
+    );
+    assert.equal(contraCountAfterReplay.rows[0].count,1);
     assert.equal(await internalMemberBalance(),balanceBeforeInternalSettlement);
     const systemsAfterOpenReversal = await pool.query(
       "SELECT account_code,current_balance FROM ledger_accounts WHERE account_code=ANY($1::text[]) ORDER BY account_code",
