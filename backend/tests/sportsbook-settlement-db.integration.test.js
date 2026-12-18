@@ -809,13 +809,13 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const failFunction = `sportsbook_test_fail_settlement_${suffix}`;
     const failTrigger = `sportsbook_test_fail_settlement_trigger_${suffix}`;
     await pool.query(`
-      CREATE FUNCTION ${failFunction}() RETURNS trigger LANGUAGE plpgsql AS $
+      CREATE FUNCTION ${failFunction}() RETURNS trigger LANGUAGE plpgsql AS $function$
       BEGIN
         IF NEW.ticket_id='${internalAccepted.id}' THEN
           RAISE EXCEPTION 'forced atomic settlement rollback test';
         END IF;
         RETURN NEW;
-      END $;
+      END $function$;
     `);
     await pool.query(`CREATE TRIGGER ${failTrigger} BEFORE INSERT ON sportsbook_internal_exposure_movements
       FOR EACH ROW EXECUTE FUNCTION ${failFunction}()`);
