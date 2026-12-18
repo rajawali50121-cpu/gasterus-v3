@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { isWorkerHeartbeatFresh } from './worker-health.js';
 import { treeMemory } from './memory-guard.js';
 import { connectRedis, checkRedis, redis } from './redis.js';
-import { checkDatabase, query, tx } from './db.js';
+import { checkDatabase, query, tx, probeDatabaseRuntime } from './db.js';
 import { AppError, assert } from './errors.js';
 import { body, clientIp, fail, json, ok, securityHeaders } from './http.js';
 import { acceptRules, authenticateApiKey, changeOwnerPassword, clearSessionCookie, loginMember, loginOwner, logout, registerMember, requireCsrf, requirePermission, session, sessionCookie, userById } from './auth.js';
@@ -635,7 +635,7 @@ export function createApp(){return createServer(async(req,res)=>{req.__diagRespo
   }
   return fail(res,new AppError(404,'Not found','NOT_FOUND'));
 }try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
-export async function initialize(){await connectRedis();await checkDatabase();startSupabaseMemberHistorySyncWorker();}
+export async function initialize(){await connectRedis();await probeDatabaseRuntime('api_staging');await checkDatabase();startSupabaseMemberHistorySyncWorker();}
 
 // Cron-like scheduler: checks every 30 seconds for markets whose closeAt has passed
 // and automatically sets bettingStatus to CLOSED without waiting for iframe
