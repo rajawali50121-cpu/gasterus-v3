@@ -820,26 +820,17 @@ export async function reverseSportsbookSettlement({
       "Tiket tidak memiliki leg untuk dipulihkan.", "SPORTSBOOK_REVERSAL_LEGS_MISSING");
 
     await ensureSystemAccounts(client);
-    const contra=await postContraEntries(client,{
-      originalTransactionIds,ticketId:ticket.id,
-      settlementRevisionId:randomUUID(),actorId,
-      reason:cleanReason,evidenceReference:cleanEvidence
-    });
-    const revisionIdForContra=undefined;
-    // postContraEntries stores the revision reference in every contra transaction.
-    // Create a distinct revision id above only after the ticket and ledger are locked.
     const revisionNoResult=await client.query(`
       SELECT COALESCE(MAX(revision_no),0)+1 AS revision_no
       FROM sportsbook_v2_settlement_revisions WHERE ticket_id=$1
     `,[ticket.id]);
     const revisionNo=Number(revisionNoResult.rows[0].revision_no);
     const reversalRevisionId=randomUUID();
-    // Rebind the contra reference to the actual audit revision through its metadata.
-    await client.query(`
-      UPDATE ledger_transactions
-      SET metadata=metadata || jsonb_build_object('settlementRevisionId',$2::text)
-      WHERE id=ANY($1::uuid[])
-    `,[contra.contraTransactionIds,reversalRevisionId]);
+    const contra=await postContraEntries(client,{
+      originalTransactionIds,ticketId:ticket.id,
+      settlementRevisionId:reversalRevisionId,actorId,
+      reason:cleanReason,evidenceReference:cleanEvidence
+    });
 
     let voidRefund=null;
     let reserveRelease=null;
