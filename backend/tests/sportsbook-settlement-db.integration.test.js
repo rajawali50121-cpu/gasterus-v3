@@ -915,6 +915,15 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(pendingCorrection.rows[0].status,"WON");
     assert.equal(pendingCorrection.rows[0].review_required,true);
+    const originalLedgerRowsBeforeReversal = await pool.query(
+      `SELECT t.id,t.transaction_type,t.reference_type,t.reference_id,e.id AS entry_id,
+              e.account_id,e.amount_signed,e.balance_before,e.balance_after
+       FROM ledger_transactions t JOIN ledger_entries e ON e.transaction_id=t.id
+       WHERE t.reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND t.reference_id=$1
+       ORDER BY t.id,e.id`,
+      [internalAccepted.id]
+    );
+    assert.ok(originalLedgerRowsBeforeReversal.rowCount>0);
     const openReversal = await reverseSportsbookSettlement({
       ticketId:internalAccepted.id,actorId,targetState:"OPEN",
       confirmSettlementReversal:true,
@@ -944,6 +953,17 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [internalAccepted.id+":%"]
     );
     assert.equal(contraCount.rows[0].count,1);
+    const originalLedgerRowsAfterReversal = await pool.query(
+      `SELECT t.id,t.transaction_type,t.reference_type,t.reference_id,e.id AS entry_id,
+              e.account_id,e.amount_signed,e.balance_before,e.balance_after
+       FROM ledger_transactions t JOIN ledger_entries e ON e.transaction_id=t.id
+       WHERE t.reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND t.reference_id=$1
+       ORDER BY t.id,e.id`,
+      [internalAccepted.id]
+    );
+    assert.deepEqual(originalLedgerRowsAfterReversal.rows,originalLedgerRowsBeforeReversal.rows,
+      "Contra-entry reversal must preserve every original settlement transaction and ledger entry.");
+
 
     // Re-settle the reopened ticket against the corrected result.
     const resettled = await settleReadySportsbookTickets({limit:50,actorId});
