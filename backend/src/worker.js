@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { connectRedis, redis, closeRedis } from './redis.js';
-import { tx, closeDatabase, query } from './db.js';
+import { tx, closeDatabase, query, probeDatabaseRuntime } from './db.js';
 import { logger } from './logger.js';
 import { postSystemTransfer, postTransfer, SYSTEM_ACCOUNTS, verifyLedger } from './ledger.js';
 import { createMemberNotification } from './notifications.js';
@@ -489,6 +489,7 @@ async function processJob(job) {
 }
 
 async function main() {
+  await probeDatabaseRuntime('worker_staging');
   await connectRedis();
   await recoverProcessingQueue();
   await recoverLostDispatchedOutbox();
