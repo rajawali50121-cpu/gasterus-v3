@@ -804,22 +804,20 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [internalMarket.marketId,homeSelection.internalSelectionId]
     );
 
-    // Force a failure after the member payout ledger write but before reserve release.
+    // Force a failure after ledger postings, at the exposure-release write.
     // PostgreSQL must roll back every ledger, exposure and ticket mutation in the batch.
     const failFunction = `sportsbook_test_fail_settlement_${suffix}`;
     const failTrigger = `sportsbook_test_fail_settlement_trigger_${suffix}`;
     await pool.query(`
       CREATE FUNCTION ${failFunction}() RETURNS trigger LANGUAGE plpgsql AS $
       BEGIN
-        IF NEW.reference_type='SPORTSBOOK_TICKET_SETTLEMENT'
-          AND NEW.reference_id='${internalAccepted.id}'
-          AND NEW.transaction_type='SPORTSBOOK_PAYOUT_RESERVE_RELEASE' THEN
+        IF NEW.ticket_id='${internalAccepted.id}' THEN
           RAISE EXCEPTION 'forced atomic settlement rollback test';
         END IF;
         RETURN NEW;
       END $;
     `);
-    await pool.query(`CREATE TRIGGER ${failTrigger} BEFORE INSERT ON ledger_transactions
+    await pool.query(`CREATE TRIGGER ${failTrigger} BEFORE INSERT ON sportsbook_internal_exposure_movements
       FOR EACH ROW EXECUTE FUNCTION ${failFunction}()`);
     try {
       await assert.rejects(
@@ -827,7 +825,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         error => String(error?.message||"").includes("forced atomic settlement rollback test")
       );
     } finally {
-      await pool.query(`DROP TRIGGER IF EXISTS ${failTrigger} ON ledger_transactions`);
+      await pool.query(`DROP TRIGGER IF EXISTS ${failTrigger} ON sportsbook_internal_exposure_movements`);
       await pool.query(`DROP FUNCTION IF EXISTS ${failFunction}()`);
     }
     const afterAtomicFailure = await pool.query(
