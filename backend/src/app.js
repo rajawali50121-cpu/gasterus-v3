@@ -46,15 +46,6 @@ function internal(request,channel){
   const header=request.headers?.['x-internal-proxy-secret'];
   const headerValue=Array.isArray(header)?header[0]:header;
   const secretMatch=headerValue===expected;
-  // TEMP staging-only OWNER diagnostic; never expose either secret value.
-  if(channel==='admin'&&request.__diagResponse){
-    request.__diagResponse.setHeader('x-diag-owner',[
-      `has_header=${typeof headerValue==='string'&&headerValue.length>0?1:0}`,
-      `header_len=${typeof headerValue==='string'?headerValue.length:0}`,
-      `expected_len=${typeof expected==='string'?expected.length:0}`,
-      `secret_match=${secretMatch?1:0}`
-    ].join(';'));
-  }
   // TEMP: staging diagnostic metadata only; never log either secret value.
   if(channel==='admin'&&!secretMatch){
     logger.warn('OWNER internal proxy authentication rejected',{
@@ -622,11 +613,10 @@ function corsHeaders(req){
     'access-control-allow-credentials': 'true',
     'access-control-allow-methods': 'GET, POST, OPTIONS',
     'access-control-allow-headers': 'content-type, authorization, x-csrf-token, x-api-key',
-    'access-control-expose-headers': 'x-diag-owner',
     'access-control-max-age': '600',
   };
 }
-export function createApp(){return createServer(async(req,res)=>{req.__diagResponse=res;securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){
+export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){
   if(url.pathname.startsWith('/api/owner/')){
     logger.warn('OWNER route not registered for request',{
       method:String(req.method||'GET'),
