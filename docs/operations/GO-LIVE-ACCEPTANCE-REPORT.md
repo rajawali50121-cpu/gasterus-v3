@@ -8,7 +8,8 @@ Status format: `PASS`, `FAIL`, `BLOCKED`, `BELUM TERBUKTI`, or `SUDAH DIPERIKSA`
 - PR: `#211`
 - Branch: `chore/prepare-gasterus-deployment-2026-12`
 - Base: `master`
-- Tested/observed head: `0447a8fa3e86db54118ebc0c7067e6c5b60dcc3f`
+- Latest branch head observed before this report-only follow-up: `19b914d6d41a8d4a9437cf19c84e49b824162b0f`
+- Last source/test change: `0447a8fa3e86db54118ebc0c7067e6c5b60dcc3f`; `19b914d` changed documentation only.
 - PR state: open Draft
 - Working tree: clean
 - Final decision: `NOT GO-LIVE READY`
@@ -23,20 +24,26 @@ Status format: `PASS`, `FAIL`, `BLOCKED`, `BELUM TERBUKTI`, or `SUDAH DIPERIKSA`
 | Backend/repository checks at previous head | PASS | `50263362153` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362153 |
 | Sportsbook tests at previous head | PASS | `50263362058` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362058 |
 | Soccer v4 isolated worker at previous head | PASS | `50263362089` - https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50263362089 |
-| Backend/repository checks at current head | BLOCKED | `50308545602`: `action_required`; completed with zero jobs and zero check runs |
-| Sportsbook tests at current head | BLOCKED | `50308545605`: `action_required`; completed with zero jobs and zero check runs |
-| Soccer v4 isolated worker at current head | BLOCKED | `50308545569`: `action_required`; completed with zero jobs and zero check runs |
-| Cloudflare Pages deployment at current head | PASS | Preview deployment `4ad0d577-eade-4e5d-a11e-ccf8023bc025`; commit `0447a8f` |
-| Railway staging API status at current head | PASS | Status context for staging service/environment; deployment reference `4617d838-8f96-4fd8-a736-cde21b8c7136` |
-| Railway staging Soccer worker status at current head | PASS | Status context for staging service/environment; deployment reference `f167623b-88a3-4f2e-8fb9-05236a30b194` |
+| Backend/repository checks at code/test head `0447a8f` | BLOCKED | `50308545602`: `action_required`; zero jobs and zero check runs |
+| Sportsbook tests at code/test head `0447a8f` | BLOCKED | `50308545605`: `action_required`; zero jobs and zero check runs |
+| Soccer v4 isolated worker at code/test head `0447a8f` | BLOCKED | `50308545569`: `action_required`; zero jobs and zero check runs |
+| Backend/repository checks at report head `19b914d` | BLOCKED | `50309465188`: `action_required`; zero jobs and zero check runs |
+| Sportsbook tests at report head `19b914d` | BLOCKED | `50309465268`: `action_required`; zero jobs and zero check runs |
+| Soccer v4 isolated worker at report head `19b914d` | BLOCKED | `50309465238`: `action_required`; zero jobs and zero check runs |
+| Cloudflare Pages deployment at code/test head `0447a8f` | PASS | Preview deployment `4ad0d577-eade-4e5d-a11e-ccf8023bc025` |
+| Railway staging API at code/test head `0447a8f` | PASS | Status context deployment reference `4617d838-8f96-4fd8-a736-cde21b8c7136` |
+| Railway staging Soccer worker at code/test head `0447a8f` | PASS | Status context deployment reference `f167623b-88a3-4f2e-8fb9-05236a30b194` |
+| Cloudflare Pages deployment at report head `19b914d` | PASS | Deployment `5f872bba-3065-4db7-9c1b-a4a8cfb256c7` |
+| Railway staging API at report head `19b914d` | PASS | Status context deployment reference `c651c558-87cc-4c26-b256-8f21b9f8b597` |
+| Railway staging Soccer worker at report head `19b914d` | PASS | Status context deployment reference `02ea9adc-76ba-419c-959a-0f6210fe5956` |
 | Local OWNER/PAGES proxy regression suite | PASS | 19 tests passed, 0 failed |
 | Required branch status checks | SUDAH DIPERIKSA | `gh pr checks --required` reported no required checks configured |
 
-The prior-head CI results are not current-head CI evidence. The three current-head `action_required` results are not PASS. Successful staging deployment status contexts are not proof that the domains or application runtime are reachable. Staging and production gates remain independently unproven.
+CI on `b7c5d8f` passed historically. CI was not executed on either the code/test head `0447a8f` or the report-only head `19b914d`: the runs ended `action_required`. The latest observed branch head `19b914d` is report-only relative to `0447a8f`; its three exact run IDs are listed above. Successful staging deployment status contexts are not proof that the domains or application runtime are reachable. Staging and production gates remain independently unproven.
 
 ## 2.1 Final-SHA Actions diagnosis
 
-- All three runs are `pull_request` events on the same-repository PR #211, with the expected current head SHA.
+- Runs on both `0447a8f` and report-only `19b914d` are `pull_request` events on the same-repository PR #211, with the expected respective head SHAs.
 - Run metadata reports `status=completed`, `conclusion=action_required`; each Actions job list is empty.
 - Each associated GitHub Actions check suite reports `latest_check_runs_count=0`; no job/check run was created.
 - The three workflow files use `pull_request` triggers and contain no `environment:` declaration or workflow-level manual approval condition.
@@ -44,9 +51,12 @@ The prior-head CI results are not current-head CI evidence. The three current-he
 - The workflow approval endpoint returned an empty list. The repository Actions permissions and workflow-permissions APIs returned HTTP 403 `Resource not accessible by integration`, so the session cannot inspect repository/org Actions policy or explain the exact policy label.
 - Diagnosis: `SUDAH DIPERIKSA` that the stop occurred before runner/job scheduling, not in test execution or a deployment environment gate. The precise repository/org approval policy remains `BELUM TERBUKTI` because settings access is denied.
 - Owner action: open each run link below while signed in as a repository/org administrator. If GitHub presents **Approve and run**, review the workflow diff and approve the expected PR run. If it does not, inspect repository and organization **Settings → Actions → General** for workflow approval/action restrictions, and ask an administrator to identify the policy that returned `action_required`. Do not loosen/bypass that policy. Re-run only after resolving the legitimate approval gate; require all three exact-SHA conclusions to be `success`.
-  - Backend: https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545602
-  - Sportsbook: https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545605
-  - Soccer v4: https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545569
+  - Backend (`0447a8f`): https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545602
+  - Sportsbook (`0447a8f`): https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545605
+  - Soccer v4 (`0447a8f`): https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50308545569
+  - Backend (`19b914d`): https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50309465188
+  - Sportsbook (`19b914d`): https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50309465268
+  - Soccer v4 (`19b914d`): https://github.com/rajawali50121-cpu/gasterus-v3/actions/runs/50309465238
 
 ## 3. Blocker register
 
