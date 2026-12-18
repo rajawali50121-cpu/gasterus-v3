@@ -26,6 +26,7 @@ const requiredMigrations = [
   "060_sportsbook_v2_remove_manual_result_review.sql",
   "061_sportsbook_v2_restore_result_correction_review.sql",
   "062_sportsbook_v2_event_scoped_result_review.sql",
+  "063_sportsbook_settlement_contra_entries.sql",
   "051_sportsbook_internal_odds_engine.sql",
   "052_sportsbook_internal_pricing_contract.sql",
   "064_sportsbook_internal_betting_integration.sql",
@@ -44,6 +45,8 @@ const requiredIndexes = [
   "sportsbook_v2_result_review_events_event_idx",
   "sportsbook_internal_model_results_processed_idx",
   "sportsbook_internal_exposure_movements_ticket_idx",
+  "sportsbook_internal_exposure_movements_leg_cycle_uq",
+  "sportsbook_internal_exposure_reinstatements_ticket_idx",
 ];
 
 try {
@@ -96,7 +99,13 @@ try {
       ('sportsbook_internal_model_results','away_elo_before'),
       ('sportsbook_internal_exposure_movements','ticket_leg_id'),
       ('sportsbook_internal_exposure_movements','stake_released'),
-      ('sportsbook_internal_exposure_movements','liability_released')
+      ('sportsbook_internal_exposure_movements','liability_released'),
+      ('sportsbook_internal_exposure_movements','release_cycle'),
+      ('sportsbook_internal_exposure_reinstatements','ticket_id'),
+      ('sportsbook_internal_exposure_reinstatements','ticket_leg_id'),
+      ('sportsbook_internal_exposure_reinstatements','settlement_revision_id'),
+      ('sportsbook_internal_exposure_reinstatements','stake_restored'),
+      ('sportsbook_internal_exposure_reinstatements','liability_restored')
     ) AS required(table_name, column_name)
     LEFT JOIN information_schema.columns actual
       ON actual.table_schema='public'
