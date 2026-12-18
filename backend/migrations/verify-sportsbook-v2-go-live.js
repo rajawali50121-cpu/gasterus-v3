@@ -26,7 +26,6 @@ const requiredMigrations = [
   "060_sportsbook_v2_remove_manual_result_review.sql",
   "061_sportsbook_v2_restore_result_correction_review.sql",
   "062_sportsbook_v2_event_scoped_result_review.sql",
-  "063_sportsbook_settlement_contra_entries.sql",
   "051_sportsbook_internal_odds_engine.sql",
   "052_sportsbook_internal_pricing_contract.sql",
   "064_sportsbook_internal_betting_integration.sql",
@@ -34,7 +33,8 @@ const requiredMigrations = [
   "066_sportsbook_internal_model_ratings.sql",
   "067_sportsbook_internal_exposure_release.sql",
   "068_supabase_primary_disable_history_outbox.sql",
-  "069_supabase_primary_lockdown_public_schema.sql"
+  "069_supabase_primary_lockdown_public_schema.sql",
+  "070_sportsbook_settlement_contra_entries.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
