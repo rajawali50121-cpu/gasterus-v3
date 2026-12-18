@@ -25,10 +25,11 @@ export const query = (text, values = []) => pool.query(text, values);
 export async function probeDatabaseRuntime(probeName) {
   const allowed = new Set(['api_staging', 'worker_staging']);
   if (!allowed.has(probeName)) throw new Error('Unsupported database runtime probe');
-  const alias = `probe_${probeName}`;
-  // Keep the approved marker literal in SQL so pg_stat_activity can identify the originating process.
-  await pool.query(`SELECT '${probeName}'::text AS runtime_probe`);
-  logger.info('PostgreSQL runtime probe executed', { probe: alias });
+  const marker = `probe_${probeName}`;
+  // The marker is both a literal value (visible in pg_stat_activity) and an identifier
+  // (retained by pg_stat_statements even when literal constants are normalized).
+  await pool.query(`SELECT '${marker}'::text AS ${marker}`);
+  logger.info('PostgreSQL runtime probe executed', { probe: marker });
 }
 export async function tx(fn, { isolation = 'READ COMMITTED' } = {}) {
   const client = await pool.connect();
