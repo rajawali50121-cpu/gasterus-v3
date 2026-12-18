@@ -312,7 +312,8 @@ export class SportradarClient {
     }
     const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
-    if (this.beforeRequest) await this.beforeRequest();
+    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    this.signal?.throwIfAborted();
     const timeoutController = new AbortController();
     const timeout = setTimeout(() => timeoutController.abort(),this.config.requestTimeoutMs);
     const requestSignal = this.signal
