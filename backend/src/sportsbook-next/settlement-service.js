@@ -918,7 +918,7 @@ export async function reverseSportsbookSettlement({
       UPDATE sportsbook_v2_tickets
       SET status=$2,
           settled_at=CASE WHEN $2='OPEN' THEN NULL ELSE now() END,
-          settlement_ledger_transaction_id=CASE WHEN $2='OPEN' THEN NULL ELSE $3 END,
+          settlement_ledger_transaction_id=CASE WHEN $2='OPEN' THEN NULL ELSE $3::uuid END,
           review_required=FALSE,review_reason=NULL,review_detected_at=NULL,
           reviewed_at=now(),reviewed_by=$4,review_note=$5,
           reviewed_result_snapshot='[]'::jsonb
