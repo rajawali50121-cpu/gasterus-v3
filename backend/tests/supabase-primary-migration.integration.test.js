@@ -7,7 +7,7 @@ const { Pool } = pg;
 const enabled = String(process.env.SUPABASE_PRIMARY_MIGRATION_TEST || "").toLowerCase() === "true";
 const connectionString = String(process.env.DATABASE_URL || "").trim();
 
-test("Supabase-primary migrations disable history outbox and public API grants on PostgreSQL 17", {
+test("Supabase-primary migrations lock down public access and enable RLS for settlement reinstatements on PostgreSQL 17", {
   skip: !enabled || !connectionString
 }, async () => {
   const pool = new Pool({ connectionString, max: 1 });
@@ -48,11 +48,13 @@ test("Supabase-primary migrations disable history outbox and public API grants o
 
     const historyMigration = await readFile(new URL("../migrations/068_supabase_primary_disable_history_outbox.sql", import.meta.url), "utf8");
     const securityMigration = await readFile(new URL("../migrations/069_supabase_primary_lockdown_public_schema.sql", import.meta.url), "utf8");
+    const reinstatementRlsMigration = await readFile(new URL("../migrations/071_supabase_sportsbook_reinstatements_rls.sql", import.meta.url), "utf8");
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL app.gasterus_database_provider = 'supabase'");
       await client.query(historyMigration);
       await client.query(securityMigration);
+      await client.query(reinstatementRlsMigration);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
@@ -79,6 +81,26 @@ test("Supabase-primary migrations disable history outbox and public API grants o
     assert.equal(access.rows[0].anon_users, false);
     assert.equal(access.rows[0].authenticated_users, false);
     assert.equal(access.rows[0].service_users, true);
+
+    const reinstatementAccess = await client.query(`
+      SELECT relation.relrowsecurity AS rls_enabled,
+             has_table_privilege('anon','public.sportsbook_internal_exposure_reinstatements','SELECT') AS anon_select,
+             has_table_privilege('authenticated','public.sportsbook_internal_exposure_reinstatements','SELECT') AS authenticated_select,
+             has_table_privilege('service_role','public.sportsbook_internal_exposure_reinstatements','SELECT') AS service_select,
+             EXISTS (
+               SELECT 1 FROM pg_policies
+               WHERE schemaname='public'
+                 AND tablename='sportsbook_internal_exposure_reinstatements'
+                 AND policyname='sportsbook_internal_exposure_reinstatements_service_role'
+             ) AS service_policy
+      FROM pg_class relation
+      WHERE relation.oid='public.sportsbook_internal_exposure_reinstatements'::regclass
+    `);
+    assert.equal(reinstatementAccess.rows[0].rls_enabled, true);
+    assert.equal(reinstatementAccess.rows[0].anon_select, false);
+    assert.equal(reinstatementAccess.rows[0].authenticated_select, false);
+    assert.equal(reinstatementAccess.rows[0].service_select, true);
+    assert.equal(reinstatementAccess.rows[0].service_policy, true);
 
     await client.query("CREATE TABLE public.supabase_primary_privilege_probe(id bigint)");
     const futureAccess = await client.query(`

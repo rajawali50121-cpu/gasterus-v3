@@ -117,7 +117,7 @@ jobs:
         run: node --test backend/tests/supabase-member-history-db.integration.test.js
       - name: Run repository static checks
         run: npm run check
-      - name: Verify Supabase-primary outbox trigger removal on isolated PostgreSQL 17
+      - name: Verify Supabase-primary security constraints on isolated PostgreSQL 17
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
           SUPABASE_PRIMARY_MIGRATION_TEST: "true"
