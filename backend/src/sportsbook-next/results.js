@@ -15,6 +15,31 @@ function normalizeReplacedBy(value) {
   return null;
 }
 
+function normalTimeScore(status, side) {
+  const direct = status?.[`home_normaltime_score`];
+  const directValue = side === "home" ? direct : status?.away_normaltime_score;
+  if (Number.isInteger(directValue) && directValue >= 0) return directValue;
+
+  // Daily Summaries may omit the explicit normal-time fields but include both
+  // regular periods. Sum exactly periods 1 and 2; never fold extra-time periods
+  // or penalties into the regulation-time score used by FT settlement.
+  const periods = Array.isArray(status?.period_scores)
+    ? status.period_scores.filter(period =>
+        String(period?.type || "").toLowerCase() === "regular_period")
+    : [];
+  if (periods.length !== 2) return null;
+  const byNumber = new Map(periods.map(period => [
+    Number(period.number),
+    side === "home" ? period.home_score : period.away_score
+  ]));
+  if (byNumber.size !== 2 || ![1, 2].every(number =>
+      Number.isInteger(byNumber.get(number)) && byNumber.get(number) >= 0)) return null;
+  const score = byNumber.get(1) + byNumber.get(2);
+  const total = side === "home" ? status?.home_score : status?.away_score;
+  if (Number.isInteger(total) && total >= 0 && score > total) return null;
+  return score;
+}
+
 export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = null } = {}) {
   const event = item?.sport_event;
   const status = item?.sport_event_status;
@@ -26,9 +51,9 @@ export function normalizeSoccerResult(item, { generatedAt = null, receivedAt = n
   // FT 1X2 is graded on regulation time. Sportradar's home_score/away_score
   // are total match scores and can include extra time; never use them to grade FT.
   const homeScore = ["cancelled", "abandoned", "postponed"].includes(eventStatus) ? null
-    : Number.isInteger(status?.home_normaltime_score) && status.home_normaltime_score >= 0 ? status.home_normaltime_score : null;
+    : normalTimeScore(status, "home");
   const awayScore = ["cancelled", "abandoned", "postponed"].includes(eventStatus) ? null
-    : Number.isInteger(status?.away_normaltime_score) && status.away_normaltime_score >= 0 ? status.away_normaltime_score : null;
+    : normalTimeScore(status, "away");
   const totalHomeScore = ["cancelled", "abandoned", "postponed"].includes(eventStatus) ? null
     : Number.isInteger(status?.home_score) && status.home_score >= 0 ? status.home_score : null;
   const totalAwayScore = ["cancelled", "abandoned", "postponed"].includes(eventStatus) ? null

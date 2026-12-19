@@ -389,6 +389,42 @@ test("Soccer cancelled is provider-confirmed terminal state and can be voided wi
   assert.deepEqual(groups.dates, []);
 });
 
+test("closed result derives regulation score only from both regular periods, excluding extra time", () => {
+  const result = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:9100099" },
+    sport_event_status: {
+      status: "closed", home_score: 2, away_score: 1,
+      period_scores: [
+        { type: "regular_period", number: 1, home_score: 0, away_score: 0 },
+        { type: "regular_period", number: 2, home_score: 1, away_score: 0 },
+        { type: "overtime", number: 1, home_score: 1, away_score: 1 }
+      ]
+    }
+  });
+  assert.equal(result.homeScore, 1);
+  assert.equal(result.awayScore, 0);
+  assert.equal(result.totalHomeScore, 2);
+  assert.equal(result.totalAwayScore, 1);
+  assert.equal(result.verified, true);
+  assert.equal(result.validationRequired, false);
+});
+
+test("closed result with incomplete regular periods remains quarantined", () => {
+  const result = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:9100100" },
+    sport_event_status: {
+      status: "closed", home_score: 1, away_score: 0,
+      period_scores: [
+        { type: "regular_period", number: 1, home_score: 1, away_score: 0 }
+      ]
+    }
+  });
+  assert.equal(result.homeScore, null);
+  assert.equal(result.awayScore, null);
+  assert.equal(result.verified, false);
+  assert.equal(result.validationRequired, true);
+});
+
 test("closed result without verified normal-time scores stays in automatic polling", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00Z", {
