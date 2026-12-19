@@ -631,7 +631,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       WHERE account_code=ANY($1::text[])
       ORDER BY account_code
       FOR UPDATE
-    `,[[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]]);
+    `,[[SYSTEM_ACCOUNTS.CLEARING,SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]]);
     assert(lockedLedgerAccounts.rowCount===2,503,
       "Akun ledger sportsbook tidak lengkap.","SPORTSBOOK_LEDGER_ACCOUNTS_UNAVAILABLE");
     const resolved=[];
