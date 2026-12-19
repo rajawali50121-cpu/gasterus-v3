@@ -9,6 +9,7 @@ import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings }
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
+import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v3";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -162,35 +163,32 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   };
   const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
   if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
-  const fixtures=await query(
-    "WITH eligible AS MATERIALIZED ("+
+  const eligibleResult=await query(
     "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
     "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
     "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
-    "AND e.scheduled_at < now()+($2::int * interval '1 hour') "+
+    "AND e.scheduled_at < now()+($1::int * interval '1 hour') "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE)"+
-    "), batch AS ("+
-    "SELECT * FROM eligible ORDER BY scheduled_at,provider_event_id LIMIT $1 "+
-    "OFFSET (($3::bigint * $1::bigint) % GREATEST((SELECT COUNT(*) FROM eligible),1))"+
-    ") SELECT batch.*,(SELECT COUNT(*)::int FROM eligible) AS eligible_fixture_count "+
-    "FROM batch ORDER BY scheduled_at,provider_event_id",
-    [limit,lookaheadHours,batchSequence-1]
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
+    "ORDER BY e.scheduled_at,e.provider_event_id",
+    [lookaheadHours]
   );
+  const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
+  const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
 
   let skipped=0,unpriceable=0,failed=0;
   let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
   const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
   const baselineByEvent=await loadRegularV1Baseline(
-    fixtures.rows.map(event=>event.provider_event_id)
+    fixtureBatch.map(event=>event.provider_event_id)
   );
   const marketTasks=[];
-  for(const event of fixtures.rows){
+  for(const event of fixtureBatch){
     if(stopping)break;
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
@@ -285,7 +283,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     publishedEvents.add(eventId);
   }
 
-  const fixtureIds=fixtures.rows.map(row=>row.provider_event_id);
+  const fixtureIds=fixtureBatch.map(row=>row.provider_event_id);
   if(!stopping&&fixtureIds.length){
     await query(`
       WITH suspended_markets AS (
@@ -304,10 +302,9 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
     `,[fixtureIds]);
   }
-  const eligibleFixtures=Number(fixtures.rows[0]?.eligible_fixture_count||fixtures.rowCount||0);
-  const fixtureBatchTruncated=eligibleFixtures>fixtures.rowCount;
+  const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
-    fixtures:Number(fixtures.rowCount||0),eligibleFixtures,fixtureBatchTruncated,
+    fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
