@@ -9,7 +9,7 @@ import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimit
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { listResultCandidateDates, persistSoccerResultRevisions, selectOldestDueSoccerResultDate } from "./results-repository.js";
 
-const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v1";
+const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v2";
 const LOCK_TTL_MS = 5 * 60 * 1000;
 const LOCK_RENEW_INTERVAL_MS = 60 * 1000;
 const HEARTBEAT_KEY = "sportsbook:soccer-v4:worker-heartbeat:v1";
