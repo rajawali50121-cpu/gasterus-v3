@@ -9,7 +9,7 @@ import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./inter
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 
-const LOCK_KEY="sportsbook:internal-model:lock:v2";
+const LOCK_KEY="sportsbook:internal-model:lock:v3";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
 const LOCK_TTL_MS=4*60*1000;
