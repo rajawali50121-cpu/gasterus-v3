@@ -6,6 +6,8 @@
  */
 
 (function detectApiBase() {
+  // Cloudflare Pages preview and production use same-origin /api. The Pages
+  // Worker adds internal proxy secrets server-side; never expose them to browsers.
   // 1. Runtime config dari member-server (di-deploy sebagai /runtime-config.js)
   if (typeof window.ASEAN_RUNTIME_CONFIG === 'object' && window.ASEAN_RUNTIME_CONFIG.apiBaseUrl) {
     window.GASTERUS_API_BASE = window.ASEAN_RUNTIME_CONFIG.apiBaseUrl.replace(/\/+$/, '');

@@ -7,12 +7,12 @@
   <title>Sportsbook | GASTERUS</title>
   <meta name="description" content="Pertandingan sepak bola dan odds aktual GASTERUS.">
   <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261215-internal-engine-1">
-  <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261214-odds-change-1">
+  <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261216-live-score-1">
   <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/index.html" aria-label="GASTERUS">GASTERUS <span>SPORTS</span></a>
+    <a class="brand" href="/index.html" aria-label="GASTERUS"><img class="brand-logo-img" src="/assets/logo.webp?v=20260913-reg-rt" alt="GASTERUS"></a>
     <nav aria-label="Navigasi akun">
       <a href="/member.html">Member</a>
       <a href="/bet-history.html">Riwayat</a>
@@ -20,11 +20,11 @@
   </header>
 
   <main class="shell">
-    <section class="hero">
+    <section class="hero member-internal-diagnostics" hidden>
       <div class="hero-copy">
-        <p class="eyebrow">SPORTSBOOK · ODDS RESMI</p>
+        <p class="eyebrow">SPORTSBOOK · ODDS INTERNAL</p>
         <h1>Pertandingan &amp; Odds</h1>
-        <p class="sub">Feed pertandingan Sportradar · pemilihan odds, tiket, dan settlement dikelola oleh mesin internal GASTERUS.</p>
+        <p class="sub">Feed Soccer v4 · odds, tiket, dan settlement dikelola mesin internal GASTERUS. Skor live adalah snapshot terakhir dengan waktu sumber.</p>
       </div>
       <div class="feed-pill" id="feed-status" data-state="loading">
         <i aria-hidden="true"></i>
@@ -33,13 +33,13 @@
       </div>
     </section>
 
-    <section class="stats" aria-label="Ringkasan feed">
+    <section class="stats member-internal-diagnostics" aria-label="Ringkasan feed" hidden>
       <div class="stat-card"><span>Pertandingan</span><strong id="event-count">—</strong><small>event tersedia</small></div>
       <div class="stat-card"><span>Market berodds</span><strong id="market-count">—</strong><small>market dengan harga valid</small></div>
       <div class="stat-card"><span>Outcome berodds</span><strong id="outcome-count">—</strong><small>pilihan dengan odds valid</small></div>
     </section>
 
-    <section class="notice" id="notice" role="status" aria-live="polite">Memeriksa feed, validitas odds, pemetaan market, dan kesiapan penerimaan taruhan…</section>
+    <section class="notice member-internal-diagnostics" id="notice" role="status" aria-live="polite" hidden>Memeriksa feed, validitas odds, pemetaan market, dan kesiapan penerimaan taruhan…</section>
 
     <section class="board" id="board">
       <div class="board-head">
@@ -60,7 +60,7 @@
           <span class="sr-only">Filter market</span>
           <select id="market-filter">
             <option value="all">Semua odds</option>
-            <option value="verified">Market terverifikasi</option>
+            <option value="bettable">Market siap dipasang</option>
           </select>
         </label>
         <label class="control-select">
@@ -146,6 +146,6 @@
   </dialog>
   <footer>GASTERUS · Fixture & hasil Soccer v4 · Odds dan betting internal GASTERUS</footer>
   <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
-  <script type="module" src="/js/sportsbook-v2.js?v=20261215-internal-engine-1"></script>
+  <script type="module" src="/js/sportsbook-v2.js?v=20261216-internal-engine-2"></script>
 </body>
 </html>

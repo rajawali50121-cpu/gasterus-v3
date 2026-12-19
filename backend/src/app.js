@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { isWorkerHeartbeatFresh } from './worker-health.js';
 import { treeMemory } from './memory-guard.js';
 import { connectRedis, checkRedis, redis } from './redis.js';
-import { checkDatabase, query, tx } from './db.js';
+import { checkDatabase, query, tx, probeDatabaseRuntime } from './db.js';
 import { AppError, assert } from './errors.js';
 import { body, clientIp, fail, json, ok, securityHeaders } from './http.js';
 import { acceptRules, authenticateApiKey, changeOwnerPassword, clearSessionCookie, loginMember, loginOwner, logout, registerMember, requireCsrf, requirePermission, session, sessionCookie, userById } from './auth.js';
@@ -33,7 +33,7 @@ import {
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
   createInternalSportsbookTicket, clearInternalBetstop
 } from './sportsbook-next/internal-market-service.js';
-import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
+import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 
 const startedAt=Date.now();const metrics={requests:0,errors:0,rateLimited:0,latencyTotal:0};
@@ -41,12 +41,42 @@ const route=(method,pattern,handler,options={})=>({method,pattern,handler,...opt
 const routes=[];
 const add=(method,pattern,handler,options)=>routes.push(route(method,pattern,handler,options));
 const asInt=(v,fallback,min=0,max=1000)=>{const n=Number(v);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback};
-function internal(request,channel){const expected=channel==='member'?config.memberProxySecret:channel==='admin'?config.adminProxySecret:config.opsInternalSecret;assert(request.headers['x-internal-proxy-secret']===expected,404,'Not found','NOT_FOUND');}
+function internal(request,channel){
+  const expected=channel==='member'?config.memberProxySecret:channel==='admin'?config.adminProxySecret:config.opsInternalSecret;
+  const header=request.headers?.['x-internal-proxy-secret'];
+  const headerValue=Array.isArray(header)?header[0]:header;
+  const secretMatch=headerValue===expected;
+  // TEMP: staging diagnostic metadata only; never log either secret value.
+  if(channel==='admin'&&!secretMatch){
+    logger.warn('OWNER internal proxy authentication rejected',{
+      method:String(request.method||'GET'),
+      request_path:String(request.url||'').split('?')[0].slice(0,200),
+      has_header:typeof headerValue==='string'&&headerValue.length>0,
+      header_len:typeof headerValue==='string'?headerValue.length:0,
+      expected_len:typeof expected==='string'?expected.length:0,
+      secret_match:secretMatch
+    });
+  }
+  assert(secretMatch,404,'Not found','NOT_FOUND');
+}
 async function rateLimit(request,key,limit,windowSec){const ip=clientIp(request);const redisKey=`rate:${key}:${ip}`;const count=await redis.incr(redisKey);if(count===1)await redis.expire(redisKey,windowSec);if(count>limit){metrics.rateLimited++;throw new AppError(429,'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.','RATE_LIMITED');}}
 async function memberSession(request){internal(request,'member');return session(request,'MEMBER');}
 async function optionalMemberSession(request){internal(request,'member');try{return await session(request,'MEMBER');}catch{return null;}}
 async function ownerSession(request,permission){internal(request,'admin');const s=await session(request,'OWNER');const {rows}=await query(`SELECT username,status,EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role_code='OWNER') AS is_owner FROM users WHERE id=$1`,[s.userId]);assert(rows[0]?.status==='ACTIVE'&&rows[0]?.is_owner,403,'Akses khusus OWNER tidak tersedia.','OWNER_REQUIRED');s.roles=['OWNER'];if(permission)requirePermission(s,permission);return s;}
 
+const PUBLIC_SPORTSBOOK_SNAPSHOT_CACHE_KEY="sportsbook:public:v2:snapshot:v1";
+async function getCachedSportsbookReadinessWithSnapshot(){
+  try{
+    const cached=await redis.get(PUBLIC_SPORTSBOOK_SNAPSHOT_CACHE_KEY);
+    if(cached){
+      const parsed=JSON.parse(cached);
+      if(parsed&&parsed.snapshot&&parsed.readiness)return parsed;
+    }
+  }catch{}
+  const result=await getSportsbookReadinessWithSnapshot();
+  try{await redis.set(PUBLIC_SPORTSBOOK_SNAPSHOT_CACHE_KEY,JSON.stringify(result),{EX:5});}catch{}
+  return result;
+}
 async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } = {}) {
   const [snapshotResult, baseReadiness] = await Promise.all([
     readInternalSportsbookSnapshot()
@@ -87,8 +117,52 @@ add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await red
 
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
-  const {snapshot,readiness}=await getSportsbookReadinessWithSnapshot();
+  const {snapshot,readiness}=await getCachedSportsbookReadinessWithSnapshot();
   ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
+});
+add('GET',/^\/api\/public\/sportsbook\/v2\/live$/,async({req,res})=>{
+  await rateLimit(req,'sportsbook-v2-public-live',60,60);
+  const {rows}=await query(
+    "SELECT e.provider_event_id AS id,e.competition_name AS competition,"+
+    "e.home_name AS home,e.away_name AS away,e.scheduled_at AS scheduled,"+
+    "e.event_status AS status,e.provider_payload->'liveStatus'->>'homeScore' AS home_score,"+
+    "e.provider_payload->'liveStatus'->>'awayScore' AS away_score,"+
+    "e.provider_payload->'liveStatus'->>'clock' AS clock,"+
+    "e.provider_payload->'liveStatus'->>'generatedAt' AS source_updated_at,"+
+    "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
+    "COALESCE((SELECT json_agg(json_build_object('eventType',t.event_type,'period',t.period,"+
+    "'occurredAt',t.occurred_at,'description',t.description) ORDER BY t.occurred_at DESC) "+
+    "FROM (SELECT event_type,payload->>'period' AS period,occurred_at,description "+
+    "FROM sportsbook_soccer_v4_timeline_events "+
+    "WHERE provider_event_id=e.provider_event_id "+
+    "ORDER BY occurred_at DESC NULLS LAST LIMIT 8) t),'[]'::json) AS timeline "+
+    "FROM sportsbook_v2_events e "+
+    "WHERE e.sport_id='sr:sport:1' "+
+    "AND lower(e.event_status) IN ('started','live','inprogress','in_progress','1st_period','2nd_period','halftime','paused') "+
+    "AND e.scheduled_at>=now()-interval '6 hours' AND e.scheduled_at<=now()+interval '1 hour' "+
+    "AND e.provider_payload ? 'liveStatus' "+
+    "ORDER BY e.scheduled_at DESC LIMIT 100"
+  );
+  const now=Date.now();
+  const events=rows.map(row=>{
+    const sourceTimestamp=Date.parse(String(row.source_updated_at||""));
+    const sourceUpdatedAt=Number.isFinite(sourceTimestamp)?new Date(sourceTimestamp).toISOString():null;
+    const sourceAgeSeconds=Number.isFinite(sourceTimestamp)?Math.max(0,Math.floor((now-sourceTimestamp)/1000)):null;
+    const homeScore=row.home_score==null||row.home_score===""?NaN:Number(row.home_score);
+    const awayScore=row.away_score==null||row.away_score===""?NaN:Number(row.away_score);
+    return {
+      id:row.id,competition:row.competition,home:row.home,away:row.away,
+      scheduled:row.scheduled,status:String(row.status||"started").toLowerCase(),
+      liveScore:Number.isFinite(homeScore)&&Number.isFinite(awayScore)?{home:homeScore,away:awayScore}:null,
+      clock:row.clock||null,sourceUpdatedAt,sourceAgeSeconds,
+      stale:sourceAgeSeconds===null||sourceAgeSeconds>10_800,
+      betstopActive:row.betstop_active===true,
+      timeline:Array.isArray(row.timeline)?row.timeline:[]
+    };
+  });
+  ok(res,{fetchedAt:new Date(now).toISOString(),events,bettable:false,
+    freshnessPolicy:"STALE_AFTER_180_MINUTES"});
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   await memberSession(req);
@@ -151,6 +225,18 @@ add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/ac
   const payload=await body(req);
   ok(res,await acknowledgeSportsbookResultCorrection({
     ticketId:params.id,actorId:s.userId,note:payload.note,evidenceReference:payload.evidenceReference
+  }));
+});
+add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/reverse$/,async({req,res,params})=>{
+  const s=await ownerSession(req,'markets:write');
+  requireCsrf(req,s);
+  await rateLimit(req,'sportsbook-result-review',10,60);
+  const payload=await body(req);
+  ok(res,await reverseSportsbookSettlement({
+    ticketId:params.id,actorId:s.userId,reason:payload.reason,
+    evidenceReference:payload.evidenceReference,
+    targetState:payload.targetState,
+    confirmSettlementReversal:payload.confirmSettlementReversal
   }));
 });
 add('POST',/^\/api\/owner\/sportsbook\/v2\/result-reviews\/(?<id>[0-9a-f-]+)\/void-refund$/,async({req,res,params,ip})=>{
@@ -543,8 +629,16 @@ function corsHeaders(req){
     'access-control-max-age': '600',
   };
 }
-export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){return fail(res,new AppError(404,'Not found','NOT_FOUND'));}try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
-export async function initialize(){await connectRedis();await checkDatabase();startSupabaseMemberHistorySyncWorker();}
+export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){
+  if(url.pathname.startsWith('/api/owner/')){
+    logger.warn('OWNER route not registered for request',{
+      method:String(req.method||'GET'),
+      request_path:url.pathname.slice(0,200)
+    });
+  }
+  return fail(res,new AppError(404,'Not found','NOT_FOUND'));
+}try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
+export async function initialize(){await connectRedis();await probeDatabaseRuntime('api_staging');await checkDatabase();startSupabaseMemberHistorySyncWorker();}
 
 // Cron-like scheduler: checks every 30 seconds for markets whose closeAt has passed
 // and automatically sets bettingStatus to CLOSED without waiting for iframe

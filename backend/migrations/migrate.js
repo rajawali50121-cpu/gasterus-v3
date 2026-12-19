@@ -15,6 +15,20 @@ function unwrapTransaction(sql) {
 
 const client = await pool.connect();
 try {
+  if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
+    const runtime = await client.query(`
+      SELECT current_setting('server_version_num')::integer AS version_num,
+             COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()), false) AS ssl
+    `);
+    const versionNum = Number(runtime.rows[0]?.version_num);
+    if (!Number.isSafeInteger(versionNum) || Math.floor(versionNum / 10000) !== 17) {
+      throw new Error("Supabase migration target must run PostgreSQL 17");
+    }
+    if (runtime.rows[0]?.ssl !== true) {
+      throw new Error("Supabase migration connection must use TLS encryption");
+    }
+  }
+
   await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockName]);
 
   for (const file of files) {
@@ -30,6 +44,9 @@ try {
 
     try {
       await client.query('BEGIN');
+      if (String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase") {
+        await client.query("SET LOCAL app.gasterus_database_provider = 'supabase'");
+      }
       await client.query(sql);
       await client.query(
         `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -45,6 +62,7 @@ try {
       throw new Error(`Migration ${file} failed: ${error.message}`, { cause: error });
     }
   }
+
 } finally {
   await client.query('SELECT pg_advisory_unlock(hashtext($1))', [lockName]).catch(() => {});
   client.release();

@@ -1,33 +1,32 @@
-# Railway configuration
+# Railway configuration and change safety
 
-## Current state: no checked-in Railway IaC file
+## Verified target
 
-The stale `.railway/railway.ts` snapshot has been deleted because it did not describe the live `unique-possibility/production` project. This README is a safety policy only, not an executable configuration. Until a fresh configuration is pulled from the new Railway project and reviewed against the complete live inventory:
+The connected Railway project is `gasterus`, environment `staging`. The currently inspected staging topology is:
 
-- Do **not** run `railway config plan` or `railway config apply` until a reviewed IaC file has been generated.
-- Do **not** treat this README as the source of truth for live service configuration.
-- Do **not** delete or recreate live resources to make them match an unverified file.
-- Use `docs/operations/RAILWAY-ARCHITECTURE.md` as the current migration architecture and verified checkpoint.
-- Make changes only after comparing a fresh `railway config pull` from the **new** project and reviewing the complete plan, including all services, variables, volumes and private-network links.
+- `gasterus-api`: application API.
+- `gasterus-soccer-worker`: existing supervisor for Soccer API v4, optional Odds Comparison Regular v1 feed, internal pricing and settlement workers.
+- `gasterus-redis`: shared cache, queue, lock, pacing and quota service.
 
-## Intended infrastructure-as-code workflow
+Supabase PostgreSQL is the operational database target. Cloudflare Pages serves the frontend. This file is a safety policy, not executable Railway configuration or proof that production matches staging.
 
-This project may use Railway IaC after the live target project has been imported and reconciled. The safe sequence is:
+## Source of truth
 
-1. Authenticate to the **new** Railway account and explicitly select project `unique-possibility`, environment `production`.
-2. Pull the live configuration into a separate review branch.
-3. Reconcile every live service, volume, variable reference, cron schedule, source branch, region and the one-shot migration service.
-4. Run `railway config plan` and inspect every create/update/delete, especially persistent volumes and databases.
-5. Apply only a reviewed plan whose resources exactly match the intended new architecture. Never apply a stale plan or a plan that deletes a live resource unexpectedly.
+- GitHub is the source of truth for application code and reviewed deployment changes.
+- Railway's live environment is the source of truth for deployed service configuration and environment variables.
+- Supabase is the source of truth for the operational PostgreSQL data and ledger.
+- Do not infer production configuration from staging deployment status.
 
-Railway's whole-project configuration can delete resources omitted from the file. Persistent volumes and database resources must be explicitly accounted for before any apply.
+## Infrastructure-as-code safety
 
-## Commands (for the reconciled configuration only)
+There is no checked-in Railway IaC file. Do not run `railway config plan` or `railway config apply` until a fresh configuration has been pulled from the intended Railway project, reviewed against the complete live inventory, and approved.
 
-```bash
-railway config pull
-railway config plan
-railway config apply
-```
+Before any IaC apply:
 
-Do not run these commands until a fresh IaC file has been pulled from the new project and reviewed.
+1. Confirm project `gasterus` and the intended environment explicitly.
+2. Pull live configuration into a separate review branch.
+3. Reconcile every service, source branch, region, replica, variable reference, domain, volume and private-network link.
+4. Inspect every planned create/update/delete.
+5. Reject any plan that unexpectedly removes or recreates a live database, volume, service or domain.
+
+Never use an old project snapshot or an unreviewed plan to mutate live resources. Do not change production DNS, production domains, financial switches, database contents or deployment targets as part of staging cleanup.

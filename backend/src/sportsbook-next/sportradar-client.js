@@ -17,24 +17,6 @@ function safeProviderMessage(body, apiKey) {
   return message.slice(0, 240) || null;
 }
 
-export function summarizeMarketNames(payload) {
-  const counts = {};
-  const visit = value => {
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item);
-      return;
-    }
-    if (!value || typeof value !== "object") return;
-    if (typeof value.id === "string" && /^sr:market:\d+$/.test(value.id) && typeof value.name === "string") {
-      const key = `${value.id}|${value.name}`;
-      counts[key] = (counts[key] || 0) + 1;
-    }
-    for (const child of Object.values(value)) visit(child);
-  };
-  visit(payload);
-  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
-}
-
 export function summarizeRegularV1MarketCoverage(payload) {
   const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
   const outcomeCounts = { home:0, draw:0, away:0 };
@@ -76,23 +58,6 @@ export function summarizeRegularV1MarketCoverage(payload) {
 
   return { eventCount:events.length, htEventCount, htMarketCount, htBookCount, htCompleteBookCount, htOutcomeCounts:outcomeCounts };
 }
-export function summarizeMarketIds(payload) {
-  const counts = {};
-  const visit = value => {
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item);
-      return;
-    }
-    if (!value || typeof value !== "object") return;
-    if (typeof value.id === "string" && /^sr:market:\d+$/.test(value.id)) {
-      counts[value.id] = (counts[value.id] || 0) + 1;
-    }
-    for (const child of Object.values(value)) visit(child);
-  };
-  visit(payload);
-  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
-}
-
 
 function decodeXmlValue(value) {
   return String(value ?? "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_match, entity) => {
@@ -223,7 +188,7 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
@@ -231,6 +196,7 @@ export class SportradarClient {
     this.onResponse = onResponse;
     this.onRateLimit = onRateLimit;
     this.onWarning = onWarning;
+    this.signal = signal;
     this.calls = [];
   }
 
@@ -250,15 +216,19 @@ export class SportradarClient {
     }
     const url = new URL(`${baseUrl}/${String(path).replace(/^\/+/, "")}.json`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    if (this.beforeRequest) await this.beforeRequest();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    this.signal?.throwIfAborted();
+    const timeoutController = new AbortController();
+    const timeout = setTimeout(() => timeoutController.abort(), this.config.requestTimeoutMs);
+    const requestSignal = this.signal
+      ? AbortSignal.any([this.signal, timeoutController.signal])
+      : timeoutController.signal;
     this.calls.push(this.now());
     try {
       const response = await this.fetch(url, {
         method: "GET",
         headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
-        signal: controller.signal
+        signal: requestSignal
       });
       const body = await response.json().catch(() => null);
       const topLevelKeys = body && typeof body === "object" && !Array.isArray(body)
@@ -321,93 +291,6 @@ export class SportradarClient {
     }
   }
 
-  getSports() { return this.request(this.config.prematchBaseUrl, "sports"); }
-  getBooks() { return this.request(this.config.prematchBaseUrl, "books"); }
-  getCompetitions(sportId) { return this.request(this.config.prematchBaseUrl, `sports/${encodeUrnPathSegment(sportId)}/competitions`); }
-  getDailySportEventMarkets(sportId, date, { start = 0, limit = 50 } = {}) {
-    return this.request(this.config.prematchBaseUrl,
-      `sports/${encodeUrnPathSegment(sportId)}/schedules/${encodeURIComponent(date)}/sport_event_markets`, { start, limit });
-  }
-  async getAllDailySportEventMarkets(sportId, date, { pageSize = 50, maxPages = 1000 } = {}) {
-    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || !Number.isSafeInteger(maxPages) || maxPages < 1) {
-      throw new TypeError("SPORTRADAR_PAGINATION_CONFIG_INVALID");
-    }
-    const items = [];
-    let start = 0;
-    let pages = 0;
-    let reportedTotal = null;
-    let providerGeneratedAt = null;
-    let complete = false;
-    let oneShortPageRetryUsed = false;
-    while (pages < maxPages) {
-      const result = await this.getDailySportEventMarkets(sportId, date, { start, limit: pageSize });
-      pages += 1;
-      if (typeof result.body?.generated_at === "string") providerGeneratedAt = result.body.generated_at;
-      const rows = result.body?.sport_schedule_sport_event_markets ?? result.body?.sport_events ?? result.body?.events ?? result.body?.schedules;
-      if (!Array.isArray(rows)) {
-        throw providerError("SPORTRADAR_BULK_MARKETS_SHAPE_INVALID", "Sportradar Prematch Daily Sport Event Markets response is missing a documented event array");
-      }
-
-      const offsetHeader = result.headers.get("x-offset");
-      const offset = offsetHeader === null ? start : Number(offsetHeader);
-      if (!Number.isSafeInteger(offset) || offset !== start) {
-        throw providerError("SPORTRADAR_MARKET_PAGINATION_OFFSET_MISMATCH", "X-Offset does not match the requested page offset");
-      }
-
-      const totalHeader = result.headers.get("x-max-results");
-      const resultHeader = result.headers.get("x-result");
-      const total = totalHeader === null ? null : Number(totalHeader);
-      const returned = resultHeader === null ? rows.length : Number(resultHeader);
-      if ((totalHeader !== null && (!Number.isSafeInteger(total) || total < 0)) ||
-          (resultHeader !== null && (!Number.isSafeInteger(returned) || returned < 0))) {
-        throw providerError("SPORTRADAR_MARKET_PAGINATION_HEADER_INVALID", "Invalid Odds Comparison pagination header");
-      }
-      if (returned !== rows.length || returned > pageSize) {
-        throw providerError("SPORTRADAR_MARKET_PAGINATION_COUNT_MISMATCH", "X-Result does not match the requested page size or returned event array");
-      }
-      if (total !== null) {
-        if (reportedTotal !== null && reportedTotal !== total) {
-          throw providerError("SPORTRADAR_MARKET_PAGINATION_TOTAL_CHANGED", "X-Max-Results changed during pagination");
-        }
-        reportedTotal = total;
-      }
-
-      const nextStart = start + returned;
-      if (reportedTotal !== null && (nextStart > reportedTotal || items.length + returned > reportedTotal)) {
-        throw providerError("SPORTRADAR_MARKET_PAGINATION_TOTAL_MISMATCH", "Returned event count exceeds X-Max-Results");
-      }
-      items.push(...rows);
-
-      const hasMore = reportedTotal !== null
-        ? nextStart < reportedTotal
-        : returned >= pageSize;
-      if (reportedTotal !== null && hasMore && returned < pageSize) {
-        throw providerError("SPORTRADAR_MARKET_PAGINATION_SHORT_PAGE", "X-Result ended a page before X-Max-Results was reached");
-      }
-      if (hasMore && returned === 0) {
-        throw providerError("SPORTRADAR_MARKET_PAGINATION_STALLED", "Empty page before X-Max-Results");
-      }
-      if (!hasMore) {
-        complete = true;
-        break;
-      }
-      start = nextStart;
-    }
-
-    if (reportedTotal !== null && complete && items.length !== reportedTotal) {
-      throw providerError("SPORTRADAR_MARKET_PAGINATION_TOTAL_MISMATCH", "Completed page count does not equal X-Max-Results");
-    }
-    if (!complete && pages >= maxPages) {
-      throw providerError("SPORTRADAR_MARKET_PAGINATION_GUARD_REACHED", "Daily Sport Event Markets pagination exceeded the safety guard before completion");
-    }
-    return {
-      body: { sport_events: items, generated_at: providerGeneratedAt },
-      pagination: { pages, received: items.length, total: reportedTotal, complete }
-    };
-  }
-  getSportEventMarkets(eventId, { live = false } = {}) {
-    return this.request(this.config.prematchBaseUrl, `sport_events/${encodeUrnPathSegment(eventId)}/sport_event_markets`, { live });
-  }
   getRegularSportEventMarkets(eventId) {
     const match = typeof eventId === "string"
       ? eventId.match(/^sr:(?:sport_event|match):(\d+)$/)
@@ -429,15 +312,19 @@ export class SportradarClient {
     }
     const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
-    if (this.beforeRequest) await this.beforeRequest();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(),this.config.requestTimeoutMs);
+    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    this.signal?.throwIfAborted();
+    const timeoutController = new AbortController();
+    const timeout = setTimeout(() => timeoutController.abort(),this.config.requestTimeoutMs);
+    const requestSignal = this.signal
+      ? AbortSignal.any([this.signal, timeoutController.signal])
+      : timeoutController.signal;
     this.calls.push(this.now());
     try {
       const response = await this.fetch(url,{
         method:"GET",
         headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
-        signal:controller.signal
+        signal:requestSignal
       });
       const body = await response.text().catch(()=>null);
       const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\s/>])[^>]*>/gi)].map(match => match[0]) : [];

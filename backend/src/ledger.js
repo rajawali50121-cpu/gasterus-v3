@@ -2,43 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { AppError, assert } from './errors.js';
 import { logger } from './logger.js';
 
-// ============================================================================
-// DEADLOCK RETRY CONFIGURATION
-// PostgreSQL error code 40P01 = deadlock_detected
-// ============================================================================
-const DEADLOCK_ERROR_CODE = '40P01';
-const MAX_DEADLOCK_RETRIES = 3;
-const DEADLOCK_RETRY_BASE_MS = 50;
-
-async function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function withDeadlockRetry(operationName, operation) {
-  let lastError;
-  for (let attempt = 0; attempt <= MAX_DEADLOCK_RETRIES; attempt++) {
-    try {
-      return await operation();
-    } catch (error) {
-      const isDeadlock = error.code === DEADLOCK_ERROR_CODE 
-        || error.message?.includes('deadlock detected');
-      
-      if (!isDeadlock || attempt === MAX_DEADLOCK_RETRIES) {
-        throw error;
-      }
-      
-      lastError = error;
-      const delay = DEADLOCK_RETRY_BASE_MS * Math.pow(2, attempt);
-      logger.warn(`[LEDGER] Deadlock detected in ${operationName}, retrying (attempt ${attempt + 1}/${MAX_DEADLOCK_RETRIES})`, {
+// A ledger helper receives a transaction-bound client. PostgreSQL marks that
+// transaction aborted after 40P01, so retrying an individual ledger operation
+// on the same client is invalid. Bubble the error to tx() so the entire
+// transaction can roll back; any retry must happen outside that boundary.
+async function runLedgerOperation(operationName, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error?.code === "40P01" || error?.code === "40001") {
+      logger.warn(`[LEDGER] ${operationName} aborted with ${error.code}; caller must roll back the complete transaction`, {
         operation: operationName,
-        attempt: attempt + 1,
-        delay,
-        error: error.message
+        code: error.code
       });
-      await sleep(delay);
     }
+    throw error;
   }
-  throw lastError;
 }
 
 export const SYSTEM_ACCOUNTS={
@@ -62,7 +41,7 @@ export async function memberAccount(client,memberId,lock=false) {
 }
 async function accountByCode(client,code,lock=true){const {rows}=await client.query(`SELECT * FROM ledger_accounts WHERE account_code=$1 ${lock?'FOR UPDATE':''}`,[code]);if(!rows[0])throw new AppError(500,'Akun sistem tidak tersedia.','SYSTEM_ACCOUNT_MISSING');return rows[0];}
 export async function postTransfer(client,{memberId,systemCode,memberDelta,type,referenceType,referenceId,idempotencyKey=null,metadata={},actorId=null,requireSystemAvailable=false}) {
-  return withDeadlockRetry('postTransfer', async () => {
+  return runLedgerOperation('postTransfer', async () => {
     assert(Number.isSafeInteger(memberDelta)&&memberDelta!==0,500,'Nilai ledger tidak valid.','LEDGER_AMOUNT_INVALID');
     await ensureSystemAccounts(client);
     // Member account is always locked before the system account to keep lock order deterministic.
@@ -89,7 +68,7 @@ export async function verifyLedger(client) {
   return {balanced:imbalance.rowCount===0&&arithmetic.rowCount===0&&drift.rowCount===0,imbalancedTransactions:imbalance.rows,arithmeticErrors:arithmetic.rows,accountDrift:drift.rows};
 }
 export async function postSystemTransfer(client,{fromCode,toCode,amount,type,referenceType,referenceId,idempotencyKey=null,metadata={},actorId=null,requireFromAvailable=false}) {
-  return withDeadlockRetry('postSystemTransfer', async () => {
+  return runLedgerOperation('postSystemTransfer', async () => {
     assert(Number.isSafeInteger(amount)&&amount>0,500,'Nilai ledger tidak valid.','LEDGER_AMOUNT_INVALID');
     await ensureSystemAccounts(client);
     const codes=[fromCode,toCode].sort();const locked={};for(const code of codes)locked[code]=await accountByCode(client,code,true);
@@ -102,4 +81,123 @@ export async function postSystemTransfer(client,{fromCode,toCode,amount,type,ref
     await client.query('UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2',[fromAfter,from.id]);await client.query('UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2',[toAfter,to.id]);
     await client.query(`INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after) VALUES($1,$2,$3,$4,$5,$6),($7,$2,$8,$9,$10,$11)`,[randomUUID(),transactionId,from.id,-amount,Number(from.current_balance),fromAfter,randomUUID(),to.id,amount,Number(to.current_balance),toAfter]);return{transactionId};
   });
+}
+
+/**
+ * Append-only contra entries for an already-posted transaction set.
+ * The caller MUST hold the parent ticket row lock and run inside tx().
+ * Original ledger rows are never updated or deleted.
+ */
+export async function postContraEntries(client, {
+  originalTransactionIds, ticketId, settlementRevisionId, actorId = null,
+  reason, evidenceReference
+}) {
+  assert(Array.isArray(originalTransactionIds) && originalTransactionIds.length > 0 &&
+    originalTransactionIds.every(id => typeof id === "string"),
+    400, "Transaksi settlement asal tidak valid.", "LEDGER_CONTRA_ORIGINALS_INVALID");
+  assert(typeof ticketId === "string" && typeof settlementRevisionId === "string",
+    400, "Referensi reversal tidak valid.", "LEDGER_CONTRA_REFERENCE_INVALID");
+  assert(typeof reason === "string" && reason.trim().length >= 30,
+    400, "Alasan reversal wajib diisi.", "LEDGER_CONTRA_REASON_INVALID");
+  assert(typeof evidenceReference === "string" && evidenceReference.trim().length >= 5,
+    400, "Referensi bukti reversal wajib diisi.", "LEDGER_CONTRA_EVIDENCE_INVALID");
+
+  const originals = await client.query(`
+    SELECT t.id,t.transaction_type,e.id AS entry_id,e.account_id,e.amount_signed,
+           a.account_code
+    FROM ledger_transactions t
+    JOIN ledger_entries e ON e.transaction_id=t.id
+    JOIN ledger_accounts a ON a.id=e.account_id
+    WHERE t.id=ANY($1::uuid[])
+    ORDER BY t.id,e.account_id,e.id
+  `, [originalTransactionIds]);
+  const foundIds = [...new Set(originals.rows.map(row => row.id))];
+  assert(foundIds.length === originalTransactionIds.length, 409,
+    "Sebagian transaksi settlement asal tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
+
+  const alreadyReversed = await client.query(`
+    SELECT DISTINCT metadata->>'reversesTransactionId' AS original_id
+    FROM ledger_transactions
+    WHERE transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY'
+      AND metadata->>'reversesTransactionId'=ANY($1::text[])
+  `, [originalTransactionIds]);
+  const reversedIds = new Set(alreadyReversed.rows.map(row => String(row.original_id)));
+  const activeTransactionIds = originalTransactionIds.filter(id => !reversedIds.has(id));
+  assert(activeTransactionIds.length > 0, 409,
+    "Tidak ada transaksi settlement aktif yang belum di-contra.", "LEDGER_CONTRA_ALREADY_POSTED");
+  const activeOriginals = await client.query(`
+    SELECT t.id,t.transaction_type,e.id AS entry_id,e.account_id,e.amount_signed,
+           a.account_code
+    FROM ledger_transactions t
+    JOIN ledger_entries e ON e.transaction_id=t.id
+    JOIN ledger_accounts a ON a.id=e.account_id
+    WHERE t.id=ANY($1::uuid[])
+    ORDER BY t.id,e.account_id,e.id
+  `, [activeTransactionIds]);
+  const activeFoundIds = [...new Set(activeOriginals.rows.map(row => String(row.id)))];
+  assert(activeFoundIds.length === activeTransactionIds.length, 409,
+    "Transaksi settlement aktif tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
+
+  const accountIds = [...new Set(activeOriginals.rows.map(row => row.account_id))].sort();
+  const locked = await client.query(`
+    SELECT id,account_code,current_balance
+    FROM ledger_accounts
+    WHERE id=ANY($1::uuid[])
+    ORDER BY id
+    FOR UPDATE
+  `, [accountIds]);
+  assert(locked.rowCount === accountIds.length, 500,
+    "Akun ledger untuk contra-entry tidak lengkap.", "LEDGER_CONTRA_ACCOUNT_MISSING");
+  const balances = new Map(locked.rows.map(row => [row.id, Number(row.current_balance)]));
+  const entriesByTransaction = new Map();
+  for (const row of activeOriginals.rows) {
+    const group = entriesByTransaction.get(row.id) || [];
+    group.push(row);
+    entriesByTransaction.set(row.id, group);
+  }
+
+  const contraTransactionIds = [];
+  for (const originalId of activeTransactionIds) {
+    const entries = entriesByTransaction.get(originalId) || [];
+    const net = entries.reduce((sum, entry) => sum + Number(entry.amount_signed), 0);
+    assert(entries.length >= 2 && net === 0, 409,
+      "Transaksi asal tidak seimbang; reversal ditolak.", "LEDGER_CONTRA_SOURCE_UNBALANCED");
+
+    const contraId = randomUUID();
+    await client.query(`
+      INSERT INTO ledger_transactions(
+        id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by
+      ) VALUES($1,'SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY',
+        'SPORTSBOOK_SETTLEMENT_REVERSAL',$2,$3,$4::jsonb,$5)
+    `, [
+      contraId, `${ticketId}:${originalId}`,
+      `sportsbook:settlement-contra:${ticketId}:${originalId}:v1`,
+      JSON.stringify({
+        ticketId,settlementRevisionId,reversesTransactionId:originalId,
+        reason:reason.trim(),evidenceReference:evidenceReference.trim()
+      }), actorId
+    ]);
+
+    for (const entry of entries) {
+      const before = balances.get(entry.account_id);
+      const delta = -Number(entry.amount_signed);
+      const after = before + delta;
+      assert(Number.isSafeInteger(before) && Number.isSafeInteger(delta) &&
+        Number.isSafeInteger(after) && after >= 0, 409,
+      "Contra-entry akan membuat saldo akun negatif atau overflow.",
+      "LEDGER_CONTRA_BALANCE_INVALID");
+      await client.query(
+        "UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2",
+        [after,entry.account_id]
+      );
+      await client.query(`
+        INSERT INTO ledger_entries(
+          id,transaction_id,account_id,amount_signed,balance_before,balance_after
+        ) VALUES($1,$2,$3,$4,$5,$6)
+      `, [randomUUID(),contraId,entry.account_id,delta,before,after]);
+      balances.set(entry.account_id,after);
+    }
+    contraTransactionIds.push(contraId);
+  }
+  return { contraTransactionIds, reversedTransactionIds: [...activeTransactionIds], skippedAlreadyReversedTransactionIds: [...reversedIds] };
 }

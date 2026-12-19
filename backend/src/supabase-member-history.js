@@ -21,10 +21,15 @@ const SPORTSBOOK_PAYOUT_TYPES = [
 ];
 const LEGACY_PAYOUT_TYPES = ["BET_PAYOUT", "BET_VOID_REFUND"];
 
+const isSupabasePrimaryDatabase = () =>
+  String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase() === "supabase";
+
 export const isSupabaseMemberHistorySyncEnabled = () =>
+  !isSupabasePrimaryDatabase() &&
   String(process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED || "").trim().toLowerCase() === "true";
 
 export const isSupabaseMemberHistoryReadsEnabled = () =>
+  !isSupabasePrimaryDatabase() &&
   String(process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED || "").trim().toLowerCase() === "true";
 
 function supabaseConfig() {

@@ -4,15 +4,23 @@ import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
-import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
+import { mapWithConcurrency } from "./bounded-map.js";
+import { closeWorkerResources } from "./worker-shutdown.js";
 
-const LOCK_KEY="sportsbook:internal-model:lock:v1";
+const LOCK_KEY="sportsbook:internal-model:lock:v3";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
+const LOCK_TTL_MS=4*60*1000;
 const shutdown=new AbortController();
 let stopping=false;
+let latestCycleStatus=null;
+let cycleInProgress=false;
+let heartbeatTimer=null;
+let heartbeatWriteInFlight=false;
+let leaseTimer=null;
 
-const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const parseJson=value=>{
   if(value&&typeof value==="object")return value;
   try{return value?JSON.parse(value):{};}catch{return {};}
@@ -67,6 +75,7 @@ async function processVerifiedResults(limit=200){
   `,[limit]);
   let processed=0,skipped=0;
   for(const row of candidates.rows){
+    if(stopping)break;
     const pair=parseTeamPair(row);
     if(!pair){skipped++;continue;}
     const result=await tx(async client=>{
@@ -140,126 +149,284 @@ async function loadRatings(home,away){
     awayGoalsFor:Number(a.goals_for),awayGoalsAgainst:Number(a.goals_against)
   };
 }
-async function publishMarkets({limit=40,marginBps=500,expirySeconds=600}={}){
-  const fixtures=await query(`
-    SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,
-           EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
-                  WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,
-           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed
-    FROM sportsbook_v2_events e
-    WHERE e.sport_id='sr:sport:1'
-      AND e.scheduled_at > now()+interval '5 minutes'
-      AND e.scheduled_at < now()+interval '72 hours'
-      AND lower(e.event_status) IN ('not_started','scheduled')
-      AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE
-      AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
-        WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE)
-    ORDER BY e.scheduled_at ASC
-    LIMIT $1
-  `,[limit]);
-  let events=0,markets=0,selections=0,skipped=0,unpriceable=0,failed=0;
+
+const FIXTURE_BATCH_CURSOR_KEY="sportsbook:internal-model:fixture-batch:v1";
+
+async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
+  if(stopping)return {
+    fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
+    events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
+    publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
+    pricingSource:"gasterus-elo-poisson-internal",providerBaselineRequired:false,interrupted:true
+  };
+  const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
+  if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
+  const fixtures=await query(
+    "WITH eligible AS MATERIALIZED ("+
+    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
+    "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
+    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
+    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
+    "AND e.scheduled_at > now()+interval '5 minutes' "+
+    "AND e.scheduled_at < now()+($2::int * interval '1 hour') "+
+    "AND lower(e.event_status) IN ('not_started','scheduled') "+
+    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
+    "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE)"+
+    "), batch AS ("+
+    "SELECT * FROM eligible ORDER BY scheduled_at,provider_event_id LIMIT $1 "+
+    "OFFSET (($3::bigint * $1::bigint) % GREATEST((SELECT COUNT(*) FROM eligible),1))"+
+    ") SELECT batch.*,(SELECT COUNT(*)::int FROM eligible) AS eligible_fixture_count "+
+    "FROM batch ORDER BY scheduled_at,provider_event_id",
+    [limit,lookaheadHours,batchSequence-1]
+  );
+
+  let skipped=0,unpriceable=0,failed=0;
+  const marketTasks=[];
   for(const event of fixtures.rows){
+    if(stopping)break;
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
-    let eventMarkets=0;
-    for(const market of model.markets){
-      try{
-        const published=await createInternalSportsbookMarket({
-          actorType:"RISK_ENGINE",
-          input:{
-            providerEventId:event.provider_event_id,
-            marketCode:market.marketCode,
-            periodCode:market.periodCode,
-            lineValue:market.lineValue,
-            marginBps,
-            expirySeconds,
-            oddsOrigin:"MODEL",
-            selections:market.selections
-          }
-        });
-        if(published.skipped){skipped++;continue;}
-        markets++;selections+=published.selections?.length||0;eventMarkets++;
-      }catch(error){
-        if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
-           ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
-           Number.isFinite(market.lineValue)){
-          // Never clamp or fabricate prices: skip only a valid line beyond the odds ceiling.
-          skipped++;
-          unpriceable++;
-          logger.info("Internal model market skipped: outside supported odds range",{
-            eventId:event.provider_event_id,marketCode:market.marketCode,
-            periodCode:market.periodCode,lineValue:market.lineValue,
-            code:error.code,maxDecimalOdds:1000
-          });
-          continue;
-        }
-        failed++;
-        logger.warn("Internal model market publish rejected",{
-          eventId:event.provider_event_id,marketCode:market.marketCode,
-          periodCode:market.periodCode,lineValue:market.lineValue,
-          code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED"
-        });
-      }
+    for(const market of selectMainSoccerMarkets(model.markets)){
+      marketTasks.push({eventId:event.provider_event_id,market});
     }
-    if(eventMarkets)events++;
   }
-  return {fixtures:candidatesCount(fixtures.rowCount),events,markets,selections,skipped,unpriceable,failed};
+
+  // The shared Supabase session pool is intentionally capped at two connections.
+  // Keep model publication bounded to the actual database pool budget.
+  const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2);
+  const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
+    if(stopping)return {eventId,market,published:{skipped:true}};
+    try{
+      const published=await createInternalSportsbookMarket({
+        actorType:"RISK_ENGINE",
+        input:{
+          providerEventId:eventId,
+          marketCode:market.marketCode,
+          periodCode:market.periodCode,
+          lineValue:market.lineValue,
+          marginBps,
+          expirySeconds,
+          oddsOrigin:"MODEL",
+          selections:market.selections.map(item=>({
+            selectionCode:item.selectionCode,
+            fairProbability:item.fairProbability
+          }))
+        }
+      });
+      return {eventId,market,published};
+    }catch(error){
+      return {eventId,market,error};
+    }
+  },{shouldStop:()=>stopping});
+
+  let markets=0,selections=0;
+  const publishedEvents=new Set();
+  for(const outcome of outcomes){
+    if(!outcome){skipped++;continue;}
+    const {eventId,market}=outcome;
+    if(outcome.error){
+      const error=outcome.error;
+      if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
+         ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
+         Number.isFinite(market.lineValue)){
+        skipped++;unpriceable++;
+        logger.info("Internal model market skipped: outside supported odds range",{
+          eventId,marketCode:market.marketCode,
+          periodCode:market.periodCode,lineValue:market.lineValue,code:error.code,maxDecimalOdds:1000
+        });
+        continue;
+      }
+      failed++;
+      logger.warn("Internal model market publish rejected",{
+        eventId,marketCode:market.marketCode,
+        periodCode:market.periodCode,lineValue:market.lineValue,
+        code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED",
+        errorName:String(error?.name||"Error").slice(0,80),
+        errorMessage:String(error?.message||"Unknown pricing publish failure").replace(/[\\r\\n]+/g," ").slice(0,240)
+      });
+      continue;
+    }
+    if(outcome.published.skipped){skipped++;continue;}
+    markets++;
+    selections+=outcome.published.selections?.length||0;
+    publishedEvents.add(eventId);
+  }
+
+  const fixtureIds=fixtures.rows.map(row=>row.provider_event_id);
+  if(!stopping&&fixtureIds.length){
+    await query(`
+      WITH suspended_markets AS (
+        UPDATE sportsbook_internal_markets
+        SET status='SUSPENDED',version=version+1,updated_at=now()
+        WHERE provider_event_id=ANY($1::text[]) AND odds_origin='MODEL' AND status='ACTIVE'
+          AND NOT (
+            (market_code='SOCCER_1X2_3WAY' AND line_value IS NULL) OR
+            (market_code='SOCCER_ASIAN_HANDICAP_2WAY' AND line_value=-0.5) OR
+            (market_code='SOCCER_TOTALS_2WAY' AND line_value=2.5)
+          )
+        RETURNING id
+      )
+      UPDATE sportsbook_internal_selections
+      SET status='CLOSED',version=version+1,updated_at=now()
+      WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
+    `,[fixtureIds]);
+  }
+  const eligibleFixtures=Number(fixtures.rows[0]?.eligible_fixture_count||fixtures.rowCount||0);
+  const fixtureBatchTruncated=eligibleFixtures>fixtures.rowCount;
+  return {
+    fixtures:Number(fixtures.rowCount||0),eligibleFixtures,fixtureBatchTruncated,
+    lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
+    unpriceable,failed,publishConcurrency,
+    pricingSource:"gasterus-elo-poisson-internal",
+    providerBaselineRequired:false,interrupted:stopping
+  };
 }
-function candidatesCount(value){return Number(value||0);}
+async function refreshHeartbeat(){
+  if(heartbeatWriteInFlight||stopping)return;
+  heartbeatWriteInFlight=true;
+  try{
+    await writeInternalModelHeartbeat(redis,latestCycleStatus,{
+      now:Date.now(),
+      cycleInProgress
+    });
+  }finally{
+    heartbeatWriteInFlight=false;
+  }
+}
+
+function startLeaseRenewal(token){
+  if(leaseTimer)clearInterval(leaseTimer);
+  leaseTimer=setInterval(()=>{
+    void redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end",{
+      keys:[LOCK_KEY],arguments:[token,String(LOCK_TTL_MS)]
+    }).catch(error=>logger.warn("Internal model lease renewal failed",{code:error?.code||"INTERNAL_MODEL_LEASE_RENEWAL_FAILED"}));
+  },60_000);
+  leaseTimer.unref?.();
+}
 
 async function runCycle(){
+  if(stopping)return {skipped:"shutdown"};
   const token=randomUUID();
-  const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:4*60*1000});
-  if(!locked)return {skipped:"another internal model worker owns the lease"};
+  const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:LOCK_TTL_MS});
+  if(!locked){
+    const [leaseTtlMs,ownerHeartbeatAt]=await Promise.all([
+      redis.pTTL(LOCK_KEY).catch(()=>null),
+      redis.get(HEARTBEAT_KEY).catch(()=>null)
+    ]);
+    logger.warn("Internal model cycle waiting for lease",{leaseTtlMs,ownerHeartbeatAt});
+    return {skipped:"another internal model worker owns the lease",leaseTtlMs};
+  }
+  cycleInProgress=true;
+  startLeaseRenewal(token);
   try{
     const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
+    if(stopping)return {skipped:"shutdown",resultSync};
     const published=await publishMarkets({
-      limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",40,1,200),
+      limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
-      expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900)
+      expirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900),
+      lookaheadHours:safeInt("SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72)
     });
+    if(stopping)return {skipped:"shutdown",resultSync,published};
     const status={
-      healthy:published.failed===0,
+      healthy:published.failed===0&&published.unpriceable===0,
       completedAt:new Date().toISOString(),
       resultSync,published
     };
-    await redis.set(STATUS_KEY,JSON.stringify(status),{EX:15*60});
-    await redis.set(HEARTBEAT_KEY,status.completedAt,{EX:15*60});
+    latestCycleStatus=status;
+    await refreshHeartbeat();
     return status;
   }finally{
+    if(leaseTimer){clearInterval(leaseTimer);leaseTimer=null;}
+    cycleInProgress=false;
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",{
       keys:[LOCK_KEY],arguments:[token]
     });
+    await refreshHeartbeat().catch(error=>logger.warn("Internal model heartbeat refresh failed",{code:error?.code||"INTERNAL_MODEL_HEARTBEAT_FAILED"}));
   }
 }
 
 async function main(){
   await connectRedis();
-  const intervalMs=safeInt("SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",300,60,900)*1000;
+  const previousStatus=parseJson(await redis.get(STATUS_KEY));
+  const hasCycleEvidence=previousStatus&&typeof previousStatus==="object"&&(
+    previousStatus.completedAt||previousStatus.errorCode||
+    Number.isSafeInteger(previousStatus.published?.failed)
+  );
+  if(hasCycleEvidence){
+    latestCycleStatus=previousStatus;
+  }else{
+    const recovered=await query(`
+      SELECT COUNT(*) FILTER(
+        WHERE status='ACTIVE' AND odds_expires_at>now()
+      )::int AS fresh_markets,
+      MAX(updated_at) FILTER(
+        WHERE status='ACTIVE' AND odds_expires_at>now()
+      ) AS last_updated_at
+      FROM sportsbook_internal_markets
+      WHERE odds_origin='MODEL'
+    `);
+    latestCycleStatus=recoverInternalModelStatus(recovered.rows[0])||previousStatus||null;
+  }
+  await refreshHeartbeat();
+  heartbeatTimer=setInterval(()=>{
+    void refreshHeartbeat().catch(error=>logger.warn("Internal model heartbeat refresh failed",{code:error?.code||"INTERNAL_MODEL_HEARTBEAT_FAILED"}));
+  },60_000);
+  heartbeatTimer.unref?.();
+  const intervalMs=safeInt("SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",60,30,900)*1000;
   logger.info("GASTERUS internal Soccer Elo/Poisson model worker started",{
     intervalSeconds:intervalMs/1000,
     marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
-    oddsExpirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",600,30,900)
+    oddsExpirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900),
+    providerBaselineRequired:false
   });
   while(!stopping){
-    try{logger.info("GASTERUS internal model cycle",await runCycle());}
-    catch(error){
+    let nextDelayMs=intervalMs;
+    try{
+      const cycle=await runCycle();
+      logger.info("GASTERUS internal model cycle",cycle);
+      if(cycle?.skipped)nextDelayMs=30_000;
+    }catch(error){
       logger.error("GASTERUS internal model cycle failed",{
         code:error?.code||error?.message||"INTERNAL_MODEL_CYCLE_FAILED"
       });
-      await redis.set(STATUS_KEY,JSON.stringify({
+      latestCycleStatus={
         healthy:false,completedAt:new Date().toISOString(),
         errorCode:error?.code||"INTERNAL_MODEL_CYCLE_FAILED"
-      }),{EX:15*60}).catch(()=>{});
+      };
+      cycleInProgress=false;
+      await refreshHeartbeat().catch(()=>{});
     }
-    await sleep(intervalMs,undefined,{signal:shutdown.signal}).catch(()=>{});
+    await sleep(nextDelayMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
 }
-process.once("SIGTERM",()=>{stopping=true;shutdown.abort();});
-process.once("SIGINT",()=>{stopping=true;shutdown.abort();});
+function requestShutdown(signal){
+  if(stopping)return;
+  stopping=true;
+  shutdown.abort();
+  logger.info("Internal model worker received shutdown signal",{signal,cycleInProgress});
+}
+process.once("SIGTERM",()=>requestShutdown("SIGTERM"));
+process.once("SIGINT",()=>requestShutdown("SIGINT"));
 main().catch(error=>{
   logger.error("GASTERUS internal model worker failed to start",{code:error?.code||"INTERNAL_MODEL_WORKER_START_FAILED"});
   process.exitCode=1;
-}).finally(async()=>{await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});});
+}).finally(async()=>{
+  if(heartbeatTimer)clearInterval(heartbeatTimer);
+  const closeResult=await closeWorkerResources({
+    closeRedis,closeDatabase,timeoutMs:4_000
+  });
+  if(closeResult.timedOut||closeResult.failed){
+    logger.error("Internal model worker resource shutdown exceeded its deadline; exiting after cycle drain",{
+      timeoutMs:4_000,timedOut:closeResult.timedOut,failed:closeResult.failed,
+      durationMs:closeResult.durationMs
+    });
+    await new Promise(resolve=>setTimeout(resolve,25));
+    process.exit(Number.isInteger(process.exitCode)?process.exitCode:0);
+  }
+  logger.info("Internal model worker shutdown complete",{durationMs:closeResult.durationMs});
+});
