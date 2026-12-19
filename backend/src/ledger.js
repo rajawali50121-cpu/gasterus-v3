@@ -2,43 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { AppError, assert } from './errors.js';
 import { logger } from './logger.js';
 
-// ============================================================================
-// DEADLOCK RETRY CONFIGURATION
-// PostgreSQL error code 40P01 = deadlock_detected
-// ============================================================================
-const DEADLOCK_ERROR_CODE = '40P01';
-const MAX_DEADLOCK_RETRIES = 3;
-const DEADLOCK_RETRY_BASE_MS = 50;
-
-async function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function withDeadlockRetry(operationName, operation) {
-  let lastError;
-  for (let attempt = 0; attempt <= MAX_DEADLOCK_RETRIES; attempt++) {
-    try {
-      return await operation();
-    } catch (error) {
-      const isDeadlock = error.code === DEADLOCK_ERROR_CODE 
-        || error.message?.includes('deadlock detected');
-      
-      if (!isDeadlock || attempt === MAX_DEADLOCK_RETRIES) {
-        throw error;
-      }
-      
-      lastError = error;
-      const delay = DEADLOCK_RETRY_BASE_MS * Math.pow(2, attempt);
-      logger.warn(`[LEDGER] Deadlock detected in ${operationName}, retrying (attempt ${attempt + 1}/${MAX_DEADLOCK_RETRIES})`, {
+// A ledger helper receives a transaction-bound client. PostgreSQL marks that
+// transaction aborted after 40P01, so retrying an individual ledger operation
+// on the same client is invalid. Bubble the error to tx() so the entire
+// transaction can roll back; any retry must happen outside that boundary.
+async function runLedgerOperation(operationName, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error?.code === "40P01" || error?.code === "40001") {
+      logger.warn(`[LEDGER] ${operationName} aborted with ${error.code}; caller must roll back the complete transaction`, {
         operation: operationName,
-        attempt: attempt + 1,
-        delay,
-        error: error.message
+        code: error.code
       });
-      await sleep(delay);
     }
+    throw error;
   }
-  throw lastError;
 }
 
 export const SYSTEM_ACCOUNTS={
@@ -62,7 +41,7 @@ export async function memberAccount(client,memberId,lock=false) {
 }
 async function accountByCode(client,code,lock=true){const {rows}=await client.query(`SELECT * FROM ledger_accounts WHERE account_code=$1 ${lock?'FOR UPDATE':''}`,[code]);if(!rows[0])throw new AppError(500,'Akun sistem tidak tersedia.','SYSTEM_ACCOUNT_MISSING');return rows[0];}
 export async function postTransfer(client,{memberId,systemCode,memberDelta,type,referenceType,referenceId,idempotencyKey=null,metadata={},actorId=null,requireSystemAvailable=false}) {
-  return withDeadlockRetry('postTransfer', async () => {
+  return runLedgerOperation('postTransfer', async () => {
     assert(Number.isSafeInteger(memberDelta)&&memberDelta!==0,500,'Nilai ledger tidak valid.','LEDGER_AMOUNT_INVALID');
     await ensureSystemAccounts(client);
     // Member account is always locked before the system account to keep lock order deterministic.
@@ -89,7 +68,7 @@ export async function verifyLedger(client) {
   return {balanced:imbalance.rowCount===0&&arithmetic.rowCount===0&&drift.rowCount===0,imbalancedTransactions:imbalance.rows,arithmeticErrors:arithmetic.rows,accountDrift:drift.rows};
 }
 export async function postSystemTransfer(client,{fromCode,toCode,amount,type,referenceType,referenceId,idempotencyKey=null,metadata={},actorId=null,requireFromAvailable=false}) {
-  return withDeadlockRetry('postSystemTransfer', async () => {
+  return runLedgerOperation('postSystemTransfer', async () => {
     assert(Number.isSafeInteger(amount)&&amount>0,500,'Nilai ledger tidak valid.','LEDGER_AMOUNT_INVALID');
     await ensureSystemAccounts(client);
     const codes=[fromCode,toCode].sort();const locked={};for(const code of codes)locked[code]=await accountByCode(client,code,true);
