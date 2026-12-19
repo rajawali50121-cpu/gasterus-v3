@@ -4,6 +4,7 @@ import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
+import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
@@ -183,6 +184,11 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   );
 
   let skipped=0,unpriceable=0,failed=0;
+  let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
+  const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
+  const baselineByEvent=await loadRegularV1Baseline(
+    fixtures.rows.map(event=>event.provider_event_id)
+  );
   const marketTasks=[];
   for(const event of fixtures.rows){
     if(stopping)break;
@@ -190,8 +196,31 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
+    const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
+    const htOneXTwoBaseline=eventBaselines.find(item=>
+      item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="HT"&&item.lineValue===null
+    );
+    if(ratings.homeMatches<3&&ratings.awayMatches<3&&!htOneXTwoBaseline){
+      coldStartShadowFixtures++;
+    }
     for(const market of selectMainSoccerMarkets(model.markets)){
-      marketTasks.push({eventId:event.provider_event_id,market});
+      let selections=market.selections;
+      if(market.marketCode==="SOCCER_1X2_3WAY"&&market.periodCode==="HT"){
+        if(htOneXTwoBaseline){
+          selections=blendBaselineProbabilities({
+            baselineSelections:htOneXTwoBaseline.selections,
+            modelSelections:market.selections,
+            modelBlendBps:baselineModelBlendBps
+          }).map(item=>({
+            selectionCode:item.selectionCode,
+            fairProbability:item.fairProbability
+          }));
+          baselineApplied++;
+        }else{
+          baselineMissing++;
+        }
+      }
+      marketTasks.push({eventId:event.provider_event_id,market:{...market,selections}});
     }
   }
 
@@ -281,7 +310,11 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     fixtures:Number(fixtures.rowCount||0),eligibleFixtures,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
-    pricingSource:"gasterus-elo-poisson-internal",
+    baselineApplied,baselineMissing,coldStartShadowFixtures,
+    baselineModelBlendBps,
+    pricingSource:baselineApplied>0
+      ?"gasterus-internal-model+regular-v1-fair-prior"
+      :"gasterus-elo-poisson-internal",
     providerBaselineRequired:false,interrupted:stopping
   };
 }
