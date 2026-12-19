@@ -377,3 +377,27 @@ test("sportsbook frontend reads live score/timeline snapshots and marks stale da
   assert.match(source, /selectedLegs\.delete\(liveEvent\.id\)/);
   assert.match(source, /if\(tab==="live"\)return events/);
 });
+
+test("member sportsbook hides internal feed diagnostics and reuses the exact login logo",()=>{
+  const html=readFileSync(new URL("../sportsbook.html",import.meta.url),"utf8");
+  const login=readFileSync(new URL("../login.html",import.meta.url),"utf8");
+  const css=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
+  const loginLogo=login.match(/<img src="(\\/assets\\/logo\\.webp\\?v=[^"]+)" alt="GASTERUS" class="brand-logo-img">/);
+  assert.ok(loginLogo,"login page logo asset exists");
+  assert.ok(html.includes(`<img class="brand-logo-img" src="${loginLogo[1]}" alt="GASTERUS">`));
+  assert.match(html,/<section class="hero member-internal-diagnostics" hidden>/);
+  assert.match(html,/<section class="stats member-internal-diagnostics"[^>]*hidden>/);
+  assert.match(html,/<section class="notice member-internal-diagnostics"[^>]*hidden>/);
+  assert.match(html,/id="feed-status"/);
+  assert.match(html,/id="event-count"/);
+  assert.match(html,/id="notice"/);
+  assert.match(css,/\\.member-internal-diagnostics\\[hidden\\]\\{display:none!important\\}/);
+});
+test("odds movement indicators use a green up arrow and red down arrow presentation",()=>{
+  const css=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
+  assert.match(source,/direction===\"up\"\?\"▲\":\"▼\"/);
+  assert.match(source,/direction===\"up\"\?\"Odds naik\":\"Odds turun\"/);
+  assert.match(css,/\\.odds-change-indicator\\.is-up\\{color:#087b52;background:#e5f7ed\\}/);
+  assert.match(css,/\\.odds-change-indicator\\.is-down\\{color:#c92e3b;background:#fff0f1\\}/);
+  assert.match(css,/prefers-reduced-motion:reduce/);
+});

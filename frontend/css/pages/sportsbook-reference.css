@@ -702,9 +702,9 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
 .sb-period-ht.sb-period-single-1x2 .sb-market-column{grid-column:3}
 
 /* Odds movement indicators: presentation only; selected ticket prices are unchanged. */
-.odds-change-indicator{display:inline-flex;align-items:center;justify-content:center;margin-left:4px;font-size:10px;font-weight:900;line-height:1;vertical-align:middle;animation:odds-change-pulse .7s ease-in-out infinite alternate}
-.odds-change-indicator.is-up{color:#078b65}
-.odds-change-indicator.is-down{color:#d64b59}
+.odds-change-indicator{display:inline-flex;align-items:center;justify-content:center;flex:0 0 15px;width:15px;height:15px;margin-left:4px;border-radius:50%;font-size:9px;font-weight:900;line-height:1;vertical-align:middle;animation:odds-change-pulse .7s ease-in-out infinite alternate}
+.odds-change-indicator.is-up{color:#087b52;background:#e5f7ed}
+.odds-change-indicator.is-down{color:#c92e3b;background:#fff0f1}
 @keyframes odds-change-pulse{from{opacity:.55;transform:translateY(1px)}to{opacity:1;transform:translateY(-1px)}}
 @media(prefers-reduced-motion:reduce){.odds-change-indicator{animation:none}}
 
@@ -773,3 +773,8 @@ footer{border-top:1px solid #d4dfeb;color:#8092a6}
   .sb-live-score { font-size: 1.1rem; min-width: 54px; }
   .sb-live-timeline-item { max-width: 180px; }
 }
+
+/* Member sportsbook polish: operational diagnostics remain in DOM for feed monitoring. */
+.member-internal-diagnostics[hidden]{display:none!important}
+.brand .brand-logo-img{display:block;width:auto;height:34px;max-width:160px;object-fit:contain}
+@media(max-width:420px){.brand .brand-logo-img{height:30px;max-width:136px}}

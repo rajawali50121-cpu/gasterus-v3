@@ -12,7 +12,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/index.html" aria-label="GASTERUS">GASTERUS <span>SPORTS</span></a>
+    <a class="brand" href="/index.html" aria-label="GASTERUS"><img class="brand-logo-img" src="/assets/logo.webp?v=20260913-reg-rt" alt="GASTERUS"></a>
     <nav aria-label="Navigasi akun">
       <a href="/member.html">Member</a>
       <a href="/bet-history.html">Riwayat</a>
@@ -20,7 +20,7 @@
   </header>
 
   <main class="shell">
-    <section class="hero">
+    <section class="hero member-internal-diagnostics" hidden>
       <div class="hero-copy">
         <p class="eyebrow">SPORTSBOOK · ODDS INTERNAL</p>
         <h1>Pertandingan &amp; Odds</h1>
@@ -33,13 +33,13 @@
       </div>
     </section>
 
-    <section class="stats" aria-label="Ringkasan feed">
+    <section class="stats member-internal-diagnostics" aria-label="Ringkasan feed" hidden>
       <div class="stat-card"><span>Pertandingan</span><strong id="event-count">—</strong><small>event tersedia</small></div>
       <div class="stat-card"><span>Market berodds</span><strong id="market-count">—</strong><small>market dengan harga valid</small></div>
       <div class="stat-card"><span>Outcome berodds</span><strong id="outcome-count">—</strong><small>pilihan dengan odds valid</small></div>
     </section>
 
-    <section class="notice" id="notice" role="status" aria-live="polite">Memeriksa feed, validitas odds, pemetaan market, dan kesiapan penerimaan taruhan…</section>
+    <section class="notice member-internal-diagnostics" id="notice" role="status" aria-live="polite" hidden>Memeriksa feed, validitas odds, pemetaan market, dan kesiapan penerimaan taruhan…</section>
 
     <section class="board" id="board">
       <div class="board-head">
