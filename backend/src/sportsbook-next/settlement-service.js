@@ -390,14 +390,19 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
       assert(memberLocks.rowCount===expectedMembers.size,500,
         "Akun saldo member untuk settlement tidak lengkap.","SPORTSBOOK_SETTLEMENT_MEMBER_ACCOUNT_MISSING");
     }
+    const requiredLedgerCodes = [
+      SYSTEM_ACCOUNTS.CLEARING,
+      SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+      SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE
+    ];
     const systemLocks=await client.query(`
       SELECT account_code
       FROM ledger_accounts
       WHERE account_code=ANY($1::text[])
       ORDER BY account_code
       FOR UPDATE
-    `,[[SYSTEM_ACCOUNTS.CLEARING,SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]]);
-    assert(systemLocks.rowCount===3,500,
+    `,[requiredLedgerCodes]);
+    assert(systemLocks.rowCount===requiredLedgerCodes.length,500,
       "Akun sistem settlement tidak lengkap.","SPORTSBOOK_SETTLEMENT_SYSTEM_ACCOUNT_MISSING");
 
     for (const ticket of candidates.rows) {
