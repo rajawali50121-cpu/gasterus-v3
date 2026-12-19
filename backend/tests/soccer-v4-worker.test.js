@@ -7,6 +7,7 @@ import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../sr
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
   const config = loadSoccerV4Config({});
@@ -171,7 +172,7 @@ test("Soccer v4 paginates up to 200 events and does not silently drop later page
 const RESULT_NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const resultEvent = (scheduledAt, result = {}) => ({ providerEventId: "sr:sport_event:" + Date.parse(scheduledAt), scheduledAt, ...result });
 
-test("Soccer result candidates poll only ticketed events", () => {
+test("Soccer result polling includes recent closed fixtures for model learning without requiring tickets", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00.000Z", {
       providerEventId: "sr:sport_event:9100001",
@@ -179,11 +180,17 @@ test("Soccer result candidates poll only ticketed events", () => {
     }),
     resultEvent("2026-11-26T09:00:00.000Z", {
       providerEventId: "sr:sport_event:9100002",
-      hasOpenTicket: false, correctionWatch: false, resultStatus: "ended", resultVerified: false
+      hasOpenTicket: false, modelTraining: true, correctionWatch: false,
+      resultStatus: "closed", resultVerified: false
+    }),
+    resultEvent("2026-11-26T10:00:00.000Z", {
+      providerEventId: "sr:sport_event:9100003",
+      hasOpenTicket: false, modelTraining: false, correctionWatch: false,
+      resultStatus: "ended", resultVerified: false
     })
   ], { now: RESULT_NOW });
   assert.deepEqual(groups.dates, ["2026-11-26"]);
-  assert.equal(groups.candidateCount, 1);
+  assert.equal(groups.candidateCount, 2);
 });
 
 test("verified final results stay in daily polling during the settlement correction watch", () => {
@@ -657,4 +664,22 @@ test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous
   assert.deepEqual(rows[0].timeline.map(classifySoccerV4TimelineIncident).map(x => x.incidentType),
     ["GOAL", "RED_CARD", "VAR", "PENALTY"]);
   assert.equal(classifySoccerV4MatchSituation(rows[0].status).incidentType, "UNKNOWN_INCIDENT");
+});
+
+
+test("main FT/HT lines follow Poisson probabilities instead of fixed 2.5 and -0.5 lines",()=>{
+  const defensive=calculateSoccerFairMarkets({homeGoalBaseline:0.95,awayGoalBaseline:0.75});
+  const aggressive=calculateSoccerFairMarkets({homeGoalBaseline:1.95,awayGoalBaseline:1.75});
+  const defensiveMain=selectMainSoccerMarkets(defensive.markets);
+  const aggressiveMain=selectMainSoccerMarkets(aggressive.markets);
+  assert.equal(defensiveMain.length,6);
+  assert.equal(aggressiveMain.length,6);
+  const line=(rows,code)=>rows.find(m=>m.marketCode===code&&m.periodCode==="FT").lineValue;
+  assert.ok(Number(line(aggressiveMain,"SOCCER_TOTALS_2WAY"))>Number(line(defensiveMain,"SOCCER_TOTALS_2WAY")));
+  assert.notEqual(line(defensiveMain,"SOCCER_TOTALS_2WAY"),line(aggressiveMain,"SOCCER_TOTALS_2WAY"));
+});
+
+test("an established side still contributes Elo signal against a cold-start opponent",()=>{
+  const model=calculateSoccerFairMarkets({homeRating:1700,awayRating:1500,homeMatches:12,awayMatches:0});
+  assert.ok(model.expectedHomeGoals>1.45);
 });

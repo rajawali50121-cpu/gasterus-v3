@@ -91,7 +91,10 @@ export function calculateSoccerFairMarkets({
   const awayDefence=teamFactor(awayGoalsAgainst,awayMatches);
   // Elo is only trusted in proportion to the smaller team's verified sample.
   // This prevents a newly-created team rating from dominating goal expectation.
-  const ratingReliability=Math.sqrt(Math.min(1,Math.min(homeMatches,awayMatches)/PRIOR_MATCHES));
+  // One experienced side still carries signal when the opponent is cold-started.
+  // The combined sample shrinks the rating effect instead of zeroing it until
+  // both teams independently cross the prior-match threshold.
+  const ratingReliability=Math.sqrt(Math.min(1,(homeMatches+awayMatches)/(2*PRIOR_MATCHES)));
   const ratingDelta=(homeRating-awayRating+homeAdvantage)*ratingReliability;
   const homeMean=clamp(homeGoalBaseline*Math.exp(clamp(ratingDelta/900,-0.30,0.30))*homeAttack*awayDefence,0.20,4.50);
   const awayMean=clamp(awayGoalBaseline*Math.exp(clamp(-ratingDelta/900,-0.30,0.30))*awayAttack*homeDefence,0.15,4.00);
@@ -141,6 +144,28 @@ export function calculateSoccerFairMarkets({
     expectedAwayGoals:Number(full.awayMean.toFixed(4)),
     markets
   };
+}
+
+export function selectMainSoccerMarkets(markets){
+  const rows=Array.isArray(markets)?markets:[];
+  const selected=[];
+  for(const periodCode of ["FT","HT"]){
+    const period=rows.filter(market=>market?.periodCode===periodCode);
+    const oneX2=period.find(market=>market.marketCode==="SOCCER_1X2_3WAY");
+    if(oneX2)selected.push(oneX2);
+    for(const marketCode of ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]){
+      const candidates=period.filter(market=>market.marketCode===marketCode&&
+        Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability));
+      candidates.sort((a,b)=>{
+        const probabilityDelta=Math.abs(a.selections[0].fairProbability-0.5)-
+          Math.abs(b.selections[0].fairProbability-0.5);
+        return Math.abs(probabilityDelta)>1e-12?probabilityDelta:
+          Math.abs(Number(a.lineValue))-Math.abs(Number(b.lineValue));
+      });
+      if(candidates[0])selected.push(candidates[0]);
+    }
+  }
+  return selected;
 }
 
 export function updateEloRatings({homeRating,awayRating,homeScore,awayScore,kFactor=24,homeAdvantage=65}){

@@ -439,16 +439,43 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
         skipped:true,reason:"OWNER_PRICED_MARKET"
       };
     }
+    const marketId=existing.rows[0]?.id||randomUUID();
+    const beforeRows=existing.rowCount?await client.query(`
+      SELECT s.id,s.selection_code,s.odds_decimal::text,s.fair_probability::text,
+             s.adjusted_probability::text,s.status,
+             COALESCE(e.gross_liability,0)::text AS gross_liability
+      FROM sportsbook_internal_selections s
+      LEFT JOIN sportsbook_internal_exposure e
+        ON e.market_id=s.market_id AND e.selection_id=s.id
+      WHERE s.market_id=$1
+      ORDER BY s.selection_code
+      FOR UPDATE OF s
+    `,[marketId]):{rows:[]};
     if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="MODEL" &&
        existing.rows[0].status==="ACTIVE" &&
-       Date.parse(existing.rows[0].odds_expires_at)>Date.now()+6*60_000){
-      return {
-        marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
+       Date.parse(existing.rows[0].odds_expires_at)>Date.now()+60_000 &&
+       beforeRows.rows.length===normalized.selections.length){
+      const currentByCode=new Map(beforeRows.rows.map(row=>[row.selection_code,row]));
+      const exposureBySelection=Object.fromEntries(beforeRows.rows.map(row=>[
+        row.selection_code,Number(row.gross_liability)
+      ]));
+      const balanced=balanceMarketLiability({
+        marketType:normalized.marketCode,selections:normalized.selections,
+        marginBps:normalized.marginBps,exposureBySelection
+      });
+      const unchanged=balanced.every(price=>{
+        const previous=currentByCode.get(price.key);
+        return previous?.status==="ACTIVE" &&
+          Math.abs(Number(price.oddsDecimal)-Number(previous.odds_decimal))<0.01 &&
+          Math.abs(price.fairProbability-Number(previous.fair_probability))<0.0001 &&
+          Math.abs(price.adjustedProbability-Number(previous.adjusted_probability))<0.0001;
+      });
+      if(unchanged)return {
+        marketId,providerEventId,marketCode:normalized.marketCode,
         periodCode:normalized.periodCode,lineValue:normalized.lineValue,
-        skipped:true,reason:"MODEL_ODDS_STILL_FRESH"
+        skipped:true,reason:"MODEL_ODDS_BELOW_DELTA_AND_FRESH"
       };
     }
-    const marketId=existing.rows[0]?.id||randomUUID();
     // Preserve the legacy ticket-leg FK without creating provider prices.
     // This row is an identity bridge only; all odds live in internal selections.
     const marketKey="internal:"+marketId;
@@ -479,10 +506,6 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       `,[marketId,providerEventId,normalized.marketCode,normalized.periodCode,
         normalized.lineValue,normalized.marginBps,oddsOrigin,effectiveOddsExpiresAt]);
     }
-    const beforeRows=await client.query(`
-      SELECT id,selection_code,odds_decimal::text,fair_probability::text,adjusted_probability::text,status
-      FROM sportsbook_internal_selections WHERE market_id=$1 FOR UPDATE
-    `,[marketId]);
     const beforeByCode=new Map(beforeRows.rows.map(row=>[row.selection_code,row]));
     await client.query("UPDATE sportsbook_internal_selections SET status='CLOSED',version=version+1,updated_at=now() WHERE market_id=$1",[marketId]);
     const idByCode=new Map();

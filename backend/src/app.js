@@ -64,6 +64,19 @@ async function memberSession(request){internal(request,'member');return session(
 async function optionalMemberSession(request){internal(request,'member');try{return await session(request,'MEMBER');}catch{return null;}}
 async function ownerSession(request,permission){internal(request,'admin');const s=await session(request,'OWNER');const {rows}=await query(`SELECT username,status,EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role_code='OWNER') AS is_owner FROM users WHERE id=$1`,[s.userId]);assert(rows[0]?.status==='ACTIVE'&&rows[0]?.is_owner,403,'Akses khusus OWNER tidak tersedia.','OWNER_REQUIRED');s.roles=['OWNER'];if(permission)requirePermission(s,permission);return s;}
 
+const PUBLIC_SPORTSBOOK_SNAPSHOT_CACHE_KEY="sportsbook:public:v2:snapshot:v1";
+async function getCachedSportsbookReadinessWithSnapshot(){
+  try{
+    const cached=await redis.get(PUBLIC_SPORTSBOOK_SNAPSHOT_CACHE_KEY);
+    if(cached){
+      const parsed=JSON.parse(cached);
+      if(parsed&&parsed.snapshot&&parsed.readiness)return parsed;
+    }
+  }catch{}
+  const result=await getSportsbookReadinessWithSnapshot();
+  try{await redis.set(PUBLIC_SPORTSBOOK_SNAPSHOT_CACHE_KEY,JSON.stringify(result),{EX:5});}catch{}
+  return result;
+}
 async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } = {}) {
   const [snapshotResult, baseReadiness] = await Promise.all([
     readInternalSportsbookSnapshot()
@@ -104,7 +117,7 @@ add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await red
 
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
-  const {snapshot,readiness}=await getSportsbookReadinessWithSnapshot();
+  const {snapshot,readiness}=await getCachedSportsbookReadinessWithSnapshot();
   ok(res,{...snapshot,betAcceptanceEnabled:readiness.enabled,betAcceptanceReasons:readiness.reasons,bettingLimits:readiness.bettingLimits});
 });
 add('GET',/^\/api\/public\/sportsbook\/v2\/live$/,async({req,res})=>{

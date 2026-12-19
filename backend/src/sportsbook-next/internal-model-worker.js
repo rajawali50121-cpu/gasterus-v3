@@ -4,7 +4,7 @@ import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
-import { calculateSoccerFairMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
@@ -150,14 +150,7 @@ async function loadRatings(home,away){
   };
 }
 
-const PUBLISHED_TOTAL_LINES=new Set([2.5]);
-const PUBLISHED_HANDICAP_LINES=new Set([-0.5]);
-function isPublishedMarket(market){
-  if(market.marketCode==="SOCCER_1X2_3WAY")return true;
-  if(market.marketCode==="SOCCER_TOTALS_2WAY")return PUBLISHED_TOTAL_LINES.has(Number(market.lineValue));
-  if(market.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY")return PUBLISHED_HANDICAP_LINES.has(Number(market.lineValue));
-  return false;
-}
+const FIXTURE_BATCH_CURSOR_KEY="sportsbook:internal-model:fixture-batch:v1";
 
 async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
   if(stopping)return {
@@ -166,10 +159,13 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
     pricingSource:"gasterus-elo-poisson-internal",providerBaselineRequired:false,interrupted:true
   };
+  const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
+  if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
   const fixtures=await query(
-    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload, COUNT(*) OVER() AS eligible_fixture_count, "+
+    "WITH eligible AS MATERIALIZED ("+
+    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active, "+
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
     "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
     "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
@@ -177,9 +173,13 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
-    "ORDER BY e.scheduled_at ASC LIMIT $1",
-    [limit,lookaheadHours]
+    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE)"+
+    "), batch AS ("+
+    "SELECT * FROM eligible ORDER BY scheduled_at,provider_event_id LIMIT $1 "+
+    "OFFSET (($3::bigint * $1::bigint) % GREATEST((SELECT COUNT(*) FROM eligible),1))"+
+    ") SELECT batch.*,(SELECT COUNT(*)::int FROM eligible) AS eligible_fixture_count "+
+    "FROM batch ORDER BY scheduled_at,provider_event_id",
+    [limit,lookaheadHours,batchSequence-1]
   );
 
   let skipped=0,unpriceable=0,failed=0;
@@ -190,7 +190,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
-    for(const market of model.markets.filter(isPublishedMarket)){
+    for(const market of selectMainSoccerMarkets(model.markets)){
       marketTasks.push({eventId:event.provider_event_id,market});
     }
   }
@@ -333,7 +333,7 @@ async function runCycle(){
     });
     if(stopping)return {skipped:"shutdown",resultSync,published};
     const status={
-      healthy:published.failed===0&&published.unpriceable===0&&!published.fixtureBatchTruncated,
+      healthy:published.failed===0&&published.unpriceable===0,
       completedAt:new Date().toISOString(),
       resultSync,published
     };

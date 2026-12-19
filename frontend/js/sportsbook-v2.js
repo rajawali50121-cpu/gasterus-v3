@@ -156,8 +156,11 @@ function createOddsSnapshotTracker(){
               if(!key)continue;
               const nextPrice=outcome.oddsDecimal;
               const previousPrice=previousOddsMap.get(key);
-              if(hasBaseline&&previousPrice!==undefined&&previousPrice!==nextPrice)
-                changes.set(key,{direction:nextPrice>previousPrice?"up":"down",expiresAt:now+3000});
+              if(hasBaseline&&previousPrice!==undefined&&previousPrice.toFixed(2)!==nextPrice.toFixed(2))
+                changes.set(key,{
+                  direction:nextPrice>previousPrice?"up":"down",
+                  previousPrice,currentPrice:nextPrice,expiresAt:now+12000
+                });
               nextOddsMap.set(key,nextPrice);
             }
           }
@@ -172,16 +175,20 @@ function createOddsSnapshotTracker(){
       if(!key)return null;
       const change=changes.get(key);
       if(!change||change.expiresAt<=now){if(change)changes.delete(key);return null;}
-      return change.direction;
+      return change;
     }
   };
 }
 const oddsSnapshotTracker=createOddsSnapshotTracker();
 function oddsChangeIndicator(event,market,book,outcome){
-  const direction=oddsSnapshotTracker.get(event,market,book,outcome);
-  if(!direction)return null;
+  const change=oddsSnapshotTracker.get(event,market,book,outcome);
+  if(!change)return null;
+  const direction=change.direction;
   const indicator=el("span",`odds-change-indicator is-${direction}`,direction==="up"?"▲":"▼");
-  indicator.setAttribute("aria-label",direction==="up"?"Odds naik":"Odds turun");
+  indicator.append(el("small","odds-change-previous",
+    `${change.previousPrice.toFixed(2)} → ${change.currentPrice.toFixed(2)}`));
+  indicator.title=`Odds ${direction==="up"?"naik":"turun"} dari ${change.previousPrice.toFixed(2)} ke ${change.currentPrice.toFixed(2)}`;
+  indicator.setAttribute("aria-label",indicator.title);
   return indicator;
 }
 function expectedOutcomeCount(market){
@@ -892,7 +899,7 @@ function backgroundPoll(){
   if(document.visibilityState!=="visible")return Promise.resolve(false);
   return refreshSnapshot({background:true});
 }
-setInterval(()=>{if(document.visibilityState==="visible")backgroundPoll();},60000);
+setInterval(()=>{if(document.visibilityState==="visible")backgroundPoll();},15000);
 
 stakeInput.addEventListener("input",renderBetslip);
 submitBet.addEventListener("click",submitTicket);
