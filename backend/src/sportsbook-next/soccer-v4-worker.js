@@ -141,7 +141,7 @@ async function main() {
       const result = await runCycle(config, client);
       logger.info("Sportradar Soccer v4 results sync completed", result);
       nextDelayMs = result?.skipped === "another Soccer v4 worker owns the poll lock"
-        ? 15_000
+        ? 5_000
         : nextSoccerPollDelayMs(result, config.pollIntervalMs);
     } catch (error) {
       logger.warn("Sportradar Soccer v4 results sync stopped safely", {
