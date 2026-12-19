@@ -14,8 +14,8 @@ const LOCK_TTL_MS = 5 * 60 * 1000;
 const LOCK_RENEW_INTERVAL_MS = 60 * 1000;
 const HEARTBEAT_KEY = "sportsbook:soccer-v4:worker-heartbeat:v1";
 const STATUS_KEY = "sportsbook:soccer-v4:status:v1";
-const LAST_SUCCESS_PREFIX = "sportsbook:soccer-v4:last-success:";
-const PAGE_CURSOR_PREFIX = "sportsbook:soccer-v4:page-cursor:";
+const LAST_SUCCESS_PREFIX = "sportsbook:soccer-v4:last-success:v2:";
+const PAGE_CURSOR_PREFIX = "sportsbook:soccer-v4:page-cursor:v2:";
 const DAY_MS = 24 * 60 * 60 * 1000;
 let stopping = false;
 
