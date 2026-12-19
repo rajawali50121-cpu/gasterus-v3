@@ -625,14 +625,19 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     // exposure <-> SPORTSBOOK_HOLD lock inversion under concurrent settlement.
     const account=await memberAccount(client,session.userId,true);
     await ensureSystemAccounts(client);
+    const requiredLedgerCodes = [
+      SYSTEM_ACCOUNTS.CLEARING,
+      SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+      SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE
+    ];
     const lockedLedgerAccounts=await client.query(`
       SELECT account_code
       FROM ledger_accounts
       WHERE account_code=ANY($1::text[])
       ORDER BY account_code
       FOR UPDATE
-    `,[[SYSTEM_ACCOUNTS.CLEARING,SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]]);
-    assert(lockedLedgerAccounts.rowCount===2,503,
+    `,[requiredLedgerCodes]);
+    assert(lockedLedgerAccounts.rowCount===requiredLedgerCodes.length,503,
       "Akun ledger sportsbook tidak lengkap.","SPORTSBOOK_LEDGER_ACCOUNTS_UNAVAILABLE");
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
