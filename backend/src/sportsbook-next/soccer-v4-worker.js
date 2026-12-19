@@ -9,13 +9,14 @@ import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimit
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { listResultCandidateDates, persistSoccerResultRevisions, selectOldestDueSoccerResultDate } from "./results-repository.js";
 
-const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v2";
+const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v3";
 const LOCK_TTL_MS = 5 * 60 * 1000;
 const LOCK_RENEW_INTERVAL_MS = 60 * 1000;
 const HEARTBEAT_KEY = "sportsbook:soccer-v4:worker-heartbeat:v1";
 const STATUS_KEY = "sportsbook:soccer-v4:status:v1";
-const LAST_SUCCESS_PREFIX = "sportsbook:soccer-v4:last-success:v2:";
-const PAGE_CURSOR_PREFIX = "sportsbook:soccer-v4:page-cursor:v2:";
+const LAST_SUCCESS_PREFIX = "sportsbook:soccer-v4:last-success:v3:";
+const PAGE_CURSOR_PREFIX = "sportsbook:soccer-v4:page-cursor:v3:";
+// v3 resets stale result leases and replays stored result pages after the regulation-score parser update.
 const DAY_MS = 24 * 60 * 60 * 1000;
 let stopping = false;
 
