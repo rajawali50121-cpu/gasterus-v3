@@ -289,13 +289,17 @@ test("odds change tracker uses the complete four-part identity and ignores initi
   tracker.accept([{...event,markets:[{...market,books:[{...bookmaker,outcomes:[outcome]}]}]}],1000);
   assert.equal(tracker.get(event,market,bookmaker,outcome,1000),null);
   tracker.accept([{...event,markets:[{...market,books:[{...bookmaker,outcomes:[{...outcome,oddsDecimal:2.4}]}]}]}],2000);
-  assert.equal(tracker.get(event,market,bookmaker,outcome,2000),"up");
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2000).direction,"up");
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2000).previousPrice,2.1);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2000).currentPrice,2.4);
   assert.equal(tracker.get({id:"event-2"},market,bookmaker,outcome,2000),null);
   assert.equal(tracker.get(event,{key:"market-ht"},bookmaker,outcome,2000),null);
   assert.equal(tracker.get(event,market,{id:"book-b"},outcome,2000),null);
   tracker.accept([{...event,markets:[{...market,books:[{...bookmaker,outcomes:[{...outcome,oddsDecimal:1.9}]}]}]}],2500);
-  assert.equal(tracker.get(event,market,bookmaker,outcome,2500),"down");
-  assert.equal(tracker.get(event,market,bookmaker,outcome,5500),null);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2500).direction,"down");
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2500).previousPrice,2.4);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,2500).currentPrice,1.9);
+  assert.equal(tracker.get(event,market,bookmaker,outcome,14500),null);
 });
 test("odds movement does not mutate the selected Bet Slip expectedOdds",()=>{
   const trackerCode=extractBetween("function oddsChangeKey","const oddsSnapshotTracker");
@@ -307,7 +311,7 @@ test("odds movement does not mutate the selected Bet Slip expectedOdds",()=>{
   const expectedBefore=legContext.selectedLegs.get(event.id).expectedOdds;
   tracker.accept([{...event,markets:[{...market,books:[{...selectedBook,outcomes:[{...selectedOutcome,oddsDecimal:2.9}]}]}]}],1000);
   tracker.accept([{...event,markets:[{...market,books:[{...selectedBook,outcomes:[{...selectedOutcome,oddsDecimal:3.2}]}]}]}],2000);
-  assert.equal(tracker.get(event,market,selectedBook,selectedOutcome,2000),"up");
+  assert.equal(tracker.get(event,market,selectedBook,selectedOutcome,2000).direction,"up");
   assert.equal(legContext.selectedLegs.get(event.id).expectedOdds,expectedBefore);
   assert.equal(expectedBefore,String(selectedOutcome.oddsDecimal));
   legContext.selectedLegs.clear();
@@ -317,7 +321,7 @@ test("background refresh is single-flight, visible-only, timed out and retains t
   assert.match(source,/new AbortController\(\)/);
   assert.match(source,/setTimeout\(\(\)=>controller\.abort\(\),12000\)/);
   assert.match(source,/function backgroundPoll\(\)[\s\S]*?document\.visibilityState!==\"visible\"/);
-  assert.match(source,/setInterval\([\s\S]*?document\.visibilityState===\"visible\"[\s\S]*?\},60000\)/);
+  assert.match(source,/setInterval\([\s\S]*?document\.visibilityState===\"visible\"[\s\S]*?\},15000\)/);
   assert.match(source,/if\(snapshotRefreshPromise\)return snapshotRefreshPromise/);
   const refresh=extractBetween("async function refreshSnapshot({background=false}={})","function load(){");
   assert.doesNotMatch(refresh,/allEvents=\[\]/);
@@ -396,7 +400,9 @@ test("member sportsbook hides internal feed diagnostics and reuses the exact log
 test("odds movement indicators use a green up arrow and red down arrow presentation",()=>{
   const css=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");
   assert.ok(source.includes('direction==="up"?"▲":"▼"'));
-  assert.ok(source.includes('direction==="up"?"Odds naik":"Odds turun"'));
+  assert.ok(source.includes('change.previousPrice.toFixed(2)'));
+  assert.ok(source.includes('indicator.title='));
+  assert.ok(source.includes('expiresAt:now+12000'));
   assert.ok(css.includes(".odds-change-indicator.is-up{color:#087b52;background:#e5f7ed}"));
   assert.ok(css.includes(".odds-change-indicator.is-down{color:#c92e3b;background:#fff0f1}"));
   assert.ok(css.includes("@media(prefers-reduced-motion:reduce)"));

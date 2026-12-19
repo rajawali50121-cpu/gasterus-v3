@@ -89,9 +89,8 @@ export function calculateSoccerFairMarkets({
   const homeDefence=teamFactor(homeGoalsAgainst,homeMatches);
   const awayAttack=teamFactor(awayGoalsFor,awayMatches);
   const awayDefence=teamFactor(awayGoalsAgainst,awayMatches);
-  // Elo is only trusted in proportion to the smaller team's verified sample.
-  // This prevents a newly-created team rating from dominating goal expectation.
-  // One experienced side still carries signal when the opponent is cold-started.
+  // Elo reliability uses both teams' verified sample counts. One established
+  // side can still contribute signal when its opponent is cold-started.
   // The combined sample shrinks the rating effect instead of zeroing it until
   // both teams independently cross the prior-match threshold.
   const ratingReliability=Math.sqrt(Math.min(1,(homeMatches+awayMatches)/(2*PRIOR_MATCHES)));
