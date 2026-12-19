@@ -227,10 +227,11 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal pricing publishes six canonical FT/HT market combinations and bounds freshness work", async () => {
+test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
-  assert.ok(worker.includes("const PUBLISHED_TOTAL_LINES=new Set([2.5]);"));
-  assert.ok(worker.includes("const PUBLISHED_HANDICAP_LINES=new Set([-0.5]);"));
+  assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
+  assert.ok(worker.includes("OFFSET (($3::bigint * $1::bigint) % GREATEST((SELECT COUNT(*) FROM eligible),1))"));
+  assert.ok(worker.includes("for(const market of selectMainSoccerMarkets(model.markets))"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($2::int * interval '1 hour')"));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",60,30,900'));
@@ -241,11 +242,12 @@ test("internal pricing publishes six canonical FT/HT market combinations and bou
   assert.ok(worker.includes("status='SUSPENDED'"));
   assert.ok(worker.includes("status='CLOSED'"));
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
-  const markets = model.calculateSoccerFairMarkets({}).markets.filter(m =>
-    m.marketCode === "SOCCER_1X2_3WAY" ||
-    (m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY" && m.lineValue === -0.5) ||
-    (m.marketCode === "SOCCER_TOTALS_2WAY" && m.lineValue === 2.5)
-  );
+  const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
   assert.equal(markets.length, 6);
   assert.deepEqual(new Set(markets.map(m => m.periodCode)), new Set(["FT","HT"]));
+  for (const period of ["FT","HT"]) {
+    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_1X2_3WAY"));
+    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_TOTALS_2WAY"));
+    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
+  }
 });
