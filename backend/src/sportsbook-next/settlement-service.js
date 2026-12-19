@@ -373,6 +373,33 @@ export async function settleReadySportsbookTickets({ limit = 50, actorId = null 
     summary.reviewPending = correctionStatus.reviewPending;
 
     await ensureSystemAccounts(client);
+
+    // Lock every affected member account first, then all sportsbook settlement
+    // system accounts in canonical account_code order. Ticket acceptance uses
+    // the same member -> system accounts -> market/selection/exposure order.
+    const memberIds=[...new Set(candidates.rows.map(ticket=>String(ticket.member_id)))].sort();
+    if(memberIds.length) {
+      const memberLocks=await client.query(`
+        SELECT owner_user_id
+        FROM ledger_accounts
+        WHERE owner_user_id=ANY($1::uuid[])
+        ORDER BY owner_user_id
+        FOR UPDATE
+      `,[memberIds]);
+      const expectedMembers=new Set(memberIds);
+      assert(memberLocks.rowCount===expectedMembers.size,500,
+        "Akun saldo member untuk settlement tidak lengkap.","SPORTSBOOK_SETTLEMENT_MEMBER_ACCOUNT_MISSING");
+    }
+    const systemLocks=await client.query(`
+      SELECT account_code
+      FROM ledger_accounts
+      WHERE account_code=ANY($1::text[])
+      ORDER BY account_code
+      FOR UPDATE
+    `,[[SYSTEM_ACCOUNTS.CLEARING,SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]]);
+    assert(systemLocks.rowCount===3,500,
+      "Akun sistem settlement tidak lengkap.","SPORTSBOOK_SETTLEMENT_SYSTEM_ACCOUNT_MISSING");
+
     for (const ticket of candidates.rows) {
       const legResult = await client.query(`
         SELECT id,provider_event_id,provider_market_key,market_code,outcome_code,
