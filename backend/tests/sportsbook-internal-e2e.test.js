@@ -230,10 +230,20 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
-  assert.ok(worker.includes("OFFSET (($3::bigint * $1::bigint) % GREATEST((SELECT COUNT(*) FROM eligible),1))"));
+  assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
+  assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
+  assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
   assert.ok(worker.includes("for(const market of selectMainSoccerMarkets(model.markets))"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
-  assert.ok(worker.includes("($2::int * interval '1 hour')"));
+  assert.ok(worker.includes("($1::int * interval '1 hour')"));
+  const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
+  const fixtureRows = Array.from({length:33},(_,index)=>({id:"event-"+index}));
+  assert.deepEqual(selectFixtureBatchPage(fixtureRows,{limit:100,batchSequence:9}),fixtureRows);
+  assert.deepEqual([
+    ...selectFixtureBatchPage(fixtureRows,{limit:16,batchSequence:1}),
+    ...selectFixtureBatchPage(fixtureRows,{limit:16,batchSequence:2}),
+    ...selectFixtureBatchPage(fixtureRows,{limit:16,batchSequence:3})
+  ],fixtureRows);
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_POLL_SECONDS",60,30,900'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
