@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { query, tx } from "../db.js";
 import { AppError, assert } from "../errors.js";
 import {
-  memberAccount, postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS
+  ensureSystemAccounts, memberAccount, postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS
 } from "../ledger.js";
 import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
@@ -619,7 +619,21 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     if(duplicate.rows[0])return mapDuplicate(duplicate.rows[0],fingerprint);
 
     await assertNoPendingSportsbookEventReview(client,eventIds);
+    // Acquire ledger rows before any market/selection/exposure locks.
+    // Settlement follows the same order: member account -> sportsbook system
+    // accounts -> ticket legs/selections -> exposure. This prevents the
+    // exposure <-> SPORTSBOOK_HOLD lock inversion under concurrent settlement.
     const account=await memberAccount(client,session.userId,true);
+    await ensureSystemAccounts(client);
+    const lockedLedgerAccounts=await client.query(`
+      SELECT account_code
+      FROM ledger_accounts
+      WHERE account_code=ANY($1::text[])
+      ORDER BY account_code
+      FOR UPDATE
+    `,[[SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]]);
+    assert(lockedLedgerAccounts.rowCount===2,503,
+      "Akun ledger sportsbook tidak lengkap.","SPORTSBOOK_LEDGER_ACCOUNTS_UNAVAILABLE");
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
       a.internalMarketId.localeCompare(b.internalMarketId)||a.internalSelectionId.localeCompare(b.internalSelectionId));
