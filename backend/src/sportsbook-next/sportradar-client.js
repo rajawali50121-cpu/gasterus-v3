@@ -579,11 +579,24 @@ export class SportradarClient {
         }
         if ((xmlResult != null && (!Number.isSafeInteger(xmlResult) || xmlResult !== returned)) ||
             (xmlTotalHeader != null && (!Number.isSafeInteger(xmlTotal) || (total != null && xmlTotal !== total)))) {
-          throw providerError(
+          const partialIds=combinedRows.map(canonicalRegularEventId);
+          const partialUniqueIds=new Set(partialIds.filter(Boolean));
+          const partialPageSafe=partialIds.length>0&&partialIds.every(Boolean)&&
+            partialUniqueIds.size===combinedRows.length&&
+            !partialIds.some(id=>seenEventIds.has(id))&&
+            partialUniqueIds.size>=Math.floor(Math.max(returned,rows.length)*0.5);
+          const error=providerError(
             "SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID",
             "Regular v1 XML fallback pagination headers conflict with the JSON page",
             {offset:probeStart,resultHeader:returned,xmlResultHeader:xmlResult,maxResultsHeader:total,xmlMaxResultsHeader:xmlTotal}
           );
+          // Header disagreement keeps the date incomplete, but validated
+          // event rows remain safe for a non-reconciling partial upsert.
+          error.partialEvents=partialPageSafe?[...sportEvents,...combinedRows]:[...sportEvents];
+          error.partialGeneratedAt=generatedAt;
+          error.partialEventCount=error.partialEvents.length;
+          error.partialPageOffset=probeStart;
+          throw error;
         }
         const eventIds = combinedRows.map(canonicalRegularEventId);
         if (eventIds.some(id => id === null)) {
