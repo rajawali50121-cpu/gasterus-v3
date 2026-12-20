@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   isExpectedPrematchTransition,
   sanitizeErrorMessage
-} from "../src/sportsbook-next/internal-model-worker.js";
+} from "../src/sportsbook-next/internal-model-publish-errors.js";
 
 test("event leaving prematch is classified as a safe market skip",()=>{
   assert.equal(isExpectedPrematchTransition({code:"INTERNAL_EVENT_NOT_PREMATCH"}),true);
