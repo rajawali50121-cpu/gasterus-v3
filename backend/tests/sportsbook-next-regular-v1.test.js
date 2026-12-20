@@ -465,7 +465,7 @@ test("Regular v1 quota reports provider usage separately from its 800-call inter
   });
 });
 
-test("Regular v1 persistence deactivates only namespaced HT rows", async () => {
+test("Regular v1 persistence deactivates only namespaced rows", async () => {
   const events=normalizeRegularV1DailySchedule(
     payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
   );
@@ -1327,11 +1327,13 @@ test("Regular v1 repository persists supported FT line markets without touching 
   assert.deepEqual(result,{events:1,markets:6,prices:14});
   const marketInserts=statements.filter(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets"));
   const priceInserts=statements.filter(item=>item.sql.includes("INSERT INTO sportsbook_v2_prices"));
-  assert.deepEqual(marketInserts.map(item=>item.params[2]).sort(),["102","2","3","3","5","5"]);
-  assert.ok(priceInserts.some(item=>item.params[12]===2.5));
-  assert.ok(priceInserts.some(item=>item.params[12]===2.75));
-  assert.ok(priceInserts.some(item=>item.params[12]===0.5));
-  assert.ok(priceInserts.some(item=>item.params[12]===-0.5));
+  const persistedMarkets=marketInserts.flatMap(item=>JSON.parse(item.params[0]));
+  const persistedPrices=priceInserts.flatMap(item=>JSON.parse(item.params[0]));
+  assert.deepEqual(persistedMarkets.map(item=>item.provider_market_id).sort(),["102","2","3","3","5","5"]);
+  assert.ok(persistedPrices.some(item=>item.line_value==="2.5"));
+  assert.ok(persistedPrices.some(item=>item.line_value==="2.75"));
+  assert.ok(persistedPrices.some(item=>item.line_value==="0.5"));
+  assert.ok(persistedPrices.some(item=>item.line_value==="-0.5"));
   assert.equal(statements.some(item=>/sportsbook_(?:internal_|settlement|ledger)/i.test(item.sql)),false);
 });
 
@@ -1367,7 +1369,7 @@ test("Regular v1 partial persistence upserts only returned events and skips date
   });
   const result=await persistRegularV1PartialSnapshot(events,"2026-12-11T02:31:20.000Z",{transaction});
   assert.deepEqual(result,{events:1,markets:6,prices:14});
-  assert.ok(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=$1")));
+  assert.ok(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=ANY($1::text[])")));
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets m SET is_active=FALSE FROM sportsbook_v2_events")),false);
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_prices p SET is_active=FALSE FROM sportsbook_v2_events")),false);
 });
