@@ -112,7 +112,7 @@ export function blendBaselineProbabilities({baselineSelections,modelSelections=[
   return blended.map(item=>({...item,fairProbability:item.fairProbability/total}));
 }
 export async function loadRegularV1Baseline(eventIds,options={}) {
-  const ids=[...new Set((Array.isArray(eventIds)?eventIds:[]).filter(v=>typeof v==="string"&&/^sr:sport_event:\\d+$/.test(v)))];
+  const ids=[...new Set((Array.isArray(eventIds)?eventIds:[]).filter(v=>typeof v==="string"&&/^sr:sport_event:\d+$/.test(v)))];
   if(!ids.length)return new Map();
   const regularMaxAgeMs=options.regularMaxAgeMs??78*60*60*1000;
   const result=await query(
