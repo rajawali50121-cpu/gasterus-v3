@@ -317,7 +317,8 @@ async function runCycle(config, client) {
         throw error;
       }
     }
-    const snapshot = await buildAggregateSnapshot(config,now);\n    const marketProbe = await runRegularMarketProbe(config,client);
+    const snapshot = await buildAggregateSnapshot(config,now);
+    const marketProbe = await runRegularMarketProbe(config,client);
     // Reset failures only after the date's PostgreSQL transaction and Redis date
     // cache have succeeded, and the aggregate HT snapshot has been published.
     for (const date of snapshot.dates) {
