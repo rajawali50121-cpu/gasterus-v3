@@ -233,7 +233,11 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
-  assert.ok(worker.includes("for(const market of selectMainSoccerMarkets(model.markets))"));
+  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets)"));
+  assert.ok(worker.includes("const baselineForMarket=market=>eventBaselines.find(item=>"));
+  assert.ok(worker.includes("item.marketCode===market.marketCode&&item.periodCode===market.periodCode"));
+  assert.ok(worker.includes("Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8"));
+  assert.ok(worker.includes("for(const market of mainMarkets)"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($1::int * interval '1 hour')"));
   const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
