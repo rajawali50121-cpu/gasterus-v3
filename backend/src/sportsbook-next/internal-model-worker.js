@@ -11,7 +11,7 @@ import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./inter
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
-import { buildMarketCleanupPlan } from "./market-cleanup.js";
+import { suspendStaleModelMarkets } from "./market-cleanup.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -344,45 +344,10 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     publishedEvents.add(eventId);
   }
 
-  const cleanupPlan=buildMarketCleanupPlan(marketTasks);
-  let suspendedMarkets=0,suspendedSelections=0;
-  if(!stopping&&cleanupPlan.eventIds.length){
-    const cleanup=await query(`
-      WITH expected_markets AS (
-        SELECT provider_event_id,market_code,period_code,line_value
-        FROM jsonb_to_recordset($2::jsonb) AS expected(
-          provider_event_id text,market_code text,period_code text,line_value numeric
-        )
-      ),
-      suspended_markets AS (
-        UPDATE sportsbook_internal_markets m
-        SET status='SUSPENDED',version=version+1,updated_at=now()
-        WHERE m.provider_event_id=ANY($1::text[])
-          AND m.odds_origin='MODEL'
-          AND m.status='ACTIVE'
-          AND NOT EXISTS (
-            SELECT 1 FROM expected_markets expected
-            WHERE expected.provider_event_id=m.provider_event_id
-              AND expected.market_code=m.market_code
-              AND expected.period_code=m.period_code
-              AND expected.line_value IS NOT DISTINCT FROM m.line_value
-          )
-        RETURNING id
-      ),
-      closed_selections AS (
-        UPDATE sportsbook_internal_selections s
-        SET status='CLOSED',version=version+1,updated_at=now()
-        WHERE s.market_id IN (SELECT id FROM suspended_markets)
-          AND s.status='ACTIVE'
-        RETURNING id
-      )
-      SELECT
-        (SELECT COUNT(*) FROM suspended_markets)::int AS suspended_markets,
-        (SELECT COUNT(*) FROM closed_selections)::int AS suspended_selections
-    `,[cleanupPlan.eventIds,JSON.stringify(cleanupPlan.expectedMarkets)]);
-    suspendedMarkets=Number(cleanup.rows[0]?.suspended_markets||0);
-    suspendedSelections=Number(cleanup.rows[0]?.suspended_selections||0);
-  }
+  const marketCleanup=stopping
+    ?{expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0}
+    :await suspendStaleModelMarkets(query,marketTasks);
+  const {expectedMainMarkets,suspendedMarkets,suspendedSelections}=marketCleanup;
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
@@ -391,7 +356,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     marketPreparationDurationMs,databasePublishDurationMs,
     durationMs:Date.now()-publishStartedAt,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
-    expectedMainMarkets:cleanupPlan.expectedMarkets.length,
+    expectedMainMarkets,
     suspendedMarkets,suspendedSelections,
     baselineModelBlendBps,
     pricingSource:baselineApplied>0
