@@ -10,7 +10,7 @@ import {
   normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
 import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
-import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
+import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import {
   shouldRefreshRegularV1Date,
   regularV1FailureBackoffMs,
@@ -1017,7 +1017,7 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===0 && error.limit===100 && error.pageEventCount===79 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
-      error.xmlProbe.uniqueCombinedEventCount===79
+      error.xmlProbe.uniqueCombinedEventCount===79 &&\n      Array.isArray(error.partialEvents) && error.partialEvents.length===79
   );
 });
 
@@ -1298,4 +1298,24 @@ test("Regular v1 totals and Asian Handicap require explicit supported quarter-li
   ];
   const events=normalizeRegularV1DailySchedule(value,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z");
   assert.equal(events[0].markets.length,0);
+});
+
+
+test("Regular v1 partial persistence upserts only returned events and skips date-scope reconciliation",async()=>{
+  const events=normalizeRegularV1DailySchedule(
+    expandedRegularV1Payload(),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const statements=[];
+  const transaction=async callback=>callback({
+    query:async(sql,params)=>{
+      statements.push({sql:String(sql),params});
+      if(String(sql).includes("to_regprocedure"))return {rows:[{available:false}],rowCount:1};
+      return {rows:[],rowCount:1};
+    }
+  });
+  const result=await persistRegularV1PartialSnapshot(events,"2026-12-11T02:31:20.000Z",{transaction});
+  assert.deepEqual(result,{events:1,markets:6,prices:14});
+  assert.ok(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=$1")));
+  assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets m SET is_active=FALSE FROM sportsbook_v2_events")),false);
+  assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_prices p SET is_active=FALSE FROM sportsbook_v2_events")),false);
 });
