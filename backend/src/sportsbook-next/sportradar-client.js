@@ -122,29 +122,47 @@ export function summarizeRegularV1DailyScheduleMarketCoverage(payload, requested
   const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
   const requestedMatch = String(requestedEventId || "").match(/^sr:(?:sport_event|match):(\d+)$/);
   const requestedNumericId = requestedMatch?.[1] ?? null;
-  const target = events.find(item => {
+  const marketCoverage = new Map();
+  let target = null;
+  for (const item of events) {
     const event = item?.sport_event ?? item;
     const match = String(event?.id || "").match(/^sr:(?:sport_event|match):(\d+)$/);
-    return requestedNumericId && match?.[1] === requestedNumericId;
-  }) ?? null;
+    if (requestedNumericId && match?.[1] === requestedNumericId) target = item;
+    const rawMarkets = item?.markets ?? item?.sport_event_markets?.markets ?? event?.markets ?? event?.market ?? [];
+    const markets = Array.isArray(rawMarkets) ? rawMarkets
+      : rawMarkets && typeof rawMarkets === "object" ? [rawMarkets] : [];
+    for (const market of markets) {
+      const marketId = market?.odds_type_id == null ? (market?.id == null ? null : String(market.id)) : String(market.odds_type_id);
+      const marketName = typeof market?.name === "string" ? market.name : null;
+      if (!marketId || !marketName) continue;
+      const key = marketId + "|" + marketName;
+      const itemCoverage = marketCoverage.get(key) ?? { marketId, marketName, eventCount:0, bookCount:0, outcomeCount:0 };
+      itemCoverage.eventCount += 1;
+      const books = Array.isArray(market?.books) ? market.books : [];
+      itemCoverage.bookCount += books.length;
+      itemCoverage.outcomeCount += books.reduce((sum,book)=>sum+(Array.isArray(book?.outcomes)?book.outcomes.length:0),0);
+      marketCoverage.set(key,itemCoverage);
+    }
+  }
   const event = target?.sport_event ?? target;
-  const rawMarkets = target?.markets ?? target?.sport_event_markets?.markets ?? event?.markets ?? event?.market ?? [];
-  const markets = Array.isArray(rawMarkets) ? rawMarkets
-    : rawMarkets && typeof rawMarkets === "object" ? [rawMarkets] : [];
+  const rawTargetMarkets = target?.markets ?? target?.sport_event_markets?.markets ?? event?.markets ?? event?.market ?? [];
+  const targetMarkets = Array.isArray(rawTargetMarkets) ? rawTargetMarkets
+    : rawTargetMarkets && typeof rawTargetMarkets === "object" ? [rawTargetMarkets] : [];
   return {
     eventCount:events.length,
     targetEventFound:Boolean(target),
     targetEventId:event?.id ?? null,
     scheduled:typeof event?.scheduled === "string" ? event.scheduled : null,
-    marketCount:markets.length,
-    markets:markets.map(market => ({
+    targetMarketCount:targetMarkets.length,
+    targetMarkets:targetMarkets.map(market => ({
       marketId:market?.odds_type_id == null ? (market?.id == null ? null : String(market.id)) : String(market.odds_type_id),
       marketName:market?.name ?? null,
       removed:market?.removed ?? false,
       bookCount:Array.isArray(market?.books) ? market.books.length : 0,
       outcomeCount:Array.isArray(market?.books)
         ? market.books.reduce((sum,book)=>sum+(Array.isArray(book?.outcomes)?book.outcomes.length:0),0) : 0
-    }))
+    })),
+    pageMarketCoverage:[...marketCoverage.values()].sort((a,b)=>Number(a.marketId)-Number(b.marketId)||a.marketName.localeCompare(b.marketName))
   };
 }
 
