@@ -1,5 +1,3 @@
-BEGIN;
-
 -- Pin the trusted object lookup path for application-owned public functions.
 -- Function bodies, trigger wiring and ledger rows are intentionally unchanged.
 ALTER FUNCTION public.activate_observed_regular_v1_ht_mappings()
@@ -23,4 +21,3 @@ ALTER FUNCTION public.prevent_provider_event_mutation()
 ALTER FUNCTION public.verify_ledger_transaction_balance()
   SET search_path = pg_catalog, public, pg_temp;
 
-COMMIT;
