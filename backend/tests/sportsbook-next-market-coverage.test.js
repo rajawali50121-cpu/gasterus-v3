@@ -63,3 +63,18 @@ test("unconfirmed, replaced or betstopped events are excluded from coverage",()=
   assert.equal(result.eligibleEvents,0);
   assert.equal(result.incompleteEvents,0);
 });
+
+
+test("a fresh alternate line is accepted after an older line expires",()=>{
+  const event=makeEvent();
+  event.markets.unshift({
+    ...event.markets[2],
+    lineValue:"-0.5",
+    oddsExpiresAt:new Date(now-1).toISOString(),
+    books:[{id:"GASTERUS",outcomes:[
+      {type:"home_handicap",bettable:false,oddsDecimal:2},
+      {type:"away_handicap",bettable:false,oddsDecimal:2}
+    ]}]
+  });
+  assert.equal(hasCompleteBettableMarketSet(event,now),true);
+});
