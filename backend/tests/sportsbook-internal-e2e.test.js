@@ -229,6 +229,7 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 
 test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
+  const cleanup = await read("../src/sportsbook-next/market-cleanup.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
@@ -256,8 +257,12 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
   assert.ok(worker.includes("fixtureBatchTruncated"));
-  assert.ok(worker.includes("status='SUSPENDED'"));
-  assert.ok(worker.includes("status='CLOSED'"));
+  assert.ok(worker.includes("suspendStaleModelMarkets(query,marketTasks)"));
+  assert.ok(cleanup.includes("status='SUSPENDED'"));
+  assert.ok(cleanup.includes("status='CLOSED'"));
+  assert.ok(cleanup.includes("expected.line_value IS NOT DISTINCT FROM m.line_value"));
+  assert.ok(!cleanup.includes("line_value=-0.5"));
+  assert.ok(!cleanup.includes("line_value=2.5"));
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
   const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
   assert.equal(markets.length, 6);
