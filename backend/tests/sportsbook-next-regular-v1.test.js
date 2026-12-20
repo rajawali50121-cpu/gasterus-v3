@@ -1282,3 +1282,20 @@ test("Regular v1 repository persists supported FT line markets without touching 
   assert.ok(priceInserts.some(item=>item.params[12]===-0.5));
   assert.equal(statements.some(item=>/sportsbook_(?:internal_|settlement|ledger)/i.test(item.sql)),false);
 });
+
+
+test("Regular v1 totals and Asian Handicap require explicit supported quarter-line values",()=>{
+  const value=structuredClone(payload);
+  value.sport_events[0].markets=[
+    {odds_type_id:3,name:"total",books:[{id:"missing-total",outcomes:[
+      {type:"over",odds_field_id:7,odds:"1.9"},
+      {type:"under",odds_field_id:8,odds:"1.9"}
+    ]}]},
+    {odds_type_id:5,name:"asian_handicap",books:[{id:"missing-handicap",outcomes:[
+      {type:"home",odds_field_id:14,odds:"1.9"},
+      {type:"away",odds_field_id:15,odds:"1.9"}
+    ]}]}
+  ];
+  const events=normalizeRegularV1DailySchedule(value,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z");
+  assert.equal(events[0].markets.length,0);
+});
