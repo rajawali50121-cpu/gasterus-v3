@@ -1,6 +1,6 @@
 import { normalizeSportEventId } from "./results.js";
 
-const OUTCOME_TYPES = new Set(["home", "draw", "away"]);
+const OUTCOME_TYPES = new Set(["home", "draw", "away", "over", "under"]);
 const MARKET_ID = 102;
 const MARKET_NAME = "1x2_half_time";
 const PROVIDER_PRODUCT = "oddscomparison-regular-v1";
@@ -23,122 +23,239 @@ function regularV1MarketArray(value) {
   throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
 }
 
+function formatRegularLine(value) {
+  const number=Number(value);
+  if(!Number.isFinite(number)||Math.abs(number)>20||
+     Math.abs(number*4-Math.round(number*4))>1e-8)return null;
+  return Number(number.toFixed(4)).toString();
+}
+function parseRegularLine(value) {
+  const formatted=formatRegularLine(value);
+  return formatted===null?null:Number(formatted);
+}
+function normalizedRegularOutcome(outcome,type,lineValue,lineKind) {
+  const fieldId=Number(outcome?.odds_field_id);
+  const odds=Number(outcome?.odds);
+  if(!Number.isSafeInteger(fieldId)||!Number.isFinite(odds)||odds<=1||odds>1000)return null;
+  const lineKey=lineValue===null||lineValue===undefined
+    ? "" : "|"+lineKind+"="+formatRegularLine(lineValue);
+  return {
+    id:String(fieldId),type,name:outcome?.name??type,
+    fieldId:String(fieldId),
+    selectionKey:"field:"+fieldId+"|"+type+lineKey,
+    oddsDecimal:odds,
+    openingOddsDecimal:outcome?.opening_odds==null||!Number.isFinite(Number(outcome.opening_odds))
+      ? null : Number(outcome.opening_odds),
+    line:lineValue===null||lineValue===undefined?null:Number(lineValue),
+    removed:false
+  };
+}
+function makeRegularMarket(market,definition,{lineValue=null,lineKind=null,books,feedGeneratedAt,fetchedAt,status}) {
+  const generatedAt=validTimestamp(feedGeneratedAt);
+  const updatedAt=validTimestamp(market.last_updated);
+  const lineText=lineValue===null?"":"|"+lineKind+"="+formatRegularLine(lineValue);
+  const specifiers=lineValue===null
+    ? (typeof market.specifiers==="string"?market.specifiers:"")
+    : lineKind+"="+formatRegularLine(lineValue);
+  return {
+    id:String(definition.id),
+    key:definition.key+lineText,
+    name:definition.name,
+    marketCode:definition.marketCode,
+    providerProduct:PROVIDER_PRODUCT,
+    periodCode:definition.periodCode,
+    providerMarketId:String(definition.id),
+    providerTimestampRequired:true,
+    providerGeneratedAt:generatedAt,
+    providerTimestampSource:"response.generated_at",
+    providerGeneratedAtInvalid:!generatedAt,
+    lastUpdated:updatedAt,
+    responseGeneratedAt:generatedAt,
+    live:status==="not_started"&&definition.startTimeConfirmed===true?false:true,
+    marketSnapshotAt:fetchedAt,
+    lineValue:lineValue===null?null:Number(lineValue),
+    specifiers,
+    books
+  };
+}
+function normalizeFixedRegularMarket(market,definition,context) {
+  if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
+  const books=market.books.flatMap(book=>{
+    if(!book?.id||isRemoved(book.removed))return [];
+    if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    const byType=new Map();
+    for(const outcome of book.outcomes){
+      if(isRemoved(outcome?.removed))continue;
+      const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
+      if(!definition.selectionTypes.includes(type)||byType.has(type))continue;
+      const normalized=normalizedRegularOutcome(outcome,type,null,null);
+      if(normalized)byType.set(type,normalized);
+    }
+    if(definition.selectionTypes.some(type=>!byType.has(type)))return [];
+    return [{id:book.id,name:book.name??null,removed:false,
+      outcomes:definition.selectionTypes.map(type=>byType.get(type))}];
+  });
+  return books.length?[makeRegularMarket(market,definition,{...context,books})]:[];
+}
+function normalizeTotalRegularMarket(market,definition,context) {
+  if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
+  const lineGroups=new Map();
+  for(const book of market.books){
+    if(!book?.id||isRemoved(book.removed))continue;
+    if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    const byLine=new Map();
+    for(const outcome of book.outcomes){
+      if(isRemoved(outcome?.removed))continue;
+      const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
+      if(!definition.selectionTypes.includes(type))continue;
+      const line=parseRegularLine(outcome.total??outcome.line);
+      if(line===null)continue;
+      const lineKey=formatRegularLine(line);
+      if(!byLine.has(lineKey))byLine.set(lineKey,new Map());
+      const byType=byLine.get(lineKey);
+      if(byType.has(type))continue;
+      const normalized=normalizedRegularOutcome(outcome,type,line,"total");
+      if(normalized)byType.set(type,normalized);
+    }
+    for(const [lineKey,byType] of byLine){
+      if(definition.selectionTypes.some(type=>!byType.has(type)))continue;
+      const lineValue=Number(lineKey);
+      if(!lineGroups.has(lineKey))lineGroups.set(lineKey,{lineValue,books:[]});
+      lineGroups.get(lineKey).books.push({
+        id:book.id,name:book.name??null,removed:false,
+        outcomes:definition.selectionTypes.map(type=>byType.get(type))
+      });
+    }
+  }
+  return [...lineGroups.values()].map(group=>makeRegularMarket(market,definition,{
+    ...context,lineValue:group.lineValue,lineKind:"total",books:group.books
+  }));
+}
+function normalizeAsianHandicapRegularMarket(market,definition,context) {
+  if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
+  const lineGroups=new Map();
+  for(const book of market.books){
+    if(!book?.id||isRemoved(book.removed))continue;
+    if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    const byAbsoluteLine=new Map();
+    for(const outcome of book.outcomes){
+      if(isRemoved(outcome?.removed))continue;
+      const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
+      if(!definition.selectionTypes.includes(type))continue;
+      const line=parseRegularLine(outcome.handicap??outcome.line);
+      if(line===null)continue;
+      const absoluteKey=formatRegularLine(Math.abs(line));
+      if(!byAbsoluteLine.has(absoluteKey))byAbsoluteLine.set(absoluteKey,new Map());
+      const byType=byAbsoluteLine.get(absoluteKey);
+      if(byType.has(type))continue;
+      byType.set(type,{outcome,line});
+    }
+    for(const pair of byAbsoluteLine.values()){
+      const home=pair.get("home"),away=pair.get("away");
+      if(!home||!away||Math.abs(home.line+away.line)>1e-8)continue;
+      const homeLine=home.line;
+      const marketLineKey=formatRegularLine(homeLine);
+      const homeNormalized=normalizedRegularOutcome(home.outcome,"home",home.line,"handicap");
+      const awayNormalized=normalizedRegularOutcome(away.outcome,"away",away.line,"handicap");
+      if(!homeNormalized||!awayNormalized)continue;
+      if(!lineGroups.has(marketLineKey))lineGroups.set(marketLineKey,{lineValue:homeLine,books:[]});
+      lineGroups.get(marketLineKey).books.push({
+        id:book.id,name:book.name??null,removed:false,
+        outcomes:[homeNormalized,awayNormalized]
+      });
+    }
+  }
+  return [...lineGroups.values()].map(group=>makeRegularMarket(market,definition,{
+    ...context,lineValue:group.lineValue,lineKind:"handicap",books:group.books
+  }));
+}
 function adaptRegularV1EventItem(item) {
   if (!item || typeof item !== "object" || Array.isArray(item)) {
     throw new Error("SPORTRADAR_REGULAR_V1_EVENT_SHAPE_INVALID");
   }
-  const hasWrappedMarkets = Object.hasOwn(item, "sport_event_markets");
-  if (hasWrappedMarkets && Object.hasOwn(item, "markets")) {
+  const event=item.sport_event??item;
+  const hasWrappedMarkets=Object.hasOwn(item,"sport_event_markets");
+  if(hasWrappedMarkets&&(Object.hasOwn(item,"markets")||Object.hasOwn(event,"markets"))) {
     throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
   }
   let marketValue;
-  if (hasWrappedMarkets) {
-    const wrapper = item.sport_event_markets;
-    if (!wrapper || typeof wrapper !== "object" || Array.isArray(wrapper) ||
-        !Object.hasOwn(wrapper, "markets")) {
+  if(hasWrappedMarkets){
+    const wrapper=item.sport_event_markets;
+    if(!wrapper||typeof wrapper!=="object"||Array.isArray(wrapper)||!Object.hasOwn(wrapper,"markets")){
       throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
     }
-    marketValue = wrapper.markets;
-  } else {
-    marketValue = item.markets;
+    marketValue=wrapper.markets;
+  }else{
+    marketValue=item.markets??event.markets??event.market;
   }
   return {
-    sport_event: item.sport_event ?? item,
-    sport_event_context: item.sport_event_context ?? null,
-    markets: regularV1MarketArray(marketValue)
+    sport_event:event,
+    sport_event_context:item.sport_event_context??event.sport_event_context??null,
+    markets:regularV1MarketArray(marketValue)
   };
 }
 
-function normalizeRegularV1Event(item, { sportId, date, feedGeneratedAt = null, fetchedAt }) {
-  const event = item?.sport_event ?? item;
-  if (!event || typeof event !== "object" || Array.isArray(event)) {
+function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetchedAt}) {
+  const event=item?.sport_event??item;
+  if(!event||typeof event!=="object"||Array.isArray(event)) {
     throw new Error("SPORTRADAR_REGULAR_V1_EVENT_SHAPE_INVALID");
   }
-  const eventId = normalizeSportEventId(event.id);
-  if (!eventId) throw new Error("SPORTRADAR_REGULAR_V1_EVENT_ID_INVALID");
-  const scheduled = typeof event.scheduled === "string" && Number.isFinite(Date.parse(event.scheduled))
+  const eventId=normalizeSportEventId(event.id);
+  if(!eventId)throw new Error("SPORTRADAR_REGULAR_V1_EVENT_ID_INVALID");
+  const scheduled=typeof event.scheduled==="string"&&Number.isFinite(Date.parse(event.scheduled))
     ? new Date(event.scheduled).toISOString() : null;
-  if (!scheduled) throw new Error("SPORTRADAR_REGULAR_V1_SCHEDULE_INVALID");
-  if (!Array.isArray(item.markets)) throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
+  if(!scheduled)throw new Error("SPORTRADAR_REGULAR_V1_SCHEDULE_INVALID");
+  if(!Array.isArray(item.markets))throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
 
-  const competitors = Array.isArray(event.competitors) ? event.competitors : [];
-  const home = competitors.find(value => value?.qualifier === "home");
-  const away = competitors.find(value => value?.qualifier === "away");
-  const context = item.sport_event_context ?? event.sport_event_context ?? {};
-  const competition = context.competition ?? item.competition ?? event.competition ?? null;
-  const tournament = event.tournament ?? item.tournament ?? null;
-  const category = context.category ?? item.category ?? event.category ?? null;
-  const competitionName = typeof competition?.name === "string" && competition.name.trim()
+  const competitors=Array.isArray(event.competitors)?event.competitors:[];
+  const home=competitors.find(value=>value?.qualifier==="home");
+  const away=competitors.find(value=>value?.qualifier==="away");
+  const context=item.sport_event_context??event.sport_event_context??{};
+  const competition=context.competition??item.competition??event.competition??null;
+  const tournament=event.tournament??item.tournament??null;
+  const category=context.category??item.category??event.category??null;
+  const competitionName=typeof competition?.name==="string"&&competition.name.trim()
     ? competition.name.trim()
-    : typeof tournament?.name === "string" && tournament.name.trim() ? tournament.name.trim() : null;
-  const categoryName = typeof category?.name === "string" && category.name.trim() ? category.name.trim() : null;
-  const competitionLabel = competitionName && categoryName &&
-    competitionName.toLocaleLowerCase() !== categoryName.toLocaleLowerCase()
-    ? `${categoryName} · ${competitionName}`
-    : competitionName ?? categoryName ?? "Kompetisi belum tersedia";
-  const status = typeof event.status === "string" ? event.status.toLowerCase() : "unknown";
-  const startTimeConfirmed = event.start_time_tbd === false;
-  const replacedBy = event.replaced_by == null ? null : normalizeSportEventId(event.replaced_by);
-  if (event.replaced_by != null && !replacedBy) {
-    throw new Error("SPORTRADAR_REGULAR_V1_REPLACED_BY_INVALID");
-  }
+    : typeof tournament?.name==="string"&&tournament.name.trim()?tournament.name.trim():null;
+  const categoryName=typeof category?.name==="string"&&category.name.trim()?category.name.trim():null;
+  const competitionLabel=competitionName&&categoryName&&
+    competitionName.toLocaleLowerCase()!==categoryName.toLocaleLowerCase()
+    ? categoryName+" · "+competitionName
+    : competitionName??categoryName??"Kompetisi belum tersedia";
+  const status=typeof event.status==="string"?event.status.toLowerCase():"unknown";
+  const startTimeConfirmed=event.start_time_tbd===false;
+  const replacedBy=event.replaced_by==null?null:normalizeSportEventId(event.replaced_by);
+  if(event.replaced_by!=null&&!replacedBy)throw new Error("SPORTRADAR_REGULAR_V1_REPLACED_BY_INVALID");
 
-  const markets = item.markets.filter(market =>
-    market?.odds_type_id === MARKET_ID && market?.name === MARKET_NAME && !isRemoved(market?.removed)
-  )
-    .map(market => {
-      if (!Array.isArray(market.books)) throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
-      const updatedAt = validTimestamp(market.last_updated);
-      const generatedAt = validTimestamp(feedGeneratedAt);
-      // Trial payloads may omit market.last_updated. Ticket-time freshness is
-      // bounded by response-level generated_at, never local receipt time.
-      const providerTimestamp = generatedAt;
-      const timestampInvalid = !generatedAt;
-      const books = market.books.flatMap(book => {
-        if (!book?.id || isRemoved(book.removed)) return [];
-        if (!Array.isArray(book.outcomes)) throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
-        const outcomes = [];
-        const seen = new Set();
-        for (const outcome of book.outcomes) {
-          if (isRemoved(outcome?.removed)) continue;
-          const type = typeof outcome?.type === "string" ? outcome.type.toLowerCase() : "";
-          const fieldId = Number(outcome?.odds_field_id);
-          const odds = Number(outcome?.odds);
-          if (!OUTCOME_TYPES.has(type) || !Number.isSafeInteger(fieldId) ||
-              !Number.isFinite(odds) || odds <= 1 || seen.has(type)) continue;
-          seen.add(type);
-          outcomes.push({
-            id: String(fieldId), type, name: outcome.name ?? type,
-            fieldId: String(fieldId),
-            selectionKey: "field:" + fieldId + "|" + type,
-            oddsDecimal: odds,
-            openingOddsDecimal: outcome.opening_odds == null || !Number.isFinite(Number(outcome.opening_odds))
-              ? null : Number(outcome.opening_odds),
-            line: null, removed: false
-          });
-        }
-        return seen.size === 3 ? [{ id:book.id, name:book.name ?? null, removed:false, outcomes }] : [];
-      });
-      return {
-        id: String(MARKET_ID), key: MARKET_KEY, name: MARKET_NAME,
-        providerProduct: PROVIDER_PRODUCT, periodCode:"HT", providerMarketId:String(MARKET_ID),
-        providerTimestampRequired:true, providerGeneratedAt:providerTimestamp,
-        providerTimestampSource:"response.generated_at",
-        providerGeneratedAtInvalid:timestampInvalid, lastUpdated:updatedAt,
-        responseGeneratedAt:generatedAt,
-        live: status === "not_started" && startTimeConfirmed ? false : true,
-        marketSnapshotAt:fetchedAt, specifiers:"", books
-      };
-    }).filter(market => market.books.length > 0);
+  const contextForMarket={feedGeneratedAt,fetchedAt,status};
+  const markets=item.markets.flatMap(market=>{
+    if(!market||isRemoved(market.removed))return [];
+    const marketId=String(market.odds_type_id??"");
+    const marketName=typeof market.name==="string"?market.name.toLowerCase():"";
+    const definition=({
+      "2":{id:"2",name:"3way",key:"regular-v1:2|3way",marketCode:"SOCCER_1X2_3WAY",
+        periodCode:"FT",selectionTypes:["home","draw","away"],startTimeConfirmed},
+      "3":{id:"3",name:"total",key:"regular-v1:3|total",marketCode:"SOCCER_TOTALS_2WAY",
+        periodCode:"FT",selectionTypes:["over","under"],startTimeConfirmed},
+      "5":{id:"5",name:"asian_handicap",key:"regular-v1:5|asian_handicap",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
+        periodCode:"FT",selectionTypes:["home","away"],startTimeConfirmed},
+      "102":{id:"102",name:"1x2_half_time",key:MARKET_KEY,marketCode:"SOCCER_1X2_3WAY",
+        periodCode:"HT",selectionTypes:["home","draw","away"],startTimeConfirmed}
+    })[marketId];
+    if(!definition||marketName!==definition.name)return [];
+    if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
+    if(marketId==="3")return normalizeTotalRegularMarket(market,definition,contextForMarket);
+    if(marketId==="5")return normalizeAsianHandicapRegularMarket(market,definition,contextForMarket);
+    return normalizeFixedRegularMarket(market,definition,contextForMarket);
+  }).filter(market=>market.books.length>0);
 
   return {
-    id:eventId, sportId,
-    competitionId:competition?.id ?? tournament?.id ?? null, competition:competitionLabel,
-    scheduled, status, startTimeConfirmed,
-    replacedBy,
-    home:home?.name ?? null, away:away?.name ?? null,
-    marketFeedDate:date, marketSnapshotAt:fetchedAt,
-    feedGeneratedAt:validTimestamp(feedGeneratedAt), providerProduct:PROVIDER_PRODUCT, markets
+    id:eventId,sportId,
+    competitionId:competition?.id??tournament?.id??null,competition:competitionLabel,
+    scheduled,status,startTimeConfirmed,replacedBy,
+    home:home?.name??null,away:away?.name??null,
+    marketFeedDate:date,marketSnapshotAt:fetchedAt,
+    feedGeneratedAt:validTimestamp(feedGeneratedAt),providerProduct:PROVIDER_PRODUCT,markets
   };
 }
 
