@@ -35,17 +35,16 @@ export function hasCompleteBettableMarketSet(event, now = Date.now()) {
   if (!["not_started","scheduled"].includes(status) || !Number.isFinite(scheduledAt) ||
       scheduledAt <= now + 5 * 60_000) return false;
 
-  return REQUIRED_MARKETS.every(requirement => {
-    const market = (event.markets || []).find(item =>
-      item.marketCode === requirement.marketCode &&
-      item.periodCode === requirement.periodCode &&
-      item.isActive === true &&
-      Date.parse(String(item.oddsExpiresAt || "")) > now
-    );
-    return Boolean(market) &&
+  return REQUIRED_MARKETS.every(requirement =>
+    (event.markets || []).some(market =>
+      market.marketCode === requirement.marketCode &&
+      market.periodCode === requirement.periodCode &&
+      market.isActive === true &&
+      Date.parse(String(market.oddsExpiresAt || "")) > now &&
       validMarketLine(market, requirement.lineType) &&
-      hasRequiredOutcomes(market, requirement.outcomes);
-  });
+      hasRequiredOutcomes(market, requirement.outcomes)
+    )
+  );
 }
 
 export function filterCompleteBettableEvents(events, {now = Date.now()} = {}) {
