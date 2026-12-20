@@ -199,6 +199,16 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     // The model cleanup must preserve the six dynamic FT/HT market identities.
     // In particular, it must not replace dynamic AH/total lines with hardcoded
     // -0.5 and 2.5 defaults.
+    const cleanupEventId=`sr:sport_event:${Date.now()}9004`;
+    const cleanupScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    eventIds.push(cleanupEventId);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Cleanup Home','Cleanup Away',now(),$3::jsonb)`,
+      [cleanupEventId,cleanupScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
     const cleanupExpectedMarkets=[
       {marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",lineValue:null,selections:[
         {selectionCode:"HOME",fairProbability:0.5},
@@ -229,20 +239,16 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     ];
     const cleanupTasks=[];
     for(const market of cleanupExpectedMarkets){
-      if(market.marketCode==="SOCCER_1X2_3WAY"&&market.periodCode==="FT") {
-        cleanupTasks.push({eventId:internalEventId,market});
-        continue;
-      }
       await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
         input:{
-          providerEventId:internalEventId,marketCode:market.marketCode,
+          providerEventId:cleanupEventId,marketCode:market.marketCode,
           periodCode:market.periodCode,lineValue:market.lineValue,
           marginBps:500,expirySeconds:300,oddsOrigin:"MODEL",
           selections:market.selections
         }
       });
-      cleanupTasks.push({eventId:internalEventId,market});
+      cleanupTasks.push({eventId:cleanupEventId,market});
     }
     for(const market of [
       {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5,
@@ -253,7 +259,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
         input:{
-          providerEventId:internalEventId,marketCode:market.marketCode,
+          providerEventId:cleanupEventId,marketCode:market.marketCode,
           periodCode:market.periodCode,lineValue:market.lineValue,
           marginBps:500,expirySeconds:300,oddsOrigin:"MODEL",
           selections:market.selections
@@ -267,14 +273,13 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const cleanupRows=await pool.query(
       `SELECT market_code,period_code,line_value::text AS line_value,status
        FROM sportsbook_internal_markets WHERE provider_event_id=$1 AND odds_origin='MODEL'`,
-      [internalEventId]
+      [cleanupEventId]
     );
-    for(const market of cleanupExpectedMarkets.filter(item=>!(
-      item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="FT"
-    ))){
+    for(const market of cleanupExpectedMarkets){
       const row=cleanupRows.rows.find(item=>item.market_code===market.marketCode&&
         item.period_code===market.periodCode&&
-        Number(item.line_value??0)===Number(market.lineValue??0));
+        (item.line_value==null?market.lineValue==null:
+          Math.abs(Number(item.line_value)-Number(market.lineValue))<1e-8));
       assert.equal(row?.status,"ACTIVE",JSON.stringify({market,row}));
     }
     assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_ASIAN_HANDICAP_2WAY"&&Number(item.line_value)===-0.5)?.status,"SUSPENDED");
