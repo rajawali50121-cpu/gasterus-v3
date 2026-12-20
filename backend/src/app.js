@@ -629,7 +629,7 @@ function corsHeaders(req){
     'access-control-max-age': '600',
   };
 }
-export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){
+export function createApp(){return createServer(async(req,res)=>{securityHeaders(res);const originalWriteHead=res.writeHead;res.writeHead=function(statusCode,statusMessage,headers){if(req.ownerSessionRefreshCookie&&!res.hasHeader('set-cookie'))res.setHeader('set-cookie',req.ownerSessionRefreshCookie);return originalWriteHead.call(this,statusCode,statusMessage,headers);};const cors=corsHeaders(req);if(req.method==='OPTIONS'&&cors){res.writeHead(204,{...cors,'content-length':'0'});res.end();return;}if(cors){for(const[key,value]of Object.entries(cors))res.setHeader(key,value);}wrapGzip(req,res);const began=performance.now();metrics.requests++;const url=new URL(req.url||'/','http://internal');const match=matchRoute(req.method||'GET',url.pathname);if(!match){
   if(url.pathname.startsWith('/api/owner/')){
     logger.warn('OWNER route not registered for request',{
       method:String(req.method||'GET'),
