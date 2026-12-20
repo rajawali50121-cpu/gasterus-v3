@@ -1134,3 +1134,24 @@ test("Regular v1 market probe shape errors expose keys but never provider values
       && !JSON.stringify(error).includes("not-for-logs")
   );
 });
+
+
+test("Regular v1 market probe reads markets nested inside the sport_event envelope", () => {
+  const summary=summarizeRegularV1MarketProbe({
+    generated_at:"2026-12-20T10:00:00Z",
+    schema:"regular-v1",
+    sport_event:{
+      id:"sr:match:73576792",
+      status:"not_started",
+      markets:[
+        {odds_type_id:2,name:"3way",books:[{id:"sr:book:1",outcomes:[
+          {type:"home",name:"Home",odds_field_id:1,odds:2.1}
+        ]}]},
+        {odds_type_id:3,name:"total",specifiers:"total=2.5",books:[]},
+        {odds_type_id:5,name:"asian_handicap",specifiers:"hcp=-0.5",books:[]}
+      ]
+    }
+  },"sr:sport_event:73576792");
+  assert.equal(summary.eventId,"sr:match:73576792");
+  assert.deepEqual(summary.markets.map(item=>item.marketId),["2","3","5"]);
+});
