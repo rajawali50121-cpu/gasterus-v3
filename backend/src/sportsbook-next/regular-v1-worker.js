@@ -224,8 +224,8 @@ async function runRegularMarketProbe(config, client) {
   if (client.calls.length >= config.maxCallsPerCycle) {
     return { enabled:true, deferred:"cycle_call_cap_reached", eventId };
   }
-  const markerKey = "sportsbook:regular-v1:market-probe-once:v1:" + eventId;
-  const resultKey = "sportsbook:regular-v1:market-probe-result:v1:" + eventId;
+  const markerKey = "sportsbook:regular-v1:market-probe-once:v2:" + eventId;
+  const resultKey = "sportsbook:regular-v1:market-probe-result:v2:" + eventId;
   const claimed = await redis.set(markerKey, JSON.stringify({
     state:"claimed", claimedAt:new Date().toISOString()
   }), { NX:true, EX:30*24*60*60 });
@@ -234,7 +234,7 @@ async function runRegularMarketProbe(config, client) {
     // This read-only provider request passes through the same Redis-backed
     // 1 QPS limiter and rolling quota reservation as every other Regular v1 call.
     const response = await client.getRegularSportEventMarkets(eventId);
-    const summary = summarizeRegularV1MarketProbe(response.body);
+    const summary = summarizeRegularV1MarketProbe(response.body,eventId);
     const result = {
       state:"complete", eventId, completedAt:new Date().toISOString(),
       httpStatus:200, summary
@@ -248,7 +248,7 @@ async function runRegularMarketProbe(config, client) {
   } catch (error) {
     const result = {
       state:"failed", eventId, completedAt:new Date().toISOString(),
-      errorCode:String(error?.code || "REGULAR_V1_MARKET_PROBE_FAILED").slice(0,100)
+      errorCode:String(error?.code || "REGULAR_V1_MARKET_PROBE_FAILED").slice(0,100),\n      errorDetails:error?.topLevelKeys ? { topLevelKeys:error.topLevelKeys, objectKeys:error.objectKeys, arrayCounts:error.arrayCounts } : null
     };
     await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 }).catch(()=>{});
     await redis.set(markerKey, JSON.stringify({
