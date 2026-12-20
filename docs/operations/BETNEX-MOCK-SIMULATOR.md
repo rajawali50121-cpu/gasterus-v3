@@ -21,9 +21,9 @@ Use only a disposable casino test member and isolated staging/development databa
 
 All routes are under the existing member proxy boundary:
 
-- `GET /api/member/casino/mock/providers`
-- `GET /api/member/casino/mock/games?provider=SPRIBE`
-- `POST /api/member/casino/mock/launch`
+- `GET /api/member/casino/mock/casino/getallproviders`
+- `GET /api/member/casino/mock/casino/getallgamesandprovider?provider=SPRIBE`
+- `POST /api/member/casino/mock/casino/getgameurl`
 - `GET /api/member/casino/mock/play?...`
 - `GET /api/member/casino/mock/simulator.js`
 - `POST /api/member/casino/mock/callback`
