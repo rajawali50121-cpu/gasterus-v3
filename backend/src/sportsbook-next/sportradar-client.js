@@ -24,7 +24,7 @@ export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) 
     : root.sport_event_market && typeof root.sport_event_market === "object"
       ? root.sport_event_market : null;
   const event = root.sport_event ?? wrapper?.sport_event ?? null;
-  const rawMarkets = root.markets ?? root.market ?? wrapper?.markets ?? wrapper?.market ?? null;
+  const rawMarkets = root.markets ?? root.market ?? wrapper?.markets ?? wrapper?.market ?? event?.markets ?? event?.market ?? null;
   const markets = Array.isArray(rawMarkets)
     ? rawMarkets
     : rawMarkets && typeof rawMarkets === "object" ? [rawMarkets] : null;
