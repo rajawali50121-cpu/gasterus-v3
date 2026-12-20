@@ -7,6 +7,8 @@ const ownerJs = readFileSync(new URL('../../admin/public/owner-v2.js', import.me
 const loginJs = readFileSync(new URL('../../admin/public/login.js', import.meta.url), 'utf8');
 const ownerHtml = readFileSync(new URL('../../admin/public/owner-v2.html', import.meta.url), 'utf8');
 const loginHtml = readFileSync(new URL('../../admin/public/index.html', import.meta.url), 'utf8');
+const authJs = readFileSync(new URL('../src/auth.js', import.meta.url), 'utf8');
+const appJs = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
 
 test('OWNER login and panel use the same protected API prefix', () => {
   assert.match(loginJs, /const OWNER_API=['"]\/admin-api\/owner['"]/);
@@ -36,6 +38,13 @@ test('dashboard validates OWNER session and API requests remain bounded', () => 
   assert.match(ownerJs, /x\?\.user\?\.roles\?\.includes\('OWNER'\)/);
   assert.match(ownerJs, /OWNER SESSION VERIFIED · MEMUAT DATA/);
   assert.match(ownerHtml, /id="sessionStatus"/);
+});
+
+test('OWNER sliding idle timeout refreshes the browser cookie with Redis TTL', () => {
+  assert.match(authJs, /request\.ownerSessionRefreshCookie=sessionCookie\('OWNER',token,config\.ownerSessionTtl\)/);
+  assert.match(authJs, /redis\.expire\(key,config\.ownerSessionTtl\)/);
+  assert.match(appJs, /req\.ownerSessionRefreshCookie&&!res\.hasHeader\('set-cookie'\)/);
+  assert.match(appJs, /res\.setHeader\('set-cookie',req\.ownerSessionRefreshCookie\)/);
 });
 
 test('admin login and dashboard scripts remain valid JavaScript', () => {
