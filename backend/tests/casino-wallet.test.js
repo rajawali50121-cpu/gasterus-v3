@@ -18,6 +18,8 @@ Object.assign(process.env, {
 
   BETNEX_API_KEY: 'test-betnex-direct-key',
   BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
+  BETNEX_MOCK_ENABLED: 'true',
+  BETNEX_MOCK_CALLBACK_KEY: 'test-betnex-mock-callback-key',
   BETNEX_CALLBACK_FRACTIONAL_POLICY: 'reject',
   BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
   BETNEX_REAL_MONEY_ENABLED: 'true'
@@ -490,6 +492,34 @@ test('callback route catches wrong or missing internal proxy secrets and respond
   assert.match(callbackRoute, /handle:false,money:0/);
 });
 
+
+test('Betnex mock callback reuses the wallet ledger core and is idempotent per round serial', async () => {
+  const store = fakeStore(2000);
+  const payload = callback({ api_key: 'test-betnex-mock-callback-key', serial_number: 'mock-serial-001', bet_amount: 100 });
+  const first = await wallet.processBetnexMockCallback(payload, store);
+  const retry = await wallet.processBetnexMockCallback(payload, store);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.handle, true);
+  assert.equal(first.body.money, 1900);
+  assert.equal(retry.body.handle, true);
+  assert.equal(retry.body.money, 1900);
+  assert.equal(store.state.account.current_balance, 1900);
+  assert.equal(store.state.transfers.length, 1);
+});
+
+test('same Betnex mock serial is accepted again in a different game round', async () => {
+  const store = fakeStore(2000);
+  const first = await wallet.processBetnexMockCallback(callback({
+    api_key: 'test-betnex-mock-callback-key', serial_number: 'mock-round-serial', game_round: 'mock-round-1', bet_amount: 100
+  }), store);
+  const second = await wallet.processBetnexMockCallback(callback({
+    api_key: 'test-betnex-mock-callback-key', serial_number: 'mock-round-serial', game_round: 'mock-round-2', bet_amount: 100
+  }), store);
+  assert.equal(first.body.money, 1900);
+  assert.equal(second.body.money, 1800);
+  assert.equal(store.state.transfers.length, 2);
+});
+
 test('production config refuses startup when database, redis, or required secrets are absent', () => {
   const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const baseEnv = { PATH: process.env.PATH || '', NODE_ENV: 'production' };
@@ -531,4 +561,19 @@ test('migration 042 scopes callback serial uniqueness by member, game, round, an
   assert.match(migration, /array_agg\(attribute\.attname::text ORDER BY attribute\.attname::text\)/);
   assert.match(migration, /processed_serials/);
   assert.match(migration, /game_mapping_status/);
+});
+
+test('Betnex mock is disabled in production even when the enable flag is true', () => {
+  const backendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const env = {
+    PATH: process.env.PATH || '', NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://test:test@localhost/db', REDIS_URL: 'redis://localhost:6379',
+    MEMBER_PROXY_SECRET: 'm'.repeat(48), ADMIN_PROXY_SECRET: 'a'.repeat(48), OPS_INTERNAL_SECRET: 'o'.repeat(48),
+    SESSION_HMAC_KEY: 's'.repeat(48), API_KEY_PEPPER: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
+    BETNEX_MOCK_ENABLED: 'true', BETNEX_MOCK_CALLBACK_KEY: 'production-must-not-enable-mock'
+  };
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');process.stdout.write(String(config.betnexMockEnabled))"], { cwd: backendDir, env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'false');
 });
