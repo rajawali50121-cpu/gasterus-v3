@@ -542,7 +542,11 @@ test("Regular v1 diagnostics count HT markets and complete outcomes without reco
     htMarketCount:1,
     htBookCount:1,
     htCompleteBookCount:1,
-    htOutcomeCounts:{home:1,draw:1,away:1}
+    htOutcomeCounts:{home:1,draw:1,away:1},
+    marketCoverage:[{
+      marketId:"102",marketName:"1x2_half_time",eventCount:1,marketCount:1,
+      bookCount:1,outcomeCount:3
+    }]
   });
 });
 
