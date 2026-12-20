@@ -495,7 +495,7 @@ test('callback route catches wrong or missing internal proxy secrets and respond
 
 test('Betnex mock callback reuses the wallet ledger core and is idempotent per round serial', async () => {
   const store = fakeStore(2000);
-  const payload = callback({ api_key: 'test-betnex-mock-callback-key', serial_number: 'mock-serial-001', bet_amount: 100 });
+  const payload = callback({ api_key: 'test-betnex-mock-callback-key-2026', serial_number: 'mock-serial-001', bet_amount: 100 });
   const first = await wallet.processBetnexMockCallback(payload, store);
   const retry = await wallet.processBetnexMockCallback(payload, store);
   assert.equal(first.status, 200);
@@ -510,10 +510,10 @@ test('Betnex mock callback reuses the wallet ledger core and is idempotent per r
 test('same Betnex mock serial is accepted again in a different game round', async () => {
   const store = fakeStore(2000);
   const first = await wallet.processBetnexMockCallback(callback({
-    api_key: 'test-betnex-mock-callback-key', serial_number: 'mock-round-serial', game_round: 'mock-round-1', bet_amount: 100
+    api_key: 'test-betnex-mock-callback-key-2026', serial_number: 'mock-round-serial', game_round: 'mock-round-1', bet_amount: 100
   }), store);
   const second = await wallet.processBetnexMockCallback(callback({
-    api_key: 'test-betnex-mock-callback-key', serial_number: 'mock-round-serial', game_round: 'mock-round-2', bet_amount: 100
+    api_key: 'test-betnex-mock-callback-key-2026', serial_number: 'mock-round-serial', game_round: 'mock-round-2', bet_amount: 100
   }), store);
   assert.equal(first.body.money, 1900);
   assert.equal(second.body.money, 1800);
