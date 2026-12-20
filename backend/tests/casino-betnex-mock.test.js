@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { betnexMockGames, betnexMockProviders, BETNEX_MOCK_HTML, BETNEX_MOCK_CLIENT_JS } from '../src/betnex-mock-simulator.js';
+import { betnexMockGames, betnexMockProviders, BETNEX_MOCK_HTML, BETNEX_MOCK_CLIENT_JS, createBetnexMockLaunchToken, verifyBetnexMockLaunchToken } from '../src/betnex-mock-simulator.js';
 test('Betnex mock provider and game catalog are deterministic and isolated', () => {
   assert.deepEqual(betnexMockProviders().map(item => item.code), ['SPRIBE','PGSOFT','PRAGMATIC','EVOLUTION']);
   const games = betnexMockGames('pgsoft');
@@ -15,4 +15,14 @@ test('simulator client retries the exact previous serial and sends refund as a n
   assert.match(BETNEX_MOCK_CLIENT_JS, /serial_number:newId\('SERIAL'\)/);
   assert.match(BETNEX_MOCK_CLIENT_JS, /post\(lastPayload\)/);
   assert.match(BETNEX_MOCK_CLIENT_JS, /send\(-100,0\)/);
+});
+
+test('mock launch token is member-bound, signed and expires after 60 seconds', () => {
+  const secret = 'mock-only-test-secret';
+  const token = createBetnexMockLaunchToken('member-a', 'SPRIBE_DEMO', 'SPRIBE', secret, 1000);
+  const valid = verifyBetnexMockLaunchToken(token, 'member-a', secret, 60999);
+  assert.equal(valid.gameId, 'SPRIBE_DEMO');
+  assert.equal(verifyBetnexMockLaunchToken(token, 'member-b', secret, 2000), null);
+  assert.equal(verifyBetnexMockLaunchToken(token, 'member-a', 'wrong-secret', 2000), null);
+  assert.equal(verifyBetnexMockLaunchToken(token, 'member-a', secret, 61001), null);
 });
