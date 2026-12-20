@@ -226,7 +226,6 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       }
       marketTasks.push({eventId:event.provider_event_id,market:{...market,selections}});
     }
-    }
   }
 
   // The shared Supabase session pool is intentionally capped at two connections.
