@@ -77,45 +77,56 @@ export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) 
 }
 
 export function summarizeRegularV1MarketCoverage(payload) {
-  const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
-  const outcomeCounts = { home:0, draw:0, away:0 };
-  let htEventCount = 0;
-  let htMarketCount = 0;
-  let htBookCount = 0;
-  let htCompleteBookCount = 0;
-
-  for (const event of events) {
-    const markets = Array.isArray(event?.markets) ? event.markets : [];
-    let hasHtMarket = false;
-    for (const market of markets) {
-      if (Number(market?.odds_type_id) !== 102 ||
-          market?.name !== "1x2_half_time" ||
-          market?.removed === true ||
-          String(market?.removed || "").trim().toLowerCase() === "true") continue;
-      hasHtMarket = true;
-      htMarketCount += 1;
-      for (const book of Array.isArray(market.books) ? market.books : []) {
-        if (!book || book.removed === true ||
-            String(book.removed || "").trim().toLowerCase() === "true") continue;
-        htBookCount += 1;
-        const validOutcomes = new Set();
-        for (const outcome of Array.isArray(book.outcomes) ? book.outcomes : []) {
-          if (!outcome || outcome.removed === true ||
-              String(outcome.removed || "").trim().toLowerCase() === "true" ||
-              !Number.isFinite(Number(outcome.odds)) || Number(outcome.odds) <= 1) continue;
-          const type = String(outcome.type || "").toLowerCase();
-          if (Object.hasOwn(outcomeCounts, type)) {
-            outcomeCounts[type] += 1;
-            validOutcomes.add(type);
-          }
+  const events=Array.isArray(payload?.sport_events)?payload.sport_events:[];
+  const outcomeCounts={home:0,draw:0,away:0};
+  const coverage=new Map();
+  let htEventCount=0,htMarketCount=0,htBookCount=0,htCompleteBookCount=0;
+  for(const item of events){
+    const event=item?.sport_event??item;
+    const rawMarkets=item?.markets??item?.sport_event_markets?.markets??event?.markets??event?.market??[];
+    const markets=Array.isArray(rawMarkets)?rawMarkets:
+      rawMarkets&&typeof rawMarkets==="object"?[rawMarkets]:[];
+    let hasHtMarket=false;
+    const eventCoverageKeys=new Set();
+    for(const market of markets){
+      if(!market||market.removed===true||String(market.removed||"").trim().toLowerCase()==="true")continue;
+      const marketId=market.odds_type_id==null?"":String(market.odds_type_id);
+      const marketName=typeof market.name==="string"?market.name:"";
+      if(!marketId||!marketName)continue;
+      const key=marketId+"|"+marketName;
+      const books=Array.isArray(market.books)?market.books:[];
+      if(!coverage.has(key))coverage.set(key,{marketId,marketName,eventCount:0,marketCount:0,bookCount:0,outcomeCount:0});
+      const itemCoverage=coverage.get(key);
+      if(!eventCoverageKeys.has(key)){itemCoverage.eventCount+=1;eventCoverageKeys.add(key);}
+      itemCoverage.marketCount+=1;
+      itemCoverage.bookCount+=books.filter(book=>book&&!isRemovedProviderValue(book.removed)).length;
+      itemCoverage.outcomeCount+=books.reduce((sum,book)=>sum+(Array.isArray(book?.outcomes)
+        ?book.outcomes.filter(outcome=>outcome&&!isRemovedProviderValue(outcome.removed)).length:0),0);
+      if(marketId!=="102"||marketName!=="1x2_half_time")continue;
+      hasHtMarket=true;htMarketCount+=1;
+      for(const book of books){
+        if(!book||isRemovedProviderValue(book.removed))continue;
+        htBookCount+=1;
+        const validOutcomes=new Set();
+        for(const outcome of Array.isArray(book.outcomes)?book.outcomes:[]){
+          if(!outcome||isRemovedProviderValue(outcome.removed)||
+             !Number.isFinite(Number(outcome.odds))||Number(outcome.odds)<=1)continue;
+          const type=String(outcome.type||"").toLowerCase();
+          if(Object.hasOwn(outcomeCounts,type)){outcomeCounts[type]+=1;validOutcomes.add(type);}
         }
-        if (validOutcomes.size === 3) htCompleteBookCount += 1;
+        if(validOutcomes.size===3)htCompleteBookCount+=1;
       }
     }
-    if (hasHtMarket) htEventCount += 1;
+    if(hasHtMarket)htEventCount+=1;
   }
-
-  return { eventCount:events.length, htEventCount, htMarketCount, htBookCount, htCompleteBookCount, htOutcomeCounts:outcomeCounts };
+  return {
+    eventCount:events.length,htEventCount,htMarketCount,htBookCount,htCompleteBookCount,
+    htOutcomeCounts:outcomeCounts,
+    marketCoverage:[...coverage.values()].sort((a,b)=>Number(a.marketId)-Number(b.marketId)||a.marketName.localeCompare(b.marketName))
+  };
+}
+function isRemovedProviderValue(value) {
+  return value===true||(typeof value==="string"&&value.trim().toLowerCase()==="true");
 }
 
 export function summarizeRegularV1DailyScheduleMarketCoverage(payload, requestedEventId) {
