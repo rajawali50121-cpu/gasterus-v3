@@ -53,7 +53,7 @@ export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=78*60*
     if(!Number.isFinite(timestamp)||timestamp>now+60_000||now-timestamp>regularMaxAgeMs)continue;
     const code=selectionCode(identity.marketCode,row.outcome_type);if(!code)continue;
     const lineValue=identity.lineRequired?parseNumber(row.market_line_value):null;
-    if(identity.lineRequired&&(!Number.isFinite(lineValue)||Math.abs(lineValue)>20||
+    if(identity.lineRequired&&(!Number.isFinite(lineValue)||Math.abs(lineValue)>4||
        Math.abs(lineValue*4-Math.round(lineValue*4))>1e-8))continue;
     const odds=parseNumber(row.odds_decimal);if(!Number.isFinite(odds)||odds<=1||odds>1000)continue;
     const key=[row.provider_event_id,identity.marketCode,identity.periodCode,
