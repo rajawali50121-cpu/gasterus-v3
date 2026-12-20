@@ -195,30 +195,37 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
     const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
-    const htOneXTwoBaseline=eventBaselines.find(item=>
-      item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="HT"&&item.lineValue===null
+    const mainMarkets=selectMainSoccerMarkets(model.markets);
+    const baselineForMarket=market=>eventBaselines.find(item=>
+      item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&(
+        market.lineValue==null
+          ? item.lineValue==null
+          : item.lineValue!=null&&Number.isFinite(Number(item.lineValue))&&
+            Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8
+      )
     );
-    if(ratings.homeMatches<3&&ratings.awayMatches<3&&!htOneXTwoBaseline){
+    const hasMarketSpecificBaseline=mainMarkets.some(market=>Boolean(baselineForMarket(market)));
+    if(ratings.homeMatches<3&&ratings.awayMatches<3&&!hasMarketSpecificBaseline){
       coldStartShadowFixtures++;
     }
-    for(const market of selectMainSoccerMarkets(model.markets)){
+    for(const market of mainMarkets){
+      const baseline=baselineForMarket(market);
       let selections=market.selections;
-      if(market.marketCode==="SOCCER_1X2_3WAY"&&market.periodCode==="HT"){
-        if(htOneXTwoBaseline){
-          selections=blendBaselineProbabilities({
-            baselineSelections:htOneXTwoBaseline.selections,
-            modelSelections:market.selections,
-            modelBlendBps:baselineModelBlendBps
-          }).map(item=>({
-            selectionCode:item.selectionCode,
-            fairProbability:item.fairProbability
-          }));
-          baselineApplied++;
-        }else{
-          baselineMissing++;
-        }
+      if(baseline){
+        selections=blendBaselineProbabilities({
+          baselineSelections:baseline.selections,
+          modelSelections:market.selections,
+          modelBlendBps:baselineModelBlendBps
+        }).map(item=>({
+          selectionCode:item.selectionCode,
+          fairProbability:item.fairProbability
+        }));
+        baselineApplied++;
+      }else{
+        baselineMissing++;
       }
       marketTasks.push({eventId:event.provider_event_id,market:{...market,selections}});
+    }
     }
   }
 
