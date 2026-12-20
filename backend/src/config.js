@@ -24,6 +24,7 @@ const rapidApiKey = optionalSecret('RAPIDAPI_CASINO_KEY') || optionalSecret('RAP
 const betnexApiKey = optionalSecret('BETNEX_API_KEY');
 const betnexCallbackKey = optionalSecret('BETNEX_CALLBACK_KEY') || betnexApiKey;
 const betnexProtocolVerified = bool('BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED', false);
+const betnexMockCallbackKey = optionalSecret('BETNEX_MOCK_CALLBACK_KEY');
 
 
 export const config = Object.freeze({
@@ -143,8 +144,8 @@ export const config = Object.freeze({
   betnexApiKey,
   betnexCallbackKey,
   betnexProtocolVerified,
-  betnexMockCallbackKey: optionalSecret('BETNEX_MOCK_CALLBACK_KEY'),
-  betnexMockEnabled: bool('BETNEX_MOCK_ENABLED', false) && process.env.NODE_ENV !== 'production' && (!isRailwayRuntime || String(process.env.RAILWAY_ENVIRONMENT_NAME || '').trim().toLowerCase() === 'staging'),
+  betnexMockCallbackKey,
+  betnexMockEnabled: bool('BETNEX_MOCK_ENABLED', false) && betnexMockCallbackKey.length >= 32 && process.env.NODE_ENV !== 'production' && (!isRailwayRuntime || String(process.env.RAILWAY_ENVIRONMENT_NAME || '').trim().toLowerCase() === 'staging'),
   betnexRealMoneyEnabled: bool('BETNEX_REAL_MONEY_ENABLED', false) && betnexProtocolVerified
 });
 
