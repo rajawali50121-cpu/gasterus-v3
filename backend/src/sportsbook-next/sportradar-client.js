@@ -17,21 +17,36 @@ function safeProviderMessage(body, apiKey) {
   return message.slice(0, 240) || null;
 }
 
-export function summarizeRegularV1MarketProbe(payload) {
-  const event = payload?.sport_event ?? payload?.sport_event_markets?.sport_event ?? null;
-  const markets = Array.isArray(payload?.markets) ? payload.markets
-    : Array.isArray(payload?.sport_event_markets?.markets) ? payload.sport_event_markets.markets : null;
-  if (!event || !Array.isArray(markets)) {
+export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) {
+  const root = payload && typeof payload === "object" ? payload : {};
+  const wrapper = root.sport_event_markets && typeof root.sport_event_markets === "object"
+    ? root.sport_event_markets
+    : root.sport_event_market && typeof root.sport_event_market === "object"
+      ? root.sport_event_market : null;
+  const event = root.sport_event ?? wrapper?.sport_event ?? null;
+  const rawMarkets = root.markets ?? root.market ?? wrapper?.markets ?? wrapper?.market ?? null;
+  const markets = Array.isArray(rawMarkets)
+    ? rawMarkets
+    : rawMarkets && typeof rawMarkets === "object" ? [rawMarkets] : null;
+  if (!Array.isArray(markets)) {
+    const objectKeys = Object.fromEntries(Object.entries(root)
+      .filter(([, value]) => value && typeof value === "object" && !Array.isArray(value))
+      .map(([key, value]) => [key, Object.keys(value).slice(0, 40)]));
+    const arrayCounts = Object.fromEntries(Object.entries(root)
+      .filter(([, value]) => Array.isArray(value))
+      .map(([key, value]) => [key, value.length]));
     throw providerError("SPORTRADAR_REGULAR_MARKET_PROBE_SHAPE_INVALID",
-      "Regular v1 event markets response has an unsupported structure");
+      "Regular v1 event markets response does not expose a recognized market collection", {
+        topLevelKeys:Object.keys(root).slice(0,40), objectKeys, arrayCounts
+      });
   }
   return {
-    eventId: typeof event.id === "string" ? event.id : null,
-    eventStatus: typeof event.status === "string" ? event.status : null,
-    generatedAt: typeof payload.generated_at === "string" ? payload.generated_at : null,
+    eventId: typeof event?.id === "string" ? event.id : requestedEventId,
+    eventStatus: typeof event?.status === "string" ? event.status : null,
+    generatedAt: typeof root.generated_at === "string" ? root.generated_at : null,
     marketCount: markets.length,
     markets: markets.map(market => ({
-      marketId: market?.odds_type_id == null ? null : String(market.odds_type_id),
+      marketId: market?.odds_type_id == null ? (market?.id == null ? null : String(market.id)) : String(market.odds_type_id),
       marketName: typeof market?.name === "string" ? market.name : null,
       specifiers: market?.specifiers ?? null,
       removed: market?.removed ?? false,
@@ -44,7 +59,7 @@ export function summarizeRegularV1MarketProbe(payload) {
         outcomes: (Array.isArray(book?.outcomes) ? book.outcomes : []).map(outcome => ({
           type: outcome?.type ?? null,
           name: outcome?.name ?? null,
-          oddsFieldId: outcome?.odds_field_id ?? null,
+          oddsFieldId: outcome?.odds_field_id ?? outcome?.field_id ?? null,
           line: outcome?.line ?? outcome?.total ?? outcome?.handicap ?? null,
           specifiers: outcome?.specifiers ?? null,
           oddsPresent: outcome?.odds !== undefined && outcome?.odds !== null,
