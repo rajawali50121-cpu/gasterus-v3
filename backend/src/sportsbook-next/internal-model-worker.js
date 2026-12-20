@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
-import { closeDatabase, query, tx } from "../db.js";
+import { closeDatabase, query, tx, pool } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
@@ -27,6 +27,12 @@ const parseJson=value=>{
   if(value&&typeof value==="object")return value;
   try{return value?JSON.parse(value):{};}catch{return {};}
 };
+export function isExpectedPrematchTransition(error){
+  return error?.code==="INTERNAL_EVENT_NOT_PREMATCH";
+}
+export function sanitizeErrorMessage(value){
+  return String(value||"Unknown pricing publish failure").replace(/[\r\n]+/g," ").slice(0,240);
+}
 const safeInt=(name,fallback,min,max)=>{
   const number=Number(process.env[name]??fallback);
   if(!Number.isSafeInteger(number)||number<min||number>max)throw new Error("INTERNAL_MODEL_CONFIG_INVALID");
@@ -133,31 +139,39 @@ async function processVerifiedResults(limit=200){
   }
   return {candidates:candidates.rowCount,processed,skipped};
 }
-async function loadRatings(home,away){
+async function loadRatingsForTeams(teams){
+  const uniqueTeams=[...new Map(teams.map(team=>[team.id,team])).values()];
+  if(!uniqueTeams.length)return new Map();
+  const teamIds=uniqueTeams.map(team=>team.id);
+  const teamNames=uniqueTeams.map(team=>team.name);
   await tx(async client=>{
-    await ensureRating(client,home);
-    await ensureRating(client,away);
+    await client.query(`
+      INSERT INTO sportsbook_internal_team_ratings(team_id,team_name)
+      SELECT team_id,team_name
+      FROM unnest($1::text[],$2::text[]) AS team_rows(team_id,team_name)
+      ON CONFLICT(team_id) DO UPDATE SET team_name=EXCLUDED.team_name
+    `,[teamIds,teamNames]);
   });
   const result=await query(`
     SELECT team_id,elo_rating::text,matches_played,goals_for,goals_against
     FROM sportsbook_internal_team_ratings WHERE team_id=ANY($1::text[])
-  `,[[home.id,away.id]]);
-  const map=new Map(result.rows.map(row=>[row.team_id,row]));
-  const h=map.get(home.id),a=map.get(away.id);
-  return {
-    homeRating:Number(h.elo_rating),awayRating:Number(a.elo_rating),
-    homeMatches:Number(h.matches_played),awayMatches:Number(a.matches_played),
-    homeGoalsFor:Number(h.goals_for),homeGoalsAgainst:Number(h.goals_against),
-    awayGoalsFor:Number(a.goals_for),awayGoalsAgainst:Number(a.goals_against)
-  };
+  `,[teamIds]);
+  return new Map(result.rows.map(row=>[row.team_id,{
+    eloRating:Number(row.elo_rating),
+    matchesPlayed:Number(row.matches_played),
+    goalsFor:Number(row.goals_for),
+    goalsAgainst:Number(row.goals_against)
+  }]));
 }
 
 const FIXTURE_BATCH_CURSOR_KEY="sportsbook:internal-model:fixture-batch:v1";
 
 async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
+  const publishStartedAt=Date.now();
   if(stopping)return {
     fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
-    events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
+    events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,eventStateChanged:0,
+    marketPreparationDurationMs:0,databasePublishDurationMs:0,durationMs:Date.now()-publishStartedAt,
     publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
     pricingSource:"gasterus-elo-poisson-internal",providerBaselineRequired:false,interrupted:true
   };
@@ -180,19 +194,38 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   );
   const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
+  const preparationStartedAt=Date.now();
 
-  let skipped=0,unpriceable=0,failed=0;
+  let skipped=0,unpriceable=0,failed=0,eventStateChanged=0;
   let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
   const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
   const baselineByEvent=await loadRegularV1Baseline(
     fixtureBatch.map(event=>event.provider_event_id)
   );
   const marketTasks=[];
+  const pairByEvent=new Map();
+  const teamsById=new Map();
   for(const event of fixtureBatch){
-    if(stopping)break;
     const pair=parseTeamPair(event);
     if(!pair){skipped++;continue;}
-    const ratings=await loadRatings(pair.home,pair.away);
+    pairByEvent.set(event.provider_event_id,pair);
+    teamsById.set(pair.home.id,pair.home);
+    teamsById.set(pair.away.id,pair.away);
+  }
+  const ratingsByTeam=await loadRatingsForTeams([...teamsById.values()]);
+  for(const event of fixtureBatch){
+    if(stopping)break;
+    const pair=pairByEvent.get(event.provider_event_id);
+    if(!pair)continue;
+    const homeRating=ratingsByTeam.get(pair.home.id);
+    const awayRating=ratingsByTeam.get(pair.away.id);
+    if(!homeRating||!awayRating){skipped++;continue;}
+    const ratings={
+      homeRating:homeRating.eloRating,awayRating:awayRating.eloRating,
+      homeMatches:homeRating.matchesPlayed,awayMatches:awayRating.matchesPlayed,
+      homeGoalsFor:homeRating.goalsFor,homeGoalsAgainst:homeRating.goalsAgainst,
+      awayGoalsFor:awayRating.goalsFor,awayGoalsAgainst:awayRating.goalsAgainst
+    };
     const model=calculateSoccerFairMarkets(ratings);
     const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
     const mainMarkets=selectMainSoccerMarkets(model.markets);
@@ -237,9 +270,11 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     }
   }
 
+  const marketPreparationDurationMs=Date.now()-preparationStartedAt;
   // The shared Supabase session pool is intentionally capped at two connections.
   // Keep model publication bounded to the actual database pool budget.
   const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2);
+  const databasePublishStartedAt=Date.now();
   const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
     if(stopping)return {eventId,market,published:{skipped:true}};
     try{
@@ -265,6 +300,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       return {eventId,market,error};
     }
   },{shouldStop:()=>stopping});
+  const databasePublishDurationMs=Date.now()-databasePublishStartedAt;
 
   let markets=0,selections=0;
   const publishedEvents=new Set();
@@ -273,6 +309,14 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const {eventId,market}=outcome;
     if(outcome.error){
       const error=outcome.error;
+      if(isExpectedPrematchTransition(error)){
+        skipped++;eventStateChanged++;
+        logger.info("Internal model market skipped: event left prematch state before publication",{
+          eventId,marketCode:market.marketCode,
+          periodCode:market.periodCode,lineValue:market.lineValue,code:error.code
+        });
+        continue;
+      }
       if(error?.code==="INTERNAL_ODDS_OUT_OF_RANGE"&&
          ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(market.marketCode)&&
          Number.isFinite(market.lineValue)){
@@ -284,12 +328,17 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         continue;
       }
       failed++;
+      const connectionTimeout=/timeout exceeded when trying to connect/i.test(String(error?.message||""));
       logger.warn("Internal model market publish rejected",{
         eventId,marketCode:market.marketCode,
         periodCode:market.periodCode,lineValue:market.lineValue,
         code:error?.code||"INTERNAL_MODEL_MARKET_PUBLISH_FAILED",
         errorName:String(error?.name||"Error").slice(0,80),
-        errorMessage:String(error?.message||"Unknown pricing publish failure").replace(/[\\r\\n]+/g," ").slice(0,240)
+        errorMessage:sanitizeErrorMessage(error?.message),
+        ...(connectionTimeout?{databasePool:{
+          max:pool.options?.max??null,total:pool.totalCount,
+          idle:pool.idleCount,waiting:pool.waitingCount
+        }}:{})
       });
       continue;
     }
@@ -322,7 +371,9 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   return {
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
-    unpriceable,failed,publishConcurrency,
+    unpriceable,failed,eventStateChanged,publishConcurrency,
+    marketPreparationDurationMs,databasePublishDurationMs,
+    durationMs:Date.now()-publishStartedAt,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
     baselineModelBlendBps,
     pricingSource:baselineApplied>0
@@ -355,6 +406,7 @@ function startLeaseRenewal(token){
 }
 
 async function runCycle(){
+  const cycleStartedAt=Date.now();
   if(stopping)return {skipped:"shutdown"};
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:LOCK_TTL_MS});
@@ -380,7 +432,9 @@ async function runCycle(){
     if(stopping)return {skipped:"shutdown",resultSync,published};
     const status={
       healthy:published.failed===0&&published.unpriceable===0,
+      startedAt:new Date(cycleStartedAt).toISOString(),
       completedAt:new Date().toISOString(),
+      durationMs:Date.now()-cycleStartedAt,
       resultSync,published
     };
     latestCycleStatus=status;
