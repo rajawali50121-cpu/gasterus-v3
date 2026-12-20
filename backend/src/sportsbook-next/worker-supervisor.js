@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { logger as defaultLogger } from "../logger.js";
 import { probeDatabaseRuntime, closeDatabase } from "../db.js";
 
-const DEFAULT_GRACE_MS = 12_000;
+export const DEFAULT_GRACE_MS = 25_000;
 const defaultSpecs = [
   { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: String(process.env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" },
   { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
