@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase } from "./db.js";
 import { logger } from "../logger.js";
-import { SportradarClient, summarizeRegularV1MarketProbe } from "./sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
 import {
   buildRegularV1AggregateSnapshot,
@@ -224,8 +224,8 @@ async function runRegularMarketProbe(config, client) {
   if (client.calls.length >= config.maxCallsPerCycle) {
     return { enabled:true, deferred:"cycle_call_cap_reached", eventId };
   }
-  const markerKey = "sportsbook:regular-v1:market-probe-once:v4:" + eventId;
-  const resultKey = "sportsbook:regular-v1:market-probe-result:v4:" + eventId;
+  const markerKey = "sportsbook:regular-v1:market-probe-once:v5:" + eventId;
+  const resultKey = "sportsbook:regular-v1:market-probe-result:v5:" + eventId;
   const claimed = await redis.set(markerKey, JSON.stringify({
     state:"claimed", claimedAt:new Date().toISOString()
   }), { NX:true, EX:30*24*60*60 });
@@ -235,16 +235,34 @@ async function runRegularMarketProbe(config, client) {
     // 1 QPS limiter and rolling quota reservation as every other Regular v1 call.
     const response = await client.getRegularSportEventMarkets(eventId);
     const summary = summarizeRegularV1MarketProbe(response.body,eventId);
+    let dailyScheduleCoverage = { state:"skipped", reason:"event_schedule_missing" };
+    if (summary.scheduled && /^\\d{4}-\\d{2}-\\d{2}/.test(summary.scheduled)) {
+      try {
+        const daily = await client.getAllRegularDailySchedule(config.sportId,summary.scheduled.slice(0,10),{
+          pageSize:config.pageSize,maxPages:config.maxPagesPerDate
+        });
+        dailyScheduleCoverage = {
+          state:daily.pagination.complete===true ? "complete" : "incomplete",
+          pagination:daily.pagination,
+          ...summarizeRegularV1DailyScheduleMarketCoverage(daily.body,eventId)
+        };
+      } catch (error) {
+        dailyScheduleCoverage = {
+          state:"failed",
+          errorCode:String(error?.code || "REGULAR_V1_DAILY_PROBE_FAILED").slice(0,100)
+        };
+      }
+    }
     const result = {
       state:"complete", eventId, completedAt:new Date().toISOString(),
-      httpStatus:200, summary
+      httpStatus:200, summary, dailyScheduleCoverage
     };
     await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 });
     await redis.set(markerKey, JSON.stringify({
       state:"complete", completedAt:result.completedAt
     }), { EX:30*24*60*60 });
     logger.info("Sportradar Regular v1 one-shot market probe completed", result);
-    return { enabled:true, state:"complete", eventId, marketCount:summary.marketCount };
+    return { enabled:true, state:"complete", eventId, marketCount:summary.marketCount, dailyScheduleCoverage:dailyScheduleCoverage.state };
   } catch (error) {
     const result = {
       state:"failed", eventId, completedAt:new Date().toISOString(),
