@@ -1017,7 +1017,8 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===0 && error.limit===100 && error.pageEventCount===79 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
-      error.xmlProbe.uniqueCombinedEventCount===79 &&\n      Array.isArray(error.partialEvents) && error.partialEvents.length===79
+      error.xmlProbe.uniqueCombinedEventCount===79 &&
+      Array.isArray(error.partialEvents) && error.partialEvents.length===79
   );
 });
 
