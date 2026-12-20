@@ -236,7 +236,7 @@ async function runRegularMarketProbe(config, client) {
     const response = await client.getRegularSportEventMarkets(eventId);
     const summary = summarizeRegularV1MarketProbe(response.body,eventId);
     let dailyScheduleCoverage = { state:"skipped", reason:"event_schedule_missing" };
-    if (summary.scheduled && /^\\d{4}-\\d{2}-\\d{2}/.test(summary.scheduled)) {
+    if (summary.scheduled && /^\d{4}-\d{2}-\d{2}/.test(summary.scheduled)) {
       try {
         const daily = await client.getAllRegularDailySchedule(config.sportId,summary.scheduled.slice(0,10),{
           pageSize:config.pageSize,maxPages:config.maxPagesPerDate
