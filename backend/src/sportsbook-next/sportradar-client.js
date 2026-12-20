@@ -17,6 +17,44 @@ function safeProviderMessage(body, apiKey) {
   return message.slice(0, 240) || null;
 }
 
+export function summarizeRegularV1MarketProbe(payload) {
+  const event = payload?.sport_event ?? payload?.sport_event_markets?.sport_event ?? null;
+  const markets = Array.isArray(payload?.markets) ? payload.markets
+    : Array.isArray(payload?.sport_event_markets?.markets) ? payload.sport_event_markets.markets : null;
+  if (!event || !Array.isArray(markets)) {
+    throw providerError("SPORTRADAR_REGULAR_MARKET_PROBE_SHAPE_INVALID",
+      "Regular v1 event markets response has an unsupported structure");
+  }
+  return {
+    eventId: typeof event.id === "string" ? event.id : null,
+    eventStatus: typeof event.status === "string" ? event.status : null,
+    generatedAt: typeof payload.generated_at === "string" ? payload.generated_at : null,
+    marketCount: markets.length,
+    markets: markets.map(market => ({
+      marketId: market?.odds_type_id == null ? null : String(market.odds_type_id),
+      marketName: typeof market?.name === "string" ? market.name : null,
+      specifiers: market?.specifiers ?? null,
+      removed: market?.removed ?? false,
+      bookCount: Array.isArray(market?.books) ? market.books.length : 0,
+      books: (Array.isArray(market?.books) ? market.books : []).map(book => ({
+        bookId: book?.id == null ? null : String(book.id),
+        bookName: typeof book?.name === "string" ? book.name : null,
+        removed: book?.removed ?? false,
+        outcomeCount: Array.isArray(book?.outcomes) ? book.outcomes.length : 0,
+        outcomes: (Array.isArray(book?.outcomes) ? book.outcomes : []).map(outcome => ({
+          type: outcome?.type ?? null,
+          name: outcome?.name ?? null,
+          oddsFieldId: outcome?.odds_field_id ?? null,
+          line: outcome?.line ?? outcome?.total ?? outcome?.handicap ?? null,
+          specifiers: outcome?.specifiers ?? null,
+          oddsPresent: outcome?.odds !== undefined && outcome?.odds !== null,
+          removed: outcome?.removed ?? false
+        }))
+      }))
+    }))
+  };
+}
+
 export function summarizeRegularV1MarketCoverage(payload) {
   const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
   const outcomeCounts = { home:0, draw:0, away:0 };
