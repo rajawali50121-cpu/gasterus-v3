@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
-import { SportradarClient, summarizeRegularV1MarketCoverage } from "../src/sportsbook-next/sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketCoverage, summarizeRegularV1MarketProbe } from "../src/sportsbook-next/sportradar-client.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
@@ -1082,4 +1082,35 @@ test("Regular v1 worker 480-call cap is enforced while preserving unused provide
   assert.equal(sets.get(__regularV1Quota.WORKER_KEY).size,480);
   assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,480);
   assert.equal(config.headroomCallsPer30Days,320);
+});
+
+
+test("Regular v1 market probe summarizes FT/HT market structure without copying odds values", () => {
+  const summary=summarizeRegularV1MarketProbe({
+    generated_at:"2026-12-20T10:00:00Z",
+    sport_event:{id:"sr:match:12345",status:"not_started"},
+    markets:[
+      {odds_type_id:2,name:"three_way",books:[{id:"book-1",outcomes:[
+        {type:"home",name:"Home",odds_field_id:1,odds:2.1},
+        {type:"draw",name:"Draw",odds_field_id:2,odds:3.2},
+        {type:"away",name:"Away",odds_field_id:3,odds:4.1}
+      ]}]},
+      {odds_type_id:3,name:"total",specifiers:"total=2.5",books:[{id:"book-2",outcomes:[
+        {type:"over",name:"Over",odds_field_id:4,total:2.5,odds:1.9}
+      ]}]},
+      {odds_type_id:5,name:"handicap",specifiers:"hcp=-0.5",books:[]}
+    ]
+  });
+  assert.equal(summary.eventId,"sr:match:12345");
+  assert.deepEqual(summary.markets.map(item=>item.marketId),["2","3","5"]);
+  assert.equal(summary.markets[1].books[0].outcomes[0].line,2.5);
+  assert.equal(summary.markets[0].books[0].outcomes[0].oddsPresent,true);
+  assert.equal(Object.hasOwn(summary.markets[0].books[0].outcomes[0],"odds"),false);
+});
+
+test("Regular v1 market probe rejects invalid event IDs and remains opt-in", () => {
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv, SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID:"invalid"
+  }), /SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID/);
+  assert.equal(loadRegularV1Config(enabledEnv).marketProbeEventId,null);
 });
