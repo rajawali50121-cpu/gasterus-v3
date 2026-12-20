@@ -412,16 +412,17 @@ async function main() {
   }
   await connectRedis();
   if (String(process.env.SPORTRADAR_REGULAR_CLEAR_FAILURE_BACKOFF_ON_START || "").toLowerCase() === "true") {
-    const resetMarker = "sportsbook:regular-v1:failure-reset-once:v2";
+    const resetMarker = "sportsbook:regular-v1:failure-reset-once:v3";
     const claimed = await redis.set(resetMarker, new Date().toISOString(), { NX: true, EX: 30 * 24 * 60 * 60 });
     if (claimed) {
       const resetDates = [];
       for (let day = 0; day <= config.daysAhead; day += 1) {
         const date = utcDate(day, Date.now());
         await redis.del(FAILURE_STATE_PREFIX + date);
+        await redis.del(ATTEMPT_PREFIX + date);
         resetDates.push(date);
       }
-      logger.warn("Regular v1 retry backoff cleared once after provider endpoint configuration change", {
+      logger.warn("Regular v1 retry backoff and attempt markers cleared once after pooler configuration change", {
         dates: resetDates.length
       });
     }
