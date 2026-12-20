@@ -20,16 +20,16 @@ import {
 const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v1";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
 const HEARTBEAT_KEY = "sportsbook:regular-v1:heartbeat:v1";
-const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:";
-const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v2:";
-const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:";
+const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:v2:";
+const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v3:";
+const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:v2:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
 const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
-const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v4:";
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v5:";
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -414,7 +414,7 @@ async function main() {
     })
   });
 
-  logger.info("Sportradar Regular v1 HT worker started",{
+  logger.info("Sportradar Regular v1 markets worker started",{
     accessLevel:config.accessLevel,pollMinutes:config.pollIntervalMs/60000,
     daysAhead:config.daysAhead,pageSize:config.pageSize,
     maxPagesPerDate:config.maxPagesPerDate,
