@@ -158,11 +158,14 @@ test("Regular v1 persists per-date exponential failure backoff across a worker r
   values.set("sportsbook:regular-v1:failure-state:v5:"+date,JSON.stringify({
     consecutiveFailures:12,nextEligibleAt:now+72*hour
   }));
+  values.set("sportsbook:regular-v1:failure-state:v6:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
   assert.equal(await shouldRefreshRegularV1Date(
     0,now,0,0,pollInterval,date,redisBeforeRestart
   ),true,"old failure-state key version must not block the patched worker");
   const first=await recordRegularV1Failure(redisBeforeRestart,date,{code:"FIRST_FAILURE"},now);
-  assert.ok(values.has("sportsbook:regular-v1:failure-state:v6:"+date));
+  assert.ok(values.has("sportsbook:regular-v1:failure-state:v7:"+date));
   assert.equal(first.consecutiveFailures,1);
   assert.equal(first.nextEligibleAt,now+hour);
   const second=await recordRegularV1Failure(redisBeforeRestart,date,{code:"SECOND_FAILURE"},now+hour);
