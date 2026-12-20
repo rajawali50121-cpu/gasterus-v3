@@ -23,9 +23,11 @@ function isSupportedRegularMarket(market) {
 export async function persistRegularV1Snapshot(
   events,
   snapshotAt = new Date().toISOString(),
-  { complete = false, scopes = [], transaction = tx } = {}
+  { complete = false, scopes = [], allowPartial = false, transaction = tx } = {}
 ) {
-  if (complete !== true || !Array.isArray(events) || !Array.isArray(scopes) || scopes.length === 0) {
+  const validComplete=complete===true&&Array.isArray(scopes)&&scopes.length>0;
+  const validPartial=complete===false&&allowPartial===true&&Array.isArray(scopes)&&scopes.length===0;
+  if ((!validComplete&&!validPartial) || !Array.isArray(events)) {
     throw new Error("REGULAR_V1_SNAPSHOT_INCOMPLETE");
   }
   const fetchedAt = new Date(snapshotAt);
@@ -207,4 +209,10 @@ export async function persistRegularV1Snapshot(
   });
 
   return { events:eventCount,markets:marketCount,prices:priceCount };
+}
+
+export async function persistRegularV1PartialSnapshot(events,snapshotAt=new Date().toISOString(),{transaction=tx}={}) {
+  return persistRegularV1Snapshot(events,snapshotAt,{
+    complete:false,scopes:[],allowPartial:true,transaction
+  });
 }
