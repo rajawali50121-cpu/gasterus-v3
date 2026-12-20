@@ -79,12 +79,16 @@ export function loadRegularV1Config(env = process.env) {
   if (!["row", "us"].includes(packageType)) throw new Error("SPORTRADAR_REGULAR_PACKAGE_TYPE must be row or us");
   const oddsFormat = String(env.SPORTRADAR_REGULAR_ODDS_FORMAT || "eu").toLowerCase();
   if (!["eu", "us", "uk"].includes(oddsFormat)) throw new Error("SPORTRADAR_REGULAR_ODDS_FORMAT must be eu, us or uk");
+  const probeEventId = String(env.SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID || "").trim();
+  if (probeEventId && !/^sr:(?:sport_event|match):\\d+$/.test(probeEventId)) {
+    throw new Error("SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID must be a valid sr:sport_event or sr:match URN");
+  }
   const language = String(env.SPORTRADAR_LANGUAGE || "en").trim();
   const accessCode = accessLevel === "trial" ? "t" : "p";
 
   return Object.freeze({
     enabled: true, apiKey, accessLevel, packageType, oddsFormat, language,
-    sportId: "sr:sport:1",
+    sportId: "sr:sport:1",\n    marketProbeEventId: probeEventId || null,
     regularBaseUrl: "https://api.sportradar.com/oddscomparison-" + packageType + accessCode + "1/" + language + "/" + oddsFormat,
     providerQuotaPer30Days, initialCallsUsed30Days,
     internalMaxCallsPer30Days: INTERNAL_MAX_CALLS_PER_30_DAYS,
