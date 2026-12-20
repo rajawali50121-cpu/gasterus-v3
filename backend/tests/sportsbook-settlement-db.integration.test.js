@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket, listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement } from "../src/sportsbook-next/settlement-service.js";
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
-import { pool, tx, closeDatabase } from "../src/db.js";
+import { suspendStaleModelMarkets } from "../src/sportsbook-next/market-cleanup.js";
+import { pool, query, tx, closeDatabase } from "../src/db.js";
 import { assertNoPendingSportsbookEventReview } from "../src/sportsbook-next/betting-service.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 import {
@@ -194,6 +195,91 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     });
     assert.equal(internalMarket.selections.length,3);
     assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
+
+    // The model cleanup must preserve the six dynamic FT/HT market identities.
+    // In particular, it must not replace dynamic AH/total lines with hardcoded
+    // -0.5 and 2.5 defaults.
+    const cleanupExpectedMarkets=[
+      {marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",lineValue:null,selections:[
+        {selectionCode:"HOME",fairProbability:0.5},
+        {selectionCode:"DRAW",fairProbability:0.25},
+        {selectionCode:"AWAY",fairProbability:0.25}
+      ]},
+      {marketCode:"SOCCER_1X2_3WAY",periodCode:"HT",lineValue:null,selections:[
+        {selectionCode:"HOME",fairProbability:0.5},
+        {selectionCode:"DRAW",fairProbability:0.25},
+        {selectionCode:"AWAY",fairProbability:0.25}
+      ]},
+      {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.25,selections:[
+        {selectionCode:"HOME_HANDICAP",fairProbability:0.5},
+        {selectionCode:"AWAY_HANDICAP",fairProbability:0.5}
+      ]},
+      {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"HT",lineValue:0,selections:[
+        {selectionCode:"HOME_HANDICAP",fairProbability:0.5},
+        {selectionCode:"AWAY_HANDICAP",fairProbability:0.5}
+      ]},
+      {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.75,selections:[
+        {selectionCode:"OVER",fairProbability:0.5},
+        {selectionCode:"UNDER",fairProbability:0.5}
+      ]},
+      {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"HT",lineValue:1,selections:[
+        {selectionCode:"OVER",fairProbability:0.5},
+        {selectionCode:"UNDER",fairProbability:0.5}
+      ]}
+    ];
+    const cleanupTasks=[];
+    for(const market of cleanupExpectedMarkets){
+      if(market.marketCode==="SOCCER_1X2_3WAY"&&market.periodCode==="FT") {
+        cleanupTasks.push({eventId:internalEventId,market});
+        continue;
+      }
+      await createInternalSportsbookMarket({
+        actorType:"RISK_ENGINE",
+        input:{
+          providerEventId:internalEventId,marketCode:market.marketCode,
+          periodCode:market.periodCode,lineValue:market.lineValue,
+          marginBps:500,expirySeconds:300,oddsOrigin:"MODEL",
+          selections:market.selections
+        }
+      });
+      cleanupTasks.push({eventId:internalEventId,market});
+    }
+    for(const market of [
+      {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5,
+       selections:[{selectionCode:"HOME_HANDICAP",fairProbability:0.5},{selectionCode:"AWAY_HANDICAP",fairProbability:0.5}]},
+      {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.5,
+       selections:[{selectionCode:"OVER",fairProbability:0.5},{selectionCode:"UNDER",fairProbability:0.5}]}
+    ]){
+      await createInternalSportsbookMarket({
+        actorType:"RISK_ENGINE",
+        input:{
+          providerEventId:internalEventId,marketCode:market.marketCode,
+          periodCode:market.periodCode,lineValue:market.lineValue,
+          marginBps:500,expirySeconds:300,oddsOrigin:"MODEL",
+          selections:market.selections
+        }
+      });
+    }
+    const cleanupResult=await suspendStaleModelMarkets(query,cleanupTasks);
+    assert.equal(cleanupResult.expectedMainMarkets,6);
+    assert.equal(cleanupResult.suspendedMarkets,2,JSON.stringify(cleanupResult));
+    assert.equal(cleanupResult.suspendedSelections,4,JSON.stringify(cleanupResult));
+    const cleanupRows=await pool.query(
+      `SELECT market_code,period_code,line_value::text AS line_value,status
+       FROM sportsbook_internal_markets WHERE provider_event_id=$1 AND odds_origin='MODEL'`,
+      [internalEventId]
+    );
+    for(const market of cleanupExpectedMarkets.filter(item=>!(
+      item.marketCode==="SOCCER_1X2_3WAY"&&item.periodCode==="FT"
+    ))){
+      const row=cleanupRows.rows.find(item=>item.market_code===market.marketCode&&
+        item.period_code===market.periodCode&&
+        Number(item.line_value??0)===Number(market.lineValue??0));
+      assert.equal(row?.status,"ACTIVE",JSON.stringify({market,row}));
+    }
+    assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_ASIAN_HANDICAP_2WAY"&&Number(item.line_value)===-0.5)?.status,"SUSPENDED");
+    assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_TOTALS_2WAY"&&Number(item.line_value)===2.5)?.status,"SUSPENDED");
+
     const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
     const expectedInternalPayout = Math.floor(10_000 * Number(homeSelection.oddsDecimal));
     await tx(async client=>{
