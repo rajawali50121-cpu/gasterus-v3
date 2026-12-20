@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
-import { SportradarClient, summarizeRegularV1MarketCoverage, summarizeRegularV1MarketProbe } from "../src/sportsbook-next/sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketCoverage, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "../src/sportsbook-next/sportradar-client.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
@@ -1154,4 +1154,21 @@ test("Regular v1 market probe reads markets nested inside the sport_event envelo
   },"sr:sport_event:73576792");
   assert.equal(summary.eventId,"sr:match:73576792");
   assert.deepEqual(summary.markets.map(item=>item.marketId),["2","3","5"]);
+});
+
+
+test("Regular v1 daily schedule coverage probe locates the canonical event and market IDs", () => {
+  const coverage=summarizeRegularV1DailyScheduleMarketCoverage({
+    sport_events:[{
+      sport_event:{id:"sr:match:73576792",scheduled:"2026-12-20T08:30:00Z"},
+      markets:[
+        {odds_type_id:2,name:"3way",books:[{outcomes:[{}, {}, {}]}]},
+        {odds_type_id:3,name:"total",books:[{outcomes:[{}, {}]}]},
+        {odds_type_id:5,name:"asian_handicap",books:[{outcomes:[{}, {}]}]}
+      ]
+    }]
+  },"sr:sport_event:73576792");
+  assert.equal(coverage.targetEventFound,true);
+  assert.deepEqual(coverage.markets.map(item=>item.marketId),["2","3","5"]);
+  assert.deepEqual(coverage.markets.map(item=>item.outcomeCount),[3,2,2]);
 });
