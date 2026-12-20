@@ -2,6 +2,23 @@ import { tx } from "./db.js";
 
 const PROVIDER_PRODUCT = "oddscomparison-regular-v1";
 
+function regularLineKey(value) {
+  const line=Number(value);
+  if(!Number.isFinite(line)||Math.abs(line)>20||Math.abs(line*4-Math.round(line*4))>1e-8)return null;
+  return Number(line.toFixed(4)).toString();
+}
+function isSupportedRegularMarket(market) {
+  if(market?.providerProduct!==PROVIDER_PRODUCT)return false;
+  const id=String(market.id??"");
+  const period=market.periodCode;
+  const line=market.lineValue==null?null:regularLineKey(market.lineValue);
+  if(id==="102")return market.name==="1x2_half_time"&&period==="HT"&&line===null&&market.key==="regular-v1:102|1x2_half_time";
+  if(id==="2")return market.name==="3way"&&period==="FT"&&line===null&&market.key==="regular-v1:2|3way";
+  if(id==="3")return market.name==="total"&&period==="FT"&&line!==null&&market.key==="regular-v1:3|total|total="+line;
+  if(id==="5")return market.name==="asian_handicap"&&period==="FT"&&line!==null&&market.key==="regular-v1:5|asian_handicap|handicap="+line;
+  return false;
+}
+
 export async function persistRegularV1Snapshot(
   events,
   snapshotAt = new Date().toISOString(),
@@ -85,16 +102,15 @@ export async function persistRegularV1Snapshot(
       );
 
       for (const market of event.markets || []) {
-        if (market.providerProduct !== PROVIDER_PRODUCT ||
-            market.id !== "102" || market.name !== "1x2_half_time" ||
-            market.key !== "regular-v1:102|1x2_half_time") {
+        if (!isSupportedRegularMarket(market) || !Array.isArray(market.books) || market.books.length===0) {
           throw new Error("REGULAR_V1_MARKET_CONTRACT_INVALID");
         }
         const marketPayload = {
           ...market,
           providerProduct: PROVIDER_PRODUCT,
-          periodCode: "HT",
-          specifiers: ""
+          periodCode: market.periodCode,
+          lineValue: market.lineValue ?? null,
+          specifiers: market.specifiers ?? ""
         };
         await client.query(`
           INSERT INTO sportsbook_v2_markets(
@@ -107,7 +123,7 @@ export async function persistRegularV1Snapshot(
             provider_generated_at=excluded.provider_generated_at,
             provider_payload=excluded.provider_payload
         `, [
-          event.id,market.key,"102",market.name,market.live !== false,fetchedAt,
+          event.id,market.key,String(market.id),market.name,market.live !== false,fetchedAt,
           market.providerGeneratedAt ? new Date(market.providerGeneratedAt) : null,
           JSON.stringify(marketPayload)
         ]);
@@ -124,7 +140,7 @@ export async function persistRegularV1Snapshot(
                 provider_outcome_id,field_id,outcome_type,outcome_name,
                 odds_decimal,opening_odds_decimal,line_value,is_active,
                 source_updated_at,received_at,provider_payload
-              ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,TRUE,$13,$14,$15::jsonb)
+              ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,$14,$15,$16::jsonb)
               ON CONFLICT(provider_event_id,provider_market_key,provider_book_id,provider_selection_key)
               DO UPDATE SET
                 provider_book_name=excluded.provider_book_name,
@@ -134,15 +150,15 @@ export async function persistRegularV1Snapshot(
                 outcome_name=excluded.outcome_name,
                 odds_decimal=excluded.odds_decimal,
                 opening_odds_decimal=excluded.opening_odds_decimal,
-                line_value=NULL,
+                line_value=excluded.line_value,
                 is_active=TRUE,
                 source_updated_at=excluded.source_updated_at,
                 received_at=excluded.received_at,
                 provider_payload=excluded.provider_payload
             `, [
-              event.id,market.key,"102",book.id,book.name,
+              event.id,market.key,String(market.id),book.id,book.name,
               outcome.selectionKey,String(outcome.fieldId),String(outcome.fieldId),
-              outcome.type,outcome.name,odds,outcome.openingOddsDecimal,
+              outcome.type,outcome.name,odds,outcome.openingOddsDecimal,outcome.line ?? null,
               market.providerGeneratedAt ? new Date(market.providerGeneratedAt) : null,
               fetchedAt,JSON.stringify(outcome)
             ]);
