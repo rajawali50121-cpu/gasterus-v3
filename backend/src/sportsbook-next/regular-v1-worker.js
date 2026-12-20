@@ -248,7 +248,8 @@ async function runRegularMarketProbe(config, client) {
   } catch (error) {
     const result = {
       state:"failed", eventId, completedAt:new Date().toISOString(),
-      errorCode:String(error?.code || "REGULAR_V1_MARKET_PROBE_FAILED").slice(0,100),\n      errorDetails:error?.topLevelKeys ? { topLevelKeys:error.topLevelKeys, objectKeys:error.objectKeys, arrayCounts:error.arrayCounts } : null
+      errorCode:String(error?.code || "REGULAR_V1_MARKET_PROBE_FAILED").slice(0,100),
+      errorDetails:error?.topLevelKeys ? { topLevelKeys:error.topLevelKeys, objectKeys:error.objectKeys, arrayCounts:error.arrayCounts } : null
     };
     await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 }).catch(()=>{});
     await redis.set(markerKey, JSON.stringify({
