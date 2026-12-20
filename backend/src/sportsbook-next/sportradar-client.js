@@ -45,18 +45,23 @@ export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) 
     eventStatus: typeof event?.status === "string" ? event.status : null,
     generatedAt: typeof root.generated_at === "string" ? root.generated_at : null,
     marketCount: markets.length,
-    markets: markets.map(market => ({
-      marketId: market?.odds_type_id == null ? (market?.id == null ? null : String(market.id)) : String(market.odds_type_id),
-      marketName: typeof market?.name === "string" ? market.name : null,
-      specifiers: market?.specifiers ?? null,
-      removed: market?.removed ?? false,
-      bookCount: Array.isArray(market?.books) ? market.books.length : 0,
-      books: (Array.isArray(market?.books) ? market.books : []).map(book => ({
-        bookId: book?.id == null ? null : String(book.id),
-        bookName: typeof book?.name === "string" ? book.name : null,
-        removed: book?.removed ?? false,
-        outcomeCount: Array.isArray(book?.outcomes) ? book.outcomes.length : 0,
-        outcomes: (Array.isArray(book?.outcomes) ? book.outcomes : []).map(outcome => ({
+    markets: markets.map(market => {
+      const books = Array.isArray(market?.books) ? market.books : [];
+      return {
+        marketId: market?.odds_type_id == null ? (market?.id == null ? null : String(market.id)) : String(market.odds_type_id),
+        marketName: typeof market?.name === "string" ? market.name : null,
+        specifiers: market?.specifiers ?? null,
+        removed: market?.removed ?? false,
+        bookCount: books.length,
+        books: books.map(book => ({
+          bookId: book?.id == null ? null : String(book.id),
+          bookName: typeof book?.name === "string" ? book.name : null,
+          removed: book?.removed ?? false
+        })),
+        outcomes: books.flatMap(book => (Array.isArray(book?.outcomes) ? book.outcomes : []).map(outcome => ({
+          bookId: book?.id == null ? null : String(book.id),
+          bookName: typeof book?.name === "string" ? book.name : null,
+          outcomeId: outcome?.id ?? outcome?.odds_field_id ?? null,
           type: outcome?.type ?? null,
           name: outcome?.name ?? null,
           oddsFieldId: outcome?.odds_field_id ?? outcome?.field_id ?? null,
@@ -64,9 +69,9 @@ export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) 
           specifiers: outcome?.specifiers ?? null,
           oddsPresent: outcome?.odds !== undefined && outcome?.odds !== null,
           removed: outcome?.removed ?? false
-        }))
-      }))
-    }))
+        })))
+      };
+    })
   };
 }
 
