@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase } from "./db.js";
 import { logger } from "../logger.js";
-import { SportradarClient } from "./sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketProbe } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
 import {
   buildRegularV1AggregateSnapshot,
@@ -218,6 +218,44 @@ async function fetchDate(config, client, date) {
   return persistDateCache(date,cache);
 }
 
+async function runRegularMarketProbe(config, client) {
+  const eventId = config.marketProbeEventId;
+  if (!eventId) return { enabled:false };
+  const markerKey = "sportsbook:regular-v1:market-probe-once:v1:" + eventId;
+  const resultKey = "sportsbook:regular-v1:market-probe-result:v1:" + eventId;
+  const claimed = await redis.set(markerKey, JSON.stringify({
+    state:"claimed", claimedAt:new Date().toISOString()
+  }), { NX:true, EX:30*24*60*60 });
+  if (!claimed) return { enabled:true, skipped:"already_attempted", eventId };
+  try {
+    // This read-only provider request passes through the same Redis-backed
+    // 1 QPS limiter and rolling quota reservation as every other Regular v1 call.
+    const response = await client.getRegularSportEventMarkets(eventId);
+    const summary = summarizeRegularV1MarketProbe(response.body);
+    const result = {
+      state:"complete", eventId, completedAt:new Date().toISOString(),
+      httpStatus:200, summary
+    };
+    await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 });
+    await redis.set(markerKey, JSON.stringify({
+      state:"complete", completedAt:result.completedAt
+    }), { EX:30*24*60*60 });
+    logger.info("Sportradar Regular v1 one-shot market probe completed", result);
+    return { enabled:true, state:"complete", eventId, marketCount:summary.marketCount };
+  } catch (error) {
+    const result = {
+      state:"failed", eventId, completedAt:new Date().toISOString(),
+      errorCode:String(error?.code || "REGULAR_V1_MARKET_PROBE_FAILED").slice(0,100)
+    };
+    await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 }).catch(()=>{});
+    await redis.set(markerKey, JSON.stringify({
+      state:"failed", completedAt:result.completedAt, errorCode:result.errorCode
+    }), { EX:30*24*60*60 }).catch(()=>{});
+    logger.warn("Sportradar Regular v1 one-shot market probe failed", result);
+    return { enabled:true, state:"failed", eventId, errorCode:result.errorCode };
+  }
+}
+
 async function runCycle(config, client) {
   const token = randomUUID();
   const lock = await redis.set(LOCK_KEY,token,{NX:true,PX:30*60*1000});
@@ -276,7 +314,7 @@ async function runCycle(config, client) {
         throw error;
       }
     }
-    const snapshot = await buildAggregateSnapshot(config,now);
+    const snapshot = await buildAggregateSnapshot(config,now);\n    const marketProbe = await runRegularMarketProbe(config,client);
     // Reset failures only after the date's PostgreSQL transaction and Redis date
     // cache have succeeded, and the aggregate HT snapshot has been published.
     for (const date of snapshot.dates) {
