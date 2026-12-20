@@ -88,7 +88,8 @@ export function loadRegularV1Config(env = process.env) {
 
   return Object.freeze({
     enabled: true, apiKey, accessLevel, packageType, oddsFormat, language,
-    sportId: "sr:sport:1",\n    marketProbeEventId: probeEventId || null,
+    sportId: "sr:sport:1",
+    marketProbeEventId: probeEventId || null,
     regularBaseUrl: "https://api.sportradar.com/oddscomparison-" + packageType + accessCode + "1/" + language + "/" + oddsFormat,
     providerQuotaPer30Days, initialCallsUsed30Days,
     internalMaxCallsPer30Days: INTERNAL_MAX_CALLS_PER_30_DAYS,
