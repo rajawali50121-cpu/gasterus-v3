@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx, pool } from "../db.js";
+import { isExpectedPrematchTransition, sanitizeErrorMessage } from "./internal-model-publish-errors.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
@@ -27,12 +28,6 @@ const parseJson=value=>{
   if(value&&typeof value==="object")return value;
   try{return value?JSON.parse(value):{};}catch{return {};}
 };
-export function isExpectedPrematchTransition(error){
-  return error?.code==="INTERNAL_EVENT_NOT_PREMATCH";
-}
-export function sanitizeErrorMessage(value){
-  return String(value||"Unknown pricing publish failure").replace(/[\r\n]+/g," ").slice(0,240);
-}
 const safeInt=(name,fallback,min,max)=>{
   const number=Number(process.env[name]??fallback);
   if(!Number.isSafeInteger(number)||number<min||number>max)throw new Error("INTERNAL_MODEL_CONFIG_INVALID");
