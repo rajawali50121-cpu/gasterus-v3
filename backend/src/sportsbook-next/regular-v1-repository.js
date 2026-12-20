@@ -4,7 +4,7 @@ const PROVIDER_PRODUCT = "oddscomparison-regular-v1";
 
 function regularLineKey(value) {
   const line=Number(value);
-  if(!Number.isFinite(line)||Math.abs(line)>20||Math.abs(line*4-Math.round(line*4))>1e-8)return null;
+  if(!Number.isFinite(line)||Math.abs(line)>4||Math.abs(line*4-Math.round(line*4))>1e-8)return null;
   return Number(line.toFixed(4)).toString();
 }
 function isSupportedRegularMarket(market) {
