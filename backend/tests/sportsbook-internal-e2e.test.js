@@ -238,6 +238,9 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes("item.marketCode===market.marketCode&&item.periodCode===market.periodCode"));
   assert.ok(worker.includes("Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8"));
   assert.ok(worker.includes("for(const market of mainMarkets)"));
+  assert.ok(worker.includes("source:baseline.source"));
+  assert.ok(worker.includes("providerMarketKeys:baseline.providerMarketKeys"));
+  assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($1::int * interval '1 hour')"));
   const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
