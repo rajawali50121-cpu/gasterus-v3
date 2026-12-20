@@ -11,7 +11,7 @@ import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule
 } from "./regular-v1-normalize.js";
-import { persistRegularV1Snapshot } from "./regular-v1-repository.js";
+import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "./regular-v1-repository.js";
 import {
   reserveRegularV1Call, getRegularV1QuotaUsage,
   waitForRegularV1Request, applyRegularV1RateLimitCooldown
@@ -198,9 +198,38 @@ async function buildAggregateSnapshot(config, now = Date.now()) {
 }
 
 async function fetchDate(config, client, date) {
-  const result = await client.getAllRegularDailySchedule(config.sportId,date,{
-    pageSize:config.pageSize,maxPages:config.maxPagesPerDate
-  });
+  let result;
+  try {
+    result = await client.getAllRegularDailySchedule(config.sportId,date,{
+      pageSize:config.pageSize,maxPages:config.maxPagesPerDate
+    });
+  } catch(error) {
+    const partialRows=Array.isArray(error?.partialEvents)?error.partialEvents:[];
+    if(partialRows.length){
+      const partialFetchedAt=new Date().toISOString();
+      try {
+        const partialEvents=normalizeRegularV1DailySchedule({
+          sport_events:partialRows,
+          generated_at:error.partialGeneratedAt??null
+        },config.sportId,date,partialFetchedAt);
+        if(partialEvents.length){
+          const persisted=await persistRegularV1PartialSnapshot(partialEvents,partialFetchedAt);
+          logger.warn("Sportradar Regular v1 partial markets persisted without date-scope reconciliation",{
+            date,complete:false,partialEventCount:persisted.events,
+            marketCount:persisted.markets,priceCount:persisted.prices,
+            failedPageOffset:error.partialPageOffset??null,
+            originalErrorCode:String(error?.code||"REGULAR_V1_PAGINATION_FAILED").slice(0,100)
+          });
+        }
+      } catch(partialError) {
+        logger.warn("Sportradar Regular v1 partial market persistence failed",{
+          date,partialEventCount:partialRows.length,
+          errorCode:String(partialError?.code||partialError?.message||"PARTIAL_PERSIST_FAILED").slice(0,120)
+        });
+      }
+    }
+    throw error;
+  }
   if (result.pagination.complete !== true) {
     const error = new Error("REGULAR_V1_DAILY_SCHEDULE_INCOMPLETE");
     error.code = error.message;
