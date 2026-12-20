@@ -224,8 +224,8 @@ async function runRegularMarketProbe(config, client) {
   if (client.calls.length >= config.maxCallsPerCycle) {
     return { enabled:true, deferred:"cycle_call_cap_reached", eventId };
   }
-  const markerKey = "sportsbook:regular-v1:market-probe-once:v6:" + eventId;
-  const resultKey = "sportsbook:regular-v1:market-probe-result:v6:" + eventId;
+  const markerKey = "sportsbook:regular-v1:market-probe-once:v7:" + eventId;
+  const resultKey = "sportsbook:regular-v1:market-probe-result:v7:" + eventId;
   const claimed = await redis.set(markerKey, JSON.stringify({
     state:"claimed", claimedAt:new Date().toISOString()
   }), { NX:true, EX:30*24*60*60 });
@@ -238,12 +238,11 @@ async function runRegularMarketProbe(config, client) {
     let dailyScheduleCoverage = { state:"skipped", reason:"event_schedule_missing" };
     if (summary.scheduled && /^\d{4}-\d{2}-\d{2}/.test(summary.scheduled)) {
       try {
-        const daily = await client.getAllRegularDailySchedule(config.sportId,summary.scheduled.slice(0,10),{
-          pageSize:config.pageSize,maxPages:config.maxPagesPerDate
+        const daily = await client.getRegularDailySchedule(config.sportId,summary.scheduled.slice(0,10),{
+          start:0,limit:config.pageSize
         });
         dailyScheduleCoverage = {
-          state:daily.pagination.complete===true ? "complete" : "incomplete",
-          pagination:daily.pagination,
+          state:"sampled",
           ...summarizeRegularV1DailyScheduleMarketCoverage(daily.body,eventId)
         };
       } catch (error) {
