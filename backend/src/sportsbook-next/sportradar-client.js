@@ -42,7 +42,7 @@ export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) 
   }
   return {
     eventId: typeof event?.id === "string" ? event.id : requestedEventId,
-    eventStatus: typeof event?.status === "string" ? event.status : null,
+    eventStatus: typeof event?.status === "string" ? event.status : null,\n    scheduled: typeof event?.scheduled === "string" ? event.scheduled : null,
     generatedAt: typeof root.generated_at === "string" ? root.generated_at : null,
     marketCount: markets.length,
     markets: markets.map(market => {
@@ -115,6 +115,36 @@ export function summarizeRegularV1MarketCoverage(payload) {
   }
 
   return { eventCount:events.length, htEventCount, htMarketCount, htBookCount, htCompleteBookCount, htOutcomeCounts:outcomeCounts };
+}
+
+export function summarizeRegularV1DailyScheduleMarketCoverage(payload, requestedEventId) {
+  const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
+  const requestedMatch = String(requestedEventId || "").match(/^sr:(?:sport_event|match):(\\d+)$/);
+  const requestedNumericId = requestedMatch?.[1] ?? null;
+  const target = events.find(item => {
+    const event = item?.sport_event ?? item;
+    const match = String(event?.id || "").match(/^sr:(?:sport_event|match):(\\d+)$/);
+    return requestedNumericId && match?.[1] === requestedNumericId;
+  }) ?? null;
+  const event = target?.sport_event ?? target;
+  const rawMarkets = target?.markets ?? target?.sport_event_markets?.markets ?? event?.markets ?? event?.market ?? [];
+  const markets = Array.isArray(rawMarkets) ? rawMarkets
+    : rawMarkets && typeof rawMarkets === "object" ? [rawMarkets] : [];
+  return {
+    eventCount:events.length,
+    targetEventFound:Boolean(target),
+    targetEventId:event?.id ?? null,
+    scheduled:typeof event?.scheduled === "string" ? event.scheduled : null,
+    marketCount:markets.length,
+    markets:markets.map(market => ({
+      marketId:market?.odds_type_id == null ? (market?.id == null ? null : String(market.id)) : String(market.odds_type_id),
+      marketName:market?.name ?? null,
+      removed:market?.removed ?? false,
+      bookCount:Array.isArray(market?.books) ? market.books.length : 0,
+      outcomeCount:Array.isArray(market?.books)
+        ? market.books.reduce((sum,book)=>sum+(Array.isArray(book?.outcomes)?book.outcomes.length:0),0) : 0
+    }))
+  };
 }
 
 function decodeXmlValue(value) {
