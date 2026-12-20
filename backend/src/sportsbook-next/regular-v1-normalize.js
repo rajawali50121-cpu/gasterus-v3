@@ -25,7 +25,7 @@ function regularV1MarketArray(value) {
 
 function formatRegularLine(value) {
   const number=Number(value);
-  if(!Number.isFinite(number)||Math.abs(number)>20||
+  if(!Number.isFinite(number)||Math.abs(number)>4||
      Math.abs(number*4-Math.round(number*4))>1e-8)return null;
   return Number(number.toFixed(4)).toString();
 }
