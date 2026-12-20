@@ -1,13 +1,17 @@
 import pg from "pg";
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString } from "../postgres-ssl.js";
 
-const connectionString = String(process.env.DATABASE_URL || process.env.DATABASE_URL_OVERRIDE || "").trim();
+const rawConnectionString = String(process.env.DATABASE_URL || process.env.DATABASE_URL_OVERRIDE || "").trim();
+const databaseProvider = String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase();
+if (databaseProvider === "supabase") assertSupabaseSessionConnection(rawConnectionString);
+const connectionString = normalizeSupabasePgConnectionString(rawConnectionString, databaseProvider);
 const pool = new pg.Pool({
   ...(connectionString ? { connectionString } : {}),
-  max: 3,
+  max: 1,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
-  ssl: String(process.env.DATABASE_SSL || "").toLowerCase() === "true" ? { rejectUnauthorized: false } : undefined,
-  application_name: "gasterus-sportsbook-v2"
+  ...(databaseProvider === "supabase" ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }),
+  application_name: "gasterus-sportsbook-worker"
 });
 pool.on("error", error => process.stderr.write(JSON.stringify({
   ts: new Date().toISOString(), level: "error",

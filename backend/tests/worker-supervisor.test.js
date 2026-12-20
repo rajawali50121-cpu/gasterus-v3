@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { createWorkerSupervisor } from "../src/sportsbook-next/worker-supervisor.js";
+
+class FakeChild extends EventEmitter {
+  exitCode = null;
+  signalCode = null;
+  signals = [];
+  constructor({ graceful = true } = {}) {
+    super();
+    this.graceful = graceful;
+  }
+  kill(signal) {
+    this.signals.push(signal);
+    if (signal === "SIGKILL" || this.graceful) {
+      setImmediate(() => {
+        if (signal === "SIGKILL") this.signalCode = signal;
+        else this.exitCode = 0;
+        this.emit("close", this.exitCode, this.signalCode);
+      });
+    }
+    return true;
+  }
+}
+
+function makeHarness({ children, graceMs = 20, specs } = {}) {
+  const logs = [];
+  const timers = [];
+  const clearedTimers = [];
+  const intervals = [];
+  const clearedIntervals = [];
+  let spawnIndex = 0;
+  const supervisor = createWorkerSupervisor({
+    graceMs,
+    specs: specs || children.map((_, index) => ({
+      name: `worker-${index + 1}`, path: "worker.js", enabled: true
+    })),
+    spawnProcess: () => children[spawnIndex++],
+    log: {
+      info: (message, details) => logs.push({ level: "info", message, details }),
+      warn: (message, details) => logs.push({ level: "warn", message, details }),
+      error: (message, details) => logs.push({ level: "error", message, details })
+    },
+    setTimeoutFn: (fn, ms) => {
+      const timer = { fn, ms };
+      timers.push(timer);
+      if (ms === graceMs) timer.native = setTimeout(fn, ms);
+      return timer;
+    },
+    clearTimeoutFn: timer => {
+      clearedTimers.push(timer);
+      if (timer.native) clearTimeout(timer.native);
+    },
+    setIntervalFn: fn => {
+      const timer = { fn };
+      intervals.push(timer);
+      return timer;
+    },
+    clearIntervalFn: timer => clearedIntervals.push(timer)
+  });
+  return { supervisor, logs, timers, clearedTimers, intervals, clearedIntervals };
+}
+
+test("gracefully drains every child and records close after stdio shutdown", async () => {
+  const harness = makeHarness({ children: [new FakeChild(), new FakeChild()] });
+  harness.supervisor.start();
+  const result = await harness.supervisor.shutdown("SIGTERM");
+  assert.deepEqual(result, { graceful: true, workerCount: 2 });
+  assert.ok(harness.logs.some(item => item.message === "Sportsbook worker supervisor drained all children"));
+  assert.equal(harness.logs.filter(item => item.message === "Sportsbook worker child exited during graceful shutdown").length, 2);
+});
+
+test("force-kills only children that exceed the configured grace period", async () => {
+  const graceful = new FakeChild({ graceful: true });
+  const stuck = new FakeChild({ graceful: false });
+  const harness = makeHarness({ children: [graceful, stuck], graceMs: 10 });
+  harness.supervisor.start();
+  const result = await harness.supervisor.shutdown("SIGTERM");
+  assert.equal(result.graceful, false);
+  assert.deepEqual(result.forcedWorkers, ["worker-2"]);
+  assert.deepEqual(graceful.signals, ["SIGTERM"]);
+  assert.deepEqual(stuck.signals, ["SIGTERM", "SIGKILL"]);
+  const forceLog = harness.logs.find(item => item.message.includes("forcing remaining children"));
+  assert.deepEqual(forceLog.details.workers, ["worker-2"]);
+});
+
+test("a duplicate shutdown signal does not signal children twice", async () => {
+  const child = new FakeChild();
+  const harness = makeHarness({ children: [child] });
+  harness.supervisor.start();
+  const first = harness.supervisor.shutdown("SIGTERM");
+  const second = await harness.supervisor.shutdown("SIGINT");
+  assert.equal(second.alreadyStopping, true);
+  await first;
+  assert.deepEqual(child.signals, ["SIGTERM"]);
+});
+
+test("unexpected child exit schedules a restart and shutdown cancels it", async () => {
+  const child = new FakeChild();
+  const harness = makeHarness({ children: [child] });
+  harness.supervisor.start();
+  child.exitCode = 1;
+  child.emit("close", 1, null);
+  assert.equal(harness.supervisor.getState().pendingRestarts, 1);
+  await harness.supervisor.shutdown("SIGTERM");
+  assert.equal(harness.supervisor.getState().pendingRestarts, 0);
+  assert.ok(harness.clearedTimers.some(timer => timer.ms === 60_000));
+});
+
+test("a child spawn error followed by close is accounted for during shutdown", async () => {
+  const child = new FakeChild();
+  const harness = makeHarness({ children: [child] });
+  harness.supervisor.start();
+  const shutdown = harness.supervisor.shutdown("SIGTERM");
+  child.emit("error", new Error("simulated spawn failure"));
+  child.emit("close", -2, null);
+  const result = await shutdown;
+  assert.equal(result.graceful, true);
+  assert.ok(harness.logs.some(item => item.message === "Sportsbook worker process error"));
+});
+
+test("an idle supervisor clears its keepalive timer and exits cleanly", async () => {
+  const harness = makeHarness({
+    children: [],
+    specs: [{ name: "disabled-worker", path: "worker.js", enabled: false }]
+  });
+  harness.supervisor.start();
+  assert.equal(harness.intervals.length, 1);
+  const result = await harness.supervisor.shutdown("SIGTERM");
+  assert.equal(result.graceful, true);
+  assert.equal(harness.clearedIntervals.length, 1);
+});
+
+test("a child closing during shutdown is not scheduled for restart", async () => {
+  const child = new FakeChild();
+  const harness = makeHarness({ children: [child] });
+  harness.supervisor.start();
+  await harness.supervisor.shutdown("SIGTERM");
+  assert.equal(harness.supervisor.getState().pendingRestarts, 0);
+  assert.equal(harness.timers.filter(timer => timer.ms === 60_000).length, 0);
+});
+
+test("SIGINT uses the same graceful drain contract as SIGTERM", async () => {
+  const child = new FakeChild();
+  const harness = makeHarness({ children: [child] });
+  harness.supervisor.start();
+  const result = await harness.supervisor.shutdown("SIGINT");
+  assert.equal(result.graceful, true);
+  assert.deepEqual(child.signals, ["SIGINT"]);
+});

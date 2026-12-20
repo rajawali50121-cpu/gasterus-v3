@@ -5,12 +5,13 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { SoccerV4Client, getSoccerNextPageStart } from "./soccer-v4-client.js";
+import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soccer-v4-fixture-scheduler.js";
 import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 import { normalizeSportEventId } from "./results.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 
-const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v1";
+const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v2";
 const STATUS_KEY="sportsbook:soccer-v4:fixture-status:v1";
 const HEARTBEAT_KEY="sportsbook:soccer-v4:fixture-heartbeat:v1";
 const LAST_DATE_PREFIX="sportsbook:soccer-v4:fixture-last-success:";
@@ -168,23 +169,14 @@ async function runCycle(config,client,{now=Date.now()}={}){
     for(const date of candidates)lastPolls[date]=Number(await redis.get(LAST_DATE_PREFIX+date)||0);
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
     const futurePollMs=24*60*60*1000;
-    let fetched=0,received=0,inserted=0,updated=0,partialDates=[];
-    const attemptedDates=new Set();
+    let fetched=0,received=0,inserted=0,updated=0;
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
-      const dueDates=candidates.filter(value=>{
-        if(attemptedDates.has(value))return false;
-        const interval=value===currentDate?currentPollMs:futurePollMs;
-        return !lastPolls[value]||now-lastPolls[value]>=interval||cursors[value]>0;
+      const date=selectDueSoccerFixtureDate({
+        candidates,lastPolls,cursors,currentDate,now,currentPollMs,futurePollMs
       });
-      const date=dueDates.sort((a,b)=>{
-        const aCursor=cursors[a]>0,bCursor=cursors[b]>0;
-        if(aCursor!==bCursor)return aCursor?-1:1;
-        return (lastPolls[a]||0)-(lastPolls[b]||0)||a.localeCompare(b);
-      })[0];
       if(!date||client.cycleCalls>=config.maxCallsPerCycle)break;
-      attemptedDates.add(date);
       const start=cursors[date]||0;
       const response=await client.getDailySchedules(date,{start,limit:200});
       const schedules=response.body.schedules;
@@ -200,7 +192,6 @@ async function runCycle(config,client,{now=Date.now()}={}){
         await redis.del(PAGE_CURSOR_PREFIX+date);
         await redis.set(LAST_DATE_PREFIX+date,String(now),{EX:45*24*60*60});
       }else{
-        partialDates.push(date);
         await redis.set(PAGE_CURSOR_PREFIX+date,String(nextStart),{EX:45*24*60*60});
       }
       await redis.set(HEARTBEAT_KEY,new Date(now).toISOString(),{EX:26*60*60});
@@ -216,6 +207,9 @@ async function runCycle(config,client,{now=Date.now()}={}){
         AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
       LIMIT 1
     `);
+    const finalCursors={};
+    for(const date of candidates)finalCursors[date]=Number(await redis.get(PAGE_CURSOR_PREFIX+date)||0);
+    const partialDates=listPartialSoccerFixtureDates(candidates,finalCursors);
     const quota=await getSoccerV4QuotaUsage(redis,config,now);
     const keepForResults=Math.max(30,Math.floor(config.maxCallsPer30Days*0.25));
     if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
@@ -259,11 +253,14 @@ async function main(){
   }
   await connectRedis();
   const client=new SoccerV4Client(config,{
-    beforeRequest:async()=>{
+    signal:shutdown.signal,
+    beforeRequest:async signal=>{
+      signal?.throwIfAborted();
       if(client.cycleCalls>=config.maxCallsPerCycle){
         const error=new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");error.code=error.message;throw error;
       }
-      await waitForSoccerV4RequestSlot(redis);
+      await waitForSoccerV4RequestSlot(redis,{signal});
+      signal?.throwIfAborted();
       await reserveSoccerV4Call(redis,config,Date.now(),{purpose:"feed"});
     },
     onRateLimit:({retryAfter})=>applySoccerV4RateLimitCooldown(redis,retryAfter),
@@ -276,9 +273,16 @@ async function main(){
     callsPerCycle:config.maxCallsPerCycle
   });
   while(!stopping){
-    try{const status=await runCycle(config,client);logger.info("Soccer v4 fixture/timeline cycle",status);}
-    catch(error){logger.warn("Soccer v4 fixture/timeline cycle failed safely",{code:error?.code||"SOCCER_V4_FIXTURE_FEED_FAILED",retryAfter:error?.retryAfter||null});}
-    await sleep(pollMs,undefined,{signal:shutdown.signal}).catch(()=>{});
+    let nextPollMs=pollMs;
+    try{
+      const status=await runCycle(config,client);
+      logger.info("Soccer v4 fixture/timeline cycle",status);
+      if(status?.skipped)nextPollMs=30_000;
+      else if(status?.complete===false)nextPollMs=60_000;
+    }catch(error){
+      logger.warn("Soccer v4 fixture/timeline cycle failed safely",{code:error?.code||"SOCCER_V4_FIXTURE_FEED_FAILED",retryAfter:error?.retryAfter||null});
+    }
+    await sleep(nextPollMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
 }
 process.once("SIGTERM",()=>{stopping=true;shutdown.abort();});

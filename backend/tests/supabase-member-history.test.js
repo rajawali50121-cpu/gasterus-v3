@@ -68,6 +68,27 @@ test("Supabase history sync is disabled unless the explicit feature flag is true
   }
 });
 
+
+test("Supabase primary mode disables redundant member-history REST projection and reads", () => {
+  const previousProvider = process.env.DATABASE_PROVIDER;
+  const previousSync = process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+  const previousReads = process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED;
+  try {
+    process.env.DATABASE_PROVIDER = "supabase";
+    process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = "true";
+    process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED = "true";
+    assert.equal(isSupabaseMemberHistorySyncEnabled(), false);
+    assert.equal(isSupabaseMemberHistoryReadsEnabled(), false);
+  } finally {
+    if (previousProvider === undefined) delete process.env.DATABASE_PROVIDER;
+    else process.env.DATABASE_PROVIDER = previousProvider;
+    if (previousSync === undefined) delete process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED;
+    else process.env.SUPABASE_MEMBER_HISTORY_SYNC_ENABLED = previousSync;
+    if (previousReads === undefined) delete process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED;
+    else process.env.SUPABASE_MEMBER_HISTORY_READS_ENABLED = previousReads;
+  }
+});
+
 test("Supabase configuration rejects non-HTTPS public endpoints and missing credentials", () => {
   const previousUrl = process.env.SUPABASE_URL;
   const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

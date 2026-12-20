@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegularV1Config } from "../src/sportsbook-next/regular-v1-config.js";
-import { SportradarClient, summarizeRegularV1MarketCoverage } from "../src/sportsbook-next/sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketCoverage, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "../src/sportsbook-next/sportradar-client.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
   normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
 import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
-import { persistRegularV1Snapshot } from "../src/sportsbook-next/regular-v1-repository.js";
+import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import {
   shouldRefreshRegularV1Date,
   regularV1FailureBackoffMs,
@@ -25,7 +25,6 @@ const enabledEnv = {
   SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
   SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
-  SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS: "160"
 };
 
 const payload = {
@@ -63,7 +62,7 @@ test("Regular v1 stays disabled unless explicitly enabled", () => {
   assert.deepEqual(loadRegularV1Config({ SPORTRADAR_API_KEY:"test-key" }), { enabled:false });
 });
 
-test("Regular v1 Trial config isolates its quota and preserves the ticket reserve", () => {
+test("Regular v1 Trial config isolates its feed quota and preserves safety headroom", () => {
   const config = loadRegularV1Config(enabledEnv);
   assert.equal(config.enabled,true);
   assert.equal(config.regularBaseUrl,"https://api.sportradar.com/oddscomparison-rowt1/en/eu");
@@ -75,8 +74,7 @@ test("Regular v1 Trial config isolates its quota and preserves the ticket reserv
   assert.equal(config.providerRemainingAtBaseline,1000);
   assert.equal(config.managedBudgetPer30Days,800);
   assert.equal(config.workerCallsLimitPer30Days,480);
-  assert.equal(config.headroomCallsPer30Days,160);
-  assert.equal(config.betRevalidationCallsPer30Days,160);
+  assert.equal(config.headroomCallsPer30Days,320);
   assert.equal(config.minimumWorkerCalls30Days,480);
   assert.equal(config.pollIntervalMs,72*60*60*1000);
 });
@@ -104,7 +102,6 @@ test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle
     ["SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE","13"],
     ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","49"],
     ["SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE","47"],
-    ["SPORTRADAR_REGULAR_REVALIDATION_MAX_CALLS_PER_30_DAYS","121"]
   ]) {
     assert.throws(
       () => loadRegularV1Config({ ...enabledEnv, [name]:value }),
@@ -155,11 +152,29 @@ test("Regular v1 persists per-date exponential failure backoff across a worker r
   values.set("sportsbook:regular-v1:failure-state:v3:"+date,JSON.stringify({
     consecutiveFailures:12,nextEligibleAt:now+72*hour
   }));
+  values.set("sportsbook:regular-v1:failure-state:v4:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
+  values.set("sportsbook:regular-v1:failure-state:v5:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
+  values.set("sportsbook:regular-v1:failure-state:v6:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
+  values.set("sportsbook:regular-v1:failure-state:v7:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
+  values.set("sportsbook:regular-v1:failure-state:v8:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
+  values.set("sportsbook:regular-v1:failure-state:v9:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
   assert.equal(await shouldRefreshRegularV1Date(
     0,now,0,0,pollInterval,date,redisBeforeRestart
   ),true,"old failure-state key version must not block the patched worker");
   const first=await recordRegularV1Failure(redisBeforeRestart,date,{code:"FIRST_FAILURE"},now);
-  assert.ok(values.has("sportsbook:regular-v1:failure-state:v4:"+date));
+  assert.ok(values.has("sportsbook:regular-v1:failure-state:v10:"+date));
   assert.equal(first.consecutiveFailures,1);
   assert.equal(first.nextEligibleAt,now+hour);
   const second=await recordRegularV1Failure(redisBeforeRestart,date,{code:"SECOND_FAILURE"},now+hour);
@@ -400,40 +415,60 @@ test("Regular v1 request timeout aborts the provider request without retry", asy
   assert.equal(requests,1);
 });
 
-test("Regular v1 quota reservations use isolated keys and stop at the HT revalidation reserve", async () => {
+test("Regular v1 in-flight HTTP requests abort immediately when the worker shutdown signal fires", async () => {
   const config=loadRegularV1Config(enabledEnv);
-  let args=null;
-  const redis={eval:async(_script,values)=>{args=values;return [2,200,80,80,120];}};
-  await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.parse("2026-12-11T00:00:00Z"),{purpose:"bet"}),
-    error=>error.code==="REGULAR_V1_BET_REVALIDATION_QUOTA_EXHAUSTED"
-  );
-  assert.deepEqual(args.keys,[
-    __regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,
-    __regularV1Quota.WORKER_KEY,__regularV1Quota.BET_KEY
-  ]);
-  assert.deepEqual(args.arguments.slice(3,6),["1000","800","160"]);
-  assert.equal(args.arguments[7],"480");
+  const controller=new AbortController();
+  let requestStarted=false;
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:15_000
+  },{
+    signal:controller.signal,
+    beforeRequest:async()=>{},
+    fetchImpl:async(_url,{signal})=>{
+      requestStarted=true;
+      return new Promise((_resolve,reject)=>{
+        signal.addEventListener("abort",()=>reject(Object.assign(new Error("aborted"),{name:"AbortError"})),{once:true});
+      });
+    }
+  });
+  const request=client.getRegularDailySchedule("sr:sport:1","2026-12-11");
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requestStarted,true);
+  controller.abort();
+  await assert.rejects(request,error=>error.name==="AbortError");
 });
 
+test("Regular v1 quota reservations use isolated provider and worker keys with safety headroom", async () => {
+  const config=loadRegularV1Config(enabledEnv);
+  let args=null;
+  const redis={eval:async(_script,values)=>{args=values;return [4,560,440,480];}};
+  await assert.rejects(
+    reserveRegularV1Call(redis,config,Date.parse("2026-12-11T00:00:00Z")),
+    error=>error.code==="REGULAR_V1_30_DAY_QUOTA_EXHAUSTED" &&
+      error.quotaScope==="worker_internal_30_days" &&
+      error.quotaUsed===480 && error.quotaLimit===480
+  );
+  assert.deepEqual(args.keys,[__regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,__regularV1Quota.WORKER_KEY]);
+  assert.deepEqual(args.arguments.slice(3,6),["1000","800","480"]);
+});
 
 test("Regular v1 quota reports provider usage separately from its 800-call internal managed budget", async () => {
   const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"200" });
   const redis={eval:async(script,values)=>{
     assert.equal(script,__regularV1Quota.USAGE_SCRIPT);
     assert.equal(values.keys[0],__regularV1Quota.ALL_KEY);
-    return [220,20,15,5];
+    return [220,20,15];
   }};
   const usage=await getRegularV1QuotaUsage(redis,config,Date.parse("2026-12-11T00:00:00Z"));
   assert.deepEqual(usage,{
     used:220,remaining:780,limit:1000,
     managedUsed:20,managedRemaining:780,managedLimit:800,
-    workerUsed:15,workerRemaining:465,workerLimit:480,
-    betUsed:5,betRemaining:155,betLimit:160
+    workerUsed:15,workerRemaining:465,workerLimit:480
   });
 });
 
-test("Regular v1 persistence deactivates only namespaced HT rows", async () => {
+test("Regular v1 persistence deactivates only namespaced rows", async () => {
   const events=normalizeRegularV1DailySchedule(
     payload,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
   );
@@ -515,79 +550,6 @@ test("Regular v1 daily and single-event adapters accept documented wrapper and s
     sport_event:event,sport_event_markets:{}
   },fetchedAt),/SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID/);
 });
-test("Regular v1 synchronous ticket revalidation accepts only exact, recent provider prices", async () => {
-  const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
-  const nowMs = Date.parse("2026-12-11T02:31:30.000Z");
-  const providerPayload = {
-    generated_at:"2026-12-11T02:31:15.000Z",
-    sport_event:payload.sport_events[0].sport_event,
-    markets:structuredClone(payload.sport_events[0].markets)
-  };
-  providerPayload.markets[0].last_updated = null;
-  const leg = {
-    providerEventId:"sr:sport_event:77367786",
-    providerMarketKey:"regular-v1:102|1x2_half_time",
-    providerBookId:"sr:book:6",
-    providerSelectionKey:"field:3|home",
-    expectedOdds:"2.950",
-    expectedOddsMicros:2950000n
-  };
-  const storedRow = {
-    scheduled_at:"2026-12-12T12:00:00.000Z",
-    provider_market_id:"102",
-    market_payload:{specifiers:""},
-    field_id:"3",
-    outcome_type:"home",
-    odds_decimal:"2.950"
-  };
-  const malformed = structuredClone(providerPayload);
-  malformed.markets = null;
-  assert.throws(
-    () => verifyRegularV1BetPrice(malformed,leg,storedRow,nowMs),
-    error => error.code==="SPORTSBOOK_PROVIDER_RESPONSE_INVALID" &&
-      error.details?.providerReasonCode==="SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID" &&
-      error.message.includes("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID")
-  );
-
-  const verified=verifyRegularV1BetPrice(providerPayload,leg,storedRow,nowMs);
-  assert.equal(verified.odds,"2.95");
-  assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:15.000Z");
-  assert.equal(verified.providerTimestampSource,"response.generated_at");
-
-  const noGeneratedAt = structuredClone(providerPayload);
-  delete noGeneratedAt.generated_at;
-  noGeneratedAt.markets[0].last_updated = "2026-12-11T02:31:00.000Z";
-  assert.throws(
-    () => verifyRegularV1BetPrice(noGeneratedAt,leg,storedRow,nowMs),
-    error => error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
-  );
-
-  const stale = structuredClone(providerPayload);
-  stale.generated_at="2026-12-11T02:29:29.000Z";
-  assert.throws(
-    () => verifyRegularV1BetPrice(stale,leg,storedRow,nowMs),
-    error => error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
-  );
-
-  const changedOdds = structuredClone(providerPayload);
-  changedOdds.markets[0].books[0].outcomes[0].odds="2.960";
-  assert.throws(
-    () => verifyRegularV1BetPrice(changedOdds,leg,storedRow,nowMs),
-    error => error.code==="SPORTSBOOK_PRICE_CHANGED"
-  );
-
-  for (const removed of [
-    value=>{value.markets[0].removed=true;},
-    value=>{value.markets[0].books[0].outcomes[0].removed=true;}
-  ]) {
-    const removedPayload=structuredClone(providerPayload);
-    removed(removedPayload);
-    assert.throws(()=>verifyRegularV1BetPrice(removedPayload,leg,storedRow,nowMs));
-  }
-});
-
-
-
 test("Regular v1 diagnostics count HT markets and complete outcomes without recording prices or bookmaker identities", () => {
   const summary=summarizeRegularV1MarketCoverage({
     sport_events: [payload.sport_events[0], { markets:[] }]
@@ -598,7 +560,11 @@ test("Regular v1 diagnostics count HT markets and complete outcomes without reco
     htMarketCount:1,
     htBookCount:1,
     htCompleteBookCount:1,
-    htOutcomeCounts:{home:1,draw:1,away:1}
+    htOutcomeCounts:{home:1,draw:1,away:1},
+    marketCoverage:[{
+      marketId:"102",marketName:"1x2_half_time",eventCount:1,marketCount:1,
+      bookCount:1,outcomeCount:3
+    }]
   });
 });
 
@@ -667,64 +633,25 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
   assert.equal(capped.pagination.complete,false);
 });
 
-test("Regular v1 ignores malformed last_updated when generated_at is recent", async () => {
-  const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
-  const nowMs=Date.parse("2026-12-11T02:31:30.000Z");
-  const malformed= {
-    generated_at:"2026-12-11T02:31:25.000Z",
-    sport_event:payload.sport_events[0].sport_event,
-    markets:structuredClone(payload.sport_events[0].markets)
-  };
-  malformed.markets[0].last_updated="not-a-timestamp";
-  const leg={
-    providerEventId:"sr:sport_event:77367786",
-    providerMarketKey:"regular-v1:102|1x2_half_time",
-    providerBookId:"sr:book:6",
-    providerSelectionKey:"field:3|home",
-    expectedOdds:"2.950",expectedOddsMicros:2950000n
-  };
-  const stored={
-    scheduled_at:"2026-12-12T12:00:00.000Z",
-    field_id:"3",outcome_type:"home",odds_decimal:"2.950"
-  };
-  const verified=verifyRegularV1BetPrice(malformed,leg,stored,nowMs);
-  assert.equal(verified.odds,"2.95");
-  assert.equal(verified.providerGeneratedAt,"2026-12-11T02:31:25.000Z");
-  assert.equal(verified.providerTimestampSource,"response.generated_at");
-  for (const invalidTimestamp of [undefined,"not-a-timestamp","2026-12-11T02:32:31.000Z"]) {
-    const invalid=structuredClone(malformed);
-    if(invalidTimestamp===undefined)delete invalid.generated_at;
-    else invalid.generated_at=invalidTimestamp;
-    assert.throws(
-      ()=>verifyRegularV1BetPrice(invalid,leg,stored,nowMs),
-      error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
-    );
-  }
-});
-
-test("V2 snapshot reconciliation explicitly excludes Regular v1 market and price rows", async () => {
-  const { readFile }=await import("node:fs/promises");
-  const { fileURLToPath }=await import("node:url");
-  const path=fileURLToPath(new URL("../src/sportsbook-next/repository.js",import.meta.url));
-  const source=await readFile(path,"utf8");
-  assert.match(source,/UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=\$1 AND provider_market_key NOT LIKE 'regular-v1:%'/);
-  assert.match(source,/UPDATE sportsbook_v2_prices SET is_active=FALSE WHERE provider_event_id=\$1 AND provider_market_key NOT LIKE 'regular-v1:%'/);
-  assert.match(source,/m\.provider_market_key NOT LIKE 'regular-v1:%'/);
-  assert.match(source,/p\.provider_market_key NOT LIKE 'regular-v1:%'/);
-});
-
-test("the production worker supervisor launches only Soccer v4 feed/results and internal settlement", async () => {
+test("the production worker supervisor launches only current trial and internal workers behind explicit flags", async () => {
   const { readFile }=await import("node:fs/promises");
   const { fileURLToPath }=await import("node:url");
   const path=fileURLToPath(new URL("../src/sportsbook-next/worker-supervisor.js",import.meta.url));
   const source=await readFile(path,"utf8");
+  assert.equal(source.includes("odds-comparison-prematch-v2"),false);
+  assert.equal(source.includes("backend/src/sportsbook-next/worker.js"),false);
+  assert.match(source,/name: "odds-comparison-regular-v1"/);
+  assert.equal(source.includes("regular-v1-worker.js"),true);
+  assert.equal(source.includes("SPORTRADAR_REGULAR_ENABLED"),true);
   assert.match(source,/name: "soccer-v4-results"/);
   assert.match(source,/name: "soccer-v4-fixtures-timeline"/);
   assert.match(source,/name: "sportsbook-settlement"/);
   assert.match(source,/name: "sportsbook-internal-model"/);
-  assert.match(source,/internal-model-worker\.js/);
-  assert.doesNotMatch(source,/regular-v1-worker\.js/);
-  assert.doesNotMatch(source,/worker\.js.*SPORTRADAR_ODDS_ENABLED/);
+  assert.equal(source.includes("SPORTSBOOK_INTERNAL_MODEL_ENABLED"),true);
+  const image=fileURLToPath(new URL("../../deploy/Dockerfile.sportsbook-v2-worker",import.meta.url));
+  const dockerfile=await readFile(image,"utf8");
+  assert.doesNotMatch(dockerfile,/SPORTRADAR_ODDS_ENABLED|sportsbook-next\/worker\.js/);
+  assert.match(dockerfile,/SPORTRADAR_REGULAR_ENABLED=false/);
 });
 test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
@@ -1105,9 +1032,49 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
     error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH" &&
       error.offset===0 && error.limit===100 && error.pageEventCount===79 &&
       error.resultHeader===100 && error.maxResultsHeader===1036 &&
-      error.xmlProbe.uniqueCombinedEventCount===79
+      error.xmlProbe.uniqueCombinedEventCount===79 &&
+      Array.isArray(error.partialEvents) && error.partialEvents.length===79
   );
 });
+
+test("Regular v1 preserves validated partial rows when XML pagination headers conflict",async()=>{
+  const config=loadRegularV1Config(enabledEnv);
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const isXml=parsed.pathname.endsWith(".xml");
+      const headers={get:name=>{
+        if(name==="x-offset")return "0";
+        if(name==="x-result")return "100";
+        if(name==="x-max-results")return isXml?"1002":"1000";
+        return null;
+      }};
+      if(isXml){
+        const xml=Array.from({length:79},(_,i)=>
+          '<sport_event id="sr:match:'+(300+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
+        ).join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule>'+xml+'</schedule>'};
+      }
+      return {
+        ok:true,status:200,headers,
+        json:async()=>({generated_at:"2026-12-12T10:00:00Z",sport_events:Array.from({length:79},(_,i)=>({
+          sport_event:{id:"sr:sport_event:"+(300+i),scheduled:"2026-12-12T12:00:00Z"},markets:[]
+        }))})
+      };
+    }
+  });
+  await assert.rejects(
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:12}),
+    error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID"&&
+      Array.isArray(error.partialEvents)&&error.partialEvents.length===79&&
+      error.partialGeneratedAt==="2026-12-12T10:00:00Z"&&error.partialPageOffset===0
+  );
+});
+
 
 test("Regular v1 invalid event identity returns safe structural diagnostics", async () => {
   const config=loadRegularV1Config(enabledEnv);
@@ -1142,88 +1109,6 @@ test("Regular v1 invalid event identity returns safe structural diagnostics", as
   );
 });
 
-test("Regular v1 accepts missing last_updated when generated_at is within 120 seconds", async () => {
-  const { verifyRegularV1BetPrice } = await import("../src/sportsbook-next/betting-service.js");
-  const nowMs=Date.parse("2026-12-11T02:31:30.000Z");
-  const payloadWithoutMarketTime={
-    generated_at:"2026-12-11T02:31:25.000Z",
-    sport_event:payload.sport_events[0].sport_event,
-    markets:structuredClone(payload.sport_events[0].markets)
-  };
-  const leg={
-    providerEventId:"sr:sport_event:77367786",
-    providerMarketKey:"regular-v1:102|1x2_half_time",
-    providerBookId:"sr:book:6",
-    providerSelectionKey:"field:3|home",
-    expectedOdds:"2.950",expectedOddsMicros:2950000n
-  };
-  const stored={scheduled_at:"2026-12-12T12:00:00.000Z",field_id:"3",outcome_type:"home",odds_decimal:"2.950"};
-  const verified=verifyRegularV1BetPrice(payloadWithoutMarketTime,leg,stored,nowMs);
-  assert.equal(verified.odds,"2.95");
-  const stale=structuredClone(payloadWithoutMarketTime);
-  stale.generated_at="2026-12-11T02:29:29.000Z";
-  assert.throws(
-    ()=>verifyRegularV1BetPrice(stale,leg,stored,nowMs),
-    error=>error.code==="SPORTSBOOK_REGULAR_V1_DATA_STALE"
-  );
-});
-
-test("concurrent identical Regular v1 ticket validations share one provider result for at most 60 seconds", async () => {
-  const { withRegularV1TicketValidationCache } = await import("../src/sportsbook-next/betting-service.js");
-  const values=new Map();
-  const ttls=[];
-  const redis={
-    async get(key) {
-      const entry=values.get(key);
-      if(entry?.expiresAt && entry.expiresAt<=Date.now()) {
-        values.delete(key);
-        return null;
-      }
-      return entry?.value ?? null;
-    },
-    async set(key,value,options={}) {
-      if(options.NX && values.has(key)) return null;
-      ttls.push(options);
-      values.set(key,{
-        value,
-        expiresAt:options.EX?Date.now()+options.EX*1000:
-          options.PX?Date.now()+options.PX:null
-      });
-      return "OK";
-    },
-    async eval(_script,{keys,arguments:args}) {
-      if(values.get(keys[0])?.value===args[0]) values.delete(keys[0]);
-      return 1;
-    }
-  };
-  const now=new Date().toISOString();
-  const leg={
-    providerEventId:"sr:sport_event:77367786",
-    providerMarketKey:"regular-v1:102|1x2_half_time",
-    providerBookId:"sr:book:6",
-    providerSelectionKey:"field:3|home",
-    expectedOddsMicros:2950000n
-  };
-  const storedRow={
-    scheduled_at:"2026-12-12T12:00:00.000Z",
-    field_id:"3",outcome_type:"home",odds_decimal:"2.95",mapping_version:1
-  };
-  let providerCalls=0;
-  const validate=async()=>{
-    providerCalls+=1;
-    await new Promise(resolve=>setTimeout(resolve,25));
-    return {odds:"2.95",providerGeneratedAt:now,verifiedAt:new Date().toISOString()};
-  };
-  const results=await Promise.all([
-    withRegularV1TicketValidationCache(redis,leg,storedRow,validate),
-    withRegularV1TicketValidationCache(redis,leg,storedRow,validate)
-  ]);
-  assert.equal(providerCalls,1);
-  assert.deepEqual(results[0],results[1]);
-  assert.ok(ttls.some(options=>options.EX===60));
-  assert.ok(ttls.some(options=>options.NX===true && options.PX>=30_000));
-});
-
 test("Regular v1 worker exits without provider or database access when disabled", () => {
   const workerPath=fileURLToPath(new URL("../src/sportsbook-next/regular-v1-worker.js",import.meta.url));
   const result=spawnSync(process.execPath,[workerPath],{
@@ -1235,61 +1120,259 @@ test("Regular v1 worker exits without provider or database access when disabled"
 });
 
 
-test("Regular v1 worker 480-call cap and ticket 160-call reserve are enforced independently", async () => {
+test("Regular v1 worker 480-call cap is enforced while preserving unused provider headroom", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const sets=new Map();
   const redis={
-    async eval(script,{keys,arguments:args}) {
-      const [now,cutoff,baseline,providerLimit,managedLimit,betLimit,purpose,workerLimit,requestId]=args;
-      const all=sets.get(keys[0]) || new Set();
-      const worker=sets.get(keys[2]) || new Set();
-      const bets=sets.get(keys[3]) || new Set();
-      assert.match(script,/if purpose == 'bet' then redis\.call\('ZADD', KEYS\[4\], now, ARGV\[9\]\) else redis\.call\('ZADD', KEYS\[3\], now, ARGV\[9\]\) end/);
+    async eval(_script,{keys,arguments:args}) {
+      const [now,cutoff,baseline,providerLimit,managedLimit,workerLimit,requestId]=args;
+      const all=sets.get(keys[0])||new Set();
+      const worker=sets.get(keys[2])||new Set();
       const providerUsed=Number(baseline)+all.size;
-      if(providerUsed>=Number(providerLimit)) return [0,providerUsed,all.size,worker.size,bets.size];
-      if(all.size>=Number(managedLimit)) return [3,providerUsed,all.size,worker.size,bets.size];
-      if(purpose==="bet" && (Number(betLimit)<1 || bets.size>=Number(betLimit))) {
-        return [2,providerUsed,all.size,worker.size,bets.size];
-      }
-      if(purpose!=="bet" && worker.size>=Number(workerLimit)) {
-        return [4,providerUsed,all.size,worker.size,bets.size];
-      }
-      all.add(requestId);
-      if(purpose==="bet") bets.add(requestId); else worker.add(requestId);
-      sets.set(keys[0],all); sets.set(keys[2],worker); sets.set(keys[3],bets);
-      return [1,providerUsed+1,all.size,worker.size,bets.size];
+      if(providerUsed>=Number(providerLimit))return [0,providerUsed,all.size,worker.size];
+      if(all.size>=Number(managedLimit))return [3,providerUsed,all.size,worker.size];
+      if(worker.size>=Number(workerLimit))return [4,providerUsed,all.size,worker.size];
+      all.add(requestId);worker.add(requestId);sets.set(keys[0],all);sets.set(keys[2],worker);
+      return [1,providerUsed+1,all.size,worker.size];
     }
   };
-  for(let i=0;i<480;i+=1) {
-    await reserveRegularV1Call(redis,config,Date.UTC(2026,11,12)+i,{purpose:"worker"});
-  }
+  for(let i=0;i<480;i+=1)await reserveRegularV1Call(redis,config,Date.UTC(2026,11,12)+i);
   await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.UTC(2026,11,13),{purpose:"worker"}),
-    error=>error.quotaScope==="worker_internal_30_days" && error.quotaUsed===480 && error.quotaLimit===480
-  );
-  for(let i=0;i<160;i+=1) {
-    await reserveRegularV1Call(redis,config,Date.UTC(2026,11,14)+i,{purpose:"bet"});
-  }
-  await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.UTC(2026,11,15),{purpose:"bet"}),
-    error=>error.quotaScope==="bet_revalidation_30_days" && error.quotaUsed===160 && error.quotaLimit===160
+    reserveRegularV1Call(redis,config,Date.UTC(2026,11,13)),
+    error=>error.quotaScope==="worker_internal_30_days"&&error.quotaUsed===480&&error.quotaLimit===480
   );
   assert.equal(sets.get(__regularV1Quota.WORKER_KEY).size,480);
-  assert.equal(sets.get(__regularV1Quota.BET_KEY).size,160);
-  assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,640);
+  assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,480);
+  assert.equal(config.headroomCallsPer30Days,320);
 });
 
 
-test("Regular v1 ticket lookup restores the persisted outcome field ID before live revalidation", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const { fileURLToPath } = await import("node:url");
-  const path = fileURLToPath(new URL("../src/sportsbook-next/betting-service.js", import.meta.url));
-  const source = await readFile(path, "utf8");
-  const loader = source.slice(
-    source.indexOf("async function loadBettablePrice"),
-    source.indexOf("export function verifyRegularV1BetPrice")
+test("Regular v1 market probe summarizes FT/HT market structure without copying odds values", () => {
+  const summary=summarizeRegularV1MarketProbe({
+    generated_at:"2026-12-20T10:00:00Z",
+    sport_event:{id:"sr:match:12345",status:"not_started"},
+    markets:[
+      {odds_type_id:2,name:"three_way",books:[{id:"book-1",outcomes:[
+        {type:"home",name:"Home",odds_field_id:1,odds:2.1},
+        {type:"draw",name:"Draw",odds_field_id:2,odds:3.2},
+        {type:"away",name:"Away",odds_field_id:3,odds:4.1}
+      ]}]},
+      {odds_type_id:3,name:"total",specifiers:"total=2.5",books:[{id:"book-2",outcomes:[
+        {type:"over",name:"Over",odds_field_id:4,total:2.5,odds:1.9}
+      ]}]},
+      {odds_type_id:5,name:"handicap",specifiers:"hcp=-0.5",books:[]}
+    ]
+  });
+  assert.equal(summary.eventId,"sr:match:12345");
+  assert.deepEqual(summary.markets.map(item=>item.marketId),["2","3","5"]);
+  assert.equal(summary.markets[1].outcomes[0].line,2.5);
+  assert.equal(summary.markets[0].outcomes[0].oddsPresent,true);
+  assert.equal(Object.hasOwn(summary.markets[0].outcomes[0],"odds"),false);
+});
+
+test("Regular v1 market probe rejects invalid event IDs and remains opt-in", () => {
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv, SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID:"invalid"
+  }), /SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID/);
+  assert.equal(loadRegularV1Config(enabledEnv).marketProbeEventId,null);
+});
+
+
+test("Regular v1 market probe accepts a market-only event response and uses the requested event ID", () => {
+  const summary=summarizeRegularV1MarketProbe({
+    generated_at:"2026-12-20T10:00:00Z",
+    markets:[{id:"sr:market:2",name:"3way",books:[]}]
+  },"sr:sport_event:73576792");
+  assert.equal(summary.eventId,"sr:sport_event:73576792");
+  assert.equal(summary.marketCount,1);
+  assert.equal(summary.markets[0].marketId,"sr:market:2");
+});
+
+test("Regular v1 market probe shape errors expose keys but never provider values", () => {
+  assert.throws(
+    () => summarizeRegularV1MarketProbe({unexpected:{secretValue:"not-for-logs"}}),
+    error => error.code==="SPORTRADAR_REGULAR_MARKET_PROBE_SHAPE_INVALID"
+      && error.topLevelKeys.includes("unexpected")
+      && !JSON.stringify(error).includes("not-for-logs")
   );
-  assert.match(loader, /AS field_id/);
-  assert.match(loader, /p\.provider_selection_key ~ '\^field:\[0-9\]\+\[\|\]\[a-z\]\+\$'/);
-  assert.match(loader, /split_part\(split_part\(p\.provider_selection_key,'\|',1\),':',2\)/);
+});
+
+
+test("Regular v1 market probe reads markets nested inside the sport_event envelope", () => {
+  const summary=summarizeRegularV1MarketProbe({
+    generated_at:"2026-12-20T10:00:00Z",
+    schema:"regular-v1",
+    sport_event:{
+      id:"sr:match:73576792",
+      status:"not_started",
+      markets:[
+        {odds_type_id:2,name:"3way",books:[{id:"sr:book:1",outcomes:[
+          {type:"home",name:"Home",odds_field_id:1,odds:2.1}
+        ]}]},
+        {odds_type_id:3,name:"total",specifiers:"total=2.5",books:[]},
+        {odds_type_id:5,name:"asian_handicap",specifiers:"hcp=-0.5",books:[]}
+      ]
+    }
+  },"sr:sport_event:73576792");
+  assert.equal(summary.eventId,"sr:match:73576792");
+  assert.deepEqual(summary.markets.map(item=>item.marketId),["2","3","5"]);
+});
+
+
+test("Regular v1 daily schedule coverage probe locates the canonical event and market IDs", () => {
+  const coverage=summarizeRegularV1DailyScheduleMarketCoverage({
+    sport_events:[{
+      sport_event:{id:"sr:match:73576792",scheduled:"2026-12-20T08:30:00Z"},
+      markets:[
+        {odds_type_id:2,name:"3way",books:[{outcomes:[{}, {}, {}]}]},
+        {odds_type_id:3,name:"total",books:[{outcomes:[{}, {}]}]},
+        {odds_type_id:5,name:"asian_handicap",books:[{outcomes:[{}, {}]}]}
+      ]
+    }]
+  },"sr:sport_event:73576792");
+  assert.equal(coverage.targetEventFound,true);
+  assert.deepEqual(coverage.targetMarkets.map(item=>item.marketId),["2","3","5"]);
+  assert.deepEqual(coverage.pageMarketCoverage.map(item=>item.marketId),["2","3","5"]);
+});
+
+
+function expandedRegularV1Payload() {
+  const value=structuredClone(payload);
+  const market=(odds_type_id,name,books)=>({odds_type_id,name,last_updated:null,books});
+  const book=(id,outcomes)=>({id,name:"Book "+id,outcomes});
+  const outcome=(type,odds_field_id,odds,extra={})=>({
+    type,odds_field_id,odds:String(odds),...extra
+  });
+  value.sport_events[0].markets=[
+    market(2,"3way",[book("ft-1x2",[
+      outcome("home",3,2.1),outcome("draw",4,3.4),outcome("away",5,3.8)
+    ])]),
+    market(3,"total",[book("totals",[
+      outcome("over",7,1.9,{total:"2.5"}),outcome("under",8,1.95,{total:"2.5"}),
+      outcome("over",7,2.05,{total:"2.75"}),outcome("under",8,1.8,{total:"2.75"})
+    ])]),
+    market(5,"handicap",[book("three-way-handicap",[
+      outcome("home",14,1.9,{handicap:"1"}),outcome("draw",15,3.2,{handicap:"1"}),
+      outcome("away",16,4.1,{handicap:"-1"})
+    ])]),
+    market(5,"asian_handicap",[
+      book("asian-05",[
+        outcome("home",14,1.92,{handicap:"0.5"}),
+        outcome("away",15,1.94,{handicap:"-0.5"})
+      ]),
+      book("asian-075",[
+        outcome("home",14,2.02,{handicap:"0.75"}),
+        outcome("away",15,1.82,{handicap:"-0.75"})
+      ])
+    ]),
+    structuredClone(payload.sport_events[0].markets[0])
+  ];
+  return value;
+}
+
+test("Regular v1 normalizes observed FT 1X2, totals and Asian Handicap without accepting three-way handicap",()=>{
+  const events=normalizeRegularV1DailySchedule(
+    expandedRegularV1Payload(),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const markets=events[0].markets;
+  assert.deepEqual(markets.map(item=>item.key).sort(),[
+    "regular-v1:102|1x2_half_time",
+    "regular-v1:2|3way",
+    "regular-v1:3|total|total=2.5",
+    "regular-v1:3|total|total=2.75",
+    "regular-v1:5|asian_handicap|handicap=0.5",
+    "regular-v1:5|asian_handicap|handicap=0.75"
+  ]);
+  const ft=markets.find(item=>item.key==="regular-v1:2|3way");
+  assert.equal(ft.periodCode,"FT");
+  assert.equal(ft.marketCode,"SOCCER_1X2_3WAY");
+  assert.deepEqual(ft.books[0].outcomes.map(item=>item.type),["home","draw","away"]);
+  const total25=markets.find(item=>item.key==="regular-v1:3|total|total=2.5");
+  const total275=markets.find(item=>item.key==="regular-v1:3|total|total=2.75");
+  assert.equal(total25.lineValue,2.5);
+  assert.equal(total275.lineValue,2.75);
+  assert.equal(total25.books[0].outcomes[0].selectionKey,"field:7|over|total=2.5");
+  const ah=markets.find(item=>item.key==="regular-v1:5|asian_handicap|handicap=0.5");
+  assert.equal(ah.lineValue,0.5);
+  assert.deepEqual(ah.books[0].outcomes.map(item=>item.line),[0.5,-0.5]);
+  assert.equal(ah.books[0].outcomes[1].selectionKey,"field:15|away|handicap=-0.5");
+});
+
+test("Regular v1 single-event endpoint accepts the observed nested sport_event.markets envelope",()=>{
+  const expanded=expandedRegularV1Payload();
+  const source=expanded.sport_events[0];
+  const event=normalizeRegularV1SportEventMarkets({
+    generated_at:expanded.generated_at,
+    sport_event:{...source.sport_event,markets:source.markets}
+  },"2026-12-11T02:31:20.000Z");
+  assert.ok(event.markets.some(item=>item.key==="regular-v1:2|3way"));
+  assert.ok(event.markets.some(item=>item.key==="regular-v1:3|total|total=2.5"));
+  assert.ok(event.markets.some(item=>item.key==="regular-v1:5|asian_handicap|handicap=0.5"));
+});
+
+test("Regular v1 repository persists supported FT line markets without touching settlement tables",async()=>{
+  const events=normalizeRegularV1DailySchedule(
+    expandedRegularV1Payload(),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const statements=[];
+  const transaction=async callback=>callback({
+    query:async(sql,params)=>{
+      statements.push({sql:String(sql),params});
+      if(String(sql).includes("to_regprocedure"))return {rows:[{available:false}],rowCount:1};
+      return {rows:[],rowCount:1};
+    }
+  });
+  const result=await persistRegularV1Snapshot(events,"2026-12-11T02:31:20.000Z",{
+    complete:true,
+    scopes:[{sportId:"sr:sport:1",date:"2026-12-12",ids:[events[0].id]}],
+    transaction
+  });
+  assert.deepEqual(result,{events:1,markets:6,prices:14});
+  const marketInserts=statements.filter(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets"));
+  const priceInserts=statements.filter(item=>item.sql.includes("INSERT INTO sportsbook_v2_prices"));
+  const persistedMarkets=marketInserts.flatMap(item=>JSON.parse(item.params[0]));
+  const persistedPrices=priceInserts.flatMap(item=>JSON.parse(item.params[0]));
+  assert.deepEqual(persistedMarkets.map(item=>item.provider_market_id).sort(),["102","2","3","3","5","5"]);
+  assert.ok(persistedPrices.some(item=>item.line_value==="2.5"));
+  assert.ok(persistedPrices.some(item=>item.line_value==="2.75"));
+  assert.ok(persistedPrices.some(item=>item.line_value==="0.5"));
+  assert.ok(persistedPrices.some(item=>item.line_value==="-0.5"));
+  assert.equal(statements.some(item=>/sportsbook_(?:internal_|settlement|ledger)/i.test(item.sql)),false);
+});
+
+
+test("Regular v1 totals and Asian Handicap require explicit supported quarter-line values",()=>{
+  const value=structuredClone(payload);
+  value.sport_events[0].markets=[
+    {odds_type_id:3,name:"total",books:[{id:"missing-total",outcomes:[
+      {type:"over",odds_field_id:7,odds:"1.9"},
+      {type:"under",odds_field_id:8,odds:"1.9"}
+    ]}]},
+    {odds_type_id:5,name:"asian_handicap",books:[{id:"missing-handicap",outcomes:[
+      {type:"home",odds_field_id:14,odds:"1.9"},
+      {type:"away",odds_field_id:15,odds:"1.9"}
+    ]}]}
+  ];
+  const events=normalizeRegularV1DailySchedule(value,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z");
+  assert.equal(events[0].markets.length,0);
+});
+
+
+test("Regular v1 partial persistence upserts only returned events and skips date-scope reconciliation",async()=>{
+  const events=normalizeRegularV1DailySchedule(
+    expandedRegularV1Payload(),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const statements=[];
+  const transaction=async callback=>callback({
+    query:async(sql,params)=>{
+      statements.push({sql:String(sql),params});
+      if(String(sql).includes("to_regprocedure"))return {rows:[{available:false}],rowCount:1};
+      return {rows:[],rowCount:1};
+    }
+  });
+  const result=await persistRegularV1PartialSnapshot(events,"2026-12-11T02:31:20.000Z",{transaction});
+  assert.deepEqual(result,{events:1,markets:6,prices:14});
+  assert.ok(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=ANY($1::text[])")));
+  assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets m SET is_active=FALSE FROM sportsbook_v2_events")),false);
+  assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_prices p SET is_active=FALSE FROM sportsbook_v2_events")),false);
 });

@@ -9,11 +9,14 @@ import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimit
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { listResultCandidateDates, persistSoccerResultRevisions, selectOldestDueSoccerResultDate } from "./results-repository.js";
 
-const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v1";
+const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v3";
+const LOCK_TTL_MS = 5 * 60 * 1000;
+const LOCK_RENEW_INTERVAL_MS = 60 * 1000;
 const HEARTBEAT_KEY = "sportsbook:soccer-v4:worker-heartbeat:v1";
 const STATUS_KEY = "sportsbook:soccer-v4:status:v1";
-const LAST_SUCCESS_PREFIX = "sportsbook:soccer-v4:last-success:";
-const PAGE_CURSOR_PREFIX = "sportsbook:soccer-v4:page-cursor:";
+const LAST_SUCCESS_PREFIX = "sportsbook:soccer-v4:last-success:v3:";
+const PAGE_CURSOR_PREFIX = "sportsbook:soccer-v4:page-cursor:v3:";
+// v3 resets stale result leases and replays stored result pages after the regulation-score parser update.
 const DAY_MS = 24 * 60 * 60 * 1000;
 let stopping = false;
 
@@ -22,8 +25,14 @@ const shutdownController = new AbortController();
 async function runCycle(config, client) {
   const heartbeatTtlSeconds = Math.ceil(Math.max(config.pollIntervalMs * 3, 3 * 60 * 60 * 1000) / 1000);
   const token = randomUUID();
-  const lock = await redis.set(LOCK_KEY, token, { NX: true, PX: 30 * 60 * 1000 });
+  const lock = await redis.set(LOCK_KEY, token, { NX: true, PX: LOCK_TTL_MS });
   if (!lock) return { skipped: "another Soccer v4 worker owns the poll lock" };
+  const renewLock = setInterval(() => {
+    redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end", {
+      keys: [LOCK_KEY], arguments: [token, String(LOCK_TTL_MS)]
+    }).catch(() => {});
+  }, LOCK_RENEW_INTERVAL_MS);
+  renewLock.unref?.();
   client.cycleCalls = 0;
   try {
     const candidateResult = await listResultCandidateDates({
@@ -91,6 +100,7 @@ async function runCycle(config, client) {
     }), { EX: 30 * 24 * 60 * 60 }).catch(() => {});
     throw error;
   } finally {
+    clearInterval(renewLock);
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
       keys: [LOCK_KEY], arguments: [token]
     });
@@ -105,13 +115,16 @@ async function main() {
   }
   await connectRedis();
   const client = new SoccerV4Client(config, {
-    beforeRequest: async () => {
+    signal: shutdownController.signal,
+    beforeRequest: async signal => {
+      signal?.throwIfAborted();
       if (client.cycleCalls >= config.maxCallsPerCycle) {
         const error = new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");
         error.code = error.message;
         throw error;
       }
-      await waitForSoccerV4RequestSlot(redis);
+      await waitForSoccerV4RequestSlot(redis, { signal });
+      signal?.throwIfAborted();
       await reserveSoccerV4Call(redis, config);
     },
     onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
@@ -128,7 +141,9 @@ async function main() {
     try {
       const result = await runCycle(config, client);
       logger.info("Sportradar Soccer v4 results sync completed", result);
-      nextDelayMs = nextSoccerPollDelayMs(result, config.pollIntervalMs);
+      nextDelayMs = result?.skipped === "another Soccer v4 worker owns the poll lock"
+        ? 5_000
+        : nextSoccerPollDelayMs(result, config.pollIntervalMs);
     } catch (error) {
       logger.warn("Sportradar Soccer v4 results sync stopped safely", {
         code: error?.code || "SOCCER_V4_SYNC_FAILED",

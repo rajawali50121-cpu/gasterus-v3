@@ -5,31 +5,31 @@ import { fileURLToPath } from "node:url";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase } from "./db.js";
 import { logger } from "../logger.js";
-import { SportradarClient } from "./sportradar-client.js";
+import { SportradarClient, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule
 } from "./regular-v1-normalize.js";
-import { persistRegularV1Snapshot } from "./regular-v1-repository.js";
+import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "./regular-v1-repository.js";
 import {
   reserveRegularV1Call, getRegularV1QuotaUsage,
   waitForRegularV1Request, applyRegularV1RateLimitCooldown
 } from "./regular-v1-quota.js";
 
-const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v1";
+const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v5";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
 const HEARTBEAT_KEY = "sportsbook:regular-v1:heartbeat:v1";
-const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:";
-const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v2:";
-const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:";
+const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:v2:";
+const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v6:";
+const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:v2:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
 const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
-const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v4:";
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v10:";
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -193,14 +193,50 @@ async function buildAggregateSnapshot(config, now = Date.now()) {
     error.cacheDiagnostics = cacheDiagnostics;
     throw error;
   }
-  await redis.set(SNAPSHOT_KEY, JSON.stringify(snapshot), { EX:CACHE_TTL_SECONDS });
+  if(snapshot.complete===true) {
+    await redis.set(SNAPSHOT_KEY,JSON.stringify(snapshot),{EX:CACHE_TTL_SECONDS});
+  } else {
+    logger.warn("Regular v1 aggregate snapshot retained last complete version",{
+      pendingDateCount:Array.isArray(snapshot.pendingDates)?snapshot.pendingDates.length:null,
+      cacheDiagnostics
+    });
+  }
   return snapshot;
 }
 
 async function fetchDate(config, client, date) {
-  const result = await client.getAllRegularDailySchedule(config.sportId,date,{
-    pageSize:config.pageSize,maxPages:config.maxPagesPerDate
-  });
+  let result;
+  try {
+    result = await client.getAllRegularDailySchedule(config.sportId,date,{
+      pageSize:config.pageSize,maxPages:config.maxPagesPerDate
+    });
+  } catch(error) {
+    const partialRows=Array.isArray(error?.partialEvents)?error.partialEvents:[];
+    if(partialRows.length){
+      const partialFetchedAt=new Date().toISOString();
+      try {
+        const partialEvents=normalizeRegularV1DailySchedule({
+          sport_events:partialRows,
+          generated_at:error.partialGeneratedAt??null
+        },config.sportId,date,partialFetchedAt);
+        if(partialEvents.length){
+          const persisted=await persistRegularV1PartialSnapshot(partialEvents,partialFetchedAt);
+          logger.warn("Sportradar Regular v1 partial markets persisted without date-scope reconciliation",{
+            date,complete:false,partialEventCount:persisted.events,
+            marketCount:persisted.markets,priceCount:persisted.prices,
+            failedPageOffset:error.partialPageOffset??null,
+            originalErrorCode:String(error?.code||"REGULAR_V1_PAGINATION_FAILED").slice(0,100)
+          });
+        }
+      } catch(partialError) {
+        logger.warn("Sportradar Regular v1 partial market persistence failed",{
+          date,partialEventCount:partialRows.length,
+          errorCode:String(partialError?.code||partialError?.message||"PARTIAL_PERSIST_FAILED").slice(0,120)
+        });
+      }
+    }
+    throw error;
+  }
   if (result.pagination.complete !== true) {
     const error = new Error("REGULAR_V1_DAILY_SCHEDULE_INCOMPLETE");
     error.code = error.message;
@@ -216,6 +252,65 @@ async function fetchDate(config, client, date) {
   };
   await redis.set(DATE_CACHE_PREFIX + date,JSON.stringify(cache),{EX:CACHE_TTL_SECONDS});
   return persistDateCache(date,cache);
+}
+
+async function runRegularMarketProbe(config, client) {
+  const eventId = config.marketProbeEventId;
+  if (!eventId) return { enabled:false };
+  if (client.calls.length >= config.maxCallsPerCycle) {
+    return { enabled:true, deferred:"cycle_call_cap_reached", eventId };
+  }
+  const markerKey = "sportsbook:regular-v1:market-probe-once:v7:" + eventId;
+  const resultKey = "sportsbook:regular-v1:market-probe-result:v7:" + eventId;
+  const claimed = await redis.set(markerKey, JSON.stringify({
+    state:"claimed", claimedAt:new Date().toISOString()
+  }), { NX:true, EX:30*24*60*60 });
+  if (!claimed) return { enabled:true, skipped:"already_attempted", eventId };
+  try {
+    // This read-only provider request passes through the same Redis-backed
+    // 1 QPS limiter and rolling quota reservation as every other Regular v1 call.
+    const response = await client.getRegularSportEventMarkets(eventId);
+    const summary = summarizeRegularV1MarketProbe(response.body,eventId);
+    let dailyScheduleCoverage = { state:"skipped", reason:"event_schedule_missing" };
+    if (summary.scheduled && /^\d{4}-\d{2}-\d{2}/.test(summary.scheduled)) {
+      try {
+        const daily = await client.getRegularDailySchedule(config.sportId,summary.scheduled.slice(0,10),{
+          start:0,limit:config.pageSize
+        });
+        dailyScheduleCoverage = {
+          state:"sampled",
+          ...summarizeRegularV1DailyScheduleMarketCoverage(daily.body,eventId)
+        };
+      } catch (error) {
+        dailyScheduleCoverage = {
+          state:"failed",
+          errorCode:String(error?.code || "REGULAR_V1_DAILY_PROBE_FAILED").slice(0,100)
+        };
+      }
+    }
+    const result = {
+      state:"complete", eventId, completedAt:new Date().toISOString(),
+      httpStatus:200, summary, dailyScheduleCoverage
+    };
+    await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 });
+    await redis.set(markerKey, JSON.stringify({
+      state:"complete", completedAt:result.completedAt
+    }), { EX:30*24*60*60 });
+    logger.info("Sportradar Regular v1 one-shot market probe completed", result);
+    return { enabled:true, state:"complete", eventId, marketCount:summary.marketCount, dailyScheduleCoverage:dailyScheduleCoverage.state };
+  } catch (error) {
+    const result = {
+      state:"failed", eventId, completedAt:new Date().toISOString(),
+      errorCode:String(error?.code || "REGULAR_V1_MARKET_PROBE_FAILED").slice(0,100),
+      errorDetails:error?.topLevelKeys ? { topLevelKeys:error.topLevelKeys, objectKeys:error.objectKeys, arrayCounts:error.arrayCounts } : null
+    };
+    await redis.set(resultKey, JSON.stringify(result), { EX:30*24*60*60 }).catch(()=>{});
+    await redis.set(markerKey, JSON.stringify({
+      state:"failed", completedAt:result.completedAt, errorCode:result.errorCode
+    }), { EX:30*24*60*60 }).catch(()=>{});
+    logger.warn("Sportradar Regular v1 one-shot market probe failed", result);
+    return { enabled:true, state:"failed", eventId, errorCode:result.errorCode };
+  }
 }
 
 async function runCycle(config, client) {
@@ -258,14 +353,8 @@ async function runCycle(config, client) {
       }
     }
 
-    if (blockedDates.length) {
-      const error = new Error("REGULAR_V1_REQUIRED_DATE_CACHE_BLOCKED_BY_BACKOFF");
-      error.code = error.message;
-      error.blockedDates = blockedDates;
-      throw error;
-    }
-
     const results = [];
+    const failedDates = [];
     for (const candidate of candidates) {
       if (client.calls.length >= config.maxCallsPerCycle) break;
       await redis.set(ATTEMPT_PREFIX + candidate.date,String(now),{EX:CACHE_TTL_SECONDS});
@@ -273,10 +362,19 @@ async function runCycle(config, client) {
         results.push(await fetchDate(config,client,candidate.date));
       } catch (error) {
         await recordRegularV1Failure(redis,candidate.date,error,Date.now());
+        if(Array.isArray(error?.partialEvents)&&error.partialEvents.length>0) {
+          failedDates.push({
+            date:candidate.date,
+            code:String(error?.code||"REGULAR_V1_PARTIAL_DATE_FAILED").slice(0,100),
+            partialEventCount:Number(error?.partialEventCount)||error.partialEvents.length
+          });
+          continue;
+        }
         throw error;
       }
     }
     const snapshot = await buildAggregateSnapshot(config,now);
+    const marketProbe = await runRegularMarketProbe(config,client);
     // Reset failures only after the date's PostgreSQL transaction and Redis date
     // cache have succeeded, and the aggregate HT snapshot has been published.
     for (const date of snapshot.dates) {
@@ -285,12 +383,13 @@ async function runCycle(config, client) {
     const quota = await getRegularV1QuotaUsage(redis,config);
     const completedAt = new Date().toISOString();
     const status = {
-      healthy:true,complete:snapshot.complete,completedAt,
+      healthy:snapshot.complete===true&&blockedDates.length===0&&failedDates.length===0,
+      complete:snapshot.complete,completedAt,
       nextEligibleAt:await getNextRegularV1RetryAt(config,Date.now()),
       calls:client.calls.length,processedDates:results,
-      pendingDates:snapshot.pendingDates,eventCount:snapshot.events.length,
+      pendingDates:snapshot.pendingDates,blockedDates,failedDates,eventCount:snapshot.events.length,
       marketCount:snapshot.events.reduce((sum,event)=>sum+event.markets.length,0),
-      quota
+      quota,marketProbe
     };
     await redis.set(STATUS_KEY,JSON.stringify(status),{EX:CACHE_TTL_SECONDS});
     await redis.set(HEARTBEAT_KEY,completedAt,{
@@ -312,15 +411,34 @@ async function main() {
     return;
   }
   await connectRedis();
+  if (String(process.env.SPORTRADAR_REGULAR_CLEAR_FAILURE_BACKOFF_ON_START || "").toLowerCase() === "true") {
+    const resetMarker = "sportsbook:regular-v1:failure-reset-once:v3";
+    const claimed = await redis.set(resetMarker, new Date().toISOString(), { NX: true, EX: 30 * 24 * 60 * 60 });
+    if (claimed) {
+      const resetDates = [];
+      for (let day = 0; day <= config.daysAhead; day += 1) {
+        const date = utcDate(day, Date.now());
+        await redis.del(FAILURE_STATE_PREFIX + date);
+        await redis.del(ATTEMPT_PREFIX + date);
+        resetDates.push(date);
+      }
+      logger.warn("Regular v1 retry backoff and attempt markers cleared once after pooler configuration change", {
+        dates: resetDates.length
+      });
+    }
+  }
   const client = new SportradarClient({
     apiKey:config.apiKey,regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:config.providerQuotaPer30Days,
     initialCallsUsed30Days:config.initialCallsUsed30Days,
     requestTimeoutMs:config.requestTimeoutMs
   },{
-    beforeRequest:async()=>{
-      await waitForRegularV1Request(redis);
-      await reserveRegularV1Call(redis,config,Date.now(),{purpose:"worker"});
+    signal:shutdown.signal,
+    beforeRequest:async signal=>{
+      signal?.throwIfAborted();
+      await waitForRegularV1Request(redis,{signal});
+      signal?.throwIfAborted();
+      await reserveRegularV1Call(redis,config,Date.now());
     },
     onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter),
     onWarning:details=>logger.warn(details.code,details),
@@ -336,21 +454,21 @@ async function main() {
     })
   });
 
-  logger.info("Sportradar Regular v1 HT worker started",{
+  logger.info("Sportradar Regular v1 markets worker started",{
     accessLevel:config.accessLevel,pollMinutes:config.pollIntervalMs/60000,
     daysAhead:config.daysAhead,pageSize:config.pageSize,
     maxPagesPerDate:config.maxPagesPerDate,
     providerQuota30Days:config.providerQuotaPer30Days,
     initialProviderUsage30Days:config.initialCallsUsed30Days,
     internalManagedBudget30Days:config.managedBudgetPer30Days,
-    revalidationReserve:config.betRevalidationCallsPer30Days
+    safetyHeadroom:config.headroomCallsPer30Days
   });
 
   while (!stopping) {
     let nextPollDelayMs = config.pollIntervalMs;
     try {
       const result = await runCycle(config,client);
-      logger.info("Sportradar Regular v1 HT sync completed",result);
+      logger.info("Sportradar Regular v1 markets sync cycle finished",result);
       if (Number.isFinite(result.nextEligibleAt)) {
         nextPollDelayMs = Math.min(
           config.pollIntervalMs,
@@ -398,7 +516,7 @@ async function main() {
         quota
       };
       await redis.set(STATUS_KEY,JSON.stringify(status),{EX:900}).catch(()=>{});
-      logger.warn("Sportradar Regular v1 HT sync stopped safely",status);
+      logger.warn("Sportradar Regular v1 markets sync stopped safely",status);
     }
     await sleep(nextPollDelayMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }

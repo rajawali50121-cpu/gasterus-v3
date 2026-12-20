@@ -55,7 +55,11 @@ async function main() {
       }), { EX: 300 }).catch(() => {});
       await redis.set(HEARTBEAT_KEY, completedAt, { EX: 120 }).catch(() => {});
       logger.error("Sportsbook settlement cycle failed safely", {
-        code: error?.code || "SPORTSBOOK_SETTLEMENT_FAILED"
+        code: error?.code || "SPORTSBOOK_SETTLEMENT_FAILED",
+        message: String(error?.message || "unknown database/settlement error").slice(0,300),
+        constraint: error?.constraint || null,
+        table: error?.table || null,
+        column: error?.column || null
       });
     }
     await sleep(pollSeconds * 1000, undefined, { signal: shutdown.signal }).catch(() => {});

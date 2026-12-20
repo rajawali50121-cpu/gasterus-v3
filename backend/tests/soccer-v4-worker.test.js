@@ -6,6 +6,8 @@ import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, class
 import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
+import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
   const config = loadSoccerV4Config({});
@@ -141,6 +143,22 @@ test("Soccer v4 429 stops the request and invokes the shared provider cooldown",
   assert.deepEqual(cooldown, { retryAfter: "300", httpStatus: 429 });
 });
 
+test("fixture pagination resumes the same date before selecting a new date", () => {
+  const candidates=["2026-12-17","2026-12-18","2026-12-19"];
+  const lastPolls={"2026-12-17":0,"2026-12-18":0,"2026-12-19":0};
+  const cursors={"2026-12-17":0,"2026-12-18":0,"2026-12-19":0};
+  const input={candidates,lastPolls,cursors,currentDate:"2026-12-17",now:1000,currentPollMs:3600000,futurePollMs:86400000};
+  assert.equal(selectDueSoccerFixtureDate(input),"2026-12-17");
+  cursors["2026-12-17"]=200;
+  assert.equal(selectDueSoccerFixtureDate(input),"2026-12-17",
+    "a partial page cursor must be resumed before starting another date");
+  cursors["2026-12-17"]=0;
+  lastPolls["2026-12-17"]=1000;
+  assert.equal(selectDueSoccerFixtureDate(input),"2026-12-18");
+  cursors["2026-12-19"]=400;
+  assert.deepEqual(listPartialSoccerFixtureDates(candidates,cursors),["2026-12-19"]);
+});
+
 test("Soccer v4 paginates up to 200 events and does not silently drop later pages", () => {
   assert.equal(getSoccerNextPageStart({ start: 0, limit: 200, returned: 200, maxResults: 450 }), 200);
   assert.equal(getSoccerNextPageStart({ start: 200, limit: 200, returned: 200, maxResults: 450 }), 400);
@@ -154,7 +172,7 @@ test("Soccer v4 paginates up to 200 events and does not silently drop later page
 const RESULT_NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const resultEvent = (scheduledAt, result = {}) => ({ providerEventId: "sr:sport_event:" + Date.parse(scheduledAt), scheduledAt, ...result });
 
-test("Soccer result candidates poll only ticketed events", () => {
+test("Soccer result polling includes recent closed fixtures for model learning without requiring tickets", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00.000Z", {
       providerEventId: "sr:sport_event:9100001",
@@ -162,11 +180,17 @@ test("Soccer result candidates poll only ticketed events", () => {
     }),
     resultEvent("2026-11-26T09:00:00.000Z", {
       providerEventId: "sr:sport_event:9100002",
-      hasOpenTicket: false, correctionWatch: false, resultStatus: "ended", resultVerified: false
+      hasOpenTicket: false, modelTraining: true, correctionWatch: false,
+      resultStatus: "closed", resultVerified: false
+    }),
+    resultEvent("2026-11-26T10:00:00.000Z", {
+      providerEventId: "sr:sport_event:9100003",
+      hasOpenTicket: false, modelTraining: false, correctionWatch: false,
+      resultStatus: "ended", resultVerified: false
     })
   ], { now: RESULT_NOW });
   assert.deepEqual(groups.dates, ["2026-11-26"]);
-  assert.equal(groups.candidateCount, 1);
+  assert.equal(groups.candidateCount, 2);
 });
 
 test("verified final results stay in daily polling during the settlement correction watch", () => {
@@ -365,6 +389,42 @@ test("Soccer cancelled is provider-confirmed terminal state and can be voided wi
   assert.deepEqual(groups.dates, []);
 });
 
+test("closed result derives regulation score only from both regular periods, excluding extra time", () => {
+  const result = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:9100099" },
+    sport_event_status: {
+      status: "closed", home_score: 2, away_score: 1,
+      period_scores: [
+        { type: "regular_period", number: 1, home_score: 0, away_score: 0 },
+        { type: "regular_period", number: 2, home_score: 1, away_score: 0 },
+        { type: "overtime", number: 1, home_score: 1, away_score: 1 }
+      ]
+    }
+  });
+  assert.equal(result.homeScore, 1);
+  assert.equal(result.awayScore, 0);
+  assert.equal(result.totalHomeScore, 2);
+  assert.equal(result.totalAwayScore, 1);
+  assert.equal(result.verified, true);
+  assert.equal(result.validationRequired, false);
+});
+
+test("closed result with incomplete regular periods remains quarantined", () => {
+  const result = normalizeSoccerResult({
+    sport_event: { id: "sr:sport_event:9100100" },
+    sport_event_status: {
+      status: "closed", home_score: 1, away_score: 0,
+      period_scores: [
+        { type: "regular_period", number: 1, home_score: 1, away_score: 0 }
+      ]
+    }
+  });
+  assert.equal(result.homeScore, null);
+  assert.equal(result.awayScore, null);
+  assert.equal(result.verified, false);
+  assert.equal(result.validationRequired, true);
+});
+
 test("closed result without verified normal-time scores stays in automatic polling", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00Z", {
@@ -554,6 +614,29 @@ test("Soccer v4 daily schedules use the documented schedules endpoint and valida
   await assert.rejects(() => client.getDailySchedules("not-a-date"), /SOCCER_V4_DATE_INVALID/);
 });
 
+test("Soccer v4 in-flight HTTP requests abort immediately when the worker shutdown signal fires", async () => {
+  const controller = new AbortController();
+  let requestStarted = false;
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 15_000
+  }, {
+    signal: controller.signal,
+    fetchImpl: async (_url, { signal }) => {
+      requestStarted = true;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+      });
+    }
+  });
+  const request = client.getDailySummaries("2026-12-18");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requestStarted, true);
+  controller.abort();
+  await assert.rejects(request, error => error.name === "AbortError");
+});
+
 test("Soccer v4 Live Timelines returns the complete live match timeline snapshot", async () => {
   let requestedUrl = "";
   const client = new SoccerV4Client({
@@ -617,4 +700,22 @@ test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous
   assert.deepEqual(rows[0].timeline.map(classifySoccerV4TimelineIncident).map(x => x.incidentType),
     ["GOAL", "RED_CARD", "VAR", "PENALTY"]);
   assert.equal(classifySoccerV4MatchSituation(rows[0].status).incidentType, "UNKNOWN_INCIDENT");
+});
+
+
+test("main FT/HT lines follow Poisson probabilities instead of fixed 2.5 and -0.5 lines",()=>{
+  const defensive=calculateSoccerFairMarkets({homeGoalBaseline:0.95,awayGoalBaseline:0.75});
+  const aggressive=calculateSoccerFairMarkets({homeGoalBaseline:1.95,awayGoalBaseline:1.75});
+  const defensiveMain=selectMainSoccerMarkets(defensive.markets);
+  const aggressiveMain=selectMainSoccerMarkets(aggressive.markets);
+  assert.equal(defensiveMain.length,6);
+  assert.equal(aggressiveMain.length,6);
+  const line=(rows,code)=>rows.find(m=>m.marketCode===code&&m.periodCode==="FT").lineValue;
+  assert.ok(Number(line(aggressiveMain,"SOCCER_TOTALS_2WAY"))>Number(line(defensiveMain,"SOCCER_TOTALS_2WAY")));
+  assert.notEqual(line(defensiveMain,"SOCCER_TOTALS_2WAY"),line(aggressiveMain,"SOCCER_TOTALS_2WAY"));
+});
+
+test("an established side still contributes Elo signal against a cold-start opponent",()=>{
+  const model=calculateSoccerFairMarkets({homeRating:1700,awayRating:1500,homeMatches:12,awayMatches:0});
+  assert.ok(model.expectedHomeGoals>1.45);
 });

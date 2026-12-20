@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
-  createAutoBetstop, assertMarketAcceptingBets
+  createAutoBetstop, assertMarketAcceptingBets,
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
 } from "../src/sportsbook-next/internal-odds-engine.js";
 
 const oneXTwo = [
@@ -107,4 +108,49 @@ test("extreme favourites retain valid decimal prices with a feasibility-capped m
       {key:"UNDER",fairProbability:0.005}
     ]
   }),{code:"INTERNAL_ODDS_OUT_OF_RANGE"});
+});
+
+
+test("three aggregate risk limits are mandatory and enforced with safe integer arithmetic", () => {
+  const limits = readSportsbookRiskGuardLimits({
+    SPORTSBOOK_MAX_STAKE: "1000000",
+    SPORTSBOOK_MAX_MEMBER_EXPOSURE: "5000000",
+    SPORTSBOOK_MAX_MARKET_LIABILITY: "10000000"
+  });
+  assert.equal(limits.configured,true);
+  assert.equal(limits.maxStake,1_000_000);
+  assert.equal(assertSportsbookRiskExposure({
+    stake:100_000,maxStake:limits.maxStake,
+    currentMemberExposure:0,newMemberExposure:200_000,
+    maxMemberExposure:limits.maxMemberExposure,
+    currentMarketLiability:0,newMarketLiability:200_000,
+    maxMarketLiability:limits.maxMarketLiability
+  }),true);
+  assert.throws(()=>assertSportsbookRiskExposure({
+    stake:1_000_001,maxStake:limits.maxStake,
+    currentMemberExposure:0,newMemberExposure:1,
+    maxMemberExposure:limits.maxMemberExposure,
+    currentMarketLiability:0,newMarketLiability:1,
+    maxMarketLiability:limits.maxMarketLiability
+  }),{code:"SPORTSBOOK_MAX_STAKE_EXCEEDED"});
+  assert.throws(()=>assertSportsbookRiskExposure({
+    stake:100_000,maxStake:limits.maxStake,
+    currentMemberExposure:4_900_000,newMemberExposure:200_000,
+    maxMemberExposure:limits.maxMemberExposure,
+    currentMarketLiability:0,newMarketLiability:1,
+    maxMarketLiability:limits.maxMarketLiability
+  }),{code:"SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED"});
+  assert.throws(()=>assertSportsbookRiskExposure({
+    stake:100_000,maxStake:limits.maxStake,
+    currentMemberExposure:0,newMemberExposure:1,
+    maxMemberExposure:limits.maxMemberExposure,
+    currentMarketLiability:0,newMarketLiability:10_000_001,
+    maxMarketLiability:limits.maxMarketLiability
+  }),{code:"SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED"});
+  assert.equal(readSportsbookRiskGuardLimits({}).configured,false);
+  assert.equal(readSportsbookRiskGuardLimits({
+    SPORTSBOOK_MAX_STAKE:"0",
+    SPORTSBOOK_MAX_MEMBER_EXPOSURE:"not-a-number",
+    SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5"
+  }).configured,false);
 });

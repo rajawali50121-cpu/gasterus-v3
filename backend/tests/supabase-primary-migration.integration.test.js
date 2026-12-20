@@ -1,0 +1,145 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import pg from "pg";
+
+const { Pool } = pg;
+const enabled = String(process.env.SUPABASE_PRIMARY_MIGRATION_TEST || "").toLowerCase() === "true";
+const connectionString = String(process.env.DATABASE_URL || "").trim();
+
+test("Supabase-primary migrations lock down public access and enable RLS for settlement reinstatements on PostgreSQL 17", {
+  skip: !enabled || !connectionString
+}, async () => {
+  const pool = new Pool({ connectionString, max: 1 });
+  const client = await pool.connect();
+  const triggerNames = [
+    "supabase_member_history_sportsbook_ticket",
+    "supabase_member_history_settlement_revision",
+    "supabase_member_history_ledger_transaction",
+    "supabase_member_history_wallet_request",
+    "supabase_member_history_money_event",
+    "supabase_member_history_legacy_bet_order"
+  ];
+  try {
+    const before = await client.query(
+      "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
+      [triggerNames]
+    );
+    assert.equal(before.rows[0].count, triggerNames.length, "all legacy projection triggers must exist before primary-mode migrations");
+
+    await client.query(`DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
+    await client.query(`DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
+    await client.query(`DO $$ BEGIN CREATE ROLE service_role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
+
+    // Reproduce Supabase's permissive public-schema ACL defaults in this isolated
+    // PostgreSQL instance so the lockdown migration is tested against the actual risk.
+    await client.query(`
+      GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+      GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+      GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated, service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+        GRANT ALL ON TABLES TO anon, authenticated, service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+        GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+        GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+    `);
+
+    const historyMigration = await readFile(new URL("../migrations/068_supabase_primary_disable_history_outbox.sql", import.meta.url), "utf8");
+    const securityMigration = await readFile(new URL("../migrations/069_supabase_primary_lockdown_public_schema.sql", import.meta.url), "utf8");
+    const reinstatementRlsMigration = await readFile(new URL("../migrations/071_supabase_sportsbook_reinstatements_rls.sql", import.meta.url), "utf8");
+    await client.query("BEGIN");
+    try {
+      await client.query("SET LOCAL app.gasterus_database_provider = 'supabase'");
+      await client.query(historyMigration);
+      await client.query(securityMigration);
+      await client.query(reinstatementRlsMigration);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
+
+    const triggersAfter = await client.query(
+      "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
+      [triggerNames]
+    );
+    assert.equal(triggersAfter.rows[0].count, 0, "Supabase primary mode must remove redundant projection triggers");
+
+    const access = await client.query(`
+      SELECT has_schema_privilege('anon','public','USAGE') AS anon_schema,
+             has_schema_privilege('authenticated','public','USAGE') AS authenticated_schema,
+             has_schema_privilege('service_role','public','USAGE') AS service_schema,
+             has_table_privilege('anon','public.users','SELECT') AS anon_users,
+             has_table_privilege('authenticated','public.users','SELECT') AS authenticated_users,
+             has_table_privilege('service_role','public.users','SELECT') AS service_users
+    `);
+    assert.equal(access.rows[0].anon_schema, false);
+    assert.equal(access.rows[0].authenticated_schema, false);
+    assert.equal(access.rows[0].service_schema, true);
+    assert.equal(access.rows[0].anon_users, false);
+    assert.equal(access.rows[0].authenticated_users, false);
+    assert.equal(access.rows[0].service_users, true);
+
+    const reinstatementAccess = await client.query(`
+      SELECT relation.relrowsecurity AS rls_enabled,
+             has_table_privilege('anon','public.sportsbook_internal_exposure_reinstatements','SELECT') AS anon_select,
+             has_table_privilege('authenticated','public.sportsbook_internal_exposure_reinstatements','SELECT') AS authenticated_select,
+             has_table_privilege('service_role','public.sportsbook_internal_exposure_reinstatements','SELECT') AS service_select,
+             EXISTS (
+               SELECT 1 FROM pg_policies
+               WHERE schemaname='public'
+                 AND tablename='sportsbook_internal_exposure_reinstatements'
+                 AND policyname='sportsbook_internal_exposure_reinstatements_service_role'
+             ) AS service_policy
+      FROM pg_class relation
+      WHERE relation.oid='public.sportsbook_internal_exposure_reinstatements'::regclass
+    `);
+    assert.equal(reinstatementAccess.rows[0].rls_enabled, true);
+    assert.equal(reinstatementAccess.rows[0].anon_select, false);
+    assert.equal(reinstatementAccess.rows[0].authenticated_select, false);
+    assert.equal(reinstatementAccess.rows[0].service_select, true);
+    assert.equal(reinstatementAccess.rows[0].service_policy, true);
+
+    await client.query("CREATE TABLE public.supabase_primary_privilege_probe(id bigint)");
+    const futureAccess = await client.query(`
+      SELECT has_table_privilege('anon','public.supabase_primary_privilege_probe','SELECT') AS anon_select,
+             has_table_privilege('authenticated','public.supabase_primary_privilege_probe','SELECT') AS authenticated_select,
+             has_table_privilege('service_role','public.supabase_primary_privilege_probe','SELECT') AS service_select
+    `);
+    assert.equal(futureAccess.rows[0].anon_select, false);
+    assert.equal(futureAccess.rows[0].authenticated_select, false);
+    assert.equal(futureAccess.rows[0].service_select, true);
+    await client.query("DROP TABLE public.supabase_primary_privilege_probe");
+
+    await client.query(`
+      CREATE FUNCTION public.supabase_primary_privilege_probe_fn()
+      RETURNS integer LANGUAGE sql AS $fn$ SELECT 1 $fn$;
+    `);
+    const futureFunctionAccess = await client.query(`
+      SELECT has_function_privilege('anon','public.supabase_primary_privilege_probe_fn()','EXECUTE') AS anon_execute,
+             has_function_privilege('authenticated','public.supabase_primary_privilege_probe_fn()','EXECUTE') AS authenticated_execute,
+             has_function_privilege('service_role','public.supabase_primary_privilege_probe_fn()','EXECUTE') AS service_execute
+    `);
+    assert.equal(futureFunctionAccess.rows[0].anon_execute, false);
+    assert.equal(futureFunctionAccess.rows[0].authenticated_execute, false);
+    assert.equal(futureFunctionAccess.rows[0].service_execute, true);
+    await client.query("DROP FUNCTION public.supabase_primary_privilege_probe_fn()");
+
+    await client.query("CREATE SEQUENCE public.supabase_primary_privilege_probe_seq");
+    const futureSequenceAccess = await client.query(`
+      SELECT has_sequence_privilege('anon','public.supabase_primary_privilege_probe_seq','USAGE') AS anon_usage,
+             has_sequence_privilege('authenticated','public.supabase_primary_privilege_probe_seq','USAGE') AS authenticated_usage,
+             has_sequence_privilege('service_role','public.supabase_primary_privilege_probe_seq','USAGE') AS service_usage
+    `);
+    assert.equal(futureSequenceAccess.rows[0].anon_usage, false);
+    assert.equal(futureSequenceAccess.rows[0].authenticated_usage, false);
+    assert.equal(futureSequenceAccess.rows[0].service_usage, true);
+    await client.query("DROP SEQUENCE public.supabase_primary_privilege_probe_seq");
+
+  } finally {
+    client.release();
+    await pool.end();
+  }
+});

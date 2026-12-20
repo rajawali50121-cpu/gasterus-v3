@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18
+        image: postgres:17
         env:
           POSTGRES_DB: gasterus_test
           POSTGRES_USER: postgres
@@ -73,7 +73,7 @@ jobs:
         run: npm ci
       - name: Install backend dependencies
         run: npm ci --prefix backend
-      - name: Apply and verify migrations against isolated PostgreSQL 18
+      - name: Apply and verify migrations against isolated PostgreSQL 17
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
         run: |
@@ -105,6 +105,7 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
         run: node --test backend/tests/sportsbook-next-regular-v1-redis.integration.test.js
       - name: Run PostgreSQL sportsbook settlement integration
+        if: always()
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
           SPORTSBOOK_DB_INTEGRATION: "true"
@@ -116,3 +117,8 @@ jobs:
         run: node --test backend/tests/supabase-member-history-db.integration.test.js
       - name: Run repository static checks
         run: npm run check
+      - name: Verify Supabase-primary security constraints on isolated PostgreSQL 17
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
+          SUPABASE_PRIMARY_MIGRATION_TEST: "true"
+        run: node --test backend/tests/supabase-primary-migration.integration.test.js

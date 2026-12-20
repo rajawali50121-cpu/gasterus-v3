@@ -42,7 +42,8 @@ export function buildSoccerResultCandidateGroups(events, {
   for (const event of Array.isArray(events) ? events : []) {
     const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket ?? true;
     const correctionWatch = event.correctionWatch === true || event.correction_watch === true;
-    if (hasOpenTicket !== true && !correctionWatch) continue;
+    const modelTraining = event.modelTraining === true || event.model_training === true;
+    if (hasOpenTicket !== true && !correctionWatch && !modelTraining) continue;
     const eventId = providerEventIdFrom(event);
     if (!eventId) continue;
     const existing = uniqueEvents.get(eventId);
@@ -119,13 +120,14 @@ export async function listResultCandidateDates({
              r.source_updated_at AS provider_generated_at,
              r.received_at,
              r.provider_payload,
-             BOOL_OR(t.status='OPEN') AS has_open_ticket,
-             BOOL_OR(t.status <> 'OPEN' AND t.settled_at >= $4::timestamptz - ($3::text || ' days')::interval) AS correction_watch
+             COALESCE(BOOL_OR(t.status='OPEN'),FALSE) AS has_open_ticket,
+             COALESCE(BOOL_OR(t.status <> 'OPEN' AND t.settled_at >= $4::timestamptz - ($3::text || ' days')::interval),FALSE) AS correction_watch,
+             COALESCE(BOOL_OR(t.id IS NULL AND lower(e.event_status)='closed'),FALSE) AS model_training
       FROM sportsbook_v2_events e
-      JOIN sportsbook_v2_ticket_legs l
+      LEFT JOIN sportsbook_v2_ticket_legs l
         ON regexp_replace(l.provider_event_id, '^sr:match:', 'sr:sport_event:') =
            regexp_replace(e.provider_event_id, '^sr:match:', 'sr:sport_event:')
-      JOIN sportsbook_v2_tickets t ON t.id=l.ticket_id
+      LEFT JOIN sportsbook_v2_tickets t ON t.id=l.ticket_id
       LEFT JOIN sportsbook_v2_event_results r
         ON regexp_replace(e.provider_event_id, '^sr:match:', 'sr:sport_event:') =
            regexp_replace(r.provider_event_id, '^sr:match:', 'sr:sport_event:')
@@ -135,11 +137,13 @@ export async function listResultCandidateDates({
           t.status='OPEN'
           OR (t.status <> 'OPEN' AND t.settled_at IS NOT NULL
               AND t.settled_at >= $4::timestamptz - ($3::text || ' days')::interval)
+          OR (t.id IS NULL AND lower(e.event_status)='closed'
+              AND e.scheduled_at >= $1::timestamptz - ($5::text || ' days')::interval)
         )
-      GROUP BY e.provider_event_id,e.scheduled_at,r.event_status,r.verified,
+      GROUP BY e.provider_event_id,e.scheduled_at,e.event_status,r.event_status,r.verified,
                r.source_updated_at,r.received_at,r.provider_payload
       ORDER BY e.scheduled_at ASC
-    `, [now, bufferMinutes, correctionWatchDays, now]);
+    `, [now, bufferMinutes, correctionWatchDays, now, maxLookbackDays]);
     return buildSoccerResultCandidateGroups(result.rows, { now, bufferMinutes, maxLookbackDays });
   });
 }

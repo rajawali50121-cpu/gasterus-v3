@@ -2,13 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { query, tx } from "../db.js";
 import { AppError, assert } from "../errors.js";
 import {
-  memberAccount, postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS
+  ensureSystemAccounts, memberAccount, postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS
 } from "../ledger.js";
 import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
 import {
   priceMarket, balanceMarketLiability, decimalOddsToMicros,
-  assertMarketAcceptingBets, createAutoBetstop
+  assertMarketAcceptingBets, createAutoBetstop,
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
 } from "./internal-odds-engine.js";
 import {
   getSportsbookBetLimits, getSportsbookTicketLimits, calculateSportsbookBetAmounts,
@@ -28,9 +29,9 @@ const MODEL_HEARTBEAT = "sportsbook:internal-model:heartbeat:v1";
 const SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const MARKET = Object.freeze({
-  SOCCER_1X2_3WAY: { id: "sr:market:1", name: "1x2", selections: ["HOME","DRAW","AWAY"], line: false },
-  SOCCER_ASIAN_HANDICAP_2WAY: { id: "sr:market:16", name: "handicap", selections: ["HOME_HANDICAP","AWAY_HANDICAP"], line: true },
-  SOCCER_TOTALS_2WAY: { id: "sr:market:18", name: "total", selections: ["OVER","UNDER"], line: true }
+  SOCCER_1X2_3WAY: { id: "SOCCER_1X2_3WAY", name: "1x2", selections: ["HOME","DRAW","AWAY"], line: false },
+  SOCCER_ASIAN_HANDICAP_2WAY: { id: "SOCCER_ASIAN_HANDICAP_2WAY", name: "handicap", selections: ["HOME_HANDICAP","AWAY_HANDICAP"], line: true },
+  SOCCER_TOTALS_2WAY: { id: "SOCCER_TOTALS_2WAY", name: "total", selections: ["OVER","UNDER"], line: true }
 });
 const LABEL = Object.freeze({
   HOME: "Home", DRAW: "Draw", AWAY: "Away",
@@ -87,7 +88,8 @@ function parseMarketRows(rows, now) {
       const active = row.market_status === "ACTIVE" && row.odds_expires_at &&
         Date.parse(row.odds_expires_at) > now && !event.betstopActive;
       market = {
-        id: definition.id,
+        id: row.market_code,
+        marketCode: row.market_code,
         key: "internal:" + row.market_id,
         name: row.market_name || definition.name,
         providerProduct: "gasterus-internal",
@@ -223,6 +225,8 @@ export async function getInternalSportsbookReadiness({
 } = {}) {
   const reasons = [];
   const limits = getSportsbookBetLimits(env);
+  const riskGuardLimits = readSportsbookRiskGuardLimits(env);
+  if (!riskGuardLimits.configured) reasons.push("SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
   if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
   let soccerConfig = null, soccerQuota = null;
@@ -291,6 +295,7 @@ export async function getInternalSportsbookReadiness({
       parlay:{minStakeIdr:limits.parlay.minStakeIdr,maxStakeIdr:limits.parlay.maxStakeIdr,maxPayoutIdr:limits.parlay.maxPayoutIdr}
     },
     riskReserveBalance,requiredRiskReserveBalance:requiredReserve,
+    riskGuardLimitsConfigured:riskGuardLimits.configured,
     soccerQuota, pendingResultCorrectionReviews:pendingReviews,
     fixtureFeed: fixtureStatus ? {
       completedAt:fixtureStatus.completedAt||null,
@@ -321,6 +326,38 @@ export function combineInternalSportsbookReadiness(readiness, snapshot) {
   };
 }
 
+function normalizePricingEvidence(value, actorType) {
+  if (value == null) return null;
+  assert(actorType === "RISK_ENGINE" && value && typeof value === "object" && !Array.isArray(value),
+    400,"Bukti sumber harga hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
+  const source=String(value.source||"");
+  assert(["ODDS_COMPARISON_REGULAR_V1"].includes(source),
+    400,"Sumber baseline odds tidak dikenal.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
+  const timestamp=Date.parse(String(value.sourceUpdatedAt||""));
+  const validUntil=Date.parse(String(value.validUntil||""));
+  assert(Number.isFinite(timestamp) && timestamp<=Date.now()+60_000,
+    400,"Waktu sumber baseline tidak valid.","INTERNAL_PRICING_EVIDENCE_TIMESTAMP_INVALID");
+  assert(Number.isFinite(validUntil) && validUntil>timestamp && validUntil>Date.now()+30_000,
+    409,"Baseline sumber sudah kedaluwarsa.","INTERNAL_BASELINE_STALE");
+  const bookCount=Number(value.bookCount);
+  assert(Number.isSafeInteger(bookCount)&&bookCount>=1&&bookCount<=1000,
+    400,"Jumlah sumber pembanding tidak valid.","INTERNAL_PRICING_EVIDENCE_BOOK_COUNT_INVALID");
+  const modelBlendBps=Number(value.modelBlendBps);
+  assert(Number.isSafeInteger(modelBlendBps)&&modelBlendBps>=0&&modelBlendBps<=5000,
+    400,"Bobot model tidak valid.","INTERNAL_PRICING_EVIDENCE_BLEND_INVALID");
+  const providerMarketKeys=value.providerMarketKeys;
+  assert(Array.isArray(providerMarketKeys)&&providerMarketKeys.length>=1&&providerMarketKeys.length<=50&&
+    providerMarketKeys.every(key=>typeof key==="string"&&key.length>0&&key.length<=255),
+    400,"Identitas market sumber tidak valid.","INTERNAL_PRICING_EVIDENCE_MARKET_KEYS_INVALID");
+  return {
+    source,
+    sourceUpdatedAt:new Date(timestamp).toISOString(),
+    validUntil:new Date(validUntil).toISOString(),
+    providerMarketKeys:[...new Set(providerMarketKeys)],
+    bookCount,
+    modelBlendBps
+  };
+}
 function validateMarketInput(input) {
   assert(input && typeof input==="object",400,"Payload market tidak valid.","INTERNAL_MARKET_INPUT_INVALID");
   const marketCode=String(input.marketCode||"").toUpperCase();
@@ -359,9 +396,17 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   assert(/^sr:sport_event:\d+$/.test(providerEventId),400,
     "ID pertandingan Sportradar tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const normalized=validateMarketInput(input);
+  const pricingEvidence=normalizePricingEvidence(input?.pricingEvidence,actorType);
   const expirySeconds=Number(input.expirySeconds??300);
   assert(Number.isSafeInteger(expirySeconds)&&expirySeconds>=30&&expirySeconds<=900,400,
     "Masa berlaku odds harus 30–900 detik.","INTERNAL_ODDS_EXPIRY_INVALID");
+  const pricingNow=Date.now();
+  const requestedExpiryAt=pricingNow+expirySeconds*1000;
+  const sourceExpiryAt=pricingEvidence?Date.parse(pricingEvidence.validUntil):Number.POSITIVE_INFINITY;
+  const effectiveExpiryAt=Math.min(requestedExpiryAt,sourceExpiryAt);
+  assert(effectiveExpiryAt>=pricingNow+30_000,409,
+    "Baseline odds sudah melewati batas kesegaran sumber.","INTERNAL_BASELINE_STALE");
+  const effectiveOddsExpiresAt=new Date(effectiveExpiryAt);
   return tx(async client=>{
     const event=await client.query(`
       SELECT provider_event_id,sport_id,event_status,scheduled_at,
@@ -394,16 +439,43 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
         skipped:true,reason:"OWNER_PRICED_MARKET"
       };
     }
+    const marketId=existing.rows[0]?.id||randomUUID();
+    const beforeRows=existing.rowCount?await client.query(`
+      SELECT s.id,s.selection_code,s.odds_decimal::text,s.fair_probability::text,
+             s.adjusted_probability::text,s.status,
+             COALESCE(e.gross_liability,0)::text AS gross_liability
+      FROM sportsbook_internal_selections s
+      LEFT JOIN sportsbook_internal_exposure e
+        ON e.market_id=s.market_id AND e.selection_id=s.id
+      WHERE s.market_id=$1
+      ORDER BY s.selection_code
+      FOR UPDATE OF s
+    `,[marketId]):{rows:[]};
     if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="MODEL" &&
        existing.rows[0].status==="ACTIVE" &&
-       Date.parse(existing.rows[0].odds_expires_at)>Date.now()+6*60_000){
-      return {
-        marketId:existing.rows[0].id,providerEventId,marketCode:normalized.marketCode,
+       Date.parse(existing.rows[0].odds_expires_at)>Date.now()+60_000 &&
+       beforeRows.rows.length===normalized.selections.length){
+      const currentByCode=new Map(beforeRows.rows.map(row=>[row.selection_code,row]));
+      const exposureBySelection=Object.fromEntries(beforeRows.rows.map(row=>[
+        row.selection_code,Number(row.gross_liability)
+      ]));
+      const balanced=balanceMarketLiability({
+        marketType:normalized.marketCode,selections:normalized.selections,
+        marginBps:normalized.marginBps,exposureBySelection
+      });
+      const unchanged=balanced.every(price=>{
+        const previous=currentByCode.get(price.key);
+        return previous?.status==="ACTIVE" &&
+          Math.abs(Number(price.oddsDecimal)-Number(previous.odds_decimal))<0.01 &&
+          Math.abs(price.fairProbability-Number(previous.fair_probability))<0.0001 &&
+          Math.abs(price.adjustedProbability-Number(previous.adjusted_probability))<0.0001;
+      });
+      if(unchanged)return {
+        marketId,providerEventId,marketCode:normalized.marketCode,
         periodCode:normalized.periodCode,lineValue:normalized.lineValue,
-        skipped:true,reason:"MODEL_ODDS_STILL_FRESH"
+        skipped:true,reason:"MODEL_ODDS_BELOW_DELTA_AND_FRESH"
       };
     }
-    const marketId=existing.rows[0]?.id||randomUUID();
     // Preserve the legacy ticket-leg FK without creating provider prices.
     // This row is an identity bridge only; all odds live in internal selections.
     const marketKey="internal:"+marketId;
@@ -423,21 +495,17 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       await client.query(`
         UPDATE sportsbook_internal_markets
         SET margin_bps=$2,status='ACTIVE',odds_origin=$4,version=version+1,
-            odds_expires_at=now()+($3::text||' seconds')::interval,updated_at=now()
+            odds_expires_at=$3::timestamptz,updated_at=now()
         WHERE id=$1
-      `,[marketId,normalized.marginBps,expirySeconds,oddsOrigin]);
+      `,[marketId,normalized.marginBps,effectiveOddsExpiresAt,oddsOrigin]);
     }else{
       await client.query(`
         INSERT INTO sportsbook_internal_markets(
           id,provider_event_id,market_code,period_code,line_value,margin_bps,status,odds_origin,odds_expires_at
-        ) VALUES($1,$2,$3,$4,$5,$6,'ACTIVE',$7,now()+($8::text||' seconds')::interval)
+        ) VALUES($1,$2,$3,$4,$5,$6,'ACTIVE',$7,$8::timestamptz)
       `,[marketId,providerEventId,normalized.marketCode,normalized.periodCode,
-        normalized.lineValue,normalized.marginBps,oddsOrigin,expirySeconds]);
+        normalized.lineValue,normalized.marginBps,oddsOrigin,effectiveOddsExpiresAt]);
     }
-    const beforeRows=await client.query(`
-      SELECT id,selection_code,odds_decimal::text,fair_probability::text,adjusted_probability::text,status
-      FROM sportsbook_internal_selections WHERE market_id=$1 FOR UPDATE
-    `,[marketId]);
     const beforeByCode=new Map(beforeRows.rows.map(row=>[row.selection_code,row]));
     await client.query("UPDATE sportsbook_internal_selections SET status='CLOSED',version=version+1,updated_at=now() WHERE market_id=$1",[marketId]);
     const idByCode=new Map();
@@ -492,12 +560,13 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       `,[marketId,idByCode.get(price.key),actorType,actorId,
         actorType==="RISK_ENGINE"?"MODEL_PRICED":"MARKET_AUTHORED",
         JSON.stringify(beforeByCode.get(price.key)||null),
-        JSON.stringify({...price,marketCode:normalized.marketCode,periodCode:normalized.periodCode,lineValue:marketSelectionLine(normalized.marketCode,normalized.lineValue,price.key)})]);
+        JSON.stringify({...price,marketCode:normalized.marketCode,periodCode:normalized.periodCode,
+          lineValue:marketSelectionLine(normalized.marketCode,normalized.lineValue,price.key),pricingEvidence})]);
     }
     return {
       marketId,providerEventId,marketCode:normalized.marketCode,periodCode:normalized.periodCode,
-      lineValue:normalized.lineValue,marginBps:normalized.marginBps,
-      oddsExpiresAt:new Date(Date.now()+expirySeconds*1000).toISOString(),
+      lineValue:normalized.lineValue,marginBps:normalized.marginBps,pricingEvidence,
+      oddsExpiresAt:effectiveOddsExpiresAt.toISOString(),
       selections:balanced.map(row=>({...row,internalSelectionId:idByCode.get(row.key)}))
     };
   });
@@ -573,7 +642,26 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     if(duplicate.rows[0])return mapDuplicate(duplicate.rows[0],fingerprint);
 
     await assertNoPendingSportsbookEventReview(client,eventIds);
+    // Acquire ledger rows before any market/selection/exposure locks.
+    // Settlement follows the same order: member account -> sportsbook system
+    // accounts -> ticket legs/selections -> exposure. This prevents the
+    // exposure <-> SPORTSBOOK_HOLD lock inversion under concurrent settlement.
     const account=await memberAccount(client,session.userId,true);
+    await ensureSystemAccounts(client);
+    const requiredLedgerCodes = [
+      SYSTEM_ACCOUNTS.CLEARING,
+      SYSTEM_ACCOUNTS.SPORTSBOOK_HOLD,
+      SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE
+    ];
+    const lockedLedgerAccounts=await client.query(`
+      SELECT account_code
+      FROM ledger_accounts
+      WHERE account_code=ANY($1::text[])
+      ORDER BY account_code
+      FOR UPDATE
+    `,[requiredLedgerCodes]);
+    assert(lockedLedgerAccounts.rowCount===requiredLedgerCodes.length,503,
+      "Akun ledger sportsbook tidak lengkap.","SPORTSBOOK_LEDGER_ACCOUNTS_UNAVAILABLE");
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
       a.internalMarketId.localeCompare(b.internalMarketId)||a.internalSelectionId.localeCompare(b.internalSelectionId));
@@ -615,6 +703,61 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       locked.set(row.market_id,true);
     }
     const amounts=calculateSportsbookBetAmounts(stake,resolved.map(item=>item.row.odds_decimal),limits.maxPayoutIdr,limits.label);
+    const riskLimits = readSportsbookRiskGuardLimits(env);
+    assert(riskLimits.configured,503,
+      "Batas risiko sportsbook belum dikonfigurasi.","SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
+    const newLiability = amounts.potentialPayout - stake;
+    const memberExposureResult = await client.query(`
+      SELECT COALESCE(SUM(GREATEST(potential_payout-stake,0)),0)::bigint AS exposure
+      FROM sportsbook_v2_tickets
+      WHERE member_id=$1 AND status='OPEN'
+    `,[session.userId]);
+    const currentMemberExposure = Number(memberExposureResult.rows[0]?.exposure);
+    assert(Number.isSafeInteger(currentMemberExposure) && currentMemberExposure >= 0,503,
+      "Eksposur member tidak dapat diverifikasi.","SPORTSBOOK_MEMBER_EXPOSURE_UNAVAILABLE");
+    const effectiveMaxStake = Math.min(riskLimits.maxStake,limits.maxStakeIdr);
+    for (const marketId of new Set(resolved.map(item=>item.row.market_id))) {
+      // The market row is already locked above. Lock its per-selection exposure rows too,
+      // then compute projected worst-case liability across mutually exclusive outcomes.
+      const exposureRows = await client.query(`
+        SELECT s.selection_code,e.gross_liability::bigint AS gross_liability
+        FROM sportsbook_internal_selections s
+        JOIN sportsbook_internal_exposure e
+          ON e.market_id=s.market_id AND e.selection_id=s.id
+        WHERE s.market_id=$1 AND s.status='ACTIVE'
+        ORDER BY s.selection_code
+        FOR UPDATE OF e,s
+      `,[marketId]);
+      const projectedBySelection = new Map();
+      for (const row of exposureRows.rows) {
+        const liability = Number(row.gross_liability);
+        assert(Number.isSafeInteger(liability) && liability >= 0,503,
+          "Liabilitas market tidak dapat diverifikasi.","SPORTSBOOK_MARKET_LIABILITY_UNAVAILABLE");
+        projectedBySelection.set(row.selection_code,liability);
+      }
+      for (const item of resolved.filter(item=>item.row.market_id===marketId)) {
+        const current = projectedBySelection.get(item.row.selection_code);
+        assert(Number.isSafeInteger(current) && current >= 0,503,
+          "Eksposur selection tidak tersedia.","SPORTSBOOK_MARKET_LIABILITY_UNAVAILABLE");
+        const projected = current + newLiability;
+        assert(Number.isSafeInteger(projected),503,
+          "Liabilitas market melampaui rentang numerik.","SPORTSBOOK_MARKET_LIABILITY_UNAVAILABLE");
+        projectedBySelection.set(item.row.selection_code,projected);
+      }
+      const projectedMarketLiability = Math.max(0,...projectedBySelection.values());
+      try {
+        assertSportsbookRiskExposure({
+          stake,maxStake:effectiveMaxStake,
+          currentMemberExposure,newMemberExposure:newLiability,
+          maxMemberExposure:riskLimits.maxMemberExposure,
+          currentMarketLiability:0,newMarketLiability:projectedMarketLiability,
+          maxMarketLiability:riskLimits.maxMarketLiability
+        });
+      } catch (error) {
+        const status = error?.code === "SPORTSBOOK_RISK_LIMIT_CONFIG_INVALID" ? 503 : 409;
+        fail(status,"Batas risiko sportsbook terlampaui.",error?.code||"SPORTSBOOK_RISK_LIMIT_REJECTED");
+      }
+    }
     const metadata={
       requestFingerprint:fingerprint,provider:"gasterus-internal",
       pricingSource:"gasterus-internal",acceptedIp:String(ip||"").slice(0,64),
