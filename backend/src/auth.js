@@ -36,7 +36,10 @@ export async function session(request,channel) {
   if(!raw)throw new AppError(401,'Sesi telah berakhir.','SESSION_EXPIRED');
   // R6.94: OWNER sessions use an idle timeout — every authenticated activity slides
   // the Redis expiry forward (max 15 minutes of inactivity logs the operator out).
-  if(channel==='OWNER')await redis.expire(key,config.ownerSessionTtl).catch(()=>{});
+  if(channel==='OWNER'){
+    const extended=await redis.expire(key,config.ownerSessionTtl).catch(()=>false);
+    if(extended)request.ownerSessionRefreshCookie=sessionCookie('OWNER',token,config.ownerSessionTtl);
+  }
   const value=JSON.parse(raw); value.token=token;
   return value;
 }
