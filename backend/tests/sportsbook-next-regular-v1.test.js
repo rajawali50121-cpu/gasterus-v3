@@ -1103,9 +1103,9 @@ test("Regular v1 market probe summarizes FT/HT market structure without copying 
   });
   assert.equal(summary.eventId,"sr:match:12345");
   assert.deepEqual(summary.markets.map(item=>item.marketId),["2","3","5"]);
-  assert.equal(summary.markets[1].books[0].outcomes[0].line,2.5);
-  assert.equal(summary.markets[0].books[0].outcomes[0].oddsPresent,true);
-  assert.equal(Object.hasOwn(summary.markets[0].books[0].outcomes[0],"odds"),false);
+  assert.equal(summary.markets[1].outcomes[0].line,2.5);
+  assert.equal(summary.markets[0].outcomes[0].oddsPresent,true);
+  assert.equal(Object.hasOwn(summary.markets[0].outcomes[0],"odds"),false);
 });
 
 test("Regular v1 market probe rejects invalid event IDs and remains opt-in", () => {
