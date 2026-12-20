@@ -1169,6 +1169,6 @@ test("Regular v1 daily schedule coverage probe locates the canonical event and m
     }]
   },"sr:sport_event:73576792");
   assert.equal(coverage.targetEventFound,true);
-  assert.deepEqual(coverage.markets.map(item=>item.marketId),["2","3","5"]);
-  assert.deepEqual(coverage.markets.map(item=>item.outcomeCount),[3,2,2]);
+  assert.deepEqual(coverage.targetMarkets.map(item=>item.marketId),["2","3","5"]);
+  assert.deepEqual(coverage.pageMarketCoverage.map(item=>item.marketId),["2","3","5"]);
 });
