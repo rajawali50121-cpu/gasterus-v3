@@ -383,7 +383,8 @@ async function runCycle(config, client) {
     const quota = await getRegularV1QuotaUsage(redis,config);
     const completedAt = new Date().toISOString();
     const status = {
-      healthy:snapshot.complete===true&&blockedDates.length===0&&failedDates.length===0,\n      complete:snapshot.complete,completedAt,
+      healthy:snapshot.complete===true&&blockedDates.length===0&&failedDates.length===0,
+      complete:snapshot.complete,completedAt,
       nextEligibleAt:await getNextRegularV1RetryAt(config,Date.now()),
       calls:client.calls.length,processedDates:results,
       pendingDates:snapshot.pendingDates,blockedDates,failedDates,eventCount:snapshot.events.length,
