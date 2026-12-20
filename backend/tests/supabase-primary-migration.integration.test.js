@@ -49,16 +49,44 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
     const historyMigration = await readFile(new URL("../migrations/068_supabase_primary_disable_history_outbox.sql", import.meta.url), "utf8");
     const securityMigration = await readFile(new URL("../migrations/069_supabase_primary_lockdown_public_schema.sql", import.meta.url), "utf8");
     const reinstatementRlsMigration = await readFile(new URL("../migrations/071_supabase_sportsbook_reinstatements_rls.sql", import.meta.url), "utf8");
+    const functionSearchPathMigration = await readFile(new URL("../migrations/072_supabase_function_search_path_hardening.sql", import.meta.url), "utf8");
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL app.gasterus_database_provider = 'supabase'");
       await client.query(historyMigration);
       await client.query(securityMigration);
       await client.query(reinstatementRlsMigration);
+      await client.query(functionSearchPathMigration);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       throw error;
+    }
+
+    const hardenedFunctions = await client.query(`
+      SELECT p.proname,p.proconfig
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public'
+        AND p.proname=ANY($1::text[])
+    `, [[
+      "activate_observed_regular_v1_ht_mappings",
+      "enforce_ledger_transaction_balance",
+      "enqueue_supabase_member_history",
+      "enqueue_supabase_member_ledger_transaction",
+      "mask_account_number",
+      "prevent_audit_mutation",
+      "prevent_ledger_mutation",
+      "prevent_money_event_mutation",
+      "prevent_provider_event_mutation",
+      "verify_ledger_transaction_balance"
+    ]]);
+    assert.equal(hardenedFunctions.rowCount,10);
+    for (const fn of hardenedFunctions.rows) {
+      assert.ok(
+        fn.proconfig?.includes("search_path=pg_catalog, public, pg_temp"),
+        `${fn.proname} must use a pinned trusted search_path`
+      );
     }
 
     const triggersAfter = await client.query(
