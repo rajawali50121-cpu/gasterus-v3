@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { filterCompleteBettableEvents, hasCompleteBettableMarketSet } from "../src/sportsbook-next/market-coverage.js";
+
+const now=Date.parse("2026-12-21T00:00:00.000Z");
+const requirements=[
+  ["FT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
+  ["HT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
+  ["FT","SOCCER_ASIAN_HANDICAP_2WAY","-0.25",["home_handicap","away_handicap"]],
+  ["HT","SOCCER_ASIAN_HANDICAP_2WAY","0.25",["home_handicap","away_handicap"]],
+  ["FT","SOCCER_TOTALS_2WAY","2.5",["over","under"]],
+  ["HT","SOCCER_TOTALS_2WAY","1.0",["over","under"]]
+];
+
+function makeEvent(){
+  return {
+    id:"sr:sport_event:12345",
+    status:"scheduled",
+    scheduled:new Date(now+60*60_000).toISOString(),
+    startTimeConfirmed:true,
+    betstopActive:false,
+    replacedBy:null,
+    markets:requirements.map(([periodCode,marketCode,lineValue,types],index)=>({
+      marketCode,periodCode,lineValue,isActive:true,
+      oddsExpiresAt:new Date(now+10*60_000).toISOString(),
+      books:[{id:"GASTERUS",outcomes:types.map((type,selectionIndex)=>({
+        type,bettable:true,oddsDecimal:2.05+selectionIndex/10,version:index+1
+      }))}]
+    }))
+  };
+}
+
+test("complete FT and HT market set is eligible and bettable",()=>{
+  const event=makeEvent();
+  assert.equal(hasCompleteBettableMarketSet(event,now),true);
+  const result=filterCompleteBettableEvents([event],{now});
+  assert.equal(result.events.length,1);
+  assert.equal(result.eligibleEvents,1);
+  assert.equal(result.incompleteEvents,0);
+});
+
+test("an expired market hides the entire event from the member feed",()=>{
+  const event=makeEvent();
+  event.markets[5].oddsExpiresAt=new Date(now-1).toISOString();
+  const result=filterCompleteBettableEvents([event],{now});
+  assert.equal(result.events.length,0);
+  assert.equal(result.eligibleEvents,1);
+  assert.equal(result.incompleteEvents,1);
+});
+
+test("a missing or non-bettable outcome hides the event",()=>{
+  const event=makeEvent();
+  event.markets[2].books[0].outcomes[1].bettable=false;
+  assert.equal(hasCompleteBettableMarketSet(event,now),false);
+});
+
+test("unconfirmed, replaced or betstopped events are excluded from coverage",()=>{
+  const unconfirmed=makeEvent();unconfirmed.startTimeConfirmed=false;
+  const replaced=makeEvent();replaced.replacedBy="sr:sport_event:99999";
+  const betstopped=makeEvent();betstopped.betstopActive=true;
+  const result=filterCompleteBettableEvents([unconfirmed,replaced,betstopped],{now});
+  assert.equal(result.events.length,0);
+  assert.equal(result.eligibleEvents,0);
+  assert.equal(result.incompleteEvents,0);
+});
