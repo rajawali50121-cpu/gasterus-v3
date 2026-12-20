@@ -1,6 +1,9 @@
 import { tx } from "./db.js";
 
 const PROVIDER_PRODUCT = "oddscomparison-regular-v1";
+const EVENT_BATCH_SIZE = 500;
+const MARKET_BATCH_SIZE = 500;
+const PRICE_BATCH_SIZE = 1000;
 
 function regularLineKey(value) {
   if(value===null||value===undefined||value==="")return null;
@@ -19,6 +22,66 @@ function isSupportedRegularMarket(market) {
   if(id==="5")return market.name==="asian_handicap"&&period==="FT"&&line!==null&&market.key==="regular-v1:5|asian_handicap|handicap="+line;
   return false;
 }
+async function insertJsonBatches(client,sql,rows,batchSize) {
+  for(let offset=0;offset<rows.length;offset+=batchSize) {
+    await client.query(sql,[JSON.stringify(rows.slice(offset,offset+batchSize))]);
+  }
+}
+
+const EVENT_INSERT_SQL =
+  "INSERT INTO sportsbook_v2_events("+
+  "provider_event_id,sport_id,competition_id,competition_name,scheduled_at,event_status,"+
+  "home_name,away_name,snapshot_at,provider_payload,updated_at) "+
+  "SELECT x.provider_event_id,x.sport_id,x.competition_id,x.competition_name,x.scheduled_at,"+
+  "x.event_status,x.home_name,x.away_name,x.snapshot_at,x.provider_payload,now() "+
+  "FROM jsonb_to_recordset($1::jsonb) AS x("+
+  "provider_event_id text,sport_id text,competition_id text,competition_name text,"+
+  "scheduled_at timestamptz,event_status text,home_name text,away_name text,"+
+  "snapshot_at timestamptz,provider_payload jsonb) "+
+  "ON CONFLICT(provider_event_id) DO UPDATE SET "+
+  "competition_id=COALESCE(sportsbook_v2_events.competition_id,excluded.competition_id),"+
+  "competition_name=COALESCE(sportsbook_v2_events.competition_name,excluded.competition_name),"+
+  "scheduled_at=COALESCE(sportsbook_v2_events.scheduled_at,excluded.scheduled_at),"+
+  "home_name=COALESCE(sportsbook_v2_events.home_name,excluded.home_name),"+
+  "away_name=COALESCE(sportsbook_v2_events.away_name,excluded.away_name),"+
+  "provider_payload=sportsbook_v2_events.provider_payload || "+
+  "jsonb_build_object('regularV1',excluded.provider_payload->'regularV1'),updated_at=now()";
+
+const MARKET_INSERT_SQL =
+  "INSERT INTO sportsbook_v2_markets("+
+  "provider_event_id,provider_market_key,provider_market_id,market_name,"+
+  "is_live,is_active,snapshot_at,provider_generated_at,provider_payload) "+
+  "SELECT x.provider_event_id,x.provider_market_key,x.provider_market_id,x.market_name,"+
+  "x.is_live,TRUE,x.snapshot_at,x.provider_generated_at,x.provider_payload "+
+  "FROM jsonb_to_recordset($1::jsonb) AS x("+
+  "provider_event_id text,provider_market_key text,provider_market_id text,market_name text,"+
+  "is_live boolean,snapshot_at timestamptz,provider_generated_at timestamptz,provider_payload jsonb) "+
+  "ON CONFLICT(provider_event_id,provider_market_key) DO UPDATE SET "+
+  "market_name=excluded.market_name,is_live=excluded.is_live,is_active=TRUE,"+
+  "snapshot_at=excluded.snapshot_at,provider_generated_at=excluded.provider_generated_at,"+
+  "provider_payload=excluded.provider_payload";
+
+const PRICE_INSERT_SQL =
+  "INSERT INTO sportsbook_v2_prices("+
+  "provider_event_id,provider_market_key,provider_market_id,provider_book_id,provider_book_name,"+
+  "provider_selection_key,provider_outcome_id,field_id,outcome_type,outcome_name,"+
+  "odds_decimal,opening_odds_decimal,line_value,is_active,source_updated_at,received_at,provider_payload) "+
+  "SELECT x.provider_event_id,x.provider_market_key,x.provider_market_id,x.provider_book_id,"+
+  "x.provider_book_name,x.provider_selection_key,x.provider_outcome_id,x.field_id,x.outcome_type,"+
+  "x.outcome_name,x.odds_decimal,x.opening_odds_decimal,x.line_value,TRUE,x.source_updated_at,"+
+  "x.received_at,x.provider_payload "+
+  "FROM jsonb_to_recordset($1::jsonb) AS x("+
+  "provider_event_id text,provider_market_key text,provider_market_id text,provider_book_id text,"+
+  "provider_book_name text,provider_selection_key text,provider_outcome_id text,field_id text,"+
+  "outcome_type text,outcome_name text,odds_decimal numeric,opening_odds_decimal numeric,"+
+  "line_value text,source_updated_at timestamptz,received_at timestamptz,provider_payload jsonb) "+
+  "ON CONFLICT(provider_event_id,provider_market_key,provider_book_id,provider_selection_key) "+
+  "DO UPDATE SET provider_book_name=excluded.provider_book_name,"+
+  "provider_outcome_id=excluded.provider_outcome_id,field_id=excluded.field_id,"+
+  "outcome_type=excluded.outcome_type,outcome_name=excluded.outcome_name,"+
+  "odds_decimal=excluded.odds_decimal,opening_odds_decimal=excluded.opening_odds_decimal,"+
+  "line_value=excluded.line_value,is_active=TRUE,source_updated_at=excluded.source_updated_at,"+
+  "received_at=excluded.received_at,provider_payload=excluded.provider_payload";
 
 export async function persistRegularV1Snapshot(
   events,
@@ -32,6 +95,7 @@ export async function persistRegularV1Snapshot(
   }
   const fetchedAt = new Date(snapshotAt);
   if (!Number.isFinite(fetchedAt.getTime())) throw new Error("REGULAR_V1_SNAPSHOT_TIMESTAMP_INVALID");
+  const fetchedAtIso=fetchedAt.toISOString();
 
   const normalizedScopes = new Map();
   for (const scope of scopes) {
@@ -48,167 +112,134 @@ export async function persistRegularV1Snapshot(
     });
   }
 
-  let eventCount = 0;
-  let marketCount = 0;
-  let priceCount = 0;
+  const eventRowsById=new Map();
+  const marketRowsByKey=new Map();
+  const priceRowsByKey=new Map();
+
+  for(const event of events) {
+    if(typeof event?.id!=="string"||!/^sr:sport_event:\d+$/.test(event.id)||
+       event.sportId!=="sr:sport:1"||typeof event.scheduled!=="string") {
+      throw new Error("REGULAR_V1_EVENT_INVALID");
+    }
+    const regularPayload={
+      source:PROVIDER_PRODUCT,feedDate:event.marketFeedDate,
+      startTimeConfirmed:event.startTimeConfirmed===true,
+      replacedBy:event.replacedBy??null,scheduled:event.scheduled,
+      eventStatus:event.status,home:event.home??null,away:event.away??null,
+      competitionId:event.competitionId??null,competition:event.competition??null,
+      feedGeneratedAt:event.feedGeneratedAt??null
+    };
+    eventRowsById.set(event.id,{
+      provider_event_id:event.id,sport_id:event.sportId,
+      competition_id:event.competitionId==null?null:String(event.competitionId),
+      competition_name:event.competition??null,scheduled_at:event.scheduled,
+      event_status:event.status||"unknown",home_name:event.home??null,
+      away_name:event.away??null,snapshot_at:fetchedAtIso,
+      provider_payload:{regularV1:regularPayload}
+    });
+
+    for(const market of event.markets||[]) {
+      if(!isSupportedRegularMarket(market)||!Array.isArray(market.books)||market.books.length===0) {
+        throw new Error("REGULAR_V1_MARKET_CONTRACT_INVALID");
+      }
+      const marketPayload={
+        ...market,providerProduct:PROVIDER_PRODUCT,
+        periodCode:market.periodCode,lineValue:market.lineValue??null,
+        specifiers:market.specifiers??""
+      };
+      const marketRow={
+        provider_event_id:event.id,provider_market_key:market.key,
+        provider_market_id:String(market.id),market_name:market.name,
+        is_live:market.live!==false,snapshot_at:fetchedAtIso,
+        provider_generated_at:market.providerGeneratedAt??null,
+        provider_payload:marketPayload
+      };
+      marketRowsByKey.set(JSON.stringify([event.id,market.key]),marketRow);
+
+      for(const book of market.books) {
+        if(typeof book?.id!=="string"||!book.id||!Array.isArray(book.outcomes)) {
+          throw new Error("REGULAR_V1_BOOK_CONTRACT_INVALID");
+        }
+        for(const outcome of book.outcomes) {
+          const odds=Number(outcome?.oddsDecimal);
+          if(!Number.isFinite(odds)||odds<=1)continue;
+          if(typeof outcome.selectionKey!=="string"||!outcome.selectionKey||
+             outcome.fieldId==null||typeof outcome.type!=="string") {
+            throw new Error("REGULAR_V1_PRICE_CONTRACT_INVALID");
+          }
+          const fieldId=String(outcome.fieldId);
+          const priceRow={
+            provider_event_id:event.id,provider_market_key:market.key,
+            provider_market_id:String(market.id),provider_book_id:book.id,
+            provider_book_name:book.name??null,provider_selection_key:outcome.selectionKey,
+            provider_outcome_id:fieldId,field_id:fieldId,
+            outcome_type:outcome.type,outcome_name:outcome.name??null,
+            odds_decimal:odds,
+            opening_odds_decimal:outcome.openingOddsDecimal==null?null:Number(outcome.openingOddsDecimal),
+            line_value:outcome.line==null?null:String(outcome.line),
+            source_updated_at:market.providerGeneratedAt??null,
+            received_at:fetchedAtIso,provider_payload:outcome
+          };
+          priceRowsByKey.set(JSON.stringify([event.id,market.key,book.id,outcome.selectionKey]),priceRow);
+        }
+      }
+    }
+  }
+
+  const eventRows=[...eventRowsById.values()];
+  const marketRows=[...marketRowsByKey.values()];
+  const priceRows=[...priceRowsByKey.values()];
+  const eventIds=eventRows.map(row=>row.provider_event_id);
 
   await transaction(async client => {
-    for (const event of events) {
-      if (typeof event?.id !== "string" || !/^sr:sport_event:\d+$/.test(event.id) ||
-          event.sportId !== "sr:sport:1" || typeof event.scheduled !== "string") {
-        throw new Error("REGULAR_V1_EVENT_INVALID");
-      }
-      const regularPayload = {
-        source: PROVIDER_PRODUCT,
-        feedDate: event.marketFeedDate,
-        startTimeConfirmed: event.startTimeConfirmed === true,
-        replacedBy: event.replacedBy ?? null,
-        scheduled: event.scheduled,
-        eventStatus: event.status,
-        home: event.home ?? null,
-        away: event.away ?? null,
-        competitionId: event.competitionId ?? null,
-        competition: event.competition ?? null,
-        feedGeneratedAt: event.feedGeneratedAt ?? null
-      };
-
-      // Shared event metadata is not replaced by Regular v1. This isolates
-      // source-specific market/price writes while retaining the canonical SR ID.
-      await client.query(`
-        INSERT INTO sportsbook_v2_events(
-          provider_event_id,sport_id,competition_id,competition_name,scheduled_at,event_status,
-          home_name,away_name,snapshot_at,provider_payload,updated_at
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,now())
-        ON CONFLICT(provider_event_id) DO UPDATE SET
-          competition_id=COALESCE(sportsbook_v2_events.competition_id,excluded.competition_id),
-          competition_name=COALESCE(sportsbook_v2_events.competition_name,excluded.competition_name),
-          scheduled_at=COALESCE(sportsbook_v2_events.scheduled_at,excluded.scheduled_at),
-          home_name=COALESCE(sportsbook_v2_events.home_name,excluded.home_name),
-          away_name=COALESCE(sportsbook_v2_events.away_name,excluded.away_name),
-          provider_payload=sportsbook_v2_events.provider_payload ||
-            jsonb_build_object('regularV1',excluded.provider_payload->'regularV1'),
-          updated_at=now()
-      `, [
-        event.id,event.sportId,event.competitionId,event.competition,event.scheduled,
-        event.status || "unknown",event.home,event.away,fetchedAt,
-        JSON.stringify({ regularV1: regularPayload })
-      ]);
-      eventCount += 1;
-
+    if(eventRows.length)await insertJsonBatches(client,EVENT_INSERT_SQL,eventRows,EVENT_BATCH_SIZE);
+    if(eventIds.length) {
       await client.query(
-        "UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=$1 AND provider_market_key LIKE 'regular-v1:%'",
-        [event.id]
+        "UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=ANY($1::text[]) AND provider_market_key LIKE 'regular-v1:%'",
+        [eventIds]
       );
       await client.query(
-        "UPDATE sportsbook_v2_prices SET is_active=FALSE WHERE provider_event_id=$1 AND provider_market_key LIKE 'regular-v1:%'",
-        [event.id]
+        "UPDATE sportsbook_v2_prices SET is_active=FALSE WHERE provider_event_id=ANY($1::text[]) AND provider_market_key LIKE 'regular-v1:%'",
+        [eventIds]
       );
+    }
+    if(marketRows.length)await insertJsonBatches(client,MARKET_INSERT_SQL,marketRows,MARKET_BATCH_SIZE);
+    if(priceRows.length)await insertJsonBatches(client,PRICE_INSERT_SQL,priceRows,PRICE_BATCH_SIZE);
 
-      for (const market of event.markets || []) {
-        if (!isSupportedRegularMarket(market) || !Array.isArray(market.books) || market.books.length===0) {
-          throw new Error("REGULAR_V1_MARKET_CONTRACT_INVALID");
-        }
-        const marketPayload = {
-          ...market,
-          providerProduct: PROVIDER_PRODUCT,
-          periodCode: market.periodCode,
-          lineValue: market.lineValue ?? null,
-          specifiers: market.specifiers ?? ""
-        };
-        await client.query(`
-          INSERT INTO sportsbook_v2_markets(
-            provider_event_id,provider_market_key,provider_market_id,market_name,
-            is_live,is_active,snapshot_at,provider_generated_at,provider_payload
-          ) VALUES($1,$2,$3,$4,$5,TRUE,$6,$7,$8::jsonb)
-          ON CONFLICT(provider_event_id,provider_market_key) DO UPDATE SET
-            market_name=excluded.market_name,is_live=excluded.is_live,is_active=TRUE,
-            snapshot_at=excluded.snapshot_at,
-            provider_generated_at=excluded.provider_generated_at,
-            provider_payload=excluded.provider_payload
-        `, [
-          event.id,market.key,String(market.id),market.name,market.live !== false,fetchedAt,
-          market.providerGeneratedAt ? new Date(market.providerGeneratedAt) : null,
-          JSON.stringify(marketPayload)
-        ]);
-        marketCount += 1;
-
-        for (const book of market.books || []) {
-          for (const outcome of book.outcomes || []) {
-            const odds = Number(outcome.oddsDecimal);
-            if (!Number.isFinite(odds) || odds <= 1) continue;
-            await client.query(`
-              INSERT INTO sportsbook_v2_prices(
-                provider_event_id,provider_market_key,provider_market_id,
-                provider_book_id,provider_book_name,provider_selection_key,
-                provider_outcome_id,field_id,outcome_type,outcome_name,
-                odds_decimal,opening_odds_decimal,line_value,is_active,
-                source_updated_at,received_at,provider_payload
-              ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,$14,$15,$16::jsonb)
-              ON CONFLICT(provider_event_id,provider_market_key,provider_book_id,provider_selection_key)
-              DO UPDATE SET
-                provider_book_name=excluded.provider_book_name,
-                provider_outcome_id=excluded.provider_outcome_id,
-                field_id=excluded.field_id,
-                outcome_type=excluded.outcome_type,
-                outcome_name=excluded.outcome_name,
-                odds_decimal=excluded.odds_decimal,
-                opening_odds_decimal=excluded.opening_odds_decimal,
-                line_value=excluded.line_value,
-                is_active=TRUE,
-                source_updated_at=excluded.source_updated_at,
-                received_at=excluded.received_at,
-                provider_payload=excluded.provider_payload
-            `, [
-              event.id,market.key,String(market.id),book.id,book.name,
-              outcome.selectionKey,String(outcome.fieldId),String(outcome.fieldId),
-              outcome.type,outcome.name,odds,outcome.openingOddsDecimal,outcome.line ?? null,
-              market.providerGeneratedAt ? new Date(market.providerGeneratedAt) : null,
-              fetchedAt,JSON.stringify(outcome)
-            ]);
-            priceCount += 1;
-          }
-        }
-      }
+    for(const scope of normalizedScopes.values()) {
+      await client.query(
+        "UPDATE sportsbook_v2_markets m SET is_active=FALSE "+
+        "FROM sportsbook_v2_events e WHERE e.provider_event_id=m.provider_event_id "+
+        "AND e.sport_id=$1 AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at) "+
+        ">= ($2::date::timestamp AT TIME ZONE 'UTC') "+
+        "AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at) "+
+        "< (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC') "+
+        "AND m.provider_market_key LIKE 'regular-v1:%' "+
+        "AND NOT (e.provider_event_id = ANY($3::text[]))",
+        [scope.sportId,scope.date,scope.ids]
+      );
+      await client.query(
+        "UPDATE sportsbook_v2_prices p SET is_active=FALSE "+
+        "FROM sportsbook_v2_events e WHERE e.provider_event_id=p.provider_event_id "+
+        "AND e.sport_id=$1 AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at) "+
+        ">= ($2::date::timestamp AT TIME ZONE 'UTC') "+
+        "AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at) "+
+        "< (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC') "+
+        "AND p.provider_market_key LIKE 'regular-v1:%' "+
+        "AND NOT (e.provider_event_id = ANY($3::text[]))",
+        [scope.sportId,scope.date,scope.ids]
+      );
     }
 
-    // Scope reconciliation affects Regular v1 rows only. FT V2 rows with the
-    // same provider_event_id are never deactivated by this worker.
-    for (const scope of normalizedScopes.values()) {
-      await client.query(`
-        UPDATE sportsbook_v2_markets m SET is_active=FALSE
-        FROM sportsbook_v2_events e
-        WHERE e.provider_event_id=m.provider_event_id
-          AND e.sport_id=$1
-          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
-              >= ($2::date::timestamp AT TIME ZONE 'UTC')
-          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
-              < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
-          AND m.provider_market_key LIKE 'regular-v1:%'
-          AND NOT (e.provider_event_id = ANY($3::text[]))
-      `, [scope.sportId,scope.date,scope.ids]);
-      await client.query(`
-        UPDATE sportsbook_v2_prices p SET is_active=FALSE
-        FROM sportsbook_v2_events e
-        WHERE e.provider_event_id=p.provider_event_id
-          AND e.sport_id=$1
-          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
-              >= ($2::date::timestamp AT TIME ZONE 'UTC')
-          AND COALESCE((e.provider_payload->'regularV1'->>'scheduled')::timestamptz,e.scheduled_at)
-              < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
-          AND p.provider_market_key LIKE 'regular-v1:%'
-          AND NOT (e.provider_event_id = ANY($3::text[]))
-      `, [scope.sportId,scope.date,scope.ids]);
-    }
-
-    const promoter = await client.query(
+    const promoter=await client.query(
       "SELECT to_regprocedure('public.activate_observed_regular_v1_ht_mappings()') IS NOT NULL AS available"
     );
-    if (promoter.rows?.[0]?.available === true) {
+    if(promoter.rows?.[0]?.available===true) {
       await client.query("SELECT public.activate_observed_regular_v1_ht_mappings()");
     }
   });
 
-  return { events:eventCount,markets:marketCount,prices:priceCount };
+  return {events:eventRows.length,markets:marketRows.length,prices:priceRows.length};
 }
 
 export async function persistRegularV1PartialSnapshot(events,snapshotAt=new Date().toISOString(),{transaction=tx}={}) {
