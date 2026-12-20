@@ -603,7 +603,10 @@ export class SportradarClient {
           missingCount <= Math.ceil(returned * 0.2) &&
           uniqueIds.size >= Math.floor(returned * 0.8);
         if (duplicateIdsPresent || uniqueIds.size > returned || (!providerFiltered && uniqueIds.size !== returned)) {
-          throw providerError(
+          const duplicateAcrossPages=eventIds.some(id=>seenEventIds.has(id));
+          const partialPageSafe=!duplicateIdsPresent&&!duplicateAcrossPages&&
+            uniqueIds.size>=Math.floor(returned*0.5);
+          const error=providerError(
             "SPORTRADAR_REGULAR_PAGINATION_COUNT_MISMATCH",
             "Regular v1 JSON/XML page unique event count does not match X-Result",
             {
@@ -623,6 +626,14 @@ export class SportradarClient {
               }
             }
           );
+          // The full date remains incomplete. Preserve only validated unique
+          // event rows so the worker can upsert them without reconciling the
+          // missing portion of the date scope.
+          error.partialEvents=partialPageSafe?[...sportEvents,...combinedRows]:[...sportEvents];
+          error.partialGeneratedAt=generatedAt;
+          error.partialEventCount=error.partialEvents.length;
+          error.partialPageOffset=start;
+          throw error;
         }
         if (providerFiltered) {
           try {
