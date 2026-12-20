@@ -224,8 +224,8 @@ async function runRegularMarketProbe(config, client) {
   if (client.calls.length >= config.maxCallsPerCycle) {
     return { enabled:true, deferred:"cycle_call_cap_reached", eventId };
   }
-  const markerKey = "sportsbook:regular-v1:market-probe-once:v2:" + eventId;
-  const resultKey = "sportsbook:regular-v1:market-probe-result:v2:" + eventId;
+  const markerKey = "sportsbook:regular-v1:market-probe-once:v3:" + eventId;
+  const resultKey = "sportsbook:regular-v1:market-probe-result:v3:" + eventId;
   const claimed = await redis.set(markerKey, JSON.stringify({
     state:"claimed", claimedAt:new Date().toISOString()
   }), { NX:true, EX:30*24*60*60 });
