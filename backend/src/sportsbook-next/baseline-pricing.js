@@ -46,7 +46,7 @@ function marketIdentity(row) {
     const prefix=`regular-v1:${id}|${definition.marketName}|${specifierName}=`;
     if(!key.startsWith(prefix))return null;
     const keyLine=key.slice(prefix.length);
-    if(!/^-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)$/.test(keyLine))return null;
+    if(!/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(keyLine))return null;
     if(String(row.specifiers??"").trim()!==`${specifierName}=${keyLine}`)return null;
     const payloadLine=parseNumber(row.market_line_value);
     if(!Number.isFinite(payloadLine)||Math.abs(payloadLine-Number(keyLine))>1e-8)return null;
