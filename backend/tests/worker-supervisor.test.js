@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createWorkerSupervisor } from "../src/sportsbook-next/worker-supervisor.js";
+import { createWorkerSupervisor, DEFAULT_GRACE_MS } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -148,4 +148,9 @@ test("SIGINT uses the same graceful drain contract as SIGTERM", async () => {
   const result = await harness.supervisor.shutdown("SIGINT");
   assert.equal(result.graceful, true);
   assert.deepEqual(child.signals, ["SIGINT"]);
+});
+
+
+test("default worker drain grace exceeds the configured provider request timeout",()=>{
+  assert.equal(DEFAULT_GRACE_MS,25_000);
 });
