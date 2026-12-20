@@ -221,6 +221,9 @@ async function fetchDate(config, client, date) {
 async function runRegularMarketProbe(config, client) {
   const eventId = config.marketProbeEventId;
   if (!eventId) return { enabled:false };
+  if (client.calls.length >= config.maxCallsPerCycle) {
+    return { enabled:true, deferred:"cycle_call_cap_reached", eventId };
+  }
   const markerKey = "sportsbook:regular-v1:market-probe-once:v1:" + eventId;
   const resultKey = "sportsbook:regular-v1:market-probe-result:v1:" + eventId;
   const claimed = await redis.set(markerKey, JSON.stringify({
@@ -328,7 +331,7 @@ async function runCycle(config, client) {
       calls:client.calls.length,processedDates:results,
       pendingDates:snapshot.pendingDates,eventCount:snapshot.events.length,
       marketCount:snapshot.events.reduce((sum,event)=>sum+event.markets.length,0),
-      quota
+      quota,marketProbe
     };
     await redis.set(STATUS_KEY,JSON.stringify(status),{EX:CACHE_TTL_SECONDS});
     await redis.set(HEARTBEAT_KEY,completedAt,{
