@@ -17,11 +17,11 @@ import {
   waitForRegularV1Request, applyRegularV1RateLimitCooldown
 } from "./regular-v1-quota.js";
 
-const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v4";
+const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v5";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
 const HEARTBEAT_KEY = "sportsbook:regular-v1:heartbeat:v1";
 const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:v2:";
-const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v5:";
+const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v6:";
 const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:v2:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
@@ -29,7 +29,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
 const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
-const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v9:";
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v10:";
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -193,7 +193,14 @@ async function buildAggregateSnapshot(config, now = Date.now()) {
     error.cacheDiagnostics = cacheDiagnostics;
     throw error;
   }
-  await redis.set(SNAPSHOT_KEY, JSON.stringify(snapshot), { EX:CACHE_TTL_SECONDS });
+  if(snapshot.complete===true) {
+    await redis.set(SNAPSHOT_KEY,JSON.stringify(snapshot),{EX:CACHE_TTL_SECONDS});
+  } else {
+    logger.warn("Regular v1 aggregate snapshot retained last complete version",{
+      pendingDateCount:Array.isArray(snapshot.pendingDates)?snapshot.pendingDates.length:null,
+      cacheDiagnostics
+    });
+  }
   return snapshot;
 }
 
@@ -346,14 +353,8 @@ async function runCycle(config, client) {
       }
     }
 
-    if (blockedDates.length) {
-      const error = new Error("REGULAR_V1_REQUIRED_DATE_CACHE_BLOCKED_BY_BACKOFF");
-      error.code = error.message;
-      error.blockedDates = blockedDates;
-      throw error;
-    }
-
     const results = [];
+    const failedDates = [];
     for (const candidate of candidates) {
       if (client.calls.length >= config.maxCallsPerCycle) break;
       await redis.set(ATTEMPT_PREFIX + candidate.date,String(now),{EX:CACHE_TTL_SECONDS});
@@ -361,6 +362,14 @@ async function runCycle(config, client) {
         results.push(await fetchDate(config,client,candidate.date));
       } catch (error) {
         await recordRegularV1Failure(redis,candidate.date,error,Date.now());
+        if(Array.isArray(error?.partialEvents)&&error.partialEvents.length>0) {
+          failedDates.push({
+            date:candidate.date,
+            code:String(error?.code||"REGULAR_V1_PARTIAL_DATE_FAILED").slice(0,100),
+            partialEventCount:Number(error?.partialEventCount)||error.partialEvents.length
+          });
+          continue;
+        }
         throw error;
       }
     }
@@ -374,10 +383,10 @@ async function runCycle(config, client) {
     const quota = await getRegularV1QuotaUsage(redis,config);
     const completedAt = new Date().toISOString();
     const status = {
-      healthy:true,complete:snapshot.complete,completedAt,
+      healthy:snapshot.complete===true&&blockedDates.length===0&&failedDates.length===0,\n      complete:snapshot.complete,completedAt,
       nextEligibleAt:await getNextRegularV1RetryAt(config,Date.now()),
       calls:client.calls.length,processedDates:results,
-      pendingDates:snapshot.pendingDates,eventCount:snapshot.events.length,
+      pendingDates:snapshot.pendingDates,blockedDates,failedDates,eventCount:snapshot.events.length,
       marketCount:snapshot.events.reduce((sum,event)=>sum+event.markets.length,0),
       quota,marketProbe
     };
@@ -457,7 +466,7 @@ async function main() {
     let nextPollDelayMs = config.pollIntervalMs;
     try {
       const result = await runCycle(config,client);
-      logger.info("Sportradar Regular v1 HT sync completed",result);
+      logger.info("Sportradar Regular v1 markets sync cycle finished",result);
       if (Number.isFinite(result.nextEligibleAt)) {
         nextPollDelayMs = Math.min(
           config.pollIntervalMs,
@@ -505,7 +514,7 @@ async function main() {
         quota
       };
       await redis.set(STATUS_KEY,JSON.stringify(status),{EX:900}).catch(()=>{});
-      logger.warn("Sportradar Regular v1 HT sync stopped safely",status);
+      logger.warn("Sportradar Regular v1 markets sync stopped safely",status);
     }
     await sleep(nextPollDelayMs,undefined,{signal:shutdown.signal}).catch(()=>{});
   }
