@@ -17,11 +17,11 @@ import {
   waitForRegularV1Request, applyRegularV1RateLimitCooldown
 } from "./regular-v1-quota.js";
 
-const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v3";
+const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v4";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
 const HEARTBEAT_KEY = "sportsbook:regular-v1:heartbeat:v1";
 const SUCCESS_PREFIX = "sportsbook:regular-v1:last-success:v2:";
-const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v4:";
+const ATTEMPT_PREFIX = "sportsbook:regular-v1:last-attempt:v5:";
 const DATE_CACHE_PREFIX = "sportsbook:regular-v1:date:v2:";
 const SNAPSHOT_KEY = "sportsbook:regular-v1:ht-snapshot:v1";
 const CACHE_TTL_SECONDS = 5 * 24 * 60 * 60;
@@ -29,7 +29,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
 const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
-const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v8:";
+const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v9:";
 const shutdown = new AbortController();
 let stopping = false;
 
