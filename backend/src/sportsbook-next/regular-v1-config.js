@@ -80,7 +80,7 @@ export function loadRegularV1Config(env = process.env) {
   const oddsFormat = String(env.SPORTRADAR_REGULAR_ODDS_FORMAT || "eu").toLowerCase();
   if (!["eu", "us", "uk"].includes(oddsFormat)) throw new Error("SPORTRADAR_REGULAR_ODDS_FORMAT must be eu, us or uk");
   const probeEventId = String(env.SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID || "").trim();
-  if (probeEventId && !/^sr:(?:sport_event|match):\\d+$/.test(probeEventId)) {
+  if (probeEventId && !/^sr:(?:sport_event|match):\d+$/.test(probeEventId)) {
     throw new Error("SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID must be a valid sr:sport_event or sr:match URN");
   }
   const language = String(env.SPORTRADAR_LANGUAGE || "en").trim();
