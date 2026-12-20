@@ -1114,3 +1114,23 @@ test("Regular v1 market probe rejects invalid event IDs and remains opt-in", () 
   }), /SPORTRADAR_REGULAR_MARKET_PROBE_EVENT_ID/);
   assert.equal(loadRegularV1Config(enabledEnv).marketProbeEventId,null);
 });
+
+
+test("Regular v1 market probe accepts a market-only event response and uses the requested event ID", () => {
+  const summary=summarizeRegularV1MarketProbe({
+    generated_at:"2026-12-20T10:00:00Z",
+    markets:[{id:"sr:market:2",name:"3way",books:[]}]
+  },"sr:sport_event:73576792");
+  assert.equal(summary.eventId,"sr:sport_event:73576792");
+  assert.equal(summary.marketCount,1);
+  assert.equal(summary.markets[0].marketId,"sr:market:2");
+});
+
+test("Regular v1 market probe shape errors expose keys but never provider values", () => {
+  assert.throws(
+    () => summarizeRegularV1MarketProbe({unexpected:{secretValue:"not-for-logs"}}),
+    error => error.code==="SPORTRADAR_REGULAR_MARKET_PROBE_SHAPE_INVALID"
+      && error.topLevelKeys.includes("unexpected")
+      && !JSON.stringify(error).includes("not-for-logs")
+  );
+});
