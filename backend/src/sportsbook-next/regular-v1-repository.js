@@ -3,6 +3,7 @@ import { tx } from "./db.js";
 const PROVIDER_PRODUCT = "oddscomparison-regular-v1";
 
 function regularLineKey(value) {
+  if(value===null||value===undefined||value==="")return null;
   const line=Number(value);
   if(!Number.isFinite(line)||Math.abs(line)>4||Math.abs(line*4-Math.round(line*4))>1e-8)return null;
   return Number(line.toFixed(4)).toString();
