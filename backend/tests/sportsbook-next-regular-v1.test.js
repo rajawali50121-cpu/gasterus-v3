@@ -1172,3 +1172,106 @@ test("Regular v1 daily schedule coverage probe locates the canonical event and m
   assert.deepEqual(coverage.targetMarkets.map(item=>item.marketId),["2","3","5"]);
   assert.deepEqual(coverage.pageMarketCoverage.map(item=>item.marketId),["2","3","5"]);
 });
+
+
+function expandedRegularV1Payload() {
+  const value=structuredClone(payload);
+  const market=(odds_type_id,name,books)=>({odds_type_id,name,last_updated:null,books});
+  const book=(id,outcomes)=>({id,name:"Book "+id,outcomes});
+  const outcome=(type,odds_field_id,odds,extra={})=>({
+    type,odds_field_id,odds:String(odds),...extra
+  });
+  value.sport_events[0].markets=[
+    market(2,"3way",[book("ft-1x2",[
+      outcome("home",3,2.1),outcome("draw",4,3.4),outcome("away",5,3.8)
+    ])]),
+    market(3,"total",[book("totals",[
+      outcome("over",7,1.9,{total:"2.5"}),outcome("under",8,1.95,{total:"2.5"}),
+      outcome("over",7,2.05,{total:"2.75"}),outcome("under",8,1.8,{total:"2.75"})
+    ])]),
+    market(5,"handicap",[book("three-way-handicap",[
+      outcome("home",14,1.9,{handicap:"1"}),outcome("draw",15,3.2,{handicap:"1"}),
+      outcome("away",16,4.1,{handicap:"-1"})
+    ])]),
+    market(5,"asian_handicap",[
+      book("asian-05",[
+        outcome("home",14,1.92,{handicap:"0.5"}),
+        outcome("away",15,1.94,{handicap:"-0.5"})
+      ]),
+      book("asian-075",[
+        outcome("home",14,2.02,{handicap:"0.75"}),
+        outcome("away",15,1.82,{handicap:"-0.75"})
+      ])
+    ]),
+    structuredClone(payload.sport_events[0].markets[0])
+  ];
+  return value;
+}
+
+test("Regular v1 normalizes observed FT 1X2, totals and Asian Handicap without accepting three-way handicap",()=>{
+  const events=normalizeRegularV1DailySchedule(
+    expandedRegularV1Payload(),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const markets=events[0].markets;
+  assert.deepEqual(markets.map(item=>item.key).sort(),[
+    "regular-v1:102|1x2_half_time",
+    "regular-v1:2|3way",
+    "regular-v1:3|total|total=2.5",
+    "regular-v1:3|total|total=2.75",
+    "regular-v1:5|asian_handicap|handicap=0.5",
+    "regular-v1:5|asian_handicap|handicap=0.75"
+  ]);
+  const ft=markets.find(item=>item.key==="regular-v1:2|3way");
+  assert.equal(ft.periodCode,"FT");
+  assert.equal(ft.marketCode,"SOCCER_1X2_3WAY");
+  assert.deepEqual(ft.books[0].outcomes.map(item=>item.type),["home","draw","away"]);
+  const total25=markets.find(item=>item.key==="regular-v1:3|total|total=2.5");
+  const total275=markets.find(item=>item.key==="regular-v1:3|total|total=2.75");
+  assert.equal(total25.lineValue,2.5);
+  assert.equal(total275.lineValue,2.75);
+  assert.equal(total25.books[0].outcomes[0].selectionKey,"field:7|over|total=2.5");
+  const ah=markets.find(item=>item.key==="regular-v1:5|asian_handicap|handicap=0.5");
+  assert.equal(ah.lineValue,0.5);
+  assert.deepEqual(ah.books[0].outcomes.map(item=>item.line),[0.5,-0.5]);
+  assert.equal(ah.books[0].outcomes[1].selectionKey,"field:15|away|handicap=-0.5");
+});
+
+test("Regular v1 single-event endpoint accepts the observed nested sport_event.markets envelope",()=>{
+  const expanded=expandedRegularV1Payload();
+  const source=expanded.sport_events[0];
+  const event=normalizeRegularV1SportEventMarkets({
+    generated_at:expanded.generated_at,
+    sport_event:{...source.sport_event,markets:source.markets}
+  },"2026-12-11T02:31:20.000Z");
+  assert.ok(event.markets.some(item=>item.key==="regular-v1:2|3way"));
+  assert.ok(event.markets.some(item=>item.key==="regular-v1:3|total|total=2.5"));
+  assert.ok(event.markets.some(item=>item.key==="regular-v1:5|asian_handicap|handicap=0.5"));
+});
+
+test("Regular v1 repository persists supported FT line markets without touching settlement tables",async()=>{
+  const events=normalizeRegularV1DailySchedule(
+    expandedRegularV1Payload(),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  const statements=[];
+  const transaction=async callback=>callback({
+    query:async(sql,params)=>{
+      statements.push({sql:String(sql),params});
+      if(String(sql).includes("to_regprocedure"))return {rows:[{available:false}],rowCount:1};
+      return {rows:[],rowCount:1};
+    }
+  });
+  const result=await persistRegularV1Snapshot(events,"2026-12-11T02:31:20.000Z",{
+    complete:true,
+    scopes:[{sportId:"sr:sport:1",date:"2026-12-12",ids:[events[0].id]}],
+    transaction
+  });
+  assert.deepEqual(result,{events:1,markets:6,prices:14});
+  const marketInserts=statements.filter(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets"));
+  const priceInserts=statements.filter(item=>item.sql.includes("INSERT INTO sportsbook_v2_prices"));
+  assert.deepEqual(marketInserts.map(item=>item.params[2]).sort(),["102","2","3","3","5","5"]);
+  assert.ok(priceInserts.some(item=>item.params[12]===2.5));
+  assert.ok(priceInserts.some(item=>item.params[12]===2.75));
+  assert.ok(priceInserts.some(item=>item.params[12]===0.5));
+  assert.ok(priceInserts.some(item=>item.params[12]===-0.5));
+  assert.equal(statements.some(item=>/sportsbook_(?:internal_|settlement|ledger)/i.test(item.sql)),false);
+});
