@@ -19,7 +19,7 @@ Object.assign(process.env, {
   BETNEX_API_KEY: 'test-betnex-direct-key',
   BETNEX_CALLBACK_KEY: 'test-betnex-callback-key',
   BETNEX_MOCK_ENABLED: 'true',
-  BETNEX_MOCK_CALLBACK_KEY: 'test-betnex-mock-callback-key',
+  BETNEX_MOCK_CALLBACK_KEY: 'test-betnex-mock-callback-key-2026',
   BETNEX_CALLBACK_FRACTIONAL_POLICY: 'reject',
   BETNEX_SEAMLESS_WALLET_PROTOCOL_VERIFIED: 'true',
   BETNEX_REAL_MONEY_ENABLED: 'true'
@@ -571,7 +571,7 @@ test('Betnex mock is disabled in production even when the enable flag is true', 
     MEMBER_PROXY_SECRET: 'm'.repeat(48), ADMIN_PROXY_SECRET: 'a'.repeat(48), OPS_INTERNAL_SECRET: 'o'.repeat(48),
     SESSION_HMAC_KEY: 's'.repeat(48), API_KEY_PEPPER: 'p'.repeat(48),
     MFA_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString('base64'),
-    BETNEX_MOCK_ENABLED: 'true', BETNEX_MOCK_CALLBACK_KEY: 'production-must-not-enable-mock'
+    BETNEX_MOCK_ENABLED: 'true', BETNEX_MOCK_CALLBACK_KEY: 'production-must-not-enable-mock-2026'
   };
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', "const {config}=await import('./src/config.js');process.stdout.write(String(config.betnexMockEnabled))"], { cwd: backendDir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
