@@ -164,11 +164,14 @@ test("Regular v1 persists per-date exponential failure backoff across a worker r
   values.set("sportsbook:regular-v1:failure-state:v7:"+date,JSON.stringify({
     consecutiveFailures:12,nextEligibleAt:now+72*hour
   }));
+  values.set("sportsbook:regular-v1:failure-state:v8:"+date,JSON.stringify({
+    consecutiveFailures:12,nextEligibleAt:now+72*hour
+  }));
   assert.equal(await shouldRefreshRegularV1Date(
     0,now,0,0,pollInterval,date,redisBeforeRestart
   ),true,"old failure-state key version must not block the patched worker");
   const first=await recordRegularV1Failure(redisBeforeRestart,date,{code:"FIRST_FAILURE"},now);
-  assert.ok(values.has("sportsbook:regular-v1:failure-state:v8:"+date));
+  assert.ok(values.has("sportsbook:regular-v1:failure-state:v9:"+date));
   assert.equal(first.consecutiveFailures,1);
   assert.equal(first.nextEligibleAt,now+hour);
   const second=await recordRegularV1Failure(redisBeforeRestart,date,{code:"SECOND_FAILURE"},now+hour);
@@ -1030,6 +1033,45 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
       Array.isArray(error.partialEvents) && error.partialEvents.length===79
   );
 });
+
+test("Regular v1 preserves validated partial rows when XML pagination headers conflict",async()=>{
+  const config=loadRegularV1Config(enabledEnv);
+  const client=new SportradarClient({
+    apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
+    maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
+  },{
+    beforeRequest:async()=>{},
+    fetchImpl:async url=>{
+      const parsed=new URL(String(url));
+      const isXml=parsed.pathname.endsWith(".xml");
+      const headers={get:name=>{
+        if(name==="x-offset")return "0";
+        if(name==="x-result")return "100";
+        if(name==="x-max-results")return isXml?"1002":"1000";
+        return null;
+      }};
+      if(isXml){
+        const xml=Array.from({length:79},(_,i)=>
+          '<sport_event id="sr:match:'+(300+i)+'" scheduled="2026-12-12T12:00:00Z"/>'
+        ).join("");
+        return {ok:true,status:200,headers,text:async()=>'<schedule>'+xml+'</schedule>'};
+      }
+      return {
+        ok:true,status:200,headers,
+        json:async()=>({generated_at:"2026-12-12T10:00:00Z",sport_events:Array.from({length:79},(_,i)=>({
+          sport_event:{id:"sr:sport_event:"+(300+i),scheduled:"2026-12-12T12:00:00Z"},markets:[]
+        }))})
+      };
+    }
+  });
+  await assert.rejects(
+    client.getAllRegularDailySchedule("sr:sport:1","2026-12-12",{pageSize:100,maxPages:12}),
+    error=>error.code==="SPORTRADAR_REGULAR_PAGINATION_HEADER_INVALID"&&
+      Array.isArray(error.partialEvents)&&error.partialEvents.length===79&&
+      error.partialGeneratedAt==="2026-12-12T10:00:00Z"&&error.partialPageOffset===0
+  );
+});
+
 
 test("Regular v1 invalid event identity returns safe structural diagnostics", async () => {
   const config=loadRegularV1Config(enabledEnv);
