@@ -42,7 +42,8 @@ export function summarizeRegularV1MarketProbe(payload, requestedEventId = null) 
   }
   return {
     eventId: typeof event?.id === "string" ? event.id : requestedEventId,
-    eventStatus: typeof event?.status === "string" ? event.status : null,\n    scheduled: typeof event?.scheduled === "string" ? event.scheduled : null,
+    eventStatus: typeof event?.status === "string" ? event.status : null,
+    scheduled: typeof event?.scheduled === "string" ? event.scheduled : null,
     generatedAt: typeof root.generated_at === "string" ? root.generated_at : null,
     marketCount: markets.length,
     markets: markets.map(market => {
@@ -119,11 +120,11 @@ export function summarizeRegularV1MarketCoverage(payload) {
 
 export function summarizeRegularV1DailyScheduleMarketCoverage(payload, requestedEventId) {
   const events = Array.isArray(payload?.sport_events) ? payload.sport_events : [];
-  const requestedMatch = String(requestedEventId || "").match(/^sr:(?:sport_event|match):(\\d+)$/);
+  const requestedMatch = String(requestedEventId || "").match(/^sr:(?:sport_event|match):(\d+)$/);
   const requestedNumericId = requestedMatch?.[1] ?? null;
   const target = events.find(item => {
     const event = item?.sport_event ?? item;
-    const match = String(event?.id || "").match(/^sr:(?:sport_event|match):(\\d+)$/);
+    const match = String(event?.id || "").match(/^sr:(?:sport_event|match):(\d+)$/);
     return requestedNumericId && match?.[1] === requestedNumericId;
   }) ?? null;
   const event = target?.sport_event ?? target;
