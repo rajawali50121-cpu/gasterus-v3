@@ -11,7 +11,7 @@ import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
 
-const LOCK_KEY="sportsbook:internal-model:lock:v3";
+const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
 const LOCK_TTL_MS=4*60*1000;
@@ -197,7 +197,8 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
     const mainMarkets=selectMainSoccerMarkets(model.markets);
     const baselineForMarket=market=>eventBaselines.find(item=>
-      item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&(
+      item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
+      Date.parse(String(item.validUntil||""))>Date.now()+30_000&&(
         market.lineValue==null
           ? item.lineValue==null
           : item.lineValue!=null&&Number.isFinite(Number(item.lineValue))&&
@@ -224,7 +225,15 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       }else{
         baselineMissing++;
       }
-      marketTasks.push({eventId:event.provider_event_id,market:{...market,selections}});
+      const pricingEvidence=baseline?{
+        source:baseline.source,
+        sourceUpdatedAt:baseline.sourceUpdatedAt,
+        validUntil:baseline.validUntil,
+        providerMarketKeys:baseline.providerMarketKeys,
+        bookCount:baseline.bookCount,
+        modelBlendBps:baselineModelBlendBps
+      }:null;
+      marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
     }
   }
 
@@ -244,6 +253,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
           marginBps,
           expirySeconds,
           oddsOrigin:"MODEL",
+          pricingEvidence:market.pricingEvidence,
           selections:market.selections.map(item=>({
             selectionCode:item.selectionCode,
             fairProbability:item.fairProbability
