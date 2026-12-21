@@ -170,8 +170,6 @@ export function selectMainSoccerMarkets(markets){
     const period=rows.filter(market=>market?.periodCode===periodCode);
     const oneX2=period.find(market=>market.marketCode==="SOCCER_1X2_3WAY");
     if(oneX2)selected.push(oneX2);
-    // HT AH and totals remain closed until their pricing model is independently calibrated.
-    if(periodCode==="HT")continue;
     for(const marketCode of ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]){
       const candidates=period.filter(market=>market.marketCode===marketCode&&
         Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability));
