@@ -178,3 +178,31 @@ export function updateEloRatings({homeRating,awayRating,homeScore,awayScore,kFac
   const change=kFactor*marginMultiplier*(actualHome-expectedHome);
   return {homeRating:Number((homeRating+change).toFixed(4)),awayRating:Number((awayRating-change).toFixed(4)),expectedHome,change};
 }
+
+export function calculateAdaptiveModelBlendBps({
+  baseBlendBps,homeMatches,awayMatches,priorMatches=10
+}={}){
+  if(![baseBlendBps,homeMatches,awayMatches,priorMatches].every(Number.isFinite)||
+     !Number.isSafeInteger(baseBlendBps)||baseBlendBps<0||baseBlendBps>5000||
+     !Number.isSafeInteger(homeMatches)||homeMatches<0||
+     !Number.isSafeInteger(awayMatches)||awayMatches<0||
+     !Number.isSafeInteger(priorMatches)||priorMatches<1||priorMatches>100){
+    throw new TypeError("INTERNAL_MODEL_BLEND_CONFIDENCE_INPUT_INVALID");
+  }
+  const homeReliability=Math.min(1,homeMatches/priorMatches);
+  const awayReliability=Math.min(1,awayMatches/priorMatches);
+  return Math.floor(baseBlendBps*Math.sqrt(homeReliability*awayReliability));
+}
+
+export function shouldPublishInternalSoccerMarket({
+  periodCode,marketCode,hasBaseline,homeMatches,awayMatches
+}={}){
+  const period=String(periodCode||"").toUpperCase();
+  if(!["FT","HT"].includes(period))
+    throw new TypeError("INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID");
+  if(period==="HT"&&marketCode!=="SOCCER_1X2_3WAY")return false;
+  if(hasBaseline===true)return true;
+  if(period==="HT")return false;
+  const home=Number(homeMatches),away=Number(awayMatches);
+  return Number.isSafeInteger(home)&&Number.isSafeInteger(away)&&home>=3&&away>=3;
+}
