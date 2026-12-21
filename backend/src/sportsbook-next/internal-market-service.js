@@ -156,6 +156,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
       AND e.scheduled_at > now()+interval '5 minutes'
       AND lower(e.event_status) IN ('not_started','scheduled')
       AND m.status <> 'CLOSED'
+      AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
              s.selection_code
   `);
@@ -190,6 +191,7 @@ export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
     FROM sportsbook_v2_events e
     LEFT JOIN sportsbook_internal_markets m
       ON m.provider_event_id=e.provider_event_id AND m.status <> 'CLOSED'
+     AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
       AND lower(e.event_status) IN ('not_started','scheduled')
@@ -367,6 +369,9 @@ function validateMarketInput(input) {
   assert(["FT","HT"].includes(periodCode),400,
     "Periode market harus Full Time atau Half Time.",
     "INTERNAL_PERIOD_UNSUPPORTED");
+  assert(periodCode!=="HT"||marketCode==="SOCCER_1X2_3WAY",409,
+    "HT Asian Handicap dan Over/Under ditutup sampai kalibrasi model tervalidasi.",
+    "INTERNAL_HT_MARKET_NOT_CALIBRATED");
   const lineValue=validateLine(marketCode,input.lineValue);
   const marginBps=Number(input.marginBps);
   assert(Number.isSafeInteger(marginBps)&&marginBps>=1&&marginBps<=2500,
@@ -685,6 +690,9 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       `,[leg.providerEventId,leg.internalMarketId,leg.internalSelectionId]);
       assert(result.rowCount===1,409,"Harga internal tidak ditemukan atau sudah diubah.","INTERNAL_PRICE_UNAVAILABLE");
       const row=result.rows[0];
+      assert(row.period_code!=="HT"||row.market_code==="SOCCER_1X2_3WAY",409,
+        "HT Asian Handicap dan Over/Under ditutup sampai kalibrasi model tervalidasi.",
+        "INTERNAL_HT_MARKET_NOT_CALIBRATED");
       assert(row.sport_id==="sr:sport:1",409,"Olahraga belum diaktifkan.","SPORTSBOOK_SPORT_UNSUPPORTED");
       const scheduledAt=Date.parse(row.scheduled_at);
       assert(Number.isFinite(scheduledAt)&&scheduledAt-Date.now()>5*60_000,409,
