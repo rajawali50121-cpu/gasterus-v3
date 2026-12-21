@@ -110,33 +110,6 @@ export async function loginMember(input,ip='',userAgent='') {
   assert(!roles.length,403,'Gunakan portal pengelola untuk akun ini.','CHANNEL_INVALID');
   const result=await createSession(user,'MEMBER',[]); await recordSecurityEvent({memberId:user.id,channel:'MEMBER',eventType:'MEMBER_LOGIN_SUCCESS',severity:'INFO',usernameHint:username,ip,userAgent});await audit({actorId:user.id,actorRole:'MEMBER',action:'MEMBER_LOGIN',targetType:'SESSION',targetId:hmac(result.token),ip}); return result;
 }
-function ownerMfaPayload(encoded){
-  const value=JSON.parse(decryptSecret(encoded));
-  assert(value&&value.version===1&&typeof value.secret==='string'&&Array.isArray(value.recoveryHashes),500,'Konfigurasi MFA OWNER tidak valid.','OWNER_MFA_STATE_INVALID');
-  return value;
-}
-function ownerRecoveryHash(code){
-  const normalized=String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-  return normalized.length>=10&&normalized.length<=32?hmac('OWNER_MFA_RECOVERY:'+normalized):'';
-}
-function constantTimeHexEqual(left,right){
-  if(!/^[a-f0-9]{64}$/.test(String(left))||!/^[a-f0-9]{64}$/.test(String(right)))return false;
-  return timingSafeEqual(Buffer.from(left,'hex'),Buffer.from(right,'hex'));
-}
-async function consumeOwnerRecoveryCode(userId,code){
-  const target=ownerRecoveryHash(code);
-  if(!target)return false;
-  return tx(async client=>{
-    const locked=await client.query('SELECT mfa_secret_encrypted FROM users WHERE id=$1 AND mfa_enabled=TRUE FOR UPDATE',[userId]);
-    if(!locked.rows[0]?.mfa_secret_encrypted)return false;
-    const payload=ownerMfaPayload(locked.rows[0].mfa_secret_encrypted);
-    const index=payload.recoveryHashes.findIndex(hash=>constantTimeHexEqual(hash,target));
-    if(index<0)return false;
-    payload.recoveryHashes.splice(index,1);
-    await client.query('UPDATE users SET mfa_secret_encrypted=$1,updated_at=now() WHERE id=$2',[encryptSecret(JSON.stringify(payload)),userId]);
-    return true;
-  });
-}
 export async function loginOwner(input,ip='',userAgent='') {
   const username=String(input.username||'').trim();
   assert(username.length>=3&&username.length<=64,401,'Username atau password salah.','LOGIN_FAILED');
