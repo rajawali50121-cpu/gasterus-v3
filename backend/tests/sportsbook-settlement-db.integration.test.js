@@ -1358,14 +1358,38 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const finalVerifiedLedger = await verifyLedger(pool);
     assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
 
+    const truncateTriggers=await pool.query(
+      "SELECT c.relname AS table_name,t.tgname AS trigger_name "+
+      "FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "+
+      "JOIN pg_namespace n ON n.oid=c.relnamespace "+
+      "WHERE n.nspname='public' AND t.tgname IN "+
+      "('ledger_entries_no_truncate','ledger_transactions_no_truncate') "+
+      "ORDER BY c.relname"
+    );
+    assert.deepEqual(truncateTriggers.rows,[
+      {table_name:"ledger_entries",trigger_name:"ledger_entries_no_truncate"},
+      {table_name:"ledger_transactions",trigger_name:"ledger_transactions_no_truncate"}
+    ]);
+
     await assert.rejects(
       pool.query("TRUNCATE TABLE public.ledger_entries"),
       error => /ledger history is append-only/.test(error?.message||"")
     );
-    await assert.rejects(
-      pool.query("TRUNCATE TABLE public.ledger_transactions"),
-      error => /ledger history is append-only/.test(error?.message||"")
-    );
+
+    const ledgerClient=await pool.connect();
+    try {
+      await ledgerClient.query("BEGIN");
+      await ledgerClient.query(
+        "ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_no_truncate"
+      );
+      await assert.rejects(
+        ledgerClient.query("TRUNCATE TABLE public.ledger_transactions CASCADE"),
+        error => /ledger history is append-only/.test(error?.message||"")
+      );
+    } finally {
+      try { await ledgerClient.query("ROLLBACK"); }
+      finally { ledgerClient.release(); }
+    }
     const serviceRole=await pool.query("SELECT 1 FROM pg_roles WHERE rolname='service_role'");
     if(serviceRole.rowCount){
       const privileges=await pool.query(
