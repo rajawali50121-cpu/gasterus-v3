@@ -237,7 +237,7 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
+test("internal model generates six candidates but publishes only calibrated FT/HT markets and rotates bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
@@ -266,8 +266,12 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
   assert.ok(worker.includes("fixtureBatchTruncated"));
-  assert.ok(worker.includes("status='SUSPENDED'"));
-  assert.ok(worker.includes("status='CLOSED'"));
+  assert.ok(worker.includes("shouldPublishInternalSoccerMarket"));
+  assert.ok(worker.includes("calculateAdaptiveModelBlendBps"));
+  assert.ok(worker.includes("suspendStaleModelMarkets"));
+  const cleanup = await read("../src/sportsbook-next/market-cleanup.js");
+  assert.match(cleanup,/status='SUSPENDED'/);
+  assert.match(cleanup,/status='CLOSED'/);
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
   const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
   assert.equal(markets.length, 6);
@@ -277,6 +281,21 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_TOTALS_2WAY"));
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
   }
+  const baselineBacked = markets.filter(m => model.shouldPublishInternalSoccerMarket({
+    periodCode:m.periodCode,marketCode:m.marketCode,hasBaseline:true,homeMatches:0,awayMatches:0
+  }));
+  assert.equal(baselineBacked.length,4);
+  assert.ok(baselineBacked.some(m=>m.periodCode==="HT"&&m.marketCode==="SOCCER_1X2_3WAY"));
+  assert.equal(baselineBacked.filter(m=>m.periodCode==="HT").length,1);
+  assert.equal(model.shouldPublishInternalSoccerMarket({
+    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:20,awayMatches:20
+  }),false);
+  assert.equal(model.shouldPublishInternalSoccerMarket({
+    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:3,awayMatches:3
+  }),true);
+  assert.equal(model.shouldPublishInternalSoccerMarket({
+    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:2,awayMatches:10
+  }),false);
 });
 
 test("OWNER sportsbook monitoring exposes ticket and exact liability summaries", async () => {
