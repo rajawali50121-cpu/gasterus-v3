@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings, evaluateCategoricalForecasts
+  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings, evaluateCategoricalForecasts, evaluateAsianMarketForecasts
 } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("internal Elo update is zero-sum and rewards the stronger-than-expected result", () => {
