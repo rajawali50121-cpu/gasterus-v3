@@ -56,7 +56,17 @@ export async function markLinkedQrisOrderPaid(client,walletRequestId) {
   );
 }
 export function parseExactQrisAmount(payload) {
-  const amount=Number(payload?.amount?.value??payload?.amount);
+  const raw=payload?.amount?.value??payload?.amount;
+  let amount=null;
+  if(typeof raw==="number"&&Number.isSafeInteger(raw)) {
+    amount=raw;
+  } else if(typeof raw==="string") {
+    const match=/^(\\d+)(?:\\.0+)?$/.exec(raw.trim());
+    if(match) {
+      const exact=BigInt(match[1]);
+      if(exact<=BigInt(Number.MAX_SAFE_INTEGER)) amount=Number(exact);
+    }
+  }
   assert(Number.isSafeInteger(amount)&&amount>0,400,"Payload webhook tidak valid.","QRIS_NOTIFY_INVALID");
   return amount;
 }
