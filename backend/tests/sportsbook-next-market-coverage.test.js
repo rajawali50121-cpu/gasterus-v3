@@ -7,9 +7,8 @@ const requirements=[
   ["FT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
   ["HT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
   ["FT","SOCCER_ASIAN_HANDICAP_2WAY","-0.25",["home_handicap","away_handicap"]],
-  ["HT","SOCCER_ASIAN_HANDICAP_2WAY","0.25",["home_handicap","away_handicap"]],
   ["FT","SOCCER_TOTALS_2WAY","2.5",["over","under"]],
-  ["HT","SOCCER_TOTALS_2WAY","1.0",["over","under"]]
+  ["FT","SOCCER_TOTALS_2WAY","2.5",["over","under"]]
 ];
 
 function makeEvent(){
@@ -30,7 +29,7 @@ function makeEvent(){
   };
 }
 
-test("complete FT and HT market set is eligible and bettable",()=>{
+test("FT 1X2/AH/O-U plus HT 1X2 is eligible and bettable",()=>{
   const event=makeEvent();
   assert.equal(hasCompleteBettableMarketSet(event,now),true);
   const result=filterCompleteBettableEvents([event],{now});
@@ -41,7 +40,7 @@ test("complete FT and HT market set is eligible and bettable",()=>{
 
 test("an expired market hides the entire event from the member feed",()=>{
   const event=makeEvent();
-  event.markets[5].oddsExpiresAt=new Date(now-1).toISOString();
+  event.markets[3].oddsExpiresAt=new Date(now-1).toISOString();
   const result=filterCompleteBettableEvents([event],{now});
   assert.equal(result.events.length,0);
   assert.equal(result.eligibleEvents,1);
@@ -76,5 +75,29 @@ test("a fresh alternate line is accepted after an older line expires",()=>{
       {type:"away_handicap",bettable:false,oddsDecimal:2}
     ]}]
   });
+  assert.equal(hasCompleteBettableMarketSet(event,now),true);
+});
+
+
+test("legacy active HT handicap and totals are not required for complete market coverage",()=>{
+  const event=makeEvent();
+  event.markets.push(
+    {
+      marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"HT",lineValue:"0.25",isActive:true,
+      oddsExpiresAt:new Date(now+10*60_000).toISOString(),
+      books:[{id:"GASTERUS",outcomes:[
+        {type:"home_handicap",bettable:true,oddsDecimal:2.0},
+        {type:"away_handicap",bettable:true,oddsDecimal:2.0}
+      ]}]
+    },
+    {
+      marketCode:"SOCCER_TOTALS_2WAY",periodCode:"HT",lineValue:"1.0",isActive:true,
+      oddsExpiresAt:new Date(now+10*60_000).toISOString(),
+      books:[{id:"GASTERUS",outcomes:[
+        {type:"over",bettable:true,oddsDecimal:2.0},
+        {type:"under",bettable:true,oddsDecimal:2.0}
+      ]}]
+    }
+  );
   assert.equal(hasCompleteBettableMarketSet(event,now),true);
 });
