@@ -40,3 +40,10 @@ test("market cleanup deduplicates canonical identities and rejects malformed lin
     {eventId:"sr:sport_event:2",market:{marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:"not-a-line"}}
   ]),{code:"INVALID_MARKET_CLEANUP_IDENTITY"});
 });
+
+
+test("market cleanup still suspends stale markets when cold-start leaves no publishable market tasks",()=>{
+  const plan=buildMarketCleanupPlan([],["sr:sport_event:cold-start"]);
+  assert.deepEqual(plan.eventIds,["sr:sport_event:cold-start"]);
+  assert.deepEqual(plan.expectedMarkets,[]);
+});
