@@ -159,6 +159,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
     events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
     publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
+    baselineApplied:0,baselineMissing:0,coldStartShadowFixtures:0,coldStartShadowMarkets:0,
     pricingSource:"gasterus-elo-poisson-internal",providerBaselineRequired:false,interrupted:true
   };
   const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
@@ -192,7 +193,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   for(const event of fixtureBatch){
     if(stopping)break;
     const pair=parseTeamPair(event);
-    if(!pair){skipped++;continue;}
+    if(!pair){skipped++;coldStartEventIds.add(event.provider_event_id);continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
     const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
