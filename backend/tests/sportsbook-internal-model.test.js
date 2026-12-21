@@ -197,3 +197,43 @@ test("categorical forecast evaluator reports multiclass Brier, log loss and reli
     {probabilities:{HOME:0.5,DRAW:0.5,AWAY:0},actual:"HOME"}
   ]),/INTERNAL_FORECAST_EVALUATION_PROBABILITY_INVALID/);
 });
+
+
+test("Asian market evaluation weights half outcomes and excludes pushes",()=>{
+  const result=evaluateAsianMarketForecasts([
+    {
+      marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25,
+      homeScore:0,awayScore:0,
+      selections:[
+        {selectionCode:"HOME_HANDICAP",fairProbability:0.6},
+        {selectionCode:"AWAY_HANDICAP",fairProbability:0.4}
+      ]
+    },
+    {
+      marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.25,
+      homeScore:1,awayScore:1,
+      selections:[
+        {selectionCode:"OVER",fairProbability:0.45},
+        {selectionCode:"UNDER",fairProbability:0.55}
+      ]
+    }
+  ]);
+  assert.equal(result.fixtures,2);
+  assert.equal(result.halfLosses,2);
+  assert.equal(result.halfWins,2);
+  assert.equal(result.pushes,0);
+  assert.equal(result.weightedSelections,2);
+  assert.ok(Number.isFinite(result.brier));
+  assert.ok(Number.isFinite(result.logLoss));
+});
+
+test("Asian market evaluation rejects invalid lines and malformed probabilities",()=>{
+  assert.throws(()=>evaluateAsianMarketForecasts([{
+    marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.3,homeScore:1,awayScore:1,
+    selections:[{fairProbability:0.5},{fairProbability:0.5}]
+  }]),{code:"INTERNAL_MODEL_LINE_INVALID"});
+  assert.throws(()=>evaluateAsianMarketForecasts([{
+    marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.5,homeScore:1,awayScore:1,
+    selections:[{fairProbability:0},{fairProbability:0.5}]
+  }]),{code:"INTERNAL_ASIAN_EVALUATION_PROBABILITY_INVALID"});
+});
