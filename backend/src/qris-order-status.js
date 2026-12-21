@@ -61,7 +61,7 @@ export function parseExactQrisAmount(payload) {
   if(typeof raw==="number"&&Number.isSafeInteger(raw)) {
     amount=raw;
   } else if(typeof raw==="string") {
-    const match=/^(\\d+)(?:\\.0+)?$/.exec(raw.trim());
+    const match=/^(\d+)(?:\.0+)?$/.exec(raw.trim());
     if(match) {
       const exact=BigInt(match[1]);
       if(exact<=BigInt(Number.MAX_SAFE_INTEGER)) amount=Number(exact);
