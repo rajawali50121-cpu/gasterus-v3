@@ -46,6 +46,9 @@ Target topology should reuse the existing repository and its current runtime ent
 ### Redis
 - One shared Redis instance (existing image baseline: `redis:8.2`) is required by API/worker coordination, quota reservations, locks, and queues.
 - API and worker must use the same `REDIS_URL`.
+- The Redis service must have AOF enabled and its effective Redis data directory must be backed by a persistent Railway volume. AOF without a persistent volume does not protect the rolling 30-day provider quota ledger against container replacement/redeployment.
+- Before enabling either Sportradar worker, verify the mounted volume and Redis persistence state after a controlled restart. Do not treat `appendonly yes` alone as proof of durable quota history.
+- Current staging audit: Redis reports `--appendonly yes`, but Railway's staging environment inventory shows no volume attached to `gasterus-redis`. Persistent quota storage is therefore NOT PROVEN. Do not increase polling or enable provider traffic until a persistent volume is attached and verified.
 - Confirm that the chosen Railway plan and workspace can host it within the approved cost limit before provisioning.
 
 Do not add more Railway services merely to mirror folders or code modules. A process split is justified only where the existing entrypoints and resource isolation require it.
