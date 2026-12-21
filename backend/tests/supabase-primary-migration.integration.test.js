@@ -111,6 +111,50 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
     assert.equal(snapshotSecurity.rows[0].service_insert,true);
     assert.equal(snapshotSecurity.rows[0].immutable_trigger,true);
 
+    const snapshotFixture=`sr:sport_event:snapshot-test-${Date.now()}`;
+    const insertedSnapshot=await client.query(`
+      INSERT INTO public.sportsbook_internal_prediction_snapshots(
+        provider_event_id,model_version,forecast_hash,home_team_id,away_team_id,
+        kickoff_at,predicted_at,expected_home_goals,expected_away_goals,
+        home_elo_before,away_elo_before,home_matches_before,away_matches_before,forecasts
+      ) VALUES($1,'test-model-v1,$2,'test-home','test-away',
+        now()+interval '1 hour',now(),1.4,1.1,1500,1500,0,0,'{}'::jsonb)
+      RETURNING id
+    `,[snapshotFixture,"0".repeat(64)]);
+    assert.equal(insertedSnapshot.rowCount,1);
+
+    await client.query("SAVEPOINT snapshot_update_guard");
+    let updateGuardError=null;
+    try {
+      await client.query(
+        "UPDATE public.sportsbook_internal_prediction_snapshots SET forecasts='{}'::jsonb WHERE id=$1",
+        [insertedSnapshot.rows[0].id]
+      );
+    } catch(error) {
+      updateGuardError=error;
+      await client.query("ROLLBACK TO SAVEPOINT snapshot_update_guard");
+    }
+    assert.equal(updateGuardError?.code,"55000");
+    assert.match(updateGuardError?.message||"","INTERNAL_PREDICTION_SNAPSHOT_IMMUTABLE");
+
+    await client.query("SAVEPOINT snapshot_delete_guard");
+    let deleteGuardError=null;
+    try {
+      await client.query(
+        "DELETE FROM public.sportsbook_internal_prediction_snapshots WHERE id=$1",
+        [insertedSnapshot.rows[0].id]
+      );
+    } catch(error) {
+      deleteGuardError=error;
+      await client.query("ROLLBACK TO SAVEPOINT snapshot_delete_guard");
+    }
+    assert.equal(deleteGuardError?.code,"55000");
+    const snapshotStillExists=await client.query(
+      "SELECT 1 FROM public.sportsbook_internal_prediction_snapshots WHERE id=$1",
+      [insertedSnapshot.rows[0].id]
+    );
+    assert.equal(snapshotStillExists.rowCount,1);
+
     const triggersAfter = await client.query(
       "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
       [triggerNames]
