@@ -448,7 +448,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
 
   const marketCleanup=stopping
     ?{expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0}
-    :await suspendStaleModelMarkets(query,marketTasks);
+    :await suspendStaleModelMarkets(query,marketTasks,fixtureBatch.map(row=>row.provider_event_id));
   const {expectedMainMarkets,suspendedMarkets,suspendedSelections}=marketCleanup;
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
