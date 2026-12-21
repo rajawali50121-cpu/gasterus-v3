@@ -51,6 +51,7 @@ form{display:grid;gap:12px}.fields{display:grid;grid-template-columns:repeat(2,m
     </div>
   </section>
   <section class="panel"><h2>Internal markets aktif</h2><p>Daftar harga yang dipublikasikan di database GASTERUS. Odds expired/suspended tidak dapat dipasang.</p><div class="table-wrap"><table><thead><tr><th>PERTANDINGAN</th><th>MARKET</th><th>PERIODE / LINE</th><th>SELECTION</th><th>ODDS</th><th>STATUS</th></tr></thead><tbody id="marketRows"><tr><td colspan="6">Memuat data…</td></tr></tbody></table></div></section>
+  <section class="panel"><h2>Monitoring tiket & liability</h2><p>Ringkasan tiket sportsbook internal dan liabilitas worst-case per market. Nominal ditampilkan sebagai IDR dari data database.</p><div id="monitorSummary" class="fields"><div class="empty">Memuat monitoring…</div></div><div class="table-wrap"><table><thead><tr><th>WAKTU</th><th>MEMBER</th><th>INVOICE</th><th>STAKE</th><th>POTENSI PAYOUT</th><th>STATUS</th><th>PILIHAN</th></tr></thead><tbody id="ticketRows"><tr><td colspan="7">Memuat tiket…</td></tr></tbody></table></div></section>
 </main>
 <script>
 'use strict';
@@ -84,16 +85,35 @@ function renderMarkets(){
  const stops=(fixtures||[]).filter(x=>x.betstopActive);
  $('betstopList').innerHTML=stops.map(x=>'<article class="fixture"><strong>'+esc(x.home+' vs '+x.away)+'</strong><small>'+esc(date(x.scheduledAt))+'</small><button class="button danger" data-clear-stop="'+esc(x.providerEventId)+'">REVIEW & CLEAR BETSTOP</button></article>').join('')||'<div class="empty">Tidak ada betstop aktif pada fixture prematch.</div>';
 }
+function renderMonitoring(data){
+ const summary=data?.summary||{},liability=data?.marketLiability||{};
+ const money=value=>'Rp '+Number(value||0).toLocaleString('id-ID');
+ $('monitorSummary').innerHTML=[
+  ['Total tiket',summary.total_tickets||0],
+  ['Tiket OPEN',summary.open_tickets||0],
+  ['Stake OPEN',money(summary.open_stake)],
+  ['Potensi profit OPEN',money(summary.open_potential_profit)],
+  ['Market aktif',liability.active_markets||0],
+  ['Total liability market',money(liability.total_market_liability)],
+  ['Peak liability market',money(liability.peak_market_liability)]
+ ].map(([label,value])=>'<div class="fixture"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('');
+ const rows=Array.isArray(data?.tickets)?data.tickets:[];
+ $('ticketRows').innerHTML=rows.map(ticket=>{
+  const legs=(ticket.legs||[]).map(leg=>[leg.event,leg.market,leg.periodCode,leg.lineValue,leg.selection,leg.acceptedOdds].filter(Boolean).join(' · ')).join('<br>');
+  return '<tr><td>'+esc(date(ticket.accepted_at))+'</td><td>'+esc(ticket.username)+'</td><td>'+esc(ticket.invoice)+'</td><td>'+esc(money(ticket.stake))+'</td><td>'+esc(money(ticket.potential_payout))+'</td><td>'+esc(ticket.status)+'</td><td>'+esc(legs||'—')+'</td></tr>';
+ }).join('')||'<tr><td colspan="7">Belum ada tiket sportsbook.</td></tr>';
+}
 async function load(){
  $('refresh').disabled=true;
  try{
   await ASEAN_API.refreshCsrf();
-  const [readiness,fixtureRows,events]=await Promise.all([
+  const [readiness,fixtureRows,events,monitoring]=await Promise.all([
    ASEAN_API.request('/admin-api/owner/sportsbook/v2/readiness'),
    ASEAN_API.request('/admin-api/owner/sportsbook/v2/fixtures?limit=150'),
-   ASEAN_API.request('/admin-api/owner/sportsbook/v2/events')
+   ASEAN_API.request('/admin-api/owner/sportsbook/v2/events'),
+   ASEAN_API.request('/admin-api/owner/sportsbook/v2/monitoring?limit=50').catch(()=>null)
   ]);
-  fixtures=fixtureRows||[];snapshot=events||null;
+  fixtures=fixtureRows||[];snapshot=events||null;renderMonitoring(monitoring);
   const ready=readiness.enabled===true;
   $('readiness').textContent=ready?'BET ACCEPTANCE READY':'BETTING DISABLED · '+(readiness.reasons||[]).join(', ');
   $('readiness').style.color=ready?'var(--green)':'var(--red)';
