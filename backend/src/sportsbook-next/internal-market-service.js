@@ -220,7 +220,7 @@ export function normalizeRiskReserveBalance(value) {
   let exact;
   if (typeof value === "bigint") exact = value;
   else if (typeof value === "number" && Number.isSafeInteger(value)) exact = BigInt(value);
-  else if (typeof value === "string" && /^-?\\d+$/.test(value)) exact = BigInt(value);
+  else if (typeof value === "string" && /^-?\d+$/.test(value)) exact = BigInt(value);
   else return null;
   if (exact < BigInt(Number.MIN_SAFE_INTEGER) || exact > BigInt(Number.MAX_SAFE_INTEGER)) return null;
   return Number(exact);
