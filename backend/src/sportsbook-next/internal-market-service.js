@@ -43,6 +43,13 @@ const parseJson = raw => { try { return raw ? JSON.parse(raw) : null; } catch { 
 const safeInt = value => Number.isSafeInteger(Number(value)) ? Number(value) : null;
 
 function fail(status, message, code, details) { throw new AppError(status, message, code, details); }
+function getInternalOddsMovementLimitBps(){
+  const raw=String(process.env.SPORTSBOOK_INTERNAL_MAX_ODDS_MOVE_BPS??"2000").trim();
+  const value=/^\\d+$/.test(raw)?Number(raw):NaN;
+  assert(Number.isSafeInteger(value)&&value>=100&&value<=5000,503,
+    "Batas perubahan odds internal tidak valid.","INTERNAL_ODDS_MOVEMENT_CONFIG_INVALID");
+  return value;
+}
 function validateLine(marketCode, value) {
   if (!MARKET[marketCode]?.line) {
     assert(value === null || value === undefined || value === "", 400,
@@ -460,10 +467,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       FOR UPDATE OF s
     `,[marketId]):{rows:[]};
     if(existing.rowCount && beforeRows.rows.length===normalized.selections.length){
-      const movementLimitRaw=String(process.env.SPORTSBOOK_INTERNAL_MAX_ODDS_MOVE_BPS??"2000").trim();
-      const movementLimit=/^\\d+$/.test(movementLimitRaw)?Number(movementLimitRaw):NaN;
-      assert(Number.isSafeInteger(movementLimit)&&movementLimit>=100&&movementLimit<=5000,503,
-        "Batas perubahan odds internal tidak valid.","INTERNAL_ODDS_MOVEMENT_CONFIG_INVALID");
+      const movementLimit=getInternalOddsMovementLimitBps();
       const previousSelections=beforeRows.rows.map(row=>({
         key:row.selection_code,oddsDecimal:Number(row.odds_decimal)
       }));
@@ -901,6 +905,19 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         marketType:market.market_code,selections,marginBps:Number(market.margin_bps),
         exposureBySelection
       });
+      const movement=evaluateOddsMovement({
+        previousSelections:selectionRows.rows.map(row=>({
+          key:row.selection_code,oddsDecimal:Number(row.odds_decimal)
+        })),
+        nextSelections:rebalanced,
+        maxMovementBps:getInternalOddsMovementLimitBps()
+      });
+      assert(movement.allowed,409,
+        "Perubahan harga akibat penyeimbangan liability melampaui batas; transaksi tiket dibatalkan.",
+        "SPORTSBOOK_ODDS_MOVEMENT_LIMIT_EXCEEDED",{
+          largestMovementBps:movement.largestMovementBps,
+          maxMovementBps:movement.maxMovementBps
+        });
       for(const price of rebalanced){
         const before=selectionRows.rows.find(row=>row.selection_code===price.key);
         await client.query(`
