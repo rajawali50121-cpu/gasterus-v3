@@ -2,15 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import pg from "pg";
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString, resolveSupabasePgSslOptions } from "../src/postgres-ssl.js";
 
 const { Pool } = pg;
 const enabled = String(process.env.SUPABASE_PRIMARY_MIGRATION_TEST || "").toLowerCase() === "true";
-const connectionString = String(process.env.DATABASE_URL || "").trim();
+const rawConnectionString = String(process.env.DATABASE_URL || "").trim();
+const databaseProvider = String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase();
+if (databaseProvider === "supabase" && rawConnectionString) assertSupabaseSessionConnection(rawConnectionString);
+const connectionString = normalizeSupabasePgConnectionString(rawConnectionString, databaseProvider);
 
 test("Supabase-primary migrations lock down public access and enable RLS for settlement reinstatements on PostgreSQL 17", {
   skip: !enabled || !connectionString
 }, async () => {
-  const pool = new Pool({ connectionString, max: 1 });
+  const pool = new Pool({ connectionString, max: 1, ssl: databaseProvider === "supabase" ? resolveSupabasePgSslOptions() : (shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined) });
   const client = await pool.connect();
   const triggerNames = [
     "supabase_member_history_sportsbook_ticket",
