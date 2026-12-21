@@ -199,7 +199,7 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/events$/,async({req,res})=>{
   await ownerSession(req);
   ok(res,await readInternalSportsbookSnapshot());
 });
-add('GET',/^\\/api\\/owner\\/sportsbook\\/v2\\/monitoring$/,async({req,res,url})=>{
+add('GET',/^\/api\/owner\/sportsbook\/v2\/monitoring$/,async({req,res,url})=>{
   await ownerSession(req,'bets:read');
   const limit=asInt(url.searchParams.get('limit'),50,1,100);
   const [summary,marketLiability,tickets]=await Promise.all([
