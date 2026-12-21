@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings, evaluateCategoricalForecasts, evaluateAsianMarketForecasts
+  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings, evaluateCategoricalForecasts, evaluateAsianMarketForecasts, shouldPublishInternalSoccerMarket
 } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("internal Elo update is zero-sum and rewards the stronger-than-expected result", () => {
@@ -236,4 +236,26 @@ test("Asian market evaluation rejects invalid lines and malformed probabilities"
     marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.5,homeScore:1,awayScore:1,
     selections:[{fairProbability:0},{fairProbability:0.5}]
   }]),{code:"INTERNAL_ASIAN_EVALUATION_PROBABILITY_INVALID"});
+});
+
+
+test("market publication fails closed for cold-start FT and uncalibrated HT model-only prices",()=>{
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"FT",hasBaseline:false,homeMatches:2,awayMatches:20
+  }),false);
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"FT",hasBaseline:false,homeMatches:3,awayMatches:3
+  }),true);
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"FT",hasBaseline:true,homeMatches:0,awayMatches:0
+  }),true);
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"HT",hasBaseline:false,homeMatches:20,awayMatches:20
+  }),false);
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"HT",hasBaseline:true,homeMatches:20,awayMatches:20
+  }),true);
+  assert.throws(()=>shouldPublishInternalSoccerMarket({
+    periodCode:"LIVE",hasBaseline:false,homeMatches:3,awayMatches:3
+  }),/INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID/);
 });
