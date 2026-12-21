@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getQrisOrderStatus, markLinkedQrisOrderPaid } from "../src/qris-order-status.js";
+import { getQrisOrderStatus, markLinkedQrisOrderPaid, parseExactQrisAmount } from "../src/qris-order-status.js";
 
 const session={userId:"member-1"};
 const orderId="qris-order-1";
@@ -58,4 +58,16 @@ test("manual wallet approval marks its linked QRIS order paid in the same transa
   assert.match(call.sql,/settled_at=COALESCE\(settled_at,now\(\)\)/);
   assert.match(call.sql,/WHERE wallet_request_id=\$1 AND status<>'PAID'/);
   assert.doesNotMatch(call.sql,/raw_notify/);
+});
+
+
+test("QRIS webhook accepts exact IDR integers and rejects rounded fractional amounts",()=>{
+  assert.equal(parseExactQrisAmount({amount:{value:"50000.00"}}),50000);
+  assert.equal(parseExactQrisAmount({amount:"50000"}),50000);
+  assert.throws(()=>parseExactQrisAmount({amount:{value:"50000.4"}}),{
+    code:"QRIS_NOTIFY_INVALID"
+  });
+  assert.throws(()=>parseExactQrisAmount({amount:{value:"0"}}),{
+    code:"QRIS_NOTIFY_INVALID"
+  });
 });
