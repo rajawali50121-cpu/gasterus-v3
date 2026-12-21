@@ -1357,6 +1357,31 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
     const finalVerifiedLedger = await verifyLedger(pool);
     assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
+
+    await assert.rejects(
+      pool.query("TRUNCATE TABLE public.ledger_entries"),
+      error => /ledger history is append-only/.test(error?.message||"")
+    );
+    await assert.rejects(
+      pool.query("TRUNCATE TABLE public.ledger_transactions"),
+      error => /ledger history is append-only/.test(error?.message||"")
+    );
+    const serviceRole=await pool.query("SELECT 1 FROM pg_roles WHERE rolname='service_role'");
+    if(serviceRole.rowCount){
+      const privileges=await pool.query(
+        "SELECT "+
+        "has_table_privilege('service_role','public.ledger_entries','UPDATE') AS entries_update,"+
+        "has_table_privilege('service_role','public.ledger_entries','DELETE') AS entries_delete,"+
+        "has_table_privilege('service_role','public.ledger_entries','TRUNCATE') AS entries_truncate,"+
+        "has_table_privilege('service_role','public.ledger_transactions','UPDATE') AS transactions_update,"+
+        "has_table_privilege('service_role','public.ledger_transactions','DELETE') AS transactions_delete,"+
+        "has_table_privilege('service_role','public.ledger_transactions','TRUNCATE') AS transactions_truncate"
+      );
+      assert.deepEqual(privileges.rows[0],{
+        entries_update:false,entries_delete:false,entries_truncate:false,
+        transactions_update:false,transactions_delete:false,transactions_truncate:false
+      });
+    }
   } finally {
     // The CI database is disposable. Keep its append-only audit and ledger evidence intact.
     await closeDatabase();
