@@ -257,7 +257,7 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
   assert.ok(worker.includes("fixtureBatchTruncated"));
-  assert.ok(worker.includes("suspendStaleModelMarkets(query,marketTasks)"));
+  assert.ok(worker.includes("suspendStaleModelMarkets(query,marketTasks,fixtureBatch.map(row=>row.provider_event_id))"));
   assert.ok(cleanup.includes("status='SUSPENDED'"));
   assert.ok(cleanup.includes("status='CLOSED'"));
   assert.ok(cleanup.includes("expected.line_value IS NOT DISTINCT FROM m.line_value"));
