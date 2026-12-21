@@ -151,9 +151,15 @@ export async function loginOwner(input,ip='',userAgent='') {
     const payload=ownerMfaPayload(user.mfa_secret_encrypted);
     const totpValid=String(input.totpCode||'').trim()&&verifyTotp(payload.secret,input.totpCode);
     if(!totpValid){
-      assert(String(input.recoveryCode||'').trim(),401,'Kode autentikator atau recovery code wajib diisi.','OWNER_MFA_REQUIRED');
+      if(!String(input.recoveryCode||'').trim()){
+        await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_CHALLENGE_FAILED',severity:'HIGH',usernameHint:username,ip,userAgent});
+        assert(false,401,'Kode autentikator atau recovery code wajib diisi.','OWNER_MFA_REQUIRED');
+      }
       const consumed=await consumeOwnerRecoveryCode(user.id,input.recoveryCode);
-      assert(consumed,401,'Kode autentikator atau recovery code tidak valid.','OWNER_MFA_INVALID');
+      if(!consumed){
+        await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_CHALLENGE_FAILED',severity:'HIGH',usernameHint:username,ip,userAgent});
+        assert(false,401,'Kode autentikator atau recovery code tidak valid.','OWNER_MFA_INVALID');
+      }
       mfaRecoveryRequired=true;
       await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_RECOVERY_LOGIN',severity:'HIGH',usernameHint:username,ip,userAgent});
     }
