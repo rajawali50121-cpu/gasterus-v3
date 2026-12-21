@@ -5,6 +5,7 @@ import {
   createAutoBetstop, assertMarketAcceptingBets,
   readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, evaluateOddsMovement
 } from "../src/sportsbook-next/internal-odds-engine.js";
+import { createInternalSportsbookMarket } from "../src/sportsbook-next/internal-market-service.js";
 
 const oneXTwo = [
   { key: "HOME", fairProbability: 0.5 },
@@ -194,4 +195,34 @@ test("odds movement guard accepts bounded changes and rejects sudden price jumps
     nextSelections: previousSelections,
     maxMovementBps: 6000
   }), { code: "INTERNAL_ODDS_MOVEMENT_INPUT_INVALID" });
+});
+
+
+test("uncalibrated HT Asian Handicap and totals are rejected before database access", async () => {
+  const selectionsByMarket = {
+    SOCCER_ASIAN_HANDICAP_2WAY: [
+      { selectionCode: "HOME_HANDICAP", fairProbability: 0.52 },
+      { selectionCode: "AWAY_HANDICAP", fairProbability: 0.48 }
+    ],
+    SOCCER_TOTALS_2WAY: [
+      { selectionCode: "OVER", fairProbability: 0.52 },
+      { selectionCode: "UNDER", fairProbability: 0.48 }
+    ]
+  };
+  for (const [marketCode, selections] of Object.entries(selectionsByMarket)) {
+    await assert.rejects(
+      createInternalSportsbookMarket({
+        actorType: "OWNER",
+        input: {
+          providerEventId: "sr:sport_event:12345",
+          marketCode,
+          periodCode: "HT",
+          lineValue: 0.5,
+          marginBps: 500,
+          selections
+        }
+      }),
+      error => error?.code === "INTERNAL_HT_MARKET_NOT_CALIBRATED"
+    );
+  }
 });
