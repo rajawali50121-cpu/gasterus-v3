@@ -367,6 +367,9 @@ function validateMarketInput(input) {
   assert(["FT","HT"].includes(periodCode),400,
     "Periode market harus Full Time atau Half Time.",
     "INTERNAL_PERIOD_UNSUPPORTED");
+  assert(periodCode!=="HT"||marketCode==="SOCCER_1X2_3WAY",409,
+    "HT Asian Handicap dan Over/Under ditutup sampai kalibrasi model tervalidasi.",
+    "INTERNAL_HT_MARKET_NOT_CALIBRATED");
   const lineValue=validateLine(marketCode,input.lineValue);
   const marginBps=Number(input.marginBps);
   assert(Number.isSafeInteger(marginBps)&&marginBps>=1&&marginBps<=2500,
