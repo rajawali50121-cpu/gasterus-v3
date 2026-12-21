@@ -208,8 +208,8 @@ async function knownMemberBalance(memberAccountCode, transaction) {
   }
 }
 
-async function processBetnexCallbackCore(payload, { transaction = tx, transfer = postTransfer, providerCode = PROVIDER_CODE } = {}) {
-  if (!config.betnexRealMoneyEnabled || !config.betnexCallbackKey) {
+async function processBetnexCallbackCore(payload, { transaction = tx, transfer = postTransfer, providerCode = PROVIDER_CODE, callbackKey = config.betnexCallbackKey, allowMock = false } = {}) {
+  if ((!config.betnexRealMoneyEnabled && !allowMock) || !callbackKey) {
     return response(200, false, false, 0, 'Betnex wallet callback belum diaktifkan.');
   }
   if (providerCode !== PROVIDER_CODE) {
@@ -217,7 +217,7 @@ async function processBetnexCallbackCore(payload, { transaction = tx, transfer =
     return response(200, false, false, 0, 'Provider casino tidak dikenal.');
   }
   const memberAccountCode = clean(payload?.member_account, 32).toLowerCase();
-  if (!constantTimeSecretMatch(payload?.api_key, config.betnexCallbackKey)) {
+  if (!constantTimeSecretMatch(payload?.api_key, callbackKey)) {
     logger.warn('Betnex callback rejected', { reason: 'invalid-key' });
     return response(200, false, false, await knownMemberBalance(memberAccountCode, transaction), 'Callback key tidak valid.');
   }
@@ -341,4 +341,9 @@ export async function processBetnexCallback(payload, options = {}) {
   }
   recordBetnexCallbackLog(payload, result, { insert: callbackLogInsert });
   return result;
+}
+
+export async function processBetnexMockCallback(payload, options = {}) {
+  if (!config.betnexMockEnabled || !config.betnexMockCallbackKey) return response(404, false, false, 0, 'Mock casino simulator tidak tersedia.');
+  return processBetnexCallback(payload, { ...options, callbackKey: config.betnexMockCallbackKey, allowMock: true });
 }
