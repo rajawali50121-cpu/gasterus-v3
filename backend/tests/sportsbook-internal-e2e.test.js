@@ -283,7 +283,10 @@ test("internal pricing retains six shadow candidates but publishes only calibrat
   const modelModule = await import("../src/sportsbook-next/internal-soccer-model.js");
   for (const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"]) {
     assert.equal(modelModule.shouldPublishInternalSoccerMarket({
-      periodCode:"HT",hasBaseline:false,homeMatches:10,awayMatches:10
+      periodCode:"HT",marketCode,hasBaseline:false,homeMatches:10,awayMatches:10
     }),false,marketCode+" must remain shadow-only without an independent HT baseline");
+    assert.equal(modelModule.shouldPublishInternalSoccerMarket({
+      periodCode:"HT",marketCode,hasBaseline:true,homeMatches:10,awayMatches:10
+    }),false,marketCode+" must not bypass the HT calibration gate with a baseline");
   }
 });
