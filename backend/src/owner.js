@@ -44,7 +44,7 @@ async function ensureWithdrawalReserved(client,row,actorId){
 }
 async function releaseWithdrawal(client,row,actorId,reason){
   if(row.request_type!=='WITHDRAW'||row.funds_state!=='RESERVED')return null;
-  const ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,memberDelta:Number(row.amount),type:'WALLET_WITHDRAW_RELEASED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-release:${row.id}`,metadata:{reason},actorId});
+  const ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,memberDelta:Number(row.amount),type:'WALLET_WITHDRAW_RELEASED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-release:${row.id}`,metadata:{reason},actorId,requireSystemAvailable:true});
   await client.query(`UPDATE wallet_requests SET funds_state='RELEASED',released_at=now(),updated_at=now() WHERE id=$1`,[row.id]);
   await recordMoneyEvent(client,{walletRequestId:row.id,memberId:row.member_id,eventType:'WITHDRAW_RELEASED',amount:Number(row.amount),currency:row.currency||MONEY_CURRENCY,actorId,metadata:{reason,balanceAfter:ledger.after}});
   return ledger;
