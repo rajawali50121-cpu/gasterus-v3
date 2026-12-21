@@ -185,7 +185,13 @@ async function processVerifiedResults(limit=200){
         provider_payload:latest.result_payload
       }))return false;
       const latestPair=parseTeamPair({provider_payload:latest.provider_payload});
-      if(!latestPair)return false;
+      if(!latestPair){
+        const deleted=await client.query(
+          "DELETE FROM sportsbook_internal_model_results WHERE provider_event_id=$1 RETURNING provider_event_id",
+          [row.provider_event_id]
+        );
+        return {updated:false,removed:deleted.rowCount>0};
+      }
       await ensureRating(client,latestPair.home);
       await ensureRating(client,latestPair.away);
       const result=await client.query(`
@@ -207,9 +213,10 @@ async function processVerifiedResults(limit=200){
         row.provider_event_id,latestPair.home.id,latestPair.away.id,
         Number(latest.home_score),Number(latest.away_score)
       ]);
-      return result.rowCount>0;
+      return {updated:result.rowCount>0,removed:false};
     });
-    if(changed)processed++;
+    if(changed.updated)processed++;
+    else if(changed.removed)removed++;
     else skipped++;
   }
 
