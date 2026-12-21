@@ -199,6 +199,46 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/events$/,async({req,res})=>{
   await ownerSession(req);
   ok(res,await readInternalSportsbookSnapshot());
 });
+add('GET',/^\\/api\\/owner\\/sportsbook\\/v2\\/monitoring$/,async({req,res,url})=>{
+  await ownerSession(req,'bets:read');
+  const limit=asInt(url.searchParams.get('limit'),50,1,100);
+  const [summary,marketLiability,tickets]=await Promise.all([
+    query(`SELECT COUNT(*)::int AS total_tickets,
+      COUNT(*) FILTER(WHERE status='OPEN')::int AS open_tickets,
+      COALESCE(SUM(stake) FILTER(WHERE status='OPEN'),0)::text AS open_stake,
+      COALESCE(SUM(GREATEST(potential_payout-stake,0)) FILTER(WHERE status='OPEN'),0)::text AS open_potential_profit
+      FROM sportsbook_v2_tickets`),
+    query(`SELECT COUNT(*)::int AS active_markets,
+      COALESCE(SUM(max_liability),0)::text AS total_market_liability,
+      COALESCE(MAX(max_liability),0)::text AS peak_market_liability
+      FROM (
+        SELECT m.id,COALESCE(MAX(x.gross_liability),0)::numeric AS max_liability
+        FROM sportsbook_internal_markets m
+        LEFT JOIN sportsbook_internal_exposure x ON x.market_id=m.id
+        WHERE m.status='ACTIVE'
+        GROUP BY m.id
+      ) exposure_summary`),
+    query(`SELECT t.id,t.invoice,u.username,t.stake::text AS stake,
+      t.total_odds::text AS total_odds,t.potential_payout::text AS potential_payout,
+      t.status,t.accepted_at,t.settled_at,
+      COALESCE(jsonb_agg(jsonb_build_object(
+        'event',concat_ws(' vs ',e.home_name,e.away_name),
+        'market',m.market_code,'periodCode',m.period_code,
+        'lineValue',m.line_value::text,'selection',s.selection_code,
+        'acceptedOdds',l.accepted_odds::text
+      ) ORDER BY l.leg_no) FILTER(WHERE l.id IS NOT NULL),'[]'::jsonb) AS legs
+      FROM sportsbook_v2_tickets t
+      JOIN users u ON u.id=t.member_id
+      LEFT JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+      LEFT JOIN sportsbook_v2_events e ON e.provider_event_id=l.provider_event_id
+      LEFT JOIN sportsbook_internal_markets m ON m.id=l.internal_market_id
+      LEFT JOIN sportsbook_internal_selections s ON s.id=l.internal_selection_id
+      GROUP BY t.id,u.username
+      ORDER BY t.accepted_at DESC
+      LIMIT $1`,[limit])
+  ]);
+  ok(res,{summary:summary.rows[0]||{},marketLiability:marketLiability.rows[0]||{},tickets:tickets.rows});
+});
 add('POST',/^\/api\/owner\/sportsbook\/v2\/internal-markets$/,async({req,res})=>{
   const owner=await ownerSession(req,'markets:write');
   requireCsrf(req,owner);
