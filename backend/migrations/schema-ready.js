@@ -30,9 +30,11 @@ try {
   const appliedVersions=applied.rows.map(row=>row.version);
   const appliedSet = new Set(appliedVersions);
   const missing = expected.filter(file => !appliedSet.has(file));
-  if (missing.length) throw new Error(`Missing database migrations: ${missing.join(', ')}`);
   const orphaned=findAppliedMigrationsWithoutSource(expected,appliedVersions);
-  if(orphaned.length) throw new Error(`Applied database migrations have no matching source file: ${orphaned.join(', ')}`);
+  const migrationProblems=[];
+  if(missing.length) migrationProblems.push(`Missing database migrations: ${missing.join(', ')}`);
+  if(orphaned.length) migrationProblems.push(`Applied database migrations have no matching source file: ${orphaned.join(', ')}`);
+  if(migrationProblems.length) throw new Error(migrationProblems.join('; '));
 
   const requiredTables = ['users','markets','ledger_accounts','ledger_transactions','ledger_entries','wallet_requests','payment_methods','money_transaction_events','payment_provider_events'];
   const existing = await pool.query(`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename = ANY($1::text[])`, [requiredTables]);
