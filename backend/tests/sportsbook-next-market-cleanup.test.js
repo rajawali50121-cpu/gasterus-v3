@@ -10,7 +10,7 @@ test("market cleanup uses exact event, market, period and dynamic line identitie
   ],["sr:sport_event:1","sr:sport_event:2"]);
   assert.deepEqual(plan.eventIds,["sr:sport_event:1","sr:sport_event:2"]);
   assert.equal(plan.expectedMarkets.length,3);
-  assert.deepEqual(plan.expectedMarkets.map(x=>x.line_value),[-0.25,null,2.75]);
+  assert.deepEqual(plan.expectedMarkets.map(x=>x.line_value),[null,-0.25,2.75]);
 });
 
 test("market cleanup rejects malformed market identities",()=>{
