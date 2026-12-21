@@ -5,7 +5,7 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
-import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, rebuildEloRatingsFromResults } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
@@ -56,82 +56,197 @@ async function ensureRating(client,team){
     VALUES($1,$2) ON CONFLICT(team_id) DO UPDATE SET team_name=EXCLUDED.team_name
   `,[team.id,team.name]);
 }
+function isEligibleModelResult(result) {
+  const payload=parseJson(result?.provider_payload);
+  const soccer=payload?.soccer_v4||{};
+  return result?.result_source==="sportradar-soccer-v4"&&
+    result?.verified===true&&String(result?.event_status||"").toLowerCase()==="closed"&&
+    Number.isSafeInteger(Number(result?.home_score))&&Number(result.home_score)>=0&&
+    Number.isSafeInteger(Number(result?.away_score))&&Number(result.away_score)>=0&&
+    String(soccer.score_period||"")==="NORMAL_TIME"&&
+    String(soccer.validation_required||"false").toLowerCase()!=="true"&&
+    String(soccer.decided_by_fed||"false").toLowerCase()!=="true"&&
+    String(soccer.scout_abandoned||"false").toLowerCase()!=="true";
+}
+
+async function rebuildInternalModelRatings() {
+  const history=await query(`
+    SELECT mr.provider_event_id,mr.home_team_id,mr.away_team_id,
+           mr.home_score,mr.away_score,e.scheduled_at
+    FROM sportsbook_internal_model_results mr
+    JOIN sportsbook_v2_events e ON e.provider_event_id=mr.provider_event_id
+    ORDER BY e.scheduled_at ASC,mr.provider_event_id ASC
+  `);
+  const replay=rebuildEloRatingsFromResults(history.rows);
+  await tx(async client=>{
+    await client.query("LOCK TABLE sportsbook_internal_model_results IN SHARE ROW EXCLUSIVE MODE");
+    await client.query("LOCK TABLE sportsbook_internal_team_ratings IN SHARE ROW EXCLUSIVE MODE");
+    await client.query(`
+      UPDATE sportsbook_internal_team_ratings
+      SET elo_rating=1500,matches_played=0,goals_for=0,goals_against=0,updated_at=now()
+    `);
+    if(replay.ratings.length){
+      const teamIds=replay.ratings.map(row=>row.teamId);
+      const eloRatings=replay.ratings.map(row=>row.eloRating);
+      const matchesPlayed=replay.ratings.map(row=>row.matchesPlayed);
+      const goalsFor=replay.ratings.map(row=>row.goalsFor);
+      const goalsAgainst=replay.ratings.map(row=>row.goalsAgainst);
+      await client.query(`
+        INSERT INTO sportsbook_internal_team_ratings(
+          team_id,team_name,elo_rating,matches_played,goals_for,goals_against
+        )
+        SELECT source.team_id,COALESCE(existing.team_name,source.team_id),
+               source.elo_rating,source.matches_played,source.goals_for,source.goals_against
+        FROM unnest($1::text[],$2::numeric[],$3::integer[],$4::integer[],$5::integer[])
+          AS source(team_id,elo_rating,matches_played,goals_for,goals_against)
+        LEFT JOIN sportsbook_internal_team_ratings existing
+          ON existing.team_id=source.team_id
+        ON CONFLICT(team_id) DO UPDATE SET
+          elo_rating=EXCLUDED.elo_rating,
+          matches_played=EXCLUDED.matches_played,
+          goals_for=EXCLUDED.goals_for,
+          goals_against=EXCLUDED.goals_against,
+          updated_at=now()
+      `,[teamIds,eloRatings,matchesPlayed,goalsFor,goalsAgainst]);
+    }
+    if(replay.results.length){
+      await client.query(`
+        UPDATE sportsbook_internal_model_results AS target
+        SET home_elo_before=source.home_elo_before,
+            away_elo_before=source.away_elo_before
+        FROM unnest($1::text[],$2::numeric[],$3::numeric[])
+          AS source(provider_event_id,home_elo_before,away_elo_before)
+        WHERE target.provider_event_id=source.provider_event_id
+      `,[
+        replay.results.map(row=>row.providerEventId),
+        replay.results.map(row=>row.homeEloBefore),
+        replay.results.map(row=>row.awayEloBefore)
+      ]);
+    }
+  });
+  return replay.results.length;
+}
+
 async function processVerifiedResults(limit=200){
   const candidates=await query(`
     SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
-           r.event_status,r.home_score,r.away_score
+           r.result_source,r.verified,r.event_status,r.home_score,r.away_score,r.provider_payload AS result_payload,
+           processed.home_team_id AS processed_home_team_id,
+           processed.away_team_id AS processed_away_team_id,
+           processed.home_score AS processed_home_score,
+           processed.away_score AS processed_away_score
     FROM sportsbook_v2_events e
     JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
     LEFT JOIN sportsbook_internal_model_results processed
       ON processed.provider_event_id=e.provider_event_id
-    WHERE processed.provider_event_id IS NULL
-      AND r.result_source='sportradar-soccer-v4'
+    WHERE r.result_source='sportradar-soccer-v4'
       AND r.verified=TRUE AND lower(r.event_status)='closed'
       AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
       AND COALESCE(r.provider_payload->'soccer_v4'->>'score_period','')='NORMAL_TIME'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')<>'true'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')<>'true'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
-    ORDER BY e.scheduled_at ASC
+      AND (
+        processed.provider_event_id IS NULL OR
+        processed.home_score IS DISTINCT FROM r.home_score OR
+        processed.away_score IS DISTINCT FROM r.away_score
+      )
+    ORDER BY e.scheduled_at ASC,e.provider_event_id ASC
     LIMIT $1
   `,[limit]);
-  let processed=0,skipped=0;
+  let processed=0,skipped=0,removed=0;
   for(const row of candidates.rows){
     if(stopping)break;
     const pair=parseTeamPair(row);
-    if(!pair){skipped++;continue;}
-    const result=await tx(async client=>{
-      const eventLock=await client.query(
-        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR UPDATE",
+    if(!pair){
+      const deleted=await tx(client=>client.query(
+        "DELETE FROM sportsbook_internal_model_results WHERE provider_event_id=$1 RETURNING provider_event_id",
         [row.provider_event_id]
-      );
-      if(!eventLock.rowCount)return false;
-      const exists=await client.query(
-        "SELECT 1 FROM sportsbook_internal_model_results WHERE provider_event_id=$1",
-        [row.provider_event_id]
-      );
-      if(exists.rowCount)return false;
-      await ensureRating(client,pair.home);
-      await ensureRating(client,pair.away);
-      const ratingRows=await client.query(`
-        SELECT team_id,elo_rating::text,matches_played,goals_for,goals_against
-        FROM sportsbook_internal_team_ratings
-        WHERE team_id=ANY($1::text[])
-        ORDER BY team_id FOR UPDATE
-      `,[[pair.home.id,pair.away.id]]);
-      const byId=new Map(ratingRows.rows.map(item=>[item.team_id,item]));
-      const homeRating=byId.get(pair.home.id),awayRating=byId.get(pair.away.id);
-      const homeScore=Number(row.home_score),awayScore=Number(row.away_score);
-      if(!Number.isSafeInteger(homeScore)||!Number.isSafeInteger(awayScore)||homeScore<0||awayScore<0)return false;
-      const elo=updateEloRatings({
-        homeRating:Number(homeRating.elo_rating),awayRating:Number(awayRating.elo_rating),
-        homeScore,awayScore
-      });
-      await client.query(`
-        UPDATE sportsbook_internal_team_ratings
-        SET elo_rating=$2,matches_played=matches_played+1,
-            goals_for=goals_for+$3,goals_against=goals_against+$4,updated_at=now()
-        WHERE team_id=$1
-      `,[pair.home.id,elo.homeRating,homeScore,awayScore]);
-      await client.query(`
-        UPDATE sportsbook_internal_team_ratings
-        SET elo_rating=$2,matches_played=matches_played+1,
-            goals_for=goals_for+$3,goals_against=goals_against+$4,updated_at=now()
-        WHERE team_id=$1
-      `,[pair.away.id,elo.awayRating,awayScore,homeScore]);
-      await client.query(`
+      ));
+      if(deleted.rowCount)removed++;
+      skipped++;
+      continue;
+    }
+    const changed=await tx(async client=>{
+      const current=await client.query(`
+        SELECT e.provider_payload,r.result_source,r.verified,r.event_status,
+               r.home_score,r.away_score,r.provider_payload AS result_payload
+        FROM sportsbook_v2_events e
+        JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
+        WHERE e.provider_event_id=$1
+        FOR UPDATE OF e,r
+      `,[row.provider_event_id]);
+      if(!current.rowCount)return false;
+      const latest=current.rows[0];
+      if(!isEligibleModelResult({
+        ...latest,
+        provider_payload:latest.result_payload
+      }))return false;
+      const latestPair=parseTeamPair({provider_payload:latest.provider_payload});
+      if(!latestPair)return false;
+      await ensureRating(client,latestPair.home);
+      await ensureRating(client,latestPair.away);
+      const result=await client.query(`
         INSERT INTO sportsbook_internal_model_results(
           provider_event_id,home_team_id,away_team_id,home_score,away_score,
           home_elo_before,away_elo_before
-        ) VALUES($1,$2,$3,$4,$5,$6,$7)
-        ON CONFLICT(provider_event_id) DO NOTHING
-      `,[row.provider_event_id,pair.home.id,pair.away.id,homeScore,awayScore,
-        Number(homeRating.elo_rating),Number(awayRating.elo_rating)]);
-      return true;
+        ) VALUES($1,$2,$3,$4,$5,1500,1500)
+        ON CONFLICT(provider_event_id) DO UPDATE SET
+          home_team_id=EXCLUDED.home_team_id,
+          away_team_id=EXCLUDED.away_team_id,
+          home_score=EXCLUDED.home_score,
+          away_score=EXCLUDED.away_score
+        WHERE sportsbook_internal_model_results.home_team_id IS DISTINCT FROM EXCLUDED.home_team_id
+           OR sportsbook_internal_model_results.away_team_id IS DISTINCT FROM EXCLUDED.away_team_id
+           OR sportsbook_internal_model_results.home_score IS DISTINCT FROM EXCLUDED.home_score
+           OR sportsbook_internal_model_results.away_score IS DISTINCT FROM EXCLUDED.away_score
+        RETURNING provider_event_id
+      `,[
+        row.provider_event_id,latestPair.home.id,latestPair.away.id,
+        Number(latest.home_score),Number(latest.away_score)
+      ]);
+      return result.rowCount>0;
     });
-    if(result)processed++;
+    if(changed)processed++;
+    else skipped++;
   }
-  return {candidates:candidates.rowCount,processed,skipped};
+
+  const invalid=await query(`
+    SELECT mr.provider_event_id
+    FROM sportsbook_internal_model_results mr
+    LEFT JOIN sportsbook_v2_event_results r ON r.provider_event_id=mr.provider_event_id
+    WHERE r.provider_event_id IS NULL
+       OR r.result_source IS DISTINCT FROM 'sportradar-soccer-v4'
+       OR r.verified IS DISTINCT FROM TRUE
+       OR lower(COALESCE(r.event_status,''))<>'closed'
+       OR r.home_score IS NULL OR r.away_score IS NULL
+       OR COALESCE(r.provider_payload->'soccer_v4'->>'score_period','')<>'NORMAL_TIME'
+       OR COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')='true'
+       OR COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')='true'
+       OR COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')='true'
+  `);
+  if(invalid.rowCount){
+    const removedRows=await tx(client=>client.query(`
+      DELETE FROM sportsbook_internal_model_results mr
+      WHERE mr.provider_event_id=ANY($1::text[])
+        AND NOT EXISTS(
+          SELECT 1 FROM sportsbook_v2_event_results r
+          WHERE r.provider_event_id=mr.provider_event_id
+            AND r.result_source='sportradar-soccer-v4'
+            AND r.verified=TRUE AND lower(r.event_status)='closed'
+            AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
+            AND COALESCE(r.provider_payload->'soccer_v4'->>'score_period','')='NORMAL_TIME'
+            AND COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')<>'true'
+            AND COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')<>'true'
+            AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
+        )
+      RETURNING mr.provider_event_id
+    `,[invalid.rows.map(row=>row.provider_event_id)]));
+    removed+=removedRows.rowCount;
+  }
+
+  const replayed=processed||removed?await rebuildInternalModelRatings():0;
+  return {candidates:candidates.rowCount,processed,removed,skipped,replayed};
 }
 async function loadRatings(home,away){
   await tx(async client=>{
