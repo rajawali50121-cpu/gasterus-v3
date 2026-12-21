@@ -157,7 +157,7 @@ test("three aggregate risk limits are mandatory and enforced with safe integer a
 });
 
 
-test("un calibrated HT Asian Handicap and totals are rejected before any database access", async () => {
+test("uncalibrated HT Asian Handicap and totals are rejected before any database access", async () => {
   const selectionsByMarket = {
     SOCCER_ASIAN_HANDICAP_2WAY: [
       { selectionCode: "HOME_HANDICAP", fairProbability: 0.52 },
