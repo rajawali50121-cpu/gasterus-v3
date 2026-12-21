@@ -10,6 +10,7 @@ import { requirePermission } from './auth.js';
 import { createMemberNotification } from './notifications.js';
 import { MONEY_CURRENCY, recordMoneyEvent } from './money.js';
 import { markLinkedQrisOrderPaid } from './qris-order-status.js';
+import { markLinkedQrisOrderPaid } from './qris-order-status.js';
 
 function filterDate(value){if(!value)return'';const date=String(value).trim();const parsed=new Date(`${date}T00:00:00Z`);assert(/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date,400,'Format tanggal tidak valid.','DATE_FILTER_INVALID');return date;}
 
@@ -59,6 +60,7 @@ async function executeWallet(client,row,actorId){
     if(integration==='PROVIDER'&&policy.requireProviderConfirmation!==false&&!actorId)assert(row.provider_status==='CONFIRMED',409,'Konfirmasi payment provider belum diterima.','PROVIDER_CONFIRMATION_REQUIRED');
     ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.CLEARING,memberDelta:amount,type:'WALLET_DEPOSIT_SETTLED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-settle:${row.id}`,metadata:{requestType:row.request_type,providerCode:row.provider_code||null,providerReference:row.provider_reference||null,manualOverride:isManualOverride},actorId});
     balanceAfter=ledger.after;
+    await markLinkedQrisOrderPaid(client,row.id);
     await markLinkedQrisOrderPaid(client,row.id);
   }else{
     row=await ensureWithdrawalReserved(client,row,actorId);
