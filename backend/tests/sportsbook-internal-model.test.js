@@ -230,11 +230,17 @@ test("Asian market evaluation weights half outcomes and excludes pushes",()=>{
 test("Asian market evaluation rejects invalid lines and malformed probabilities",()=>{
   assert.throws(()=>evaluateAsianMarketForecasts([{
     marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.3,homeScore:1,awayScore:1,
-    selections:[{fairProbability:0.5},{fairProbability:0.5}]
+    selections:[
+      {selectionCode:"OVER",fairProbability:0.5},
+      {selectionCode:"UNDER",fairProbability:0.5}
+    ]
   }]),{code:"INTERNAL_MODEL_LINE_INVALID"});
   assert.throws(()=>evaluateAsianMarketForecasts([{
     marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.5,homeScore:1,awayScore:1,
-    selections:[{fairProbability:0},{fairProbability:0.5}]
+    selections:[
+      {selectionCode:"OVER",fairProbability:0},
+      {selectionCode:"UNDER",fairProbability:0.5}
+    ]
   }]),{code:"INTERNAL_ASIAN_EVALUATION_PROBABILITY_INVALID"});
 });
 
