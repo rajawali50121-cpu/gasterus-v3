@@ -54,13 +54,15 @@ test("Regular v1 baseline expires at the 45-second source freshness boundary", (
   const stale=buildBaselineMarkets(rows,{
     now:Date.parse("2026-12-20T10:01:36.000Z")
   });
-  const bypass=buildBaselineMarkets(rows,{
-    now:Date.parse("2026-12-20T10:01:00.000Z"),
-    regularMaxAgeMs:78*60*60*1000
-  });
   assert.equal(fresh.has(eventId),true);
   assert.equal(stale.has(eventId),false);
-  assert.equal(bypass.has(eventId),false);
+  assert.throws(
+    ()=>buildBaselineMarkets(rows,{
+      now:Date.parse("2026-12-20T10:01:00.000Z"),
+      regularMaxAgeMs:78*60*60*1000
+    }),
+    /ODDS_COMPARISON_BASELINE_INPUT_INVALID/
+  );
   const [baseline]=fresh.get(eventId);
   assert.equal(Date.parse(baseline.validUntil),Date.parse(sourceUpdatedAt)+45_000);
 });
