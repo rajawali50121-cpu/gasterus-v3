@@ -164,7 +164,7 @@ export async function loginOwner(input,ip='',userAgent='') {
       await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_RECOVERY_LOGIN',severity:'HIGH',usernameHint:username,ip,userAgent});
     }
   }
-  const result=await createSession(user,'OWNER',['OWNER'],{mfaRecoveryRequired});
+  const result=await createSession(user,'OWNER',['OWNER'],{mfaVerified:user.mfa_enabled===true&&!mfaRecoveryRequired,mfaRecoveryRequired});
   result.user={...result.user,mfaRecoveryRequired};
   await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'ADMIN_LOGIN_SUCCESS',severity:mfaRecoveryRequired?'HIGH':'INFO',usernameHint:username,ip,userAgent});
   await audit({actorId:user.id,actorRole:'OWNER',action:mfaRecoveryRequired?'OWNER_MFA_RECOVERY_LOGIN':'OWNER_LOGIN',targetType:'SESSION',targetId:hmac(result.token),ip});
@@ -176,13 +176,14 @@ export async function startOwnerMfaEnrollment(ownerSession,input){
   assert(current&&await verifyPassword(input.currentPassword,current.password_hash),401,'Password saat ini tidak sesuai.','CURRENT_PASSWORD_INVALID');
   const secret=generateTotpSecret();
   const pendingKey=`owner:mfa:enroll:${ownerSession.userId}:${hmac(ownerSession.token)}`;
-  await redis.set(pendingKey,secret,{EX:600});
+  await redis.set(pendingKey,encryptSecret(secret),{EX:600});
   return {secret,otpauthUri:`otpauth://totp/GASTERUS:OWNER?secret=${secret}&issuer=GASTERUS&algorithm=SHA1&digits=6&period=30`,expiresInSeconds:600};
 }
 export async function confirmOwnerMfaEnrollment(ownerSession,code,ip=''){
   assert(ownerSession.channel==='OWNER'&&ownerSession.roles?.includes('OWNER'),403,'Akses tidak diizinkan.','FORBIDDEN');
   const pendingKey=`owner:mfa:enroll:${ownerSession.userId}:${hmac(ownerSession.token)}`;
-  const secret=await redis.get(pendingKey);
+  const encryptedPending=await redis.get(pendingKey);
+  const secret=encryptedPending?decryptSecret(encryptedPending):null;
   assert(secret,410,'Sesi enrollment MFA telah kedaluwarsa. Mulai ulang enrollment.','OWNER_MFA_ENROLLMENT_EXPIRED');
   assert(verifyTotp(secret,code),401,'Kode TOTP tidak valid. Periksa jam perangkat dan coba lagi.','OWNER_MFA_CODE_INVALID');
   const recoveryCodes=Array.from({length:10},()=>randomToken(12).replace(/[-_]/g,'').toUpperCase().slice(0,16));
@@ -194,6 +195,7 @@ export async function confirmOwnerMfaEnrollment(ownerSession,code,ip=''){
   const rawSession=await redis.get(sessionKeyForOwner);
   if(rawSession){
     const value=JSON.parse(rawSession);
+    value.mfaVerified=true;
     delete value.mfaRecoveryRequired;
     await redis.set(sessionKeyForOwner,JSON.stringify(value),{EX:config.ownerSessionTtl});
   }
