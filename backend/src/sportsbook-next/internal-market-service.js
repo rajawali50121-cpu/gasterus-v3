@@ -7,7 +7,7 @@ import {
 import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
 import {
-  priceMarket, balanceMarketLiability, decimalOddsToMicros,
+  priceMarket, balanceMarketLiability, decimalOddsToMicros, evaluateOddsMovement,
   assertMarketAcceptingBets, createAutoBetstop,
   readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
 } from "./internal-odds-engine.js";
@@ -459,6 +459,32 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       ORDER BY s.selection_code
       FOR UPDATE OF s
     `,[marketId]):{rows:[]};
+    if(existing.rowCount && beforeRows.rows.length===normalized.selections.length){
+      const movementLimitRaw=String(process.env.SPORTSBOOK_INTERNAL_MAX_ODDS_MOVE_BPS??"2000").trim();
+      const movementLimit=/^\\d+$/.test(movementLimitRaw)?Number(movementLimitRaw):NaN;
+      assert(Number.isSafeInteger(movementLimit)&&movementLimit>=100&&movementLimit<=5000,503,
+        "Batas perubahan odds internal tidak valid.","INTERNAL_ODDS_MOVEMENT_CONFIG_INVALID");
+      const previousSelections=beforeRows.rows.map(row=>({
+        key:row.selection_code,oddsDecimal:Number(row.odds_decimal)
+      }));
+      const movementExposure=Object.fromEntries(beforeRows.rows.map(row=>[
+        row.selection_code,Number(row.gross_liability)
+      ]));
+      const candidate=balanceMarketLiability({
+        marketType:normalized.marketCode,selections:normalized.selections,
+        marginBps:normalized.marginBps,exposureBySelection:movementExposure
+      });
+      const movement=evaluateOddsMovement({
+        previousSelections,nextSelections:candidate,maxMovementBps:movementLimit
+      });
+      if(!movement.allowed)return {
+        marketId,providerEventId,marketCode:normalized.marketCode,
+        periodCode:normalized.periodCode,lineValue:normalized.lineValue,
+        skipped:true,reason:"ODDS_MOVE_LIMIT_EXCEEDED",
+        largestMovementBps:movement.largestMovementBps,
+        maxMovementBps:movement.maxMovementBps
+      };
+    }
     if(existing.rowCount && oddsOrigin==="MODEL" && existing.rows[0].odds_origin==="MODEL" &&
        existing.rows[0].status==="ACTIVE" &&
        Date.parse(existing.rows[0].odds_expires_at)>Date.now()+60_000 &&
