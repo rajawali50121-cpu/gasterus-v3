@@ -2,7 +2,7 @@ name: Backend and repository checks
 
 on:
   pull_request:
-    branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core, fix/gasterus-pricing-runtime-2026-12-21]
+    branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core]
     paths:
       - "backend/**"
       - "frontend/**"
