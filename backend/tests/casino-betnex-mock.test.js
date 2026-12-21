@@ -12,6 +12,13 @@ test('mock simulator HTML loads a same-origin external script', () => {
   assert.match(BETNEX_MOCK_HTML, /src="\/api\/member\/casino\/mock\/simulator\.js"/);
   assert.match(BETNEX_MOCK_HTML, /id="retry"/);
 });
+test('simulator callback forwards the authenticated session and CSRF token', () => {
+  assert.match(BETNEX_MOCK_CLIENT_JS, /localStorage\.getItem\('gasterus_token'\)/);
+  assert.match(BETNEX_MOCK_CLIENT_JS, /localStorage\.getItem\('gasterus_csrf'\)/);
+  assert.match(BETNEX_MOCK_CLIENT_JS, /headers\.authorization = 'Bearer ' \+ sessionToken/);
+  assert.match(BETNEX_MOCK_CLIENT_JS, /headers\['x-csrf-token'\] = csrfToken/);
+});
+
 test('simulator client retries the exact previous serial and sends refund as a negative bet', () => {
   assert.match(BETNEX_MOCK_CLIENT_JS, /serial_number:newId\('SERIAL'\)/);
   assert.match(BETNEX_MOCK_CLIENT_JS, /post\(lastPayload\)/);
