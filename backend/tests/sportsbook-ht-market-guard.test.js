@@ -24,7 +24,7 @@ test("uncalibrated HT AH and totals cannot be created or accepted",async()=>{
     source.indexOf("export async function createInternalSportsbookMarket")
   );
   const acceptance=source.slice(source.indexOf("export async function createInternalSportsbookTicket"));
-  assert.match(validation,/periodCode!==\\"HT\\"\|\|marketCode===\\"SOCCER_1X2_3WAY\\"/);
-  assert.match(acceptance,/row\.period_code!==\\"HT\\"\|\|row\.market_code===\\"SOCCER_1X2_3WAY\\"/);
-  assert.match(acceptance,/INTERNAL_HT_MARKET_NOT_CALIBRATED/);
+  assert.ok(validation.includes('periodCode!=="HT"||marketCode==="SOCCER_1X2_3WAY"'));
+  assert.ok(acceptance.includes('row.period_code!=="HT"||row.market_code==="SOCCER_1X2_3WAY"'));
+  assert.ok(acceptance.includes("INTERNAL_HT_MARKET_NOT_CALIBRATED"));
 });
