@@ -5,11 +5,12 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
-import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
+import { suspendStaleModelMarkets } from "./market-cleanup.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -211,12 +212,21 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     }
     for(const market of mainMarkets){
       const baseline=baselineForMarket(market);
+      const publishable=shouldPublishInternalSoccerMarket({
+        periodCode:market.periodCode,marketCode:market.marketCode,
+        hasBaseline:Boolean(baseline),homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
+      });
+      if(!publishable){skipped++;continue;}
+      const modelBlendBps=baseline?calculateAdaptiveModelBlendBps({
+        baseBlendBps:baselineModelBlendBps,
+        homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
+      }):0;
       let selections=market.selections;
       if(baseline){
         selections=blendBaselineProbabilities({
           baselineSelections:baseline.selections,
           modelSelections:market.selections,
-          modelBlendBps:baselineModelBlendBps
+          modelBlendBps
         }).map(item=>({
           selectionCode:item.selectionCode,
           fairProbability:item.fairProbability
@@ -231,7 +241,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         validUntil:baseline.validUntil,
         providerMarketKeys:baseline.providerMarketKeys,
         bookCount:baseline.bookCount,
-        modelBlendBps:baselineModelBlendBps
+        modelBlendBps
       }:null;
       marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
     }
@@ -300,30 +310,18 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   }
 
   const fixtureIds=fixtureBatch.map(row=>row.provider_event_id);
-  if(!stopping&&fixtureIds.length){
-    await query(`
-      WITH suspended_markets AS (
-        UPDATE sportsbook_internal_markets
-        SET status='SUSPENDED',version=version+1,updated_at=now()
-        WHERE provider_event_id=ANY($1::text[]) AND odds_origin='MODEL' AND status='ACTIVE'
-          AND NOT (
-            (market_code='SOCCER_1X2_3WAY' AND line_value IS NULL) OR
-            (market_code='SOCCER_ASIAN_HANDICAP_2WAY' AND line_value=-0.5) OR
-            (market_code='SOCCER_TOTALS_2WAY' AND line_value=2.5)
-          )
-        RETURNING id
-      )
-      UPDATE sportsbook_internal_selections
-      SET status='CLOSED',version=version+1,updated_at=now()
-      WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
-    `,[fixtureIds]);
-  }
+  const cleanup=!stopping&&fixtureIds.length
+    ?await suspendStaleModelMarkets(query,marketTasks,fixtureIds)
+    :{expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0};
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
+    expectedMainMarkets:cleanup.expectedMainMarkets,
+    suspendedMarkets:cleanup.suspendedMarkets,
+    suspendedSelections:cleanup.suspendedSelections,
     baselineModelBlendBps,
     pricingSource:baselineApplied>0
       ?"gasterus-internal-model+regular-v1-fair-prior"
