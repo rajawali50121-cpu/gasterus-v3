@@ -302,6 +302,14 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         marketCode:market.marketCode,
         lineValue:market.lineValue??null,
         forecastMethod:market.periodCode==="HT"?"FT_SCALE_0.45_UNCALIBRATED":"INTERNAL_ELO_POISSON",
+        pricingEvidence:baseline?{
+          source:baseline.source,
+          sourceUpdatedAt:baseline.sourceUpdatedAt,
+          validUntil:baseline.validUntil,
+          providerMarketKeys:baseline.providerMarketKeys,
+          modelBlendBps:effectiveBlend,
+          configuredModelBlendBps:baselineModelBlendBps
+        }:null,
         selections
       };
     }
