@@ -227,7 +227,7 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
+test("internal pricing publishes FT 1X2/AH/O-U and HT 1X2 only, while rotating bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
@@ -260,11 +260,12 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes("status='CLOSED'"));
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
   const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
-  assert.equal(markets.length, 6);
+  assert.equal(markets.length, 4);
   assert.deepEqual(new Set(markets.map(m => m.periodCode)), new Set(["FT","HT"]));
-  for (const period of ["FT","HT"]) {
-    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_1X2_3WAY"));
-    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_TOTALS_2WAY"));
-    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
+  for (const marketCode of ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]) {
+    assert.ok(markets.some(m => m.periodCode === "FT" && m.marketCode === marketCode));
   }
+  assert.ok(markets.some(m => m.periodCode === "HT" && m.marketCode === "SOCCER_1X2_3WAY"));
+  assert.ok(!markets.some(m => m.periodCode === "HT" &&
+    ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(m.marketCode)));
 });
