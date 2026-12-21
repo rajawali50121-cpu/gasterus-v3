@@ -62,6 +62,24 @@ export function calculateAsianSettlementProbabilities(matrix,{marketCode,lineVal
   return {first:{...first,fairProbability:fair(first)},second:{...second,fairProbability:fair(second)}};
 }
 
+export function calculateAdaptiveModelBlendBps({
+  baseBlendBps,homeMatches,awayMatches,priorMatches=10
+}={}){
+  if(![baseBlendBps,homeMatches,awayMatches,priorMatches].every(Number.isFinite)||
+     !Number.isSafeInteger(baseBlendBps)||baseBlendBps<0||baseBlendBps>5000||
+     !Number.isSafeInteger(homeMatches)||homeMatches<0||
+     !Number.isSafeInteger(awayMatches)||awayMatches<0||
+     !Number.isSafeInteger(priorMatches)||priorMatches<1||priorMatches>100){
+    throw new TypeError("INTERNAL_MODEL_BLEND_CONFIDENCE_INPUT_INVALID");
+  }
+  // Both sides need verified history. Geometric reliability prevents one
+  // well-sampled team from masking a cold-start opponent.
+  const homeReliability=Math.min(1,homeMatches/priorMatches);
+  const awayReliability=Math.min(1,awayMatches/priorMatches);
+  const reliability=Math.sqrt(homeReliability*awayReliability);
+  return Math.floor(baseBlendBps*reliability);
+}
+
 export function calculateSoccerFairMarkets({
   homeRating=1500,awayRating=1500,
   homeMatches=0,awayMatches=0,
