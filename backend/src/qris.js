@@ -135,22 +135,7 @@ export async function createQrisDeposit(session,input,ip=''){
 }
 
 export async function qrisOrderStatus(session,orderId){
-  const {rows}=await query(`SELECT o.*,w.status AS w_status FROM qris_deposit_orders o JOIN wallet_requests w ON w.id=o.wallet_request_id WHERE o.id=$1 AND o.member_id=$2`,[orderId,session.userId]);
-  const r=rows[0];
-  assert(r,404,'Transaksi QRIS tidak ditemukan.','QRIS_ORDER_NOT_FOUND');
-  if(r.status==='WAITING'&&new Date(r.expires_at)<new Date()){
-    await query(`UPDATE qris_deposit_orders SET status='EXPIRED',updated_at=now() WHERE id=$1 AND status='WAITING'`,[orderId]);
-    r.status='EXPIRED';
-  }
-  const credited=r.w_status==='APPROVED';
-  return{
-    orderId:r.id,
-    status:credited?'PAID':r.status,
-    settleMode:r.settle_mode,
-    amount:Number(r.amount),
-    balanceCredited:credited,
-    paidAt:r.paid_at||null
-  };
+  return getQrisOrderStatus({session,orderId,queryFn:query});
 }
 
 // Raw body reader for webhook signature verification.
