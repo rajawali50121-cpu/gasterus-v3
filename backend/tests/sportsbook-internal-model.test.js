@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings
+  calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings,
+  rebuildEloRatingsFromResults
 } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("internal Elo update is zero-sum and rewards the stronger-than-expected result", () => {
@@ -163,4 +164,42 @@ test("the full-time totals ladder remains priceable for sparse-sample fixtures",
     assert.equal(prices.length,2);
     assert.ok(prices.every(item=>Number(item.oddsDecimal)<=1000));
   }
+});
+
+
+test("Elo history replay is chronological and independent of input order", () => {
+  const rows = [
+    { provider_event_id:"event-2", home_team_id:"team-a", away_team_id:"team-c", home_score:1, away_score:0, scheduled_at:"2026-12-02T12:00:00Z" },
+    { provider_event_id:"event-1", home_team_id:"team-a", away_team_id:"team-b", home_score:0, away_score:1, scheduled_at:"2026-12-01T12:00:00Z" }
+  ];
+  const replay = rebuildEloRatingsFromResults(rows);
+  const reversed = rebuildEloRatingsFromResults([...rows].reverse());
+  assert.deepEqual(replay, reversed);
+  assert.deepEqual(replay.results.map(row => row.providerEventId), ["event-1","event-2"]);
+  assert.ok(replay.results[1].homeEloBefore < 1500,
+    "the later fixture must start from the earlier verified loss");
+});
+
+test("a corrected earlier score changes every downstream Elo baseline on replay", () => {
+  const base = [
+    { provider_event_id:"event-1", home_team_id:"team-a", away_team_id:"team-b", home_score:0, away_score:1, scheduled_at:"2026-12-01T12:00:00Z" },
+    { provider_event_id:"event-2", home_team_id:"team-a", away_team_id:"team-c", home_score:1, away_score:0, scheduled_at:"2026-12-02T12:00:00Z" }
+  ];
+  const corrected = base.map(row => row.provider_event_id === "event-1"
+    ? { ...row, home_score:2, away_score:0 }
+    : row);
+  const before = rebuildEloRatingsFromResults(base);
+  const after = rebuildEloRatingsFromResults(corrected);
+  assert.notEqual(before.results[1].homeEloBefore, after.results[1].homeEloBefore);
+  assert.ok(after.results[1].homeEloBefore > before.results[1].homeEloBefore,
+    "correcting the first match from a loss to a win must raise the next rating baseline");
+});
+
+test("Elo history replay rejects duplicate or malformed result rows", () => {
+  const row = {
+    provider_event_id:"event-1",home_team_id:"team-a",away_team_id:"team-b",
+    home_score:1,away_score:0,scheduled_at:"2026-12-01T12:00:00Z"
+  };
+  assert.throws(() => rebuildEloRatingsFromResults([row,row]), /INTERNAL_ELO_REPLAY_DUPLICATE_EVENT/);
+  assert.throws(() => rebuildEloRatingsFromResults([{...row,home_score:-1}]), /INTERNAL_ELO_REPLAY_ROW_INVALID/);
 });
