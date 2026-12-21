@@ -55,7 +55,7 @@ ALTER TABLE public.sportsbook_internal_prediction_snapshots ENABLE ROW LEVEL SEC
 REVOKE ALL ON public.sportsbook_internal_prediction_snapshots FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.reject_internal_prediction_snapshot_mutation() FROM PUBLIC;
 
-DO $
+DO $gasterus$
 BEGIN
   IF current_setting('app.gasterus_database_provider', true) = 'supabase' THEN
     REVOKE ALL ON public.sportsbook_internal_prediction_snapshots FROM anon, authenticated;
@@ -63,4 +63,4 @@ BEGIN
     REVOKE ALL ON FUNCTION public.reject_internal_prediction_snapshot_mutation() FROM anon, authenticated;
   END IF;
 END
-$;
+$gasterus$;
