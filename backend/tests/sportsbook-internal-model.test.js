@@ -259,8 +259,13 @@ test("market publication fails closed for cold-start FT and uncalibrated HT mode
     periodCode:"HT",hasBaseline:false,homeMatches:20,awayMatches:20
   }),false);
   assert.equal(shouldPublishInternalSoccerMarket({
-    periodCode:"HT",hasBaseline:true,homeMatches:20,awayMatches:20
+    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:true,homeMatches:20,awayMatches:20
   }),true);
+  for(const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"]){
+    assert.equal(shouldPublishInternalSoccerMarket({
+      periodCode:"HT",marketCode,hasBaseline:true,homeMatches:20,awayMatches:20
+    }),false);
+  }
   assert.throws(()=>shouldPublishInternalSoccerMarket({
     periodCode:"LIVE",hasBaseline:false,homeMatches:3,awayMatches:3
   }),/INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID/);
