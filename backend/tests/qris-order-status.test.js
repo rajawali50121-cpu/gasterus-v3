@@ -70,6 +70,15 @@ test("QRIS webhook accepts exact IDR integers and rejects rounded fractional amo
   assert.throws(()=>parseExactQrisAmount({amount:{value:"0"}}),{
     code:"QRIS_NOTIFY_INVALID"
   });
+  assert.throws(()=>parseExactQrisAmount({amount:"1e3"}),{
+    code:"QRIS_NOTIFY_INVALID"
+  });
+  assert.throws(()=>parseExactQrisAmount({amount:"0x10"}),{
+    code:"QRIS_NOTIFY_INVALID"
+  });
+  assert.throws(()=>parseExactQrisAmount({amount:"9007199254740992"}),{
+    code:"QRIS_NOTIFY_INVALID"
+  });
 });
 
 
