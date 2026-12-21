@@ -52,6 +52,15 @@ CREATE TRIGGER sportsbook_internal_prediction_snapshot_immutable
   FOR EACH ROW EXECUTE FUNCTION public.reject_internal_prediction_snapshot_mutation();
 
 ALTER TABLE public.sportsbook_internal_prediction_snapshots ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.sportsbook_internal_prediction_snapshots FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT ON public.sportsbook_internal_prediction_snapshots TO service_role;
-REVOKE ALL ON FUNCTION public.reject_internal_prediction_snapshot_mutation() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.sportsbook_internal_prediction_snapshots FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.reject_internal_prediction_snapshot_mutation() FROM PUBLIC;
+
+DO $
+BEGIN
+  IF current_setting('app.gasterus_database_provider', true) = 'supabase' THEN
+    REVOKE ALL ON public.sportsbook_internal_prediction_snapshots FROM anon, authenticated;
+    GRANT SELECT, INSERT ON public.sportsbook_internal_prediction_snapshots TO service_role;
+    REVOKE ALL ON FUNCTION public.reject_internal_prediction_snapshot_mutation() FROM anon, authenticated;
+  END IF;
+END
+$;
