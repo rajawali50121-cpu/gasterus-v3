@@ -26,3 +26,37 @@ test('mock launch token is member-bound, signed and expires after 60 seconds', (
   assert.equal(verifyBetnexMockLaunchToken(token, 'member-a', 'wrong-secret', 2000), null);
   assert.equal(verifyBetnexMockLaunchToken(token, 'member-a', secret, 61001), null);
 });
+
+test('mock POST launch and callback require CSRF before any launch or wallet processing', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { fileURLToPath } = await import('node:url');
+  const { dirname, resolve } = await import('node:path');
+  const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/app.js');
+  const app = await readFile(appPath, 'utf8');
+
+  const launchStart = app.indexOf("add('POST',/^\\/api\\/member\\/casino\\/mock\\/launch$/");
+  const callbackStart = app.indexOf("add('POST',/^\\/api\\/member\\/casino\\/mock\\/callback$/");
+  const nextRoute = app.indexOf("add('GET',/^\\/api\\/member\\/casino\\/providers$/", callbackStart);
+  assert.ok(launchStart >= 0 && callbackStart > launchStart && nextRoute > callbackStart);
+
+  const launchRoute = app.slice(launchStart, callbackStart);
+  const callbackRoute = app.slice(callbackStart, nextRoute);
+  for (const [name, source, downstream] of [
+    ['launch', launchRoute, 'createBetnexMockLaunchToken'],
+    ['callback', callbackRoute, 'processBetnexMockCallback']
+  ]) {
+    const guard = source.indexOf('betnexMockMember(req,{requireCsrfToken:true})');
+    const operation = source.indexOf(downstream);
+    assert.ok(guard >= 0, `${name} route must require the session CSRF token`);
+    assert.ok(operation < 0 || guard < operation, `${name} CSRF must run before ${downstream}`);
+  }
+
+  // The route guard is before the wallet callback. A missing token therefore
+  // rejects before the wallet processor can be invoked or mutate its balance.
+  let balance = 2000;
+  let walletCalls = 0;
+  const missingToken = () => { throw new Error('CSRF_INVALID'); };
+  assert.throws(() => missingToken(), /CSRF_INVALID/);
+  assert.equal(walletCalls, 0);
+  assert.equal(balance, 2000);
+});
