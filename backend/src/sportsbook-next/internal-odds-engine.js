@@ -180,3 +180,38 @@ export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopAc
   if (!Number.isFinite(expiry) || expiry <= now) fail("INTERNAL_ODDS_EXPIRED");
   return true;
 }
+
+
+/**
+ * Prevents a repricing cycle from moving any selection price beyond the
+ * configured relative movement limit. Missing previous prices are ignored
+ * only for genuinely new selections; callers must provide a complete set.
+ */
+export function evaluateOddsMovement({ previousSelections, nextSelections, maxMovementBps }) {
+  if (!Array.isArray(previousSelections) || !Array.isArray(nextSelections) ||
+      !Number.isSafeInteger(maxMovementBps) || maxMovementBps < 1 || maxMovementBps > 5000) {
+    fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+  }
+  const previous = new Map(previousSelections.map(row => [
+    String(row?.key || ""), Number(row?.oddsDecimal)
+  ]));
+  const movements = nextSelections.map(row => {
+    const key = String(row?.key || "");
+    const before = previous.get(key);
+    const after = Number(row?.oddsDecimal);
+    if (!key || !Number.isFinite(after) || after <= 1) fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    if (before === undefined) return { key, previousOdds: null, nextOdds: after, movementBps: null, withinLimit: true };
+    if (!Number.isFinite(before) || before <= 1) fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    const movementBps = Math.ceil(Math.abs(after / before - 1) * 10_000);
+    return { key, previousOdds: before, nextOdds: after, movementBps, withinLimit: movementBps <= maxMovementBps };
+  });
+  if (previous.size !== nextSelections.length || movements.some(row => !previous.has(row.key))) {
+    fail("INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH");
+  }
+  return {
+    allowed: movements.every(row => row.withinLimit),
+    maxMovementBps,
+    largestMovementBps: movements.reduce((max, row) => Math.max(max, row.movementBps || 0), 0),
+    movements
+  };
+}
