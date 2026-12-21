@@ -24,6 +24,14 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
   assert.match(service, /FOR UPDATE OF e,s/);
   assert.match(service, /SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED/);
+  assert.match(service, /INTERNAL_HT_MARKET_NOT_CALIBRATED/);
+  const snapshotReader = service.slice(
+    service.indexOf("export async function readInternalSportsbookSnapshot"),
+    service.indexOf("export async function listInternalSportsbookFixtures")
+  );
+  assert.match(snapshotReader, /AND NOT \\(m\\.period_code='HT'/);
+  const ticketAcceptanceSource = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
+  assert.match(ticketAcceptanceSource, /row\\.period_code!==\\"HT\\"\\|\\|row\\.market_code===\\"SOCCER_1X2_3WAY\\"/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
   const ticketAcceptance = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
