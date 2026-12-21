@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { pool, closeDatabase } from '../src/db.js';
 import { createClient } from 'redis';
 import { config } from '../src/config.js';
+import { findAppliedMigrationsWithoutSource } from './migration-set-policy.js';
 
 const migrationDir = resolve(process.cwd(), 'migrations');
 const expected = (await readdir(migrationDir)).filter(name => /^\d+_.*\.sql$/.test(name)).sort();
@@ -26,9 +27,12 @@ try {
   const table = await pool.query("SELECT to_regclass('public.schema_migrations') AS table_name");
   if (!table.rows[0].table_name) throw new Error('schema_migrations table is missing; pre-deploy migration did not run');
   const applied = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
-  const appliedSet = new Set(applied.rows.map(row => row.version));
+  const appliedVersions=applied.rows.map(row=>row.version);
+  const appliedSet = new Set(appliedVersions);
   const missing = expected.filter(file => !appliedSet.has(file));
   if (missing.length) throw new Error(`Missing database migrations: ${missing.join(', ')}`);
+  const orphaned=findAppliedMigrationsWithoutSource(expected,appliedVersions);
+  if(orphaned.length) throw new Error(`Applied database migrations have no matching source file: ${orphaned.join(', ')}`);
 
   const requiredTables = ['users','markets','ledger_accounts','ledger_transactions','ledger_entries','wallet_requests','payment_methods','money_transaction_events','payment_provider_events'];
   const existing = await pool.query(`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename = ANY($1::text[])`, [requiredTables]);
