@@ -188,7 +188,7 @@ test("categorical forecast evaluator reports multiclass Brier, log loss and reli
     {probabilities:{HOME:0.2,DRAW:0.5,AWAY:0.3},actual:"AWAY"}
   ]);
   assert.equal(result.count,2);
-  assert.ok(Math.abs(result.multiclassBrier-0.39)<1e-12);
+  assert.ok(Math.abs(result.multiclassBrier-0.46)<1e-12);
   assert.ok(Math.abs(result.logLoss-(-Math.log(0.7)-Math.log(0.3))/2)<1e-12);
   assert.equal(result.accuracy,0.5);
   assert.equal(result.calibration.HOME.count,2);
