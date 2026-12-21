@@ -27,9 +27,9 @@ BACKUP_DIR="gasterus-staging-backup-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_DIR"
 
 supabase --version
-supabase db dump --remote="$SOURCE_DB_URL" --role-only -f "$BACKUP_DIR/roles.sql"
-supabase db dump --remote="$SOURCE_DB_URL" -f "$BACKUP_DIR/schema.sql"
-supabase db dump --remote="$SOURCE_DB_URL" --use-copy --data-only \
+supabase db dump --db-url "$SOURCE_DB_URL" --role-only -f "$BACKUP_DIR/roles.sql"
+supabase db dump --db-url "$SOURCE_DB_URL" -f "$BACKUP_DIR/schema.sql"
+supabase db dump --db-url "$SOURCE_DB_URL" --use-copy --data-only \
   -x "storage.buckets_vectors" -x "storage.vector_indexes" \
   -f "$BACKUP_DIR/data.sql"
 
@@ -108,4 +108,4 @@ Otherwise status remains **BELUM TERBUKTI**. This runbook does not authorize or 
 
 - Supabase Backup and Restore using the CLI: https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore
 - Supabase Database Backups: https://supabase.com/docs/guides/platform/backups
-- Supabase CLI `db dump`: https://supabase.com/docs/reference/cli/supabase-config
+- Supabase CLI `db dump`: https://supabase.com/docs/reference/cli/supabase-db-dump
