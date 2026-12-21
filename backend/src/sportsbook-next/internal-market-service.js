@@ -216,11 +216,21 @@ function heartbeatHealthy(value, now, maxAgeMs) {
   return Number.isFinite(at) && at <= now + 60_000 && now - at <= maxAgeMs;
 }
 
+export function normalizeRiskReserveBalance(value) {
+  let exact;
+  if (typeof value === "bigint") exact = value;
+  else if (typeof value === "number" && Number.isSafeInteger(value)) exact = BigInt(value);
+  else if (typeof value === "string" && /^-?\\d+$/.test(value)) exact = BigInt(value);
+  else return null;
+  if (exact < BigInt(Number.MIN_SAFE_INTEGER) || exact > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(exact);
+}
+
 export async function getInternalSportsbookReadiness({
   redis, env = process.env, now = Date.now(), loadRiskReserveBalance = async () => {
-    const result = await query("SELECT current_balance::bigint AS balance FROM ledger_accounts WHERE account_code=$1",
+    const result = await query("SELECT current_balance::text AS balance FROM ledger_accounts WHERE account_code=$1",
       [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]);
-    return result.rows[0] ? Number(result.rows[0].balance) : null;
+    return result.rows[0] ? result.rows[0].balance : null;
   }
 } = {}) {
   const reasons = [];
@@ -243,8 +253,8 @@ export async function getInternalSportsbookReadiness({
   let riskReserveBalance = null;
   const requiredReserve = calculateRequiredSportsbookRiskReserve(limits);
   try {
-    riskReserveBalance = await loadRiskReserveBalance();
-    if (!Number.isSafeInteger(riskReserveBalance) || !Number.isSafeInteger(requiredReserve) ||
+    riskReserveBalance = normalizeRiskReserveBalance(await loadRiskReserveBalance());
+    if (riskReserveBalance === null || !Number.isSafeInteger(requiredReserve) ||
         riskReserveBalance < requiredReserve) reasons.push("RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT");
   } catch { reasons.push("RISK_RESERVE_ACCOUNT_UNAVAILABLE"); }
 
