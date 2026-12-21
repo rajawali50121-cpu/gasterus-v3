@@ -14,8 +14,10 @@ export async function getQrisOrderStatus({session,orderId,queryFn,now=new Date()
   assert(row,404,"Transaksi QRIS tidak ditemukan.","QRIS_ORDER_NOT_FOUND");
   if(row.status==="WAITING"&&new Date(row.expires_at)<now){
     const expired=await queryFn(
-      "UPDATE qris_deposit_orders SET status='EXPIRED',updated_at=now() "+
-      "WHERE id=$1 AND status='WAITING' RETURNING status,paid_at",
+      "UPDATE qris_deposit_orders o SET status='EXPIRED',updated_at=now() "+
+      "WHERE o.id=$1 AND o.status='WAITING' "+
+      "AND EXISTS (SELECT 1 FROM wallet_requests w WHERE w.id=o.wallet_request_id AND w.status<>'APPROVED') "+
+      "RETURNING status,paid_at",
       [orderId]
     );
     if(expired.rowCount>0){
