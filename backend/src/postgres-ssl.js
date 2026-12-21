@@ -52,24 +52,33 @@ export function assertSupabaseSessionConnection(connectionString) {
 }
 
 /**
- * node-postgres 8.16 treats sslmode=require as verify-full unless
- * libpq compatibility is explicitly enabled. Supabase's shared session
- * pooler uses port 5432; normalize its URL to encrypted TLS without the
- * accidental strict-verification mode that causes SELF_SIGNED_CERT_IN_CHAIN.
- *
- * This compatibility mode encrypts traffic but does not authenticate the
- * server certificate. Use the project's downloadable CA certificate and
- * sslmode=verify-full when the CA is provisioned as a trusted runtime secret.
+ * Supabase PostgreSQL connections must encrypt traffic and authenticate the
+ * server certificate. Supply the project's downloaded root CA as base64 in
+ * DATABASE_SSL_CA_CERT_BASE64; never silently downgrade to sslmode=require.
  */
+export function resolveSupabasePgSslOptions(caBase64 = process.env.DATABASE_SSL_CA_CERT_BASE64) {
+  const encoded = String(caBase64 || "").trim();
+  if (!encoded) {
+    throw new Error("DATABASE_SSL_CA_CERT_BASE64 is required for verified Supabase PostgreSQL TLS");
+  }
+  const ca = Buffer.from(encoded, "base64").toString("utf8").trim();
+  if (!ca.startsWith("-----BEGIN CERTIFICATE-----") ||
+      !ca.includes("-----END CERTIFICATE-----")) {
+    throw new Error("DATABASE_SSL_CA_CERT_BASE64 must contain a valid PEM CA certificate");
+  }
+  return Object.freeze({ rejectUnauthorized: true, ca });
+}
+
 export function normalizeSupabasePgConnectionString(connectionString, provider = process.env.DATABASE_PROVIDER) {
   const raw = String(connectionString || "").trim();
   if (String(provider || "").trim().toLowerCase() !== "supabase") return raw;
 
   assertSupabaseSessionConnection(raw);
   const parsed = new URL(raw);
-  parsed.searchParams.set("sslmode", "require");
-  parsed.searchParams.set("uselibpqcompat", "true");
-  // Do not allow a stale path from a local filesystem to override driver TLS.
-  parsed.searchParams.delete("sslrootcert");
+  // TLS verification is configured with an explicit SSL object in pg.Pool.
+  // Strip URL SSL parameters so pg-connection-string cannot override it.
+  for (const parameter of ["sslmode","sslrootcert","sslcert","sslkey","uselibpqcompat"]) {
+    parsed.searchParams.delete(parameter);
+  }
   return parsed.toString();
 }
