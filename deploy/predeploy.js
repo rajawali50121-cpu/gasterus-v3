@@ -23,6 +23,7 @@ for (const name of requiredSecrets) {
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { readSportsbookRiskGuardLimits } from '../backend/src/sportsbook-next/internal-odds-engine.js';
+import { deployDatabaseMutationsAllowed } from './predeploy-policy.js';
 
 const ROOT = resolve(process.cwd());
 const coreDir = resolve(ROOT, 'backend');
@@ -51,9 +52,24 @@ function run(label, script, attempts = 1, delayMs = 3000) {
 
 console.log(JSON.stringify({ service:'gasterus-predeploy', version:'6.9.0', phase:'start' }));
 await run('dependency readiness', 'migrations/wait-dependencies.js', 60, 3000);
-await run('database migration', 'migrations/migrate.js', 3, 3000);
-await run('database seed', 'migrations/seed.js', 3, 3000);
-await run('ensure initial owner', 'migrations/ensure-owner.js', 2, 2000);
+if (deployDatabaseMutationsAllowed(process.env)) {
+  console.log(JSON.stringify({
+    service:'gasterus-predeploy',
+    phase:'database-mutations-enabled',
+    reason:'ALLOW_DEPLOY_DATABASE_MUTATIONS=true'
+  }));
+  await run('database migration', 'migrations/migrate.js', 3, 3000);
+  await run('database seed', 'migrations/seed.js', 3, 3000);
+  await run('ensure initial owner', 'migrations/ensure-owner.js', 2, 2000);
+} else {
+  console.log(JSON.stringify({
+    service:'gasterus-predeploy',
+    phase:'database-mutations-skipped',
+    reason:'ALLOW_DEPLOY_DATABASE_MUTATIONS is not true'
+  }));
+}
+// Readiness is always enforced. Pending migrations cause a fail-closed deploy;
+// the deploy must not apply them implicitly.
 await run('schema readiness', 'migrations/schema-ready.js', 5, 2000);
 await run('sportsbook go-live verification', 'migrations/verify-sportsbook-v2-go-live.js', 2, 2000);
 const riskCaps = readSportsbookRiskGuardLimits(process.env);
