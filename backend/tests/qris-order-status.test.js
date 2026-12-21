@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getQrisOrderStatus } from "../src/qris-order-status.js";
+import { getQrisOrderStatus, markLinkedQrisOrderPaid } from "../src/qris-order-status.js";
 
 const session={userId:"member-1"};
 const orderId="qris-order-1";
@@ -45,4 +45,17 @@ test("QRIS status does not mutate an order before its expiry", async()=>{
   assert.equal(calls,1);
   assert.equal(result.status,"WAITING");
   assert.equal(result.balanceCredited,false);
+});
+
+
+test("manual wallet approval marks its linked QRIS order paid in the same transaction", async()=>{
+  let call;
+  const client={query:async(sql,params)=>{call={sql:String(sql),params};return {rows:[],rowCount:1};}};
+  await markLinkedQrisOrderPaid(client,"wallet-request-1");
+  assert.deepEqual(call.params,["wallet-request-1"]);
+  assert.match(call.sql,/SET status='PAID'/);
+  assert.match(call.sql,/paid_at=COALESCE\(paid_at,now\(\)\)/);
+  assert.match(call.sql,/settled_at=COALESCE\(settled_at,now\(\)\)/);
+  assert.match(call.sql,/WHERE wallet_request_id=\$1 AND status<>'PAID'/);
+  assert.doesNotMatch(call.sql,/raw_notify/);
 });
