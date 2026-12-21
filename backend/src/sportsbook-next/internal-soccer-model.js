@@ -255,3 +255,75 @@ export function evaluateCategoricalForecasts(forecasts,{classes=["HOME","DRAW","
     calibration
   };
 }
+
+
+/**
+ * Evaluates Asian handicap and totals forecasts against verified scorelines.
+ * Half wins/losses contribute half weight; pushes are excluded from decisive
+ * probability scoring. This mirrors the weighted fair-probability convention
+ * used by calculateAsianSettlementProbabilities.
+ */
+export function evaluateAsianMarketForecasts(forecasts){
+  if(!Array.isArray(forecasts)||!forecasts.length)
+    throw new TypeError("INTERNAL_ASIAN_EVALUATION_INPUT_INVALID");
+  const totals={brier:0,logLoss:0,correct:0,weight:0,fixtures:0,pushes:0,
+    fullWins:0,halfWins:0,halfLosses:0,fullLosses:0};
+  for(const forecast of forecasts){
+    const {marketCode,lineValue,homeScore,awayScore,selections}=forecast||{};
+    if(!["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(marketCode)||
+       !Number.isInteger(homeScore)||!Number.isInteger(awayScore)||homeScore<0||awayScore<0||
+       !Array.isArray(selections)||selections.length!==2){
+      throw new TypeError("INTERNAL_ASIAN_EVALUATION_ROW_INVALID");
+    }
+    const parts=splitQuarterLine(Number(lineValue));
+    const statuses=[];
+    for(const part of parts){
+      if(marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"){
+        statuses.push([
+          compareMargin(homeScore-awayScore+part),
+          compareMargin(awayScore-homeScore-part)
+        ]);
+      }else{
+        const over=compareMargin(homeScore+awayScore-part);
+        statuses.push([over,invert(over)]);
+      }
+    }
+    const outcomes=parts.length===1?statuses[0]:[
+      combineSplit(statuses[0][0],statuses[1][0]),
+      combineSplit(statuses[0][1],statuses[1][1])
+    ];
+    for(let index=0;index<2;index++){
+      const selection=selections[index];
+      const probability=Number(selection?.fairProbability);
+      if(!Number.isFinite(probability)||probability<=0||probability>=1)
+        throw new TypeError("INTERNAL_ASIAN_EVALUATION_PROBABILITY_INVALID");
+      const outcome=outcomes[index];
+      if(outcome==="PUSH"){totals.pushes++;continue;}
+      const weight=outcome==="HALF_WON"||outcome==="HALF_LOST"?0.5:1;
+      const target=outcome==="WON"||outcome==="HALF_WON"?1:0;
+      totals.brier+=(probability-target)**2*weight;
+      totals.logLoss+=-Math.log(target?probability:1-probability)*weight;
+      if((probability>=0.5)===Boolean(target))totals.correct+=weight;
+      totals.weight+=weight;
+      if(outcome==="WON")totals.fullWins++;
+      else if(outcome==="HALF_WON")totals.halfWins++;
+      else if(outcome==="HALF_LOST")totals.halfLosses++;
+      else if(outcome==="LOST")totals.fullLosses++;
+    }
+    totals.fixtures++;
+  }
+  if(!(totals.weight>0))
+    throw new TypeError("INTERNAL_ASIAN_EVALUATION_NO_DECISIVE_OUTCOMES");
+  return {
+    fixtures:totals.fixtures,
+    weightedSelections:totals.weight,
+    brier:totals.brier/totals.weight,
+    logLoss:totals.logLoss/totals.weight,
+    accuracy:totals.correct/totals.weight,
+    pushes:totals.pushes,
+    fullWins:totals.fullWins,
+    halfWins:totals.halfWins,
+    halfLosses:totals.halfLosses,
+    fullLosses:totals.fullLosses
+  };
+}
