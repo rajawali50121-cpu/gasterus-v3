@@ -11,13 +11,13 @@ function parseLedgerInteger(value, field) {
   if (typeof value === 'bigint') return value;
   if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
   if (typeof value === 'string' && /^-?\d+$/.test(value)) return BigInt(value);
-  throw new AppError(409, \`Nilai integer ledger \${field} tidak valid.\`, 'LEDGER_INTEGER_INVALID');
+  throw new AppError(409, `Nilai integer ledger ${field} tidak valid.`, 'LEDGER_INTEGER_INVALID');
 }
 
 function requireSafeLedgerInteger(value, field) {
   const integer = parseLedgerInteger(value, field);
   if (integer < MIN_SAFE_LEDGER_INTEGER || integer > MAX_SAFE_LEDGER_INTEGER) {
-    throw new AppError(409, \`Nilai integer ledger \${field} melewati batas presisi aman.\`, 'LEDGER_INTEGER_OUT_OF_RANGE');
+    throw new AppError(409, `Nilai integer ledger ${field} melewati batas presisi aman.`, 'LEDGER_INTEGER_OUT_OF_RANGE');
   }
   return integer;
 }
@@ -35,7 +35,7 @@ async function runLedgerOperation(operationName, operation) {
     return await operation();
   } catch (error) {
     if (error?.code === "40P01" || error?.code === "40001") {
-      logger.warn(\`[LEDGER] \${operationName} aborted with \${error.code}; caller must roll back the complete transaction\`, {
+      logger.warn(`[LEDGER] ${operationName} aborted with ${error.code}; caller must roll back the complete transaction`, {
         operation: operationName,
         code: error.code
       });
@@ -55,16 +55,16 @@ export const SYSTEM_ACCOUNTS={
 };
 export async function ensureSystemAccounts(client) {
   for(const code of Object.values(SYSTEM_ACCOUNTS)){
-    await client.query(\`INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,$2,'SYSTEM',0) ON CONFLICT(account_code) DO NOTHING\`,[randomUUID(),code]);
+    await client.query(`INSERT INTO ledger_accounts(id,account_code,account_type,current_balance) VALUES($1,$2,'SYSTEM',0) ON CONFLICT(account_code) DO NOTHING`,[randomUUID(),code]);
   }
 }
 export async function memberAccount(client,memberId,lock=false) {
-  const {rows}=await client.query(\`SELECT id,owner_user_id,account_code,account_type,current_balance::text AS current_balance,currency,status,created_at,updated_at FROM ledger_accounts WHERE owner_user_id=$1 \${lock?'FOR UPDATE':''}\`,[memberId]);
+  const {rows}=await client.query(`SELECT id,owner_user_id,account_code,account_type,current_balance::text AS current_balance,currency,status,created_at,updated_at FROM ledger_accounts WHERE owner_user_id=$1 ${lock?'FOR UPDATE':''}`,[memberId]);
   if(!rows[0])throw new AppError(409,'Akun saldo tidak tersedia.','LEDGER_ACCOUNT_MISSING');
   return {...rows[0],current_balance:ledgerNumber(rows[0].current_balance,'saldo member')};
 }
 async function accountByCode(client,code,lock=true){
-  const {rows}=await client.query(\`SELECT id,account_code,current_balance::text AS current_balance FROM ledger_accounts WHERE account_code=$1 \${lock?'FOR UPDATE':''}\`,[code]);
+  const {rows}=await client.query(`SELECT id,account_code,current_balance::text AS current_balance FROM ledger_accounts WHERE account_code=$1 ${lock?'FOR UPDATE':''}`,[code]);
   if(!rows[0])throw new AppError(500,'Akun sistem tidak tersedia.','SYSTEM_ACCOUNT_MISSING');
   return rows[0];
 }
@@ -85,24 +85,24 @@ export async function postTransfer(client,{memberId,systemCode,memberDelta,type,
     assert(memberAfter>=0n,409,'Saldo tidak mencukupi.','INSUFFICIENT_BALANCE');
     if(requireSystemAvailable)assert(systemAfter>=0n,409,'Saldo akun sistem tidak mencukupi.','SYSTEM_ACCOUNT_INSUFFICIENT');
     const transactionId=randomUUID();
-    const inserted=await client.query(\`INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by)
-        VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT DO NOTHING RETURNING id\`,[transactionId,type,referenceType,String(referenceId),idempotencyKey,JSON.stringify(metadata),actorId]);
+    const inserted=await client.query(`INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by)
+        VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT DO NOTHING RETURNING id`,[transactionId,type,referenceType,String(referenceId),idempotencyKey,JSON.stringify(metadata),actorId]);
     if(!inserted.rows[0]){
-      const existing=await client.query(\`SELECT id FROM ledger_transactions WHERE ($1::text IS NOT NULL AND idempotency_key=$1) OR (transaction_type=$2 AND reference_type=$3 AND reference_id=$4) LIMIT 1\`,[idempotencyKey,type,referenceType,String(referenceId)]);
+      const existing=await client.query(`SELECT id FROM ledger_transactions WHERE ($1::text IS NOT NULL AND idempotency_key=$1) OR (transaction_type=$2 AND reference_type=$3 AND reference_id=$4) LIMIT 1`,[idempotencyKey,type,referenceType,String(referenceId)]);
       return {duplicate:true,transactionId:existing.rows[0]?.id,before:Number(memberBefore),after:Number(memberBefore)};
     }
     await client.query('UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2',[memberAfter.toString(),member.id]);
     await client.query('UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2',[systemAfter.toString(),system.id]);
-    await client.query(\`INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after) VALUES
-      ($1,$2,$3,$4,$5,$6),($7,$2,$8,$9,$10,$11)\`,[randomUUID(),transactionId,member.id,memberDeltaExact.toString(),memberBefore.toString(),memberAfter.toString(),randomUUID(),system.id,systemDelta.toString(),systemBefore.toString(),systemAfter.toString()]);
+    await client.query(`INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after) VALUES
+      ($1,$2,$3,$4,$5,$6),($7,$2,$8,$9,$10,$11)`,[randomUUID(),transactionId,member.id,memberDeltaExact.toString(),memberBefore.toString(),memberAfter.toString(),randomUUID(),system.id,systemDelta.toString(),systemBefore.toString(),systemAfter.toString()]);
     return {transactionId,before:Number(memberBefore),after:Number(memberAfter)};
   });
 }
 export async function verifyLedger(client) {
-  const imbalance=await client.query(\`SELECT t.id transaction_id,COUNT(e.id)::int entry_count,COALESCE(SUM(e.amount_signed),0)::text AS total FROM ledger_transactions t LEFT JOIN ledger_entries e ON e.transaction_id=t.id GROUP BY t.id HAVING COUNT(e.id)<2 OR COALESCE(SUM(e.amount_signed),0)<>0 LIMIT 20\`);
-  const arithmetic=await client.query(\`SELECT id,transaction_id,balance_before::text AS balance_before,amount_signed::text AS amount_signed,balance_after::text AS balance_after FROM ledger_entries WHERE balance_after<>balance_before+amount_signed LIMIT 20\`);
-  const drift=await client.query(\`SELECT a.id,a.account_code,a.current_balance::text AS current_balance,COALESCE(SUM(e.amount_signed),0)::text AS calculated
-    FROM ledger_accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id GROUP BY a.id HAVING a.current_balance<>COALESCE(SUM(e.amount_signed),0) LIMIT 20\`);
+  const imbalance=await client.query(`SELECT t.id transaction_id,COUNT(e.id)::int entry_count,COALESCE(SUM(e.amount_signed),0)::text AS total FROM ledger_transactions t LEFT JOIN ledger_entries e ON e.transaction_id=t.id GROUP BY t.id HAVING COUNT(e.id)<2 OR COALESCE(SUM(e.amount_signed),0)<>0 LIMIT 20`);
+  const arithmetic=await client.query(`SELECT id,transaction_id,balance_before::text AS balance_before,amount_signed::text AS amount_signed,balance_after::text AS balance_after FROM ledger_entries WHERE balance_after<>balance_before+amount_signed LIMIT 20`);
+  const drift=await client.query(`SELECT a.id,a.account_code,a.current_balance::text AS current_balance,COALESCE(SUM(e.amount_signed),0)::text AS calculated
+    FROM ledger_accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id GROUP BY a.id HAVING a.current_balance<>COALESCE(SUM(e.amount_signed),0) LIMIT 20`);
   return {balanced:imbalance.rowCount===0&&arithmetic.rowCount===0&&drift.rowCount===0,imbalancedTransactions:imbalance.rows,arithmeticErrors:arithmetic.rows,accountDrift:drift.rows};
 }
 export async function postSystemTransfer(client,{fromCode,toCode,amount,type,referenceType,referenceId,idempotencyKey=null,metadata={},actorId=null,requireFromAvailable=false}) {
@@ -120,14 +120,14 @@ export async function postSystemTransfer(client,{fromCode,toCode,amount,type,ref
     if(fromCode===SYSTEM_ACCOUNTS.WITHDRAW_HOLD)assert(fromAfter>=0n,409,'Dana withdrawal yang ditahan tidak mencukupi.','WITHDRAW_HOLD_INSUFFICIENT');
     if(requireFromAvailable)assert(fromAfter>=0n,409,'Saldo akun sumber tidak mencukupi.','SYSTEM_ACCOUNT_INSUFFICIENT');
     const transactionId=randomUUID();
-    const inserted=await client.query(\`INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT DO NOTHING RETURNING id\`,[transactionId,type,referenceType,String(referenceId),idempotencyKey,JSON.stringify(metadata),actorId]);
+    const inserted=await client.query(`INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT DO NOTHING RETURNING id`,[transactionId,type,referenceType,String(referenceId),idempotencyKey,JSON.stringify(metadata),actorId]);
     if(!inserted.rows[0]){
-      const existing=await client.query(\`SELECT id FROM ledger_transactions WHERE ($1::text IS NOT NULL AND idempotency_key=$1) OR (transaction_type=$2 AND reference_type=$3 AND reference_id=$4) LIMIT 1\`,[idempotencyKey,type,referenceType,String(referenceId)]);
+      const existing=await client.query(`SELECT id FROM ledger_transactions WHERE ($1::text IS NOT NULL AND idempotency_key=$1) OR (transaction_type=$2 AND reference_type=$3 AND reference_id=$4) LIMIT 1`,[idempotencyKey,type,referenceType,String(referenceId)]);
       return{duplicate:true,transactionId:existing.rows[0]?.id};
     }
     await client.query('UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2',[fromAfter.toString(),from.id]);
     await client.query('UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2',[toAfter.toString(),to.id]);
-    await client.query(\`INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after) VALUES($1,$2,$3,$4,$5,$6),($7,$2,$8,$9,$10,$11)\`,[randomUUID(),transactionId,from.id,(-amountExact).toString(),fromBefore.toString(),fromAfter.toString(),randomUUID(),to.id,amountExact.toString(),toBefore.toString(),toAfter.toString()]);
+    await client.query(`INSERT INTO ledger_entries(id,transaction_id,account_id,amount_signed,balance_before,balance_after) VALUES($1,$2,$3,$4,$5,$6),($7,$2,$8,$9,$10,$11)`,[randomUUID(),transactionId,from.id,(-amountExact).toString(),fromBefore.toString(),fromAfter.toString(),randomUUID(),to.id,amountExact.toString(),toBefore.toString(),toAfter.toString()]);
     return{transactionId};
   });
 }
@@ -151,7 +151,7 @@ export async function postContraEntries(client, {
   assert(typeof evidenceReference === "string" && evidenceReference.trim().length >= 5,
     400, "Referensi bukti reversal wajib diisi.", "LEDGER_CONTRA_EVIDENCE_INVALID");
 
-  const originals = await client.query(\`
+  const originals = await client.query(`
     SELECT t.id,t.transaction_type,e.id AS entry_id,e.account_id,e.amount_signed::text AS amount_signed,
            a.account_code
     FROM ledger_transactions t
@@ -159,22 +159,22 @@ export async function postContraEntries(client, {
     JOIN ledger_accounts a ON a.id=e.account_id
     WHERE t.id=ANY($1::uuid[])
     ORDER BY t.id,e.account_id,e.id
-  \`, [originalTransactionIds]);
+  `, [originalTransactionIds]);
   const foundIds = [...new Set(originals.rows.map(row => row.id))];
   assert(foundIds.length === originalTransactionIds.length, 409,
     "Sebagian transaksi settlement asal tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
 
-  const alreadyReversed = await client.query(\`
+  const alreadyReversed = await client.query(`
     SELECT DISTINCT metadata->>'reversesTransactionId' AS original_id
     FROM ledger_transactions
     WHERE transaction_type='SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY'
       AND metadata->>'reversesTransactionId'=ANY($1::text[])
-  \`, [originalTransactionIds]);
+  `, [originalTransactionIds]);
   const reversedIds = new Set(alreadyReversed.rows.map(row => String(row.original_id)));
   const activeTransactionIds = originalTransactionIds.filter(id => !reversedIds.has(id));
   assert(activeTransactionIds.length > 0, 409,
     "Tidak ada transaksi settlement aktif yang belum di-contra.", "LEDGER_CONTRA_ALREADY_POSTED");
-  const activeOriginals = await client.query(\`
+  const activeOriginals = await client.query(`
     SELECT t.id,t.transaction_type,e.id AS entry_id,e.account_id,e.amount_signed::text AS amount_signed,
            a.account_code
     FROM ledger_transactions t
@@ -182,19 +182,19 @@ export async function postContraEntries(client, {
     JOIN ledger_accounts a ON a.id=e.account_id
     WHERE t.id=ANY($1::uuid[])
     ORDER BY t.id,e.account_id,e.id
-  \`, [activeTransactionIds]);
+  `, [activeTransactionIds]);
   const activeFoundIds = [...new Set(activeOriginals.rows.map(row => String(row.id)))];
   assert(activeFoundIds.length === activeTransactionIds.length, 409,
     "Transaksi settlement aktif tidak ditemukan.", "LEDGER_CONTRA_ORIGINAL_NOT_FOUND");
 
   const accountIds = [...new Set(activeOriginals.rows.map(row => row.account_id))].sort();
-  const locked = await client.query(\`
+  const locked = await client.query(`
     SELECT id,account_code,current_balance::text AS current_balance
     FROM ledger_accounts
     WHERE id=ANY($1::uuid[])
     ORDER BY id
     FOR UPDATE
-  \`, [accountIds]);
+  `, [accountIds]);
   assert(locked.rowCount === accountIds.length, 500,
     "Akun ledger untuk contra-entry tidak lengkap.", "LEDGER_CONTRA_ACCOUNT_MISSING");
   const balances = new Map(locked.rows.map(row => [
@@ -216,14 +216,14 @@ export async function postContraEntries(client, {
       "Transaksi asal tidak seimbang; reversal ditolak.", "LEDGER_CONTRA_SOURCE_UNBALANCED");
 
     const contraId = randomUUID();
-    await client.query(\`
+    await client.query(`
       INSERT INTO ledger_transactions(
         id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by
       ) VALUES($1,'SPORTSBOOK_SETTLEMENT_CONTRA_ENTRY',
         'SPORTSBOOK_SETTLEMENT_REVERSAL',$2,$3,$4::jsonb,$5)
-    \`, [
-      contraId, \`\${ticketId}:\${originalId}\`,
-      \`sportsbook:settlement-contra:\${ticketId}:\${originalId}:v1\`,
+    `, [
+      contraId, `${ticketId}:${originalId}`,
+      `sportsbook:settlement-contra:${ticketId}:${originalId}:v1`,
       JSON.stringify({
         ticketId,settlementRevisionId,reversesTransactionId:originalId,
         reason:reason.trim(),evidenceReference:evidenceReference.trim()
@@ -244,11 +244,11 @@ export async function postContraEntries(client, {
         "UPDATE ledger_accounts SET current_balance=$1,updated_at=now() WHERE id=$2",
         [after.toString(),entry.account_id]
       );
-      await client.query(\`
+      await client.query(`
         INSERT INTO ledger_entries(
           id,transaction_id,account_id,amount_signed,balance_before,balance_after
         ) VALUES($1,$2,$3,$4,$5,$6)
-      \`, [randomUUID(),contraId,entry.account_id,delta.toString(),before.toString(),after.toString()]);
+      `, [randomUUID(),contraId,entry.account_id,delta.toString(),before.toString(),after.toString()]);
       balances.set(entry.account_id,after);
     }
     contraTransactionIds.push(contraId);
