@@ -5,8 +5,18 @@ import { fileURLToPath } from "node:url";
 import {
   evaluateSoccerMarketLeg, calculateTicketPayout
 } from "../src/sportsbook-next/settlement-rules.js";
+import { normalizeRiskReserveBalance } from "../src/sportsbook-next/internal-market-service.js";
 
 const read = async relative => readFile(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+
+test("risk reserve balance is read exactly and rejected when outside the safe integer contract", () => {
+  assert.equal(normalizeRiskReserveBalance("150000000"), 150000000);
+  assert.equal(normalizeRiskReserveBalance(150000000), 150000000);
+  assert.equal(normalizeRiskReserveBalance(String(Number.MAX_SAFE_INTEGER)), Number.MAX_SAFE_INTEGER);
+  assert.equal(normalizeRiskReserveBalance(String(BigInt(Number.MAX_SAFE_INTEGER) + 1n)), null);
+  assert.equal(normalizeRiskReserveBalance("150000000.5"), null);
+  assert.equal(normalizeRiskReserveBalance(null), null);
+});
 
 test("member feed, eligibility and ticket placement use only GASTERUS-owned markets", async () => {
   const app = await read("../src/app.js");
