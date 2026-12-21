@@ -178,3 +178,73 @@ export function updateEloRatings({homeRating,awayRating,homeScore,awayScore,kFac
   const change=kFactor*marginMultiplier*(actualHome-expectedHome);
   return {homeRating:Number((homeRating+change).toFixed(4)),awayRating:Number((awayRating-change).toFixed(4)),expectedHome,change};
 }
+/**
+ * Replays the current verified result set in kickoff order.
+ * This is required when a late result or a provider correction changes an
+ * earlier fixture: Elo is path-dependent, so adjusting only that fixture
+ * would leave every later rating stale.
+ */
+export function rebuildEloRatingsFromResults(rows) {
+  if (!Array.isArray(rows)) throw new TypeError("INTERNAL_ELO_REPLAY_INPUT_INVALID");
+  const ordered = [...rows].map(row => {
+    const providerEventId = String(row?.provider_event_id ?? row?.providerEventId ?? "").trim();
+    const homeTeamId = String(row?.home_team_id ?? row?.homeTeamId ?? "").trim();
+    const awayTeamId = String(row?.away_team_id ?? row?.awayTeamId ?? "").trim();
+    const homeScore = Number(row?.home_score ?? row?.homeScore);
+    const awayScore = Number(row?.away_score ?? row?.awayScore);
+    const scheduledAt = Date.parse(String(row?.scheduled_at ?? row?.scheduledAt ?? ""));
+    if (!providerEventId || !homeTeamId || !awayTeamId || homeTeamId === awayTeamId ||
+        !Number.isSafeInteger(homeScore) || !Number.isSafeInteger(awayScore) ||
+        homeScore < 0 || awayScore < 0 || !Number.isFinite(scheduledAt)) {
+      throw new TypeError("INTERNAL_ELO_REPLAY_ROW_INVALID");
+    }
+    return { providerEventId, homeTeamId, awayTeamId, homeScore, awayScore, scheduledAt };
+  }).sort((a, b) => a.scheduledAt - b.scheduledAt ||
+    a.providerEventId.localeCompare(b.providerEventId));
+
+  const seenEvents = new Set();
+  const ratings = new Map();
+  const replayedResults = [];
+  const ratingFor = teamId => ratings.get(teamId) || {
+    eloRating: 1500, matchesPlayed: 0, goalsFor: 0, goalsAgainst: 0
+  };
+
+  for (const row of ordered) {
+    if (seenEvents.has(row.providerEventId)) {
+      throw new TypeError("INTERNAL_ELO_REPLAY_DUPLICATE_EVENT");
+    }
+    seenEvents.add(row.providerEventId);
+    const home = ratingFor(row.homeTeamId);
+    const away = ratingFor(row.awayTeamId);
+    const updated = updateEloRatings({
+      homeRating: home.eloRating,
+      awayRating: away.eloRating,
+      homeScore: row.homeScore,
+      awayScore: row.awayScore
+    });
+    replayedResults.push({
+      providerEventId: row.providerEventId,
+      homeEloBefore: home.eloRating,
+      awayEloBefore: away.eloRating
+    });
+    ratings.set(row.homeTeamId, {
+      eloRating: updated.homeRating,
+      matchesPlayed: home.matchesPlayed + 1,
+      goalsFor: home.goalsFor + row.homeScore,
+      goalsAgainst: home.goalsAgainst + row.awayScore
+    });
+    ratings.set(row.awayTeamId, {
+      eloRating: updated.awayRating,
+      matchesPlayed: away.matchesPlayed + 1,
+      goalsFor: away.goalsFor + row.awayScore,
+      goalsAgainst: away.goalsAgainst + row.homeScore
+    });
+  }
+
+  return {
+    ratings: [...ratings.entries()].map(([teamId, value]) => ({ teamId, ...value }))
+      .sort((a, b) => a.teamId.localeCompare(b.teamId)),
+    results: replayedResults
+  };
+}
+
