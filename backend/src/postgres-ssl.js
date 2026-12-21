@@ -71,10 +71,17 @@ export function resolveSupabasePgSslOptions(caBase64 = process.env.DATABASE_SSL_
 
 export function normalizeSupabasePgConnectionString(connectionString, provider = process.env.DATABASE_PROVIDER) {
   const raw = String(connectionString || "").trim();
-  if (String(provider || "").trim().toLowerCase() !== "supabase") return raw;
+  if (!raw) return raw;
+  const parsed = new URL(raw);
+  const host = parsed.hostname.toLowerCase();
+  const supabaseHost = host.endsWith(".supabase.co") || host.endsWith(".pooler.supabase.com");
+  const supabaseProvider = String(provider || "").trim().toLowerCase() === "supabase";
+  if (supabaseHost && !supabaseProvider) {
+    throw new Error("Supabase DATABASE_URL requires DATABASE_PROVIDER=supabase");
+  }
+  if (!supabaseProvider) return raw;
 
   assertSupabaseSessionConnection(raw);
-  const parsed = new URL(raw);
   // TLS verification is configured with an explicit SSL object in pg.Pool.
   // Strip URL SSL parameters so pg-connection-string cannot override it.
   for (const parameter of ["sslmode","sslrootcert","sslcert","sslkey","uselibpqcompat"]) {
