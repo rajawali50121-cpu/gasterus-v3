@@ -48,13 +48,18 @@ export const BETNEX_MOCK_CLIENT_JS = `(() => {
   const balance = document.getElementById('balance');
   const game = document.getElementById('game');
   let lastPayload = null;
+  const sessionToken = localStorage.getItem('gasterus_token') || '';
+  const csrfToken = localStorage.getItem('gasterus_csrf') || '';
   const newId = prefix => prefix + '_' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '_' + Math.random().toString(16).slice(2));
   game.textContent = provider + ' / ' + gameId;
   roundInput.value = newId('ROUND');
   async function post(payload) {
     log.textContent = 'Mengirim callback...';
     try {
-      const response = await fetch('/api/member/casino/mock/callback', { method:'POST', credentials:'same-origin', headers:{'content-type':'application/json'}, body:JSON.stringify(payload) });
+      const headers = {'content-type':'application/json'};
+      if (sessionToken) headers.authorization = 'Bearer ' + sessionToken;
+      if (csrfToken) headers['x-csrf-token'] = csrfToken;
+      const response = await fetch('/api/member/casino/mock/callback', { method:'POST', credentials:'same-origin', headers, body:JSON.stringify(payload) });
       const result = await response.json();
       if (typeof result.money === 'number') balance.textContent = new Intl.NumberFormat('id-ID').format(result.money) + ' IDR';
       log.textContent = 'HTTP ' + response.status + '\\n' + JSON.stringify({request:payload,response:result},null,2);
