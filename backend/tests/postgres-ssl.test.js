@@ -62,7 +62,7 @@ test("Supabase session-pooler URL strips SSL query options for explicit verified
 });
 
 test("Supabase PostgreSQL TLS requires a CA and verifies the server certificate", () => {
-  const ca = "-----BEGIN CERTIFICATE-----\\nTEST_CA\\n-----END CERTIFICATE-----";
+  const ca = "-----BEGIN CERTIFICATE-----\nTEST_CA\n-----END CERTIFICATE-----";
   const options = resolveSupabasePgSslOptions(Buffer.from(ca).toString("base64"));
   assert.equal(options.rejectUnauthorized, true);
   assert.equal(options.ca, ca);
