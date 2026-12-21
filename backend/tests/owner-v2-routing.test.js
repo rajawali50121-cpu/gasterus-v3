@@ -55,6 +55,9 @@ test('OWNER TOTP enrollment, login verification, recovery, and fail-closed route
   assert.match(authJs,/verifyTotp\(payload\.secret,input\.totpCode\)/);
   assert.match(authJs,/consumeOwnerRecoveryCode\(user\.id,input\.recoveryCode\)/);
   assert.match(authJs,/OWNER_MFA_ENROLLED/);
+  assert.match(authJs,/mfaVerified:user\.mfa_enabled===true&&!mfaRecoveryRequired/);
+  assert.match(authJs,/encryptSecret\(secret\)/);
+  assert.match(appJs,/s\.mfaVerified===true/);
   assert.match(appJs,/OWNER_MFA_ENROLLMENT_REQUIRED/);
   assert.match(appJs,/startOwnerMfaEnrollment/);
   assert.match(appJs,/confirmOwnerMfaEnrollment/);
