@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
   createAutoBetstop, assertMarketAcceptingBets,
-  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, evaluateOddsMovement
 } from "../src/sportsbook-next/internal-odds-engine.js";
 
 const oneXTwo = [
@@ -153,4 +153,45 @@ test("three aggregate risk limits are mandatory and enforced with safe integer a
     SPORTSBOOK_MAX_MEMBER_EXPOSURE:"not-a-number",
     SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5"
   }).configured,false);
+});
+
+
+test("odds movement guard accepts bounded changes and rejects sudden price jumps", () => {
+  const previousSelections = [
+    { key: "HOME", oddsDecimal: "2.0000" },
+    { key: "DRAW", oddsDecimal: "3.5000" },
+    { key: "AWAY", oddsDecimal: "4.0000" }
+  ];
+  const bounded = evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [
+      { key: "HOME", oddsDecimal: "2.2000" },
+      { key: "DRAW", oddsDecimal: "3.4000" },
+      { key: "AWAY", oddsDecimal: "4.1000" }
+    ],
+    maxMovementBps: 2000
+  });
+  assert.equal(bounded.allowed, true);
+  assert.equal(bounded.largestMovementBps, 1000);
+  const jump = evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [
+      { key: "HOME", oddsDecimal: "2.5000" },
+      { key: "DRAW", oddsDecimal: "3.5000" },
+      { key: "AWAY", oddsDecimal: "4.0000" }
+    ],
+    maxMovementBps: 2000
+  });
+  assert.equal(jump.allowed, false);
+  assert.equal(jump.largestMovementBps, 2500);
+  assert.throws(() => evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [{ key: "HOME", oddsDecimal: "2.1" }],
+    maxMovementBps: 2000
+  }), { code: "INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH" });
+  assert.throws(() => evaluateOddsMovement({
+    previousSelections,
+    nextSelections: previousSelections,
+    maxMovementBps: 6000
+  }), { code: "INTERNAL_ODDS_MOVEMENT_INPUT_INVALID" });
 });
