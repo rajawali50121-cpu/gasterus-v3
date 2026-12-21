@@ -53,8 +53,8 @@ function marketIdentity(row) {
   }
   return {...definition,source:"ODDS_COMPARISON_REGULAR_V1"};
 }
-export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=45_000}={}) {
-  if(!Array.isArray(rows)||!Number.isFinite(now)||!Number.isSafeInteger(regularMaxAgeMs)||regularMaxAgeMs<1||regularMaxAgeMs>45_000)
+export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=78*60*60*1000}={}) {
+  if(!Array.isArray(rows)||!Number.isFinite(now)||!Number.isSafeInteger(regularMaxAgeMs)||regularMaxAgeMs<1)
     throw new TypeError("ODDS_COMPARISON_BASELINE_INPUT_INVALID");
   const groups=new Map();
   for(const row of rows){
@@ -124,9 +124,7 @@ export function blendBaselineProbabilities({baselineSelections,modelSelections=[
 export async function loadRegularV1Baseline(eventIds,options={}) {
   const ids=[...new Set((Array.isArray(eventIds)?eventIds:[]).filter(v=>typeof v==="string"&&/^sr:sport_event:\d+$/.test(v)))];
   if(!ids.length)return new Map();
-  const requestedMaxAgeMs=options.regularMaxAgeMs??45_000;
-  const regularMaxAgeMs=Number.isSafeInteger(requestedMaxAgeMs)&&requestedMaxAgeMs>0
-    ?Math.min(requestedMaxAgeMs,45_000):45_000;
+  const regularMaxAgeMs=options.regularMaxAgeMs??78*60*60*1000;
   const result=await query(
     "SELECT m.provider_event_id,m.provider_market_id,m.provider_market_key,m.market_name, "+
     "m.provider_payload->>'lineValue' AS market_line_value, "+
