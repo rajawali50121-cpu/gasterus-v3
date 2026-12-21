@@ -2,7 +2,7 @@ name: Backend and repository checks
 
 on:
   pull_request:
-    branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core]
+    branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core, 'fix/**']
     paths:
       - "backend/**"
       - "frontend/**"
@@ -15,7 +15,7 @@ on:
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [master, railway-migration-fix-039, fix/gasterus-model-rating-result-replay-pr213]
+    branches: [master, railway-migration-fix-039, 'fix/**']
     paths:
       - "backend/**"
       - "frontend/**"
