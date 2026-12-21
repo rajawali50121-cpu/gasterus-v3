@@ -50,6 +50,7 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
     const securityMigration = await readFile(new URL("../migrations/069_supabase_primary_lockdown_public_schema.sql", import.meta.url), "utf8");
     const reinstatementRlsMigration = await readFile(new URL("../migrations/071_supabase_sportsbook_reinstatements_rls.sql", import.meta.url), "utf8");
     const functionSearchPathMigration = await readFile(new URL("../migrations/072_supabase_function_search_path_hardening.sql", import.meta.url), "utf8");
+    const predictionSnapshotMigration = await readFile(new URL("../migrations/073_sportsbook_internal_prediction_snapshots.sql", import.meta.url), "utf8");
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL app.gasterus_database_provider = 'supabase'");
@@ -57,6 +58,7 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
       await client.query(securityMigration);
       await client.query(reinstatementRlsMigration);
       await client.query(functionSearchPathMigration);
+      await client.query(predictionSnapshotMigration);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
@@ -88,6 +90,26 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
         `${fn.proname} must use a pinned trusted search_path`
       );
     }
+
+    const snapshotSecurity = await client.query(`
+      SELECT c.relrowsecurity AS rls_enabled,
+             has_table_privilege('anon','public.sportsbook_internal_prediction_snapshots','SELECT') AS anon_select,
+             has_table_privilege('authenticated','public.sportsbook_internal_prediction_snapshots','SELECT') AS authenticated_select,
+             has_table_privilege('service_role','public.sportsbook_internal_prediction_snapshots','INSERT') AS service_insert,
+             EXISTS(
+               SELECT 1 FROM pg_trigger t
+               WHERE t.tgrelid='public.sportsbook_internal_prediction_snapshots'::regclass
+                 AND t.tgname='sportsbook_internal_prediction_snapshot_immutable'
+                 AND NOT t.tgisinternal
+             ) AS immutable_trigger
+      FROM pg_class c
+      WHERE c.oid='public.sportsbook_internal_prediction_snapshots'::regclass
+    `);
+    assert.equal(snapshotSecurity.rows[0].rls_enabled,true);
+    assert.equal(snapshotSecurity.rows[0].anon_select,false);
+    assert.equal(snapshotSecurity.rows[0].authenticated_select,false);
+    assert.equal(snapshotSecurity.rows[0].service_insert,true);
+    assert.equal(snapshotSecurity.rows[0].immutable_trigger,true);
 
     const triggersAfter = await client.query(
       "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
