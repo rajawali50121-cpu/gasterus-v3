@@ -196,20 +196,26 @@ export function evaluateOddsMovement({ previousSelections, nextSelections, maxMo
   for (const row of previousSelections) {
     const key=String(row?.key||"");
     if(!key||previous.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
-    previous.set(key,Number(row?.oddsDecimal));
+    previous.set(key,String(row?.oddsDecimal??""));
   }
   const nextKeys=new Set();
   const movements = nextSelections.map(row => {
     const key = String(row?.key || "");
-    if(nextKeys.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    if(!key||nextKeys.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
     nextKeys.add(key);
     const before = previous.get(key);
-    const after = Number(row?.oddsDecimal);
-    if (!key || !Number.isFinite(after) || after <= 1) fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
-    if (before === undefined) return { key, previousOdds: null, nextOdds: after, movementBps: null, withinLimit: true };
-    if (!Number.isFinite(before) || before <= 1) fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
-    const movementBps = Math.ceil(Math.abs(after / before - 1) * 10_000);
-    return { key, previousOdds: before, nextOdds: after, movementBps, withinLimit: movementBps <= maxMovementBps };
+    const after = String(row?.oddsDecimal??"");
+    let beforeMicros,afterMicros;
+    try{
+      afterMicros=decimalOddsToMicros(after);
+      if(before!==undefined)beforeMicros=decimalOddsToMicros(before);
+    }catch{
+      fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    }
+    if (before === undefined) return { key, previousOdds: null, nextOdds: Number(after), movementBps: null, withinLimit: true };
+    const difference=afterMicros>=beforeMicros?afterMicros-beforeMicros:beforeMicros-afterMicros;
+    const movementBps=Number((difference*10_000n+beforeMicros-1n)/beforeMicros);
+    return { key, previousOdds: Number(before), nextOdds: Number(after), movementBps, withinLimit: movementBps <= maxMovementBps };
   });
   if (previous.size !== nextSelections.length || movements.some(row => !previous.has(row.key))) {
     fail("INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH");
