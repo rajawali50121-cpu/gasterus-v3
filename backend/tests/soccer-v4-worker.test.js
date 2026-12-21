@@ -715,12 +715,20 @@ test("main FT/HT lines follow Poisson probabilities instead of fixed 2.5 and -0.
     assert.ok(rows.some(m=>m.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&m.periodCode==="HT"));
     assert.ok(rows.some(m=>m.marketCode==="SOCCER_TOTALS_2WAY"&&m.periodCode==="HT"));
   }
+  for (const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"]) {
+    assert.equal(shouldPublishInternalSoccerMarket({
+      periodCode:"HT",marketCode,hasBaseline:false,homeMatches:10,awayMatches:10
+    }),false,"uncalibrated HT AH/O-U remain shadow-only even with sufficient FT history");
+    assert.equal(shouldPublishInternalSoccerMarket({
+      periodCode:"HT",marketCode,hasBaseline:true,homeMatches:10,awayMatches:10
+    }),false,"an HT AH/O-U baseline must not bypass the calibration gate");
+  }
   assert.equal(shouldPublishInternalSoccerMarket({
-    periodCode:"HT",hasBaseline:false,homeMatches:10,awayMatches:10
-  }),false,"uncalibrated HT AH/O-U remain shadow-only even with sufficient FT history");
-  assert.equal(shouldPublishInternalSoccerMarket({
-    periodCode:"HT",hasBaseline:true,homeMatches:0,awayMatches:0
+    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:true,homeMatches:0,awayMatches:0
   }),true,"a valid Regular v1 HT 1X2 baseline may be published without model blend");
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:10,awayMatches:10
+  }),false,"HT 1X2 remains closed without its independent baseline");
   const line=(rows,code)=>rows.find(m=>m.marketCode===code&&m.periodCode==="FT").lineValue;
   assert.ok(Number(line(aggressiveMain,"SOCCER_TOTALS_2WAY"))>Number(line(defensiveMain,"SOCCER_TOTALS_2WAY")));
   assert.notEqual(line(defensiveMain,"SOCCER_TOTALS_2WAY"),line(aggressiveMain,"SOCCER_TOTALS_2WAY"));
