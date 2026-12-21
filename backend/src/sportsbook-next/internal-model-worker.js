@@ -324,6 +324,10 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     `,[
       event.provider_event_id,MODEL_VERSION,
       createHash("sha256").update(JSON.stringify({
+        providerEventId:event.provider_event_id,
+        competitionId:event.competition_id||null,
+        homeTeamId:pair.home.id,awayTeamId:pair.away.id,
+        kickoffAt:event.scheduled_at,
         forecasts,
         expectedHomeGoals:model.expectedHomeGoals,
         expectedAwayGoals:model.expectedAwayGoals,
