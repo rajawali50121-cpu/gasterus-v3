@@ -7,7 +7,7 @@ import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../sr
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
-import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, shouldPublishInternalSoccerMarket } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
   const config = loadSoccerV4Config({});
@@ -708,13 +708,19 @@ test("main FT/HT lines follow Poisson probabilities instead of fixed 2.5 and -0.
   const aggressive=calculateSoccerFairMarkets({homeGoalBaseline:1.95,awayGoalBaseline:1.75});
   const defensiveMain=selectMainSoccerMarkets(defensive.markets);
   const aggressiveMain=selectMainSoccerMarkets(aggressive.markets);
-  assert.equal(defensiveMain.length,4);
-  assert.equal(aggressiveMain.length,4);
+  assert.equal(defensiveMain.length,6);
+  assert.equal(aggressiveMain.length,6);
   for (const rows of [defensiveMain,aggressiveMain]) {
     assert.ok(rows.some(m=>m.marketCode==="SOCCER_1X2_3WAY"&&m.periodCode==="HT"));
-    assert.ok(!rows.some(m=>m.periodCode==="HT"&&
-      ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(m.marketCode)));
+    assert.ok(rows.some(m=>m.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&m.periodCode==="HT"));
+    assert.ok(rows.some(m=>m.marketCode==="SOCCER_TOTALS_2WAY"&&m.periodCode==="HT"));
   }
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"HT",hasBaseline:false,homeMatches:10,awayMatches:10
+  }),false,"uncalibrated HT AH/O-U remain shadow-only even with sufficient FT history");
+  assert.equal(shouldPublishInternalSoccerMarket({
+    periodCode:"HT",hasBaseline:true,homeMatches:0,awayMatches:0
+  }),true,"a valid Regular v1 HT 1X2 baseline may be published without model blend");
   const line=(rows,code)=>rows.find(m=>m.marketCode===code&&m.periodCode==="FT").lineValue;
   assert.ok(Number(line(aggressiveMain,"SOCCER_TOTALS_2WAY"))>Number(line(defensiveMain,"SOCCER_TOTALS_2WAY")));
   assert.notEqual(line(defensiveMain,"SOCCER_TOTALS_2WAY"),line(aggressiveMain,"SOCCER_TOTALS_2WAY"));
