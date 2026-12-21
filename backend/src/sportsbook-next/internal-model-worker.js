@@ -252,6 +252,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       if(!baseline)baselineMissing++;
       const publishable=shouldPublishInternalSoccerMarket({
         periodCode:market.periodCode,
+        marketCode:market.marketCode,
         hasBaseline:Boolean(baseline),
         homeMatches:ratings.homeMatches,
         awayMatches:ratings.awayMatches
@@ -313,6 +314,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         :market.selections;
       const publishable=shouldPublishInternalSoccerMarket({
         periodCode:market.periodCode,
+        marketCode:market.marketCode,
         hasBaseline:Boolean(baseline),
         homeMatches:ratings.homeMatches,
         awayMatches:ratings.awayMatches
