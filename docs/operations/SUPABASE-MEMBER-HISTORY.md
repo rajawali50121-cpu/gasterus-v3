@@ -1,5 +1,8 @@
 # Supabase member history read models
 
+> **LEGACY ARCHITECTURE — NOT THE CURRENT SUPABASE-PRIMARY RUNBOOK.** This document describes the former Railway-primary / Supabase-read-projection design. The current GASTERUS staging architecture uses `DATABASE_PROVIDER=supabase` with Supabase PostgreSQL as the operational database; member history reads directly from that database, and migration 068 disables the old cross-database outbox path. Do not enable the legacy `SUPABASE_MEMBER_HISTORY_SYNC_ENABLED` or `SUPABASE_MEMBER_HISTORY_READS_ENABLED` flags, or apply the legacy Railway outbox migration 054, for the current Supabase-primary stack. The remaining content is retained only for historical/legacy Railway-primary environments.
+
+
 ## Authority boundary
 
 Railway PostgreSQL remains the sole source of truth for GASTERUS users, member IDs, wallet balances, double-entry ledger, bet acceptance, sportsbook settlement, deposit/withdrawal state and payout execution. Supabase holds only read projections. No browser or member client receives the Supabase service-role key, and no Supabase table is allowed to write back into Railway.
