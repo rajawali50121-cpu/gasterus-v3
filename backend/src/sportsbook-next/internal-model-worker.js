@@ -72,17 +72,20 @@ function isEligibleModelResult(result) {
 }
 
 async function rebuildInternalModelRatings() {
-  const history=await query(`
-    SELECT mr.provider_event_id,mr.home_team_id,mr.away_team_id,
-           mr.home_score,mr.away_score,e.scheduled_at
-    FROM sportsbook_internal_model_results mr
-    JOIN sportsbook_v2_events e ON e.provider_event_id=mr.provider_event_id
-    ORDER BY e.scheduled_at ASC,mr.provider_event_id ASC
-  `);
-  const replay=rebuildEloRatingsFromResults(history.rows);
+  let replayed=0;
   await tx(async client=>{
-    await client.query("LOCK TABLE sportsbook_internal_model_results IN SHARE ROW EXCLUSIVE MODE");
+    // Match the write order used by result ingestion: team ratings, then model results.
     await client.query("LOCK TABLE sportsbook_internal_team_ratings IN SHARE ROW EXCLUSIVE MODE");
+    await client.query("LOCK TABLE sportsbook_internal_model_results IN SHARE ROW EXCLUSIVE MODE");
+    const history=await client.query(`
+      SELECT mr.provider_event_id,mr.home_team_id,mr.away_team_id,
+             mr.home_score,mr.away_score,e.scheduled_at
+      FROM sportsbook_internal_model_results mr
+      JOIN sportsbook_v2_events e ON e.provider_event_id=mr.provider_event_id
+      ORDER BY e.scheduled_at ASC,mr.provider_event_id ASC
+    `);
+    const replay=rebuildEloRatingsFromResults(history.rows);
+    replayed=replay.results.length;
     await client.query(`
       UPDATE sportsbook_internal_team_ratings
       SET elo_rating=1500,matches_played=0,goals_for=0,goals_against=0,updated_at=now()
@@ -126,7 +129,7 @@ async function rebuildInternalModelRatings() {
       ]);
     }
   });
-  return replay.results.length;
+  return replayed;
 }
 
 async function processVerifiedResults(limit=200){
@@ -203,7 +206,8 @@ async function processVerifiedResults(limit=200){
           home_team_id=EXCLUDED.home_team_id,
           away_team_id=EXCLUDED.away_team_id,
           home_score=EXCLUDED.home_score,
-          away_score=EXCLUDED.away_score
+          away_score=EXCLUDED.away_score,
+          processed_at=now()
         WHERE sportsbook_internal_model_results.home_team_id IS DISTINCT FROM EXCLUDED.home_team_id
            OR sportsbook_internal_model_results.away_team_id IS DISTINCT FROM EXCLUDED.away_team_id
            OR sportsbook_internal_model_results.home_score IS DISTINCT FROM EXCLUDED.home_score
