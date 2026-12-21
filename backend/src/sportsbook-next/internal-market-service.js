@@ -45,7 +45,7 @@ const safeInt = value => Number.isSafeInteger(Number(value)) ? Number(value) : n
 function fail(status, message, code, details) { throw new AppError(status, message, code, details); }
 function getInternalOddsMovementLimitBps(){
   const raw=String(process.env.SPORTSBOOK_INTERNAL_MAX_ODDS_MOVE_BPS??"2000").trim();
-  const value=/^\\d+$/.test(raw)?Number(raw):NaN;
+  const value=/^[0-9]+$/.test(raw)?Number(raw):NaN;
   assert(Number.isSafeInteger(value)&&value>=100&&value<=5000,503,
     "Batas perubahan odds internal tidak valid.","INTERNAL_ODDS_MOVEMENT_CONFIG_INVALID");
   return value;
