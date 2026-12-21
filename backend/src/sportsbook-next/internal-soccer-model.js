@@ -330,3 +330,24 @@ export function evaluateAsianMarketForecasts(forecasts){
     fullLosses:totals.fullLosses
   };
 }
+
+
+/**
+ * Publication gate for markets whose model evidence is not yet sufficient.
+ * Regular v1 may anchor a market while team history is sparse. Model-only FT
+ * prices require at least three verified matches for both teams. HT's current
+ * 45% FT scaling is uncalibrated and is never publishable without a valid
+ * Regular v1 HT baseline; until an independent HT model is validated, that
+ * forecast remains snapshot-only.
+ */
+export function shouldPublishInternalSoccerMarket({
+  periodCode,hasBaseline,homeMatches,awayMatches
+}={}){
+  const period=String(periodCode||"").toUpperCase();
+  if(!["FT","HT"].includes(period))
+    throw new TypeError("INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID");
+  if(hasBaseline===true)return true;
+  if(period==="HT")return false;
+  const home=Number(homeMatches),away=Number(awayMatches);
+  return Number.isSafeInteger(home)&&Number.isSafeInteger(away)&&home>=3&&away>=3;
+}
