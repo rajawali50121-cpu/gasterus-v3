@@ -102,4 +102,4 @@ ALTER TABLE public.sportsbook_internal_prediction_snapshots ENABLE ROW LEVEL SEC
 REVOKE ALL ON public.sportsbook_internal_prediction_snapshots FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT ON public.sportsbook_internal_prediction_snapshots TO service_role;
 REVOKE ALL ON FUNCTION public.reject_internal_prediction_snapshot_mutation() FROM PUBLIC, anon, authenticated;
-\n
+
