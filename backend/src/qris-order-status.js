@@ -53,4 +53,9 @@ export async function markLinkedQrisOrderPaid(client,walletRequestId) {
     [walletRequestId]
   );
 }
+export function parseExactQrisAmount(payload) {
+  const amount=Number(payload?.amount?.value??payload?.amount);
+  assert(Number.isSafeInteger(amount)&&amount>0,400,"Payload webhook tidak valid.","QRIS_NOTIFY_INVALID");
+  return amount;
+}
 
