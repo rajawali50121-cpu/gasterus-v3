@@ -708,8 +708,13 @@ test("main FT/HT lines follow Poisson probabilities instead of fixed 2.5 and -0.
   const aggressive=calculateSoccerFairMarkets({homeGoalBaseline:1.95,awayGoalBaseline:1.75});
   const defensiveMain=selectMainSoccerMarkets(defensive.markets);
   const aggressiveMain=selectMainSoccerMarkets(aggressive.markets);
-  assert.equal(defensiveMain.length,6);
-  assert.equal(aggressiveMain.length,6);
+  assert.equal(defensiveMain.length,4);
+  assert.equal(aggressiveMain.length,4);
+  for (const rows of [defensiveMain,aggressiveMain]) {
+    assert.ok(rows.some(m=>m.marketCode==="SOCCER_1X2_3WAY"&&m.periodCode==="HT"));
+    assert.ok(!rows.some(m=>m.periodCode==="HT"&&
+      ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(m.marketCode)));
+  }
   const line=(rows,code)=>rows.find(m=>m.marketCode===code&&m.periodCode==="FT").lineValue;
   assert.ok(Number(line(aggressiveMain,"SOCCER_TOTALS_2WAY"))>Number(line(defensiveMain,"SOCCER_TOTALS_2WAY")));
   assert.notEqual(line(defensiveMain,"SOCCER_TOTALS_2WAY"),line(aggressiveMain,"SOCCER_TOTALS_2WAY"));
