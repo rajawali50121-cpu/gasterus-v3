@@ -68,9 +68,14 @@ test("Supabase session-pooler connection budget is bounded across worker process
   const config = await read("../src/config.js");
   const budget = await read("../src/postgres-pool-budget.js");
   const workerDb = await read("../src/sportsbook-next/db.js");
+  const startupDependencyCheck = await read("../migrations/wait-dependencies.js");
+  const migrationVerifier = await read("../migrations/verify-sportsbook-v2-go-live.js");
   assert.match(config, /pgPoolMax: resolvePgPoolMax\(process\.env\.PG_POOL_MAX\)/);
   assert.match(budget, /HARD_MAX_PG_POOL_SIZE = 2/);
   assert.match(workerDb, /max: 1/);
+  assert.match(workerDb, /resolveSupabasePgSslOptions/);
+  assert.match(startupDependencyCheck, /resolveSupabasePgSslOptions/);
+  assert.match(migrationVerifier, /resolveSupabasePgSslOptions/);
 });
 
 test("owner market desk is reachable through protected owner routes", async () => {
