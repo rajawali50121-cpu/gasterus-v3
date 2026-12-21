@@ -1,6 +1,6 @@
 const VALID_PERIODS=new Set(["FT","HT"]);
 
-export function buildMarketCleanupPlan(marketTasks=[]){
+export function buildMarketCleanupPlan(marketTasks=[],eventIds=[]){
   const expected=new Map();
   for(const task of marketTasks||[]){
     const eventId=String(task?.eventId??"").trim();
@@ -30,8 +30,11 @@ export function buildMarketCleanupPlan(marketTasks=[]){
     a.period_code.localeCompare(b.period_code)||
     (a.line_value??-999999)-(b.line_value??-999999)
   );
-  const eventIds=[...new Set(expectedMarkets.map(item=>item.provider_event_id))].sort();
-  return {eventIds,expectedMarkets};
+  const affectedEventIds=[...new Set([
+    ...expectedMarkets.map(item=>item.provider_event_id),
+    ...(Array.isArray(eventIds)?eventIds:[]).map(value=>String(value??"").trim()).filter(Boolean)
+  ])].sort();
+  return {eventIds:affectedEventIds,expectedMarkets};
 }
 
 const SUSPEND_STALE_MARKETS_SQL=`
@@ -68,9 +71,9 @@ const SUSPEND_STALE_MARKETS_SQL=`
     (SELECT COUNT(*) FROM closed_selections)::int AS suspended_selections
 `;
 
-export async function suspendStaleModelMarkets(query,marketTasks=[]){
+export async function suspendStaleModelMarkets(query,marketTasks=[],eventIds=[]){
   if(typeof query!=="function")throw new TypeError("query must be a function");
-  const plan=buildMarketCleanupPlan(marketTasks);
+  const plan=buildMarketCleanupPlan(marketTasks,eventIds);
   if(!plan.eventIds.length)return {
     expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0
   };
