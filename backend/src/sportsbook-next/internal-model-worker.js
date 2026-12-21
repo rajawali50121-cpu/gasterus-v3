@@ -6,7 +6,7 @@ import { isExpectedPrematchTransition, sanitizeErrorMessage } from "./internal-m
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
-import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
@@ -194,6 +194,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
 
   let skipped=0,unpriceable=0,failed=0,eventStateChanged=0;
   let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
+  let adaptiveBlendMarkets=0,adaptiveBlendBpsTotal=0;
   const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
   const baselineByEvent=await loadRegularV1Baseline(
     fixtureBatch.map(event=>event.provider_event_id)
@@ -241,16 +242,23 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     for(const market of mainMarkets){
       const baseline=baselineForMarket(market);
       let selections=market.selections;
+      const effectiveModelBlendBps=baseline?calculateAdaptiveModelBlendBps({
+        baseBlendBps:baselineModelBlendBps,
+        homeMatches:ratings.homeMatches,
+        awayMatches:ratings.awayMatches
+      }):0;
       if(baseline){
         selections=blendBaselineProbabilities({
           baselineSelections:baseline.selections,
           modelSelections:market.selections,
-          modelBlendBps:baselineModelBlendBps
+          modelBlendBps:effectiveModelBlendBps
         }).map(item=>({
           selectionCode:item.selectionCode,
           fairProbability:item.fairProbability
         }));
         baselineApplied++;
+        adaptiveBlendMarkets++;
+        adaptiveBlendBpsTotal+=effectiveModelBlendBps;
       }else{
         baselineMissing++;
       }
@@ -260,7 +268,9 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         validUntil:baseline.validUntil,
         providerMarketKeys:baseline.providerMarketKeys,
         bookCount:baseline.bookCount,
-        modelBlendBps:baselineModelBlendBps
+        modelBlendBps:effectiveModelBlendBps,
+        configuredModelBlendBps:baselineModelBlendBps,
+        modelSampleMatches:{home:ratings.homeMatches,away:ratings.awayMatches}
       }:null;
       marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
     }
@@ -356,6 +366,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     marketPreparationDurationMs,databasePublishDurationMs,
     durationMs:Date.now()-publishStartedAt,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
+    adaptiveBlendMarkets,adaptiveBlendBpsAverage:adaptiveBlendMarkets?Math.round(adaptiveBlendBpsTotal/adaptiveBlendMarkets):0,
     expectedMainMarkets,
     suspendedMarkets,suspendedSelections,
     baselineModelBlendBps,
