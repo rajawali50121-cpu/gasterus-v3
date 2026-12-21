@@ -341,11 +341,12 @@ export function evaluateAsianMarketForecasts(forecasts){
  * forecast remains snapshot-only.
  */
 export function shouldPublishInternalSoccerMarket({
-  periodCode,hasBaseline,homeMatches,awayMatches
+  periodCode,marketCode,hasBaseline,homeMatches,awayMatches
 }={}){
   const period=String(periodCode||"").toUpperCase();
   if(!["FT","HT"].includes(period))
     throw new TypeError("INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID");
+  if(period==="HT"&&marketCode!=="SOCCER_1X2_3WAY")return false;
   if(hasBaseline===true)return true;
   if(period==="HT")return false;
   const home=Number(homeMatches),away=Number(awayMatches);
