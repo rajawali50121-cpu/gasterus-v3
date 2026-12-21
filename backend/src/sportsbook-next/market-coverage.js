@@ -2,9 +2,8 @@ const REQUIRED_MARKETS = Object.freeze([
   {periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",outcomes:["home","draw","away"],lineType:"none"},
   {periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",outcomes:["home","draw","away"],lineType:"none"},
   {periodCode:"FT",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",outcomes:["home_handicap","away_handicap"],lineType:"handicap"},
-  {periodCode:"HT",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",outcomes:["home_handicap","away_handicap"],lineType:"handicap"},
   {periodCode:"FT",marketCode:"SOCCER_TOTALS_2WAY",outcomes:["over","under"],lineType:"total"},
-  {periodCode:"HT",marketCode:"SOCCER_TOTALS_2WAY",outcomes:["over","under"],lineType:"total"}
+  {periodCode:"FT",marketCode:"SOCCER_TOTALS_2WAY",outcomes:["over","under"],lineType:"total"}
 ]);
 
 function validMarketLine(market, lineType) {
