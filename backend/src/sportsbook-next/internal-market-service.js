@@ -17,6 +17,7 @@ import {
 } from "./betting-service.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { filterCompleteBettableEvents, hasCompleteBettableMarketSet } from "./market-coverage.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -160,7 +161,9 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
              s.selection_code
   `);
-  const events = parseMarketRows(rows, now);
+  const parsedEvents = parseMarketRows(rows, now);
+  const coverage = filterCompleteBettableEvents(parsedEvents,{now});
+  const events = coverage.events;
   return {
     version: 1,
     source: "gasterus-internal-odds",
@@ -172,7 +175,9 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
     counts: {
       events: events.length,
       markets: events.reduce((sum,event)=>sum+event.markets.length,0),
-      selections: events.reduce((sum,event)=>sum+event.markets.reduce((n,m)=>n+(m.books[0]?.outcomes.length||0),0),0)
+      selections: events.reduce((sum,event)=>sum+event.markets.reduce((n,m)=>n+(m.books[0]?.outcomes.length||0),0),0),
+      eligibleEvents: coverage.eligibleEvents,
+      incompleteEvents: coverage.incompleteEvents
     }
   };
 }
@@ -322,19 +327,22 @@ export async function getInternalSportsbookReadiness({
   return result;
 }
 
-export function combineInternalSportsbookReadiness(readiness, snapshot) {
-  const hasFreshBettableSelection = (snapshot?.events||[]).some(event =>
-    (event.markets||[]).some(market =>
-      (market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>outcome.bettable===true))
-    )
-  );
-  const reasons = [...(readiness?.reasons||[])];
-  if (!hasFreshBettableSelection) reasons.push("NO_ACTIVE_INTERNAL_ODDS");
+export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Date.now()} = {}) {
+  const events=snapshot?.events||[];
+  const hasCompleteMarketCoverage=events.length>0 &&
+    events.every(event=>hasCompleteBettableMarketSet(event,now));
+  const reasons=[...(readiness?.reasons||[])];
+  if(!hasCompleteMarketCoverage)reasons.push("NO_ACTIVE_INTERNAL_ODDS");
   return {
     ...readiness,
-    enabled:readiness?.enabled===true && hasFreshBettableSelection,
+    enabled:readiness?.enabled===true && hasCompleteMarketCoverage,
     reasons:[...new Set(reasons)],
-    hasFreshBettableSelection
+    hasFreshBettableSelection:hasCompleteMarketCoverage,
+    marketCoverage:{
+      eligibleEvents:Number(snapshot?.counts?.eligibleEvents??events.length),
+      completeEvents:events.length,
+      incompleteEvents:Number(snapshot?.counts?.incompleteEvents??0)
+    }
   };
 }
 
