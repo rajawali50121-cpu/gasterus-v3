@@ -278,3 +278,15 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
   }
 });
+
+test("OWNER sportsbook monitoring exposes ticket and exact liability summaries", async () => {
+  const app = await read("../src/app.js");
+  const admin = await read("../../admin/public/sportsbook-markets.html");
+  assert.match(app, /sportsbook\\/v2\\/monitoring/);
+  assert.match(app, /ownerSession\\(req,'bets:read'\\)/);
+  assert.match(app, /sportsbook_internal_exposure/);
+  assert.match(app, /sportsbook_v2_tickets/);
+  assert.match(admin, /monitorSummary/);
+  assert.match(admin, /ticketRows/);
+  assert.match(admin, /BigInt\\(value\\|\\|0\\)/);
+});
