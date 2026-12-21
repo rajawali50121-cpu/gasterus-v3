@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings
+  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings, evaluateCategoricalForecasts
 } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("internal Elo update is zero-sum and rewards the stronger-than-expected result", () => {
@@ -179,4 +179,21 @@ test("Regular v1 model blend scales down when either team has sparse verified hi
   assert.throws(()=>calculateAdaptiveModelBlendBps({
     baseBlendBps:1000,homeMatches:-1,awayMatches:2
   }),/INTERNAL_MODEL_BLEND_CONFIDENCE_INPUT_INVALID/);
+});
+
+
+test("categorical forecast evaluator reports multiclass Brier, log loss and reliability bins", () => {
+  const result=evaluateCategoricalForecasts([
+    {probabilities:{HOME:0.7,DRAW:0.2,AWAY:0.1},actual:"HOME"},
+    {probabilities:{HOME:0.2,DRAW:0.5,AWAY:0.3},actual:"AWAY"}
+  ]);
+  assert.equal(result.count,2);
+  assert.ok(Math.abs(result.multiclassBrier-0.39)<1e-12);
+  assert.ok(Math.abs(result.logLoss-(-Math.log(0.7)-Math.log(0.3))/2)<1e-12);
+  assert.equal(result.accuracy,0.5);
+  assert.equal(result.calibration.HOME.count,2);
+  assert.equal(result.calibration.AWAY.observedRate,0.5);
+  assert.throws(()=>evaluateCategoricalForecasts([
+    {probabilities:{HOME:0.5,DRAW:0.5,AWAY:0},actual:"HOME"}
+  ]),/INTERNAL_FORECAST_EVALUATION_PROBABILITY_INVALID/);
 });
