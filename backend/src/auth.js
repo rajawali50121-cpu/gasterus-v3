@@ -179,7 +179,7 @@ export async function confirmOwnerMfaEnrollment(ownerSession,code,ip=''){
   const secret=await redis.get(pendingKey);
   assert(secret,410,'Sesi enrollment MFA telah kedaluwarsa. Mulai ulang enrollment.','OWNER_MFA_ENROLLMENT_EXPIRED');
   assert(verifyTotp(secret,code),401,'Kode TOTP tidak valid. Periksa jam perangkat dan coba lagi.','OWNER_MFA_CODE_INVALID');
-  const recoveryCodes=Array.from({length:10},()=>randomToken(9).replace(/[-_]/g,'').toUpperCase().slice(0,12));
+  const recoveryCodes=Array.from({length:10},()=>randomToken(12).replace(/[-_]/g,'').toUpperCase().slice(0,16));
   const payload={version:1,secret,recoveryHashes:recoveryCodes.map(ownerRecoveryHash)};
   const updated=await query(`UPDATE users SET mfa_enabled=TRUE,mfa_secret_encrypted=$1,updated_at=now() WHERE id=$2 AND status='ACTIVE' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=$2 AND role_code='OWNER') RETURNING id`,[encryptSecret(JSON.stringify(payload)),ownerSession.userId]);
   assert(updated.rows[0],409,'Akun OWNER berubah saat enrollment. Coba kembali.','OWNER_MFA_ENROLLMENT_CONFLICT');
