@@ -117,7 +117,7 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
         provider_event_id,model_version,forecast_hash,home_team_id,away_team_id,
         kickoff_at,predicted_at,expected_home_goals,expected_away_goals,
         home_elo_before,away_elo_before,home_matches_before,away_matches_before,forecasts
-      ) VALUES($1,'test-model-v1,$2,'test-home','test-away',
+      ) VALUES($1,'test-model-v1',$2,'test-home','test-away',
         now()+interval '1 hour',now(),1.4,1.1,1500,1500,0,0,'{}'::jsonb)
       RETURNING id
     `,[snapshotFixture,"0".repeat(64)]);
