@@ -1,5 +1,9 @@
 import { query } from "../db.js";
 
+// 72-hour approved Regular v1 polling cadence plus a 6-hour recovery grace.
+// This is reference-feed retention; member-facing odds expiry remains separately capped at 30–900 seconds.
+const REGULAR_V1_BASELINE_MAX_AGE_MS = 78 * 60 * 60 * 1000;
+
 const MARKET_DEFINITIONS = Object.freeze({
   "2": { marketName:"3way", marketCode:"SOCCER_1X2_3WAY", periodCode:"FT", selections:["HOME","DRAW","AWAY"], lineRequired:false },
   "102": { marketName:"1x2_half_time", marketCode:"SOCCER_1X2_3WAY", periodCode:"HT", selections:["HOME","DRAW","AWAY"], lineRequired:false },
@@ -53,7 +57,7 @@ function marketIdentity(row) {
   }
   return {...definition,source:"ODDS_COMPARISON_REGULAR_V1"};
 }
-export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=78*60*60*1000}={}) {
+export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=REGULAR_V1_BASELINE_MAX_AGE_MS}={}) {
   if(!Array.isArray(rows)||!Number.isFinite(now)||!Number.isSafeInteger(regularMaxAgeMs)||regularMaxAgeMs<1)
     throw new TypeError("ODDS_COMPARISON_BASELINE_INPUT_INVALID");
   const groups=new Map();
@@ -124,7 +128,7 @@ export function blendBaselineProbabilities({baselineSelections,modelSelections=[
 export async function loadRegularV1Baseline(eventIds,options={}) {
   const ids=[...new Set((Array.isArray(eventIds)?eventIds:[]).filter(v=>typeof v==="string"&&/^sr:sport_event:\d+$/.test(v)))];
   if(!ids.length)return new Map();
-  const regularMaxAgeMs=options.regularMaxAgeMs??78*60*60*1000;
+  const regularMaxAgeMs=options.regularMaxAgeMs??REGULAR_V1_BASELINE_MAX_AGE_MS;
   const result=await query(
     "SELECT m.provider_event_id,m.provider_market_id,m.provider_market_key,m.market_name, "+
     "m.provider_payload->>'lineValue' AS market_line_value, "+
