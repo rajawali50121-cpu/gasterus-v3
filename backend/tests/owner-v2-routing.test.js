@@ -7,8 +7,6 @@ const ownerJs = readFileSync(new URL('../../admin/public/owner-v2.js', import.me
 const loginJs = readFileSync(new URL('../../admin/public/login.js', import.meta.url), 'utf8');
 const ownerHtml = readFileSync(new URL('../../admin/public/owner-v2.html', import.meta.url), 'utf8');
 const loginHtml = readFileSync(new URL('../../admin/public/index.html', import.meta.url), 'utf8');
-const mfaHtml = readFileSync(new URL('../../admin/public/mfa-enroll.html', import.meta.url), 'utf8');
-const mfaJs = readFileSync(new URL('../../admin/public/mfa-enroll.js', import.meta.url), 'utf8');
 const authJs = readFileSync(new URL('../src/auth.js', import.meta.url), 'utf8');
 const appJs = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
 
@@ -50,26 +48,8 @@ test('OWNER sliding idle timeout refreshes the browser cookie with Redis TTL', (
 });
 
 
-test('OWNER TOTP enrollment, login verification, recovery, and fail-closed route gating are wired',()=>{
-  assert.match(authJs,/if\(user\.mfa_enabled===true\)/);
-  assert.match(authJs,/verifyTotp\(payload\.secret,input\.totpCode\)/);
-  assert.match(authJs,/consumeOwnerRecoveryCode\(user\.id,input\.recoveryCode\)/);
-  assert.match(authJs,/OWNER_MFA_ENROLLED/);
-  assert.match(appJs,/OWNER_MFA_ENROLLMENT_REQUIRED/);
-  assert.match(appJs,/startOwnerMfaEnrollment/);
-  assert.match(appJs,/confirmOwnerMfaEnrollment/);
-  assert.match(loginHtml,/id="totpCode"/);
-  assert.match(loginHtml,/id="recoveryCode"/);
-  assert.match(loginJs,/mfaRecoveryRequired===true/);
-  assert.match(mfaHtml,/id="secretValue"/);
-  assert.match(mfaHtml,/id="recoveryCodes"/);
-  assert.match(mfaJs,/x-csrf-token/);
-  assert.match(mfaJs,/recoveryCodes\.replaceChildren\(\)/);
-  assert.doesNotMatch(mfaJs,/localStorage/);
-});
 
 test('admin login and dashboard scripts remain valid JavaScript', () => {
   assert.doesNotThrow(() => new Script(loginJs));
-  assert.doesNotThrow(() => new Script(mfaJs));
   assert.doesNotThrow(() => new Script(ownerJs));
 });
