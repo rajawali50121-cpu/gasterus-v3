@@ -184,19 +184,25 @@ export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopAc
 
 /**
  * Prevents a repricing cycle from moving any selection price beyond the
- * configured relative movement limit. Missing previous prices are ignored
- * only for genuinely new selections; callers must provide a complete set.
+ * configured relative movement limit. Existing markets must retain the exact
+ * same selection identity set; incomplete comparisons fail closed.
  */
 export function evaluateOddsMovement({ previousSelections, nextSelections, maxMovementBps }) {
   if (!Array.isArray(previousSelections) || !Array.isArray(nextSelections) ||
       !Number.isSafeInteger(maxMovementBps) || maxMovementBps < 1 || maxMovementBps > 5000) {
     fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
   }
-  const previous = new Map(previousSelections.map(row => [
-    String(row?.key || ""), Number(row?.oddsDecimal)
-  ]));
+  const previous = new Map();
+  for (const row of previousSelections) {
+    const key=String(row?.key||"");
+    if(!key||previous.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    previous.set(key,Number(row?.oddsDecimal));
+  }
+  const nextKeys=new Set();
   const movements = nextSelections.map(row => {
     const key = String(row?.key || "");
+    if(nextKeys.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    nextKeys.add(key);
     const before = previous.get(key);
     const after = Number(row?.oddsDecimal);
     if (!key || !Number.isFinite(after) || after <= 1) fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
