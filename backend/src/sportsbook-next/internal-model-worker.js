@@ -61,8 +61,10 @@ function isEligibleModelResult(result) {
   const soccer=payload?.soccer_v4||{};
   return result?.result_source==="sportradar-soccer-v4"&&
     result?.verified===true&&String(result?.event_status||"").toLowerCase()==="closed"&&
-    Number.isSafeInteger(Number(result?.home_score))&&Number(result.home_score)>=0&&
-    Number.isSafeInteger(Number(result?.away_score))&&Number(result.away_score)>=0&&
+    result?.home_score!==null&&result?.home_score!==undefined&&
+    result?.away_score!==null&&result?.away_score!==undefined&&
+    Number.isSafeInteger(Number(result.home_score))&&Number(result.home_score)>=0&&
+    Number.isSafeInteger(Number(result.away_score))&&Number(result.away_score)>=0&&
     String(soccer.score_period||"")==="NORMAL_TIME"&&
     String(soccer.validation_required||"false").toLowerCase()!=="true"&&
     String(soccer.decided_by_fed||"false").toLowerCase()!=="true"&&
