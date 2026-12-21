@@ -15,7 +15,7 @@ on:
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [master, railway-migration-fix-039, 'fix/**']
+    branches: [master, railway-migration-fix-039]
     paths:
       - "backend/**"
       - "frontend/**"
