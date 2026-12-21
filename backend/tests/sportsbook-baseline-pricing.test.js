@@ -4,7 +4,7 @@ import { buildBaselineMarkets, blendBaselineProbabilities } from "../src/sportsb
 
 const eventId = "sr:sport_event:12345";
 const marketKey = "regular-v1:102|1x2_half_time";
-const sourceUpdatedAt = "2026-12-20T10:00:00.000Z";
+const sourceUpdatedAt = "2026-12-20T10:00:50.000Z";
 
 function rowsForBook(bookId, odds = { home: 2.1, draw: 3.4, away: 3.8 }) {
   return Object.entries(odds).map(([outcome_type, odds_decimal]) => ({
@@ -44,6 +44,25 @@ test("incomplete bookmaker and stale baseline rows are not used", () => {
     now: Date.parse("2026-12-20T10:01:00.000Z")
   });
   assert.equal(baselines.has(eventId), false);
+});
+
+test("Regular v1 baseline expires at the 45-second source freshness boundary", () => {
+  const rows=rowsForBook("book-fresh");
+  const fresh=buildBaselineMarkets(rows,{
+    now:Date.parse("2026-12-20T10:01:34.000Z")
+  });
+  const stale=buildBaselineMarkets(rows,{
+    now:Date.parse("2026-12-20T10:01:36.000Z")
+  });
+  const bypass=buildBaselineMarkets(rows,{
+    now:Date.parse("2026-12-20T10:01:00.000Z"),
+    regularMaxAgeMs:78*60*60*1000
+  });
+  assert.equal(fresh.has(eventId),true);
+  assert.equal(stale.has(eventId),false);
+  assert.equal(bypass.has(eventId),false);
+  const [baseline]=fresh.get(eventId);
+  assert.equal(Date.parse(baseline.validUntil),Date.parse(sourceUpdatedAt)+45_000);
 });
 
 test("internal model blend is bounded and normalized against fair baseline", () => {
