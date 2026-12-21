@@ -270,9 +270,12 @@ export function evaluateAsianMarketForecasts(forecasts){
     fullWins:0,halfWins:0,halfLosses:0,fullLosses:0};
   for(const forecast of forecasts){
     const {marketCode,lineValue,homeScore,awayScore,selections}=forecast||{};
-    if(!["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"].includes(marketCode)||
-       !Number.isInteger(homeScore)||!Number.isInteger(awayScore)||homeScore<0||awayScore<0||
-       !Array.isArray(selections)||selections.length!==2){
+    const expectedSelections=marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"
+      ?["HOME_HANDICAP","AWAY_HANDICAP"]
+      :marketCode==="SOCCER_TOTALS_2WAY"?["OVER","UNDER"]:null;
+    if(!expectedSelections||!Number.isInteger(homeScore)||!Number.isInteger(awayScore)||
+       homeScore<0||awayScore<0||!Array.isArray(selections)||selections.length!==2||
+       selections.some((item,index)=>item?.selectionCode!==expectedSelections[index])){
       throw new TypeError("INTERNAL_ASIAN_EVALUATION_ROW_INVALID");
     }
     const parts=splitQuarterLine(Number(lineValue));
