@@ -1,12 +1,19 @@
 import pg from "pg";
-import { shouldUsePostgresSsl, normalizeSupabasePgConnectionString } from "../src/postgres-ssl.js";
+import { shouldUsePostgresSsl, normalizeSupabasePgConnectionString, resolveSupabasePgSslOptions } from "../src/postgres-ssl.js";
 
 const { Pool } = pg;
 const rawConnectionString = String(process.env.DATABASE_URL || "").trim();
 if (!rawConnectionString) throw new Error("DATABASE_URL is required for sportsbook migration verification");
 const connectionString = normalizeSupabasePgConnectionString(rawConnectionString);
 const databaseProvider = String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase();
-const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10_000, ...(databaseProvider === "supabase" ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }) });
+const pool = new Pool({
+  connectionString,
+  max: 1,
+  connectionTimeoutMillis: 10_000,
+  ssl: databaseProvider === "supabase"
+    ? resolveSupabasePgSslOptions()
+    : (shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined)
+});
 const requiredMigrations = [
   "045_sportsbook_v2_result_receipt_times.sql",
   "046_sportsbook_v2_bet_acceptance.sql",
@@ -34,7 +41,9 @@ const requiredMigrations = [
   "067_sportsbook_internal_exposure_release.sql",
   "068_supabase_primary_disable_history_outbox.sql",
   "069_supabase_primary_lockdown_public_schema.sql",
-  "070_sportsbook_settlement_contra_entries.sql"
+  "070_sportsbook_settlement_contra_entries.sql",
+  "071_supabase_sportsbook_reinstatements_rls.sql",
+  "072_supabase_function_search_path_hardening.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
