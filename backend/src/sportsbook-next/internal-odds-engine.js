@@ -180,3 +180,50 @@ export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopAc
   if (!Number.isFinite(expiry) || expiry <= now) fail("INTERNAL_ODDS_EXPIRED");
   return true;
 }
+
+
+/**
+ * Prevents a repricing cycle from moving any selection price beyond the
+ * configured relative movement limit. Existing markets must retain the exact
+ * same selection identity set; incomplete comparisons fail closed.
+ */
+export function evaluateOddsMovement({ previousSelections, nextSelections, maxMovementBps }) {
+  if (!Array.isArray(previousSelections) || !Array.isArray(nextSelections) ||
+      !Number.isSafeInteger(maxMovementBps) || maxMovementBps < 1 || maxMovementBps > 5000) {
+    fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+  }
+  const previous = new Map();
+  for (const row of previousSelections) {
+    const key=String(row?.key||"");
+    if(!key||previous.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    previous.set(key,String(row?.oddsDecimal??""));
+  }
+  const nextKeys=new Set();
+  const movements = nextSelections.map(row => {
+    const key = String(row?.key || "");
+    if(!key||nextKeys.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    nextKeys.add(key);
+    const before = previous.get(key);
+    const after = String(row?.oddsDecimal??"");
+    let beforeMicros,afterMicros;
+    try{
+      afterMicros=decimalOddsToMicros(after);
+      if(before!==undefined)beforeMicros=decimalOddsToMicros(before);
+    }catch{
+      fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    }
+    if (before === undefined) return { key, previousOdds: null, nextOdds: Number(after), movementBps: null, withinLimit: true };
+    const difference=afterMicros>=beforeMicros?afterMicros-beforeMicros:beforeMicros-afterMicros;
+    const movementBps=Number((difference*10_000n+beforeMicros-1n)/beforeMicros);
+    return { key, previousOdds: Number(before), nextOdds: Number(after), movementBps, withinLimit: movementBps <= maxMovementBps };
+  });
+  if (previous.size !== nextSelections.length || movements.some(row => !previous.has(row.key))) {
+    fail("INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH");
+  }
+  return {
+    allowed: movements.every(row => row.withinLimit),
+    maxMovementBps,
+    largestMovementBps: movements.reduce((max, row) => Math.max(max, row.movementBps || 0), 0),
+    movements
+  };
+}
