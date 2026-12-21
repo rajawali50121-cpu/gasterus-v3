@@ -87,7 +87,7 @@ function renderMarkets(){
 }
 function renderMonitoring(data){
  const summary=data?.summary||{},liability=data?.marketLiability||{};
- const money=value=>'Rp '+Number(value||0).toLocaleString('id-ID');
+ const money=value=>{try{return 'Rp '+BigInt(value||0).toLocaleString('id-ID');}catch{return 'Rp —';}};
  $('monitorSummary').innerHTML=[
   ['Total tiket',summary.total_tickets||0],
   ['Tiket OPEN',summary.open_tickets||0],
@@ -99,7 +99,7 @@ function renderMonitoring(data){
  ].map(([label,value])=>'<div class="fixture"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('');
  const rows=Array.isArray(data?.tickets)?data.tickets:[];
  $('ticketRows').innerHTML=rows.map(ticket=>{
-  const legs=(ticket.legs||[]).map(leg=>[leg.event,leg.market,leg.periodCode,leg.lineValue,leg.selection,leg.acceptedOdds].filter(Boolean).join(' · ')).join('<br>');
+  const legs=(ticket.legs||[]).map(leg=>[leg.event,leg.market,leg.periodCode,leg.lineValue,leg.selection,leg.acceptedOdds].filter(Boolean).join(' · ')).join(' / ');
   return '<tr><td>'+esc(date(ticket.accepted_at))+'</td><td>'+esc(ticket.username)+'</td><td>'+esc(ticket.invoice)+'</td><td>'+esc(money(ticket.stake))+'</td><td>'+esc(money(ticket.potential_payout))+'</td><td>'+esc(ticket.status)+'</td><td>'+esc(legs||'—')+'</td></tr>';
  }).join('')||'<tr><td colspan="7">Belum ada tiket sportsbook.</td></tr>';
 }
