@@ -1,5 +1,8 @@
 # GASTERUS V3 Go-Live Acceptance Report
 
+> **HISTORICAL SNAPSHOT — NOT THE CURRENT RELEASE STATUS.** This report records the earlier PR #211 audit at head `19b914d6d41a8d4a9437cf19c84e49b824162b0f`. PR #211 was subsequently merged on 2026-12-20. Keep the evidence below for audit history, but do not use its PR state, commit, CI, working-tree, or deployment statements as current facts. Current stabilization evidence is tracked in PR #213 and the follow-up readiness fix PR #214. Production remains NO-GO until the latest release gates are independently proven.
+
+
 Status format: `PASS`, `FAIL`, `BLOCKED`, `BELUM TERBUKTI`, or `SUDAH DIPERIKSA`.
 
 ## 1. Repository and release
