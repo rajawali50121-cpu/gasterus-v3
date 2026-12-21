@@ -71,3 +71,26 @@ test("QRIS webhook accepts exact IDR integers and rejects rounded fractional amo
     code:"QRIS_NOTIFY_INVALID"
   });
 });
+
+
+test("an already-approved wallet request prevents a stale WAITING QRIS order from expiring",async()=>{
+  let reads=0,updates=0;
+  const credited={...waiting,status:"WAITING",w_status:"APPROVED",paid_at:null};
+  const queryFn=async sql=>{
+    if(sql.startsWith("SELECT o.*")){
+      reads++;
+      return {rows:[credited],rowCount:1};
+    }
+    if(sql.startsWith("UPDATE qris_deposit_orders")){
+      updates++;
+      assert.match(sql,/w\.status<>'APPROVED'/);
+      return {rows:[],rowCount:0};
+    }
+    throw new Error("Unexpected query: "+sql);
+  };
+  const result=await getQrisOrderStatus({session,orderId,queryFn,now});
+  assert.equal(updates,1);
+  assert.equal(reads,2);
+  assert.equal(result.status,"PAID");
+  assert.equal(result.balanceCredited,true);
+});
