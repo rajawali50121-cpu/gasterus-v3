@@ -42,3 +42,15 @@ export async function getQrisOrderStatus({session,orderId,queryFn,now=new Date()
     paidAt:row.paid_at||null
   };
 }
+export async function markLinkedQrisOrderPaid(client,walletRequestId) {
+  if(!client||typeof client.query!=="function"||!walletRequestId) {
+    throw new TypeError("QRIS_MANUAL_SETTLEMENT_INPUT_INVALID");
+  }
+  return client.query(
+    "UPDATE qris_deposit_orders SET status='PAID',"+ 
+    "paid_at=COALESCE(paid_at,now()),settled_at=COALESCE(settled_at,now()),updated_at=now() "+
+    "WHERE wallet_request_id=$1 AND status<>'PAID'",
+    [walletRequestId]
+  );
+}
+
