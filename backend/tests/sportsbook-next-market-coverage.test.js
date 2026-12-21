@@ -7,7 +7,6 @@ const requirements=[
   ["FT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
   ["HT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
   ["FT","SOCCER_ASIAN_HANDICAP_2WAY","-0.25",["home_handicap","away_handicap"]],
-  ["FT","SOCCER_TOTALS_2WAY","2.5",["over","under"]],
   ["FT","SOCCER_TOTALS_2WAY","2.5",["over","under"]]
 ];
 
