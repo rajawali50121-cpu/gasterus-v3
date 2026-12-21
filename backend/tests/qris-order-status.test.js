@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getQrisOrderStatus } from "../src/qris-order-status.js";
+
+const session={userId:"member-1"};
+const orderId="qris-order-1";
+const now=new Date("2026-12-21T12:00:00.000Z");
+const waiting={
+  id:orderId,status:"WAITING",w_status:"PENDING",settle_mode:"AUTO",amount:"50000",
+  expires_at:"2026-12-20T12:00:00.000Z",paid_at:null
+};
+
+test("QRIS status re-reads wallet and order after a concurrent webhook wins expiry race", async()=>{
+  let reads=0;
+  const queryFn=async sql=>{
+    if(sql.startsWith("SELECT o.*")){
+      reads++;
+      return {rows:[reads===1?waiting:{...waiting,status:"PAID",w_status:"APPROVED",paid_at:"2026-12-21T11:59:59.000Z"}],rowCount:1};
+    }
+    if(sql.startsWith("UPDATE qris_deposit_orders"))return {rows:[],rowCount:0};
+    throw new Error("Unexpected query: "+sql);
+  };
+  const result=await getQrisOrderStatus({session,orderId,queryFn,now});
+  assert.equal(reads,2);
+  assert.equal(result.status,"PAID");
+  assert.equal(result.balanceCredited,true);
+  assert.equal(result.paidAt,"2026-12-21T11:59:59.000Z");
+});
+
+test("QRIS status returns EXPIRED only when its conditional update succeeds", async()=>{
+  const queryFn=async sql=>{
+    if(sql.startsWith("SELECT o.*"))return {rows:[waiting],rowCount:1};
+    if(sql.startsWith("UPDATE qris_deposit_orders"))return {rows:[{status:"EXPIRED",paid_at:null}],rowCount:1};
+    throw new Error("Unexpected query: "+sql);
+  };
+  const result=await getQrisOrderStatus({session,orderId,queryFn,now});
+  assert.equal(result.status,"EXPIRED");
+  assert.equal(result.balanceCredited,false);
+});
+
+test("QRIS status does not mutate an order before its expiry", async()=>{
+  let calls=0;
+  const queryFn=async()=>{calls++;return {rows:[{...waiting,expires_at:"2026-12-22T12:00:00.000Z"}],rowCount:1};};
+  const result=await getQrisOrderStatus({session,orderId,queryFn,now});
+  assert.equal(calls,1);
+  assert.equal(result.status,"WAITING");
+  assert.equal(result.balanceCredited,false);
+});
