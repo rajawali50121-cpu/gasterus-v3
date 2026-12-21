@@ -83,7 +83,7 @@ export async function postTransfer(client,{memberId,systemCode,memberDelta,type,
     requireSafeLedgerInteger(memberAfter,'saldo member setelah transaksi');
     requireSafeLedgerInteger(systemAfter,'saldo akun sistem setelah transaksi');
     assert(memberAfter>=0n,409,'Saldo tidak mencukupi.','INSUFFICIENT_BALANCE');
-    if(requireSystemAvailable)assert(systemAfter>=0n,409,'Saldo akun sistem tidak mencukupi.','SYSTEM_ACCOUNT_INSUFFICIENT');
+    if(systemCode===SYSTEM_ACCOUNTS.WITHDRAW_HOLD&&memberDelta>0){assert(systemAfter>=0n,409,'Dana withdrawal yang ditahan tidak mencukupi.','WITHDRAW_HOLD_INSUFFICIENT');}else if(requireSystemAvailable){assert(systemAfter>=0n,409,'Saldo akun sistem tidak mencukupi.','SYSTEM_ACCOUNT_INSUFFICIENT');}
     const transactionId=randomUUID();
     const inserted=await client.query(`INSERT INTO ledger_transactions(id,transaction_type,reference_type,reference_id,idempotency_key,metadata,created_by)
         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT DO NOTHING RETURNING id`,[transactionId,type,referenceType,String(referenceId),idempotencyKey,JSON.stringify(metadata),actorId]);
