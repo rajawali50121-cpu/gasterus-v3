@@ -196,9 +196,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(internalMarket.selections.length,3);
     assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
 
-    // The model cleanup must preserve the six dynamic FT/HT market identities.
-    // In particular, it must not replace dynamic AH/total lines with hardcoded
-    // -0.5 and 2.5 defaults.
+    // Cleanup preserves the four supported identities: FT 1X2/AH/O-U and HT 1X2.
+    // Legacy HT AH/O-U rows are seeded directly to prove the cleanup closes them.
     const cleanupEventId=`sr:sport_event:${Date.now()}9004`;
     const cleanupScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
     eventIds.push(cleanupEventId);
@@ -224,15 +223,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         {selectionCode:"HOME_HANDICAP",fairProbability:0.5},
         {selectionCode:"AWAY_HANDICAP",fairProbability:0.5}
       ]},
-      {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"HT",lineValue:0,selections:[
-        {selectionCode:"HOME_HANDICAP",fairProbability:0.5},
-        {selectionCode:"AWAY_HANDICAP",fairProbability:0.5}
-      ]},
       {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.75,selections:[
-        {selectionCode:"OVER",fairProbability:0.5},
-        {selectionCode:"UNDER",fairProbability:0.5}
-      ]},
-      {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"HT",lineValue:1,selections:[
         {selectionCode:"OVER",fairProbability:0.5},
         {selectionCode:"UNDER",fairProbability:0.5}
       ]}
@@ -266,10 +257,34 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         }
       });
     }
+    for(const market of [
+      {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"HT",lineValue:0,
+       selections:[["HOME_HANDICAP",0],["AWAY_HANDICAP",0]]},
+      {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"HT",lineValue:1,
+       selections:[["OVER",1],["UNDER",1]]}
+    ]){
+      const legacyMarketId=randomUUID();
+      await pool.query(
+        `INSERT INTO sportsbook_internal_markets(
+          id,provider_event_id,market_code,period_code,line_value,margin_bps,
+          status,odds_origin,odds_expires_at
+        ) VALUES($1,$2,$3,$4,$5,500,'ACTIVE','MODEL',now()+interval '5 minutes')`,
+        [legacyMarketId,cleanupEventId,market.marketCode,market.periodCode,market.lineValue]
+      );
+      for(const [selectionCode,selectionLine] of market.selections){
+        await pool.query(
+          `INSERT INTO sportsbook_internal_selections(
+            id,market_id,selection_code,fair_probability,odds_decimal,
+            adjusted_probability,status,version,line_value,updated_at
+          ) VALUES($1,$2,$3,0.5,2.0,0.5,'ACTIVE',1,$4,now())`,
+          [randomUUID(),legacyMarketId,selectionCode,selectionLine]
+        );
+      }
+    }
     const cleanupResult=await suspendStaleModelMarkets(query,cleanupTasks);
-    assert.equal(cleanupResult.expectedMainMarkets,6);
-    assert.equal(cleanupResult.suspendedMarkets,2,JSON.stringify(cleanupResult));
-    assert.equal(cleanupResult.suspendedSelections,4,JSON.stringify(cleanupResult));
+    assert.equal(cleanupResult.expectedMainMarkets,4);
+    assert.equal(cleanupResult.suspendedMarkets,4,JSON.stringify(cleanupResult));
+    assert.equal(cleanupResult.suspendedSelections,8,JSON.stringify(cleanupResult));
     const cleanupRows=await pool.query(
       `SELECT market_code,period_code,line_value::text AS line_value,status
        FROM sportsbook_internal_markets WHERE provider_event_id=$1 AND odds_origin='MODEL'`,
@@ -284,6 +299,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     }
     assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_ASIAN_HANDICAP_2WAY"&&Number(item.line_value)===-0.5)?.status,"SUSPENDED");
     assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_TOTALS_2WAY"&&Number(item.line_value)===2.5)?.status,"SUSPENDED");
+    assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_ASIAN_HANDICAP_2WAY"&&item.period_code==="HT")?.status,"SUSPENDED");
+    assert.equal(cleanupRows.rows.find(item=>item.market_code==="SOCCER_TOTALS_2WAY"&&item.period_code==="HT")?.status,"SUSPENDED");
 
     const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
     const expectedInternalPayout = Math.floor(10_000 * Number(homeSelection.oddsDecimal));
