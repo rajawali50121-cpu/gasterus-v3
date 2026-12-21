@@ -123,6 +123,9 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
     `,[snapshotFixture,"0".repeat(64)]);
     assert.equal(insertedSnapshot.rowCount,1);
 
+    // Savepoints require an explicit transaction; keep both immutable-trigger
+    // probes isolated so the expected SQLSTATE does not abort the test session.
+    await client.query("BEGIN");
     await client.query("SAVEPOINT snapshot_update_guard");
     let updateGuardError=null;
     try {
@@ -154,6 +157,7 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
       [insertedSnapshot.rows[0].id]
     );
     assert.equal(snapshotStillExists.rowCount,1);
+    await client.query("COMMIT");
 
     const triggersAfter = await client.query(
       "SELECT count(*)::int AS count FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[])",
