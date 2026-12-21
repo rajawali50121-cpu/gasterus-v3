@@ -6,7 +6,7 @@ import { isExpectedPrematchTransition, sanitizeErrorMessage } from "./internal-m
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
 import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
-import { calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
@@ -196,6 +196,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   let skipped=0,unpriceable=0,failed=0,eventStateChanged=0;
   let predictionSnapshotsInserted=0,predictionSnapshotsExisting=0;
   let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
+  let coldStartMarketsSkipped=0,uncalibratedHtMarketsSkipped=0;
   let adaptiveBlendMarkets=0,adaptiveBlendBpsTotal=0;
   const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
   const baselineByEvent=await loadRegularV1Baseline(
@@ -248,12 +249,26 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     }
     for(const market of mainMarkets){
       const baseline=baselineForMarket(market);
-      let selections=market.selections;
-      const effectiveModelBlendBps=baseline?calculateAdaptiveModelBlendBps({
-        baseBlendBps:baselineModelBlendBps,
+      if(!baseline)baselineMissing++;
+      const publishable=shouldPublishInternalSoccerMarket({
+        periodCode:market.periodCode,
+        hasBaseline:Boolean(baseline),
         homeMatches:ratings.homeMatches,
         awayMatches:ratings.awayMatches
-      }):0;
+      });
+      if(!publishable){
+        if(market.periodCode==="HT")uncalibratedHtMarketsSkipped++;
+        else coldStartMarketsSkipped++;
+        continue;
+      }
+      let selections=market.selections;
+      const effectiveModelBlendBps=baseline&&market.periodCode==="FT"
+        ?calculateAdaptiveModelBlendBps({
+          baseBlendBps:baselineModelBlendBps,
+          homeMatches:ratings.homeMatches,
+          awayMatches:ratings.awayMatches
+        })
+        :0;
       if(baseline){
         selections=blendBaselineProbabilities({
           baselineSelections:baseline.selections,
@@ -266,8 +281,6 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         baselineApplied++;
         adaptiveBlendMarkets++;
         adaptiveBlendBpsTotal+=effectiveModelBlendBps;
-      }else{
-        baselineMissing++;
       }
       const pricingEvidence=baseline?{
         source:baseline.source,
@@ -284,11 +297,13 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const forecasts={};
     for(const market of mainMarkets){
       const baseline=baselineForMarket(market);
-      const effectiveBlend=baseline?calculateAdaptiveModelBlendBps({
-        baseBlendBps:baselineModelBlendBps,
-        homeMatches:ratings.homeMatches,
-        awayMatches:ratings.awayMatches
-      }):0;
+      const effectiveBlend=baseline&&market.periodCode==="FT"
+        ?calculateAdaptiveModelBlendBps({
+          baseBlendBps:baselineModelBlendBps,
+          homeMatches:ratings.homeMatches,
+          awayMatches:ratings.awayMatches
+        })
+        :0;
       const selections=baseline
         ?blendBaselineProbabilities({
           baselineSelections:baseline.selections,
@@ -296,12 +311,22 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
           modelBlendBps:effectiveBlend
         }).map(item=>({selectionCode:item.selectionCode,fairProbability:item.fairProbability}))
         :market.selections;
+      const publishable=shouldPublishInternalSoccerMarket({
+        periodCode:market.periodCode,
+        hasBaseline:Boolean(baseline),
+        homeMatches:ratings.homeMatches,
+        awayMatches:ratings.awayMatches
+      });
       const key=[market.periodCode,market.marketCode,market.lineValue==null?"none":String(market.lineValue)].join(":");
       forecasts[key]={
         periodCode:market.periodCode,
         marketCode:market.marketCode,
         lineValue:market.lineValue??null,
-        forecastMethod:market.periodCode==="HT"?"FT_SCALE_0.45_UNCALIBRATED":"INTERNAL_ELO_POISSON",
+        forecastMethod:market.periodCode==="HT"
+          ?(baseline?"REGULAR_V1_HT_BASELINE_ONLY":"FT_SCALE_0.45_UNCALIBRATED_SHADOW")
+          :(baseline?(effectiveBlend===0?"REGULAR_V1_BASELINE_ONLY":"REGULAR_V1_INTERNAL_BLEND"):"INTERNAL_ELO_POISSON"),
+        publicationStatus:publishable?"PUBLISHABLE":market.periodCode==="HT"
+          ?"SHADOW_ONLY_UNCALIBRATED_HT":"SHADOW_ONLY_COLD_START",
         pricingEvidence:baseline?{
           source:baseline.source,
           sourceUpdatedAt:baseline.sourceUpdatedAt,
@@ -433,6 +458,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     marketPreparationDurationMs,databasePublishDurationMs,
     durationMs:Date.now()-publishStartedAt,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
+    coldStartMarketsSkipped,uncalibratedHtMarketsSkipped,
     predictionSnapshotsInserted,predictionSnapshotsExisting,
     adaptiveBlendMarkets,adaptiveBlendBpsAverage:adaptiveBlendMarkets?Math.round(adaptiveBlendBpsTotal/adaptiveBlendMarkets):0,
     expectedMainMarkets,
@@ -544,7 +570,9 @@ async function main(){
     intervalSeconds:intervalMs/1000,
     marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
     oddsExpirySeconds:safeInt("SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900),
-    providerBaselineRequired:false
+    providerBaselineRequired:false,
+    marketPublicationPolicy:"REGULAR_V1_BASELINE_OR_BOTH_TEAMS_3_PLUS_MATCHES",
+    htModelPolicy:"REGULAR_V1_BASELINE_ONLY_UNTIL_INDEPENDENT_CALIBRATION"
   });
   while(!stopping){
     let nextDelayMs=intervalMs;
