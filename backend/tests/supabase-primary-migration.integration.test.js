@@ -138,7 +138,7 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
       await client.query("ROLLBACK TO SAVEPOINT snapshot_update_guard");
     }
     assert.equal(updateGuardError?.code,"55000");
-    assert.match(updateGuardError?.message||"","INTERNAL_PREDICTION_SNAPSHOT_IMMUTABLE");
+    assert.match(updateGuardError?.message||"",/INTERNAL_PREDICTION_SNAPSHOT_IMMUTABLE/);
 
     await client.query("SAVEPOINT snapshot_delete_guard");
     let deleteGuardError=null;
@@ -152,6 +152,7 @@ test("Supabase-primary migrations lock down public access and enable RLS for set
       await client.query("ROLLBACK TO SAVEPOINT snapshot_delete_guard");
     }
     assert.equal(deleteGuardError?.code,"55000");
+    assert.match(deleteGuardError?.message||"",/INTERNAL_PREDICTION_SNAPSHOT_IMMUTABLE/);
     const snapshotStillExists=await client.query(
       "SELECT 1 FROM public.sportsbook_internal_prediction_snapshots WHERE id=$1",
       [insertedSnapshot.rows[0].id]
