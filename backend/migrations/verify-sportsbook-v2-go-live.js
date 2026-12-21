@@ -34,7 +34,8 @@ const requiredMigrations = [
   "067_sportsbook_internal_exposure_release.sql",
   "068_supabase_primary_disable_history_outbox.sql",
   "069_supabase_primary_lockdown_public_schema.sql",
-  "070_sportsbook_settlement_contra_entries.sql"
+  "070_sportsbook_settlement_contra_entries.sql",
+  "071_supabase_sportsbook_reinstatements_rls.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
