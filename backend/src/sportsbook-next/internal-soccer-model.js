@@ -196,3 +196,62 @@ export function updateEloRatings({homeRating,awayRating,homeScore,awayScore,kFac
   const change=kFactor*marginMultiplier*(actualHome-expectedHome);
   return {homeRating:Number((homeRating+change).toFixed(4)),awayRating:Number((awayRating-change).toFixed(4)),expectedHome,change};
 }
+
+
+/**
+ * Scores pre-match categorical forecasts against verified outcomes.
+ * Brier is the multiclass sum of squared probability errors per fixture.
+ * Calibration bins are one-vs-rest and must be interpreted with their counts.
+ */
+export function evaluateCategoricalForecasts(forecasts,{classes=["HOME","DRAW","AWAY"],binCount=10}={}){
+  if(!Array.isArray(forecasts)||!forecasts.length||!Array.isArray(classes)||
+     classes.length<2||new Set(classes).size!==classes.length||
+     !Number.isSafeInteger(binCount)||binCount<2||binCount>20){
+    throw new TypeError("INTERNAL_FORECAST_EVALUATION_INPUT_INVALID");
+  }
+  const totals=Object.fromEntries(classes.map(key=>[key,{count:0,predicted:0,observed:0,bins:Array.from({length:binCount},()=>({count:0,predicted:0,observed:0}))}]));
+  let brier=0,logLoss=0,correct=0;
+  for(const forecast of forecasts){
+    const probabilities=forecast?.probabilities;
+    const actual=String(forecast?.actual||"").toUpperCase();
+    if(!probabilities||typeof probabilities!=="object"||!classes.includes(actual)){
+      throw new TypeError("INTERNAL_FORECAST_EVALUATION_ROW_INVALID");
+    }
+    const values=classes.map(key=>Number(probabilities[key]));
+    const sum=values.reduce((a,b)=>a+b,0);
+    if(values.some(value=>!Number.isFinite(value)||value<=0||value>=1)||
+       Math.abs(sum-1)>1e-6){
+      throw new TypeError("INTERNAL_FORECAST_EVALUATION_PROBABILITY_INVALID");
+    }
+    const predictedClass=classes[values.indexOf(Math.max(...values))];
+    if(predictedClass===actual)correct++;
+    for(let i=0;i<classes.length;i++){
+      const key=classes[i],probability=values[i],observed=key===actual?1:0;
+      brier+=(probability-observed)**2;
+      const bucket=Math.min(binCount-1,Math.floor(probability*binCount));
+      const target=totals[key],bin=target.bins[bucket];
+      target.count++;target.predicted+=probability;target.observed+=observed;
+      bin.count++;bin.predicted+=probability;bin.observed+=observed;
+    }
+    logLoss-=Math.log(Math.max(1e-12,values[classes.indexOf(actual)]));
+  }
+  const count=forecasts.length;
+  const calibration=Object.fromEntries(classes.map(key=>{
+    const item=totals[key];
+    return [key,{
+      count:item.count,
+      meanPredicted:item.predicted/count,
+      observedRate:item.observed/count,
+      bins:item.bins.filter(bin=>bin.count>0).map(bin=>({
+        count:bin.count,meanPredicted:bin.predicted/bin.count,observedRate:bin.observed/bin.count
+      }))
+    }];
+  }));
+  return {
+    count,
+    multiclassBrier:brier/count,
+    logLoss:logLoss/count,
+    accuracy:correct/count,
+    calibration
+  };
+}
