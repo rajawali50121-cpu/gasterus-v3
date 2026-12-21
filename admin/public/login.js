@@ -1,5 +1,5 @@
 'use strict';
-const form=document.getElementById('loginForm'),username=document.getElementById('username'),password=document.getElementById('password'),totpCode=document.getElementById('totpCode'),recoveryCode=document.getElementById('recoveryCode'),button=document.getElementById('loginButton'),message=document.getElementById('loginMessage'),existingSession=document.getElementById('existingSession');
+const form=document.getElementById('loginForm'),username=document.getElementById('username'),password=document.getElementById('password'),button=document.getElementById('loginButton'),message=document.getElementById('loginMessage'),existingSession=document.getElementById('existingSession');
 const OWNER_API='/admin-api/owner';
 let navigating=false;
 
@@ -34,14 +34,12 @@ form.addEventListener('submit',async event=>{
       credentials:'same-origin',
       cache:'no-store',
       headers:{'content-type':'application/json',accept:'application/json'},
-      body:JSON.stringify({username:username.value.trim(),password:password.value,totpCode:totpCode.value.trim(),recoveryCode:recoveryCode.value.trim()}),
+      body:JSON.stringify({username:username.value.trim(),password:password.value}),
       signal:AbortSignal.timeout(15000)
     });
     const payload=await response.json().catch(()=>null);
     if(!response.ok)throw new Error(payload?.error?.message||'Login gagal.');
     if(!payload?.data?.user?.roles?.includes('OWNER'))throw new Error('Akun tidak memiliki akses OWNER.');
-    if(payload?.data?.csrfToken)sessionStorage.setItem('ownerCsrfToken',payload.data.csrfToken);
-    if(payload.data.user.mfaEnabled!==true||payload.data.user.mfaRecoveryRequired===true){password.value='';location.assign('mfa-enroll.html');return;}
 
     const session=await readOwnerSession();
     if(!session)throw new Error('Login diterima, tetapi sesi OWNER tidak terbaca. Status HTTP /me tidak mengonfirmasi sesi. Periksa kembali koneksi admin.');
