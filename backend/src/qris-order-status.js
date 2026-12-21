@@ -1,0 +1,44 @@
+import { assert } from "./errors.js";
+
+export async function getQrisOrderStatus({session,orderId,queryFn,now=new Date()}={}) {
+  if(!session?.userId||typeof queryFn!=="function"||!orderId) {
+    throw new TypeError("QRIS_STATUS_INPUT_INVALID");
+  }
+  const {rows}=await queryFn(
+    "SELECT o.*,w.status AS w_status FROM qris_deposit_orders o "+
+    "JOIN wallet_requests w ON w.id=o.wallet_request_id "+
+    "WHERE o.id=$1 AND o.member_id=$2",
+    [orderId,session.userId]
+  );
+  let row=rows[0];
+  assert(row,404,"Transaksi QRIS tidak ditemukan.","QRIS_ORDER_NOT_FOUND");
+  if(row.status==="WAITING"&&new Date(row.expires_at)<now){
+    const expired=await queryFn(
+      "UPDATE qris_deposit_orders SET status='EXPIRED',updated_at=now() "+
+      "WHERE id=$1 AND status='WAITING' RETURNING status,paid_at",
+      [orderId]
+    );
+    if(expired.rowCount>0){
+      row={...row,...expired.rows[0]};
+    }else{
+      // A concurrent webhook may have settled the order after the first read.
+      // Re-read both order and wallet state instead of returning a false EXPIRED.
+      const latest=await queryFn(
+        "SELECT o.*,w.status AS w_status FROM qris_deposit_orders o "+
+        "JOIN wallet_requests w ON w.id=o.wallet_request_id "+
+        "WHERE o.id=$1 AND o.member_id=$2",
+        [orderId,session.userId]
+      );
+      row=latest.rows[0]||row;
+    }
+  }
+  const credited=row.w_status==="APPROVED";
+  return {
+    orderId:row.id,
+    status:credited?"PAID":row.status,
+    settleMode:row.settle_mode,
+    amount:Number(row.amount),
+    balanceCredited:credited,
+    paidAt:row.paid_at||null
+  };
+}
