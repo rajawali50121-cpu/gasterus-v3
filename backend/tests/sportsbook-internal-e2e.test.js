@@ -24,6 +24,14 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /SPORTSBOOK_PRICE_CHANGED/);
   assert.match(service, /FOR UPDATE OF e,s/);
   assert.match(service, /SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED/);
+  assert.match(service, /INTERNAL_HT_MARKET_NOT_CALIBRATED/);
+  const snapshotReader = service.slice(
+    service.indexOf("export async function readInternalSportsbookSnapshot"),
+    service.indexOf("export async function listInternalSportsbookFixtures")
+  );
+  assert.ok(snapshotReader.includes("AND NOT (m.period_code='HT'"));
+  const ticketAcceptanceSource = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
+  assert.ok(ticketAcceptanceSource.includes('row.period_code!=="HT"||row.market_code==="SOCCER_1X2_3WAY"'));
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
   const ticketAcceptance = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
@@ -227,7 +235,7 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
+test("internal pricing publishes FT 1X2/AH/O-U and HT 1X2 only, while rotating bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   const cleanup = await read("../src/sportsbook-next/market-cleanup.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
@@ -265,11 +273,12 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(!cleanup.includes("line_value=2.5"));
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
   const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
-  assert.equal(markets.length, 6);
+  assert.equal(markets.length, 4);
   assert.deepEqual(new Set(markets.map(m => m.periodCode)), new Set(["FT","HT"]));
-  for (const period of ["FT","HT"]) {
-    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_1X2_3WAY"));
-    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_TOTALS_2WAY"));
-    assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
+  for (const marketCode of ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]) {
+    assert.ok(markets.some(m => m.periodCode === "FT" && m.marketCode === marketCode));
   }
+  assert.ok(markets.some(m => m.periodCode === "HT" && m.marketCode === "SOCCER_1X2_3WAY"));
+  assert.ok(!markets.some(m => m.periodCode === "HT" &&
+    ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(m.marketCode)));
 });
