@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { requireCsrf } from '../src/auth.js';
 import { betnexMockGames, betnexMockProviders, BETNEX_MOCK_HTML, BETNEX_MOCK_CLIENT_JS, createBetnexMockLaunchToken, verifyBetnexMockLaunchToken } from '../src/betnex-mock-simulator.js';
 test('Betnex mock provider and game catalog are deterministic and isolated', () => {
   assert.deepEqual(betnexMockProviders().map(item => item.code), ['SPRIBE','PGSOFT','PRAGMATIC','EVOLUTION']);
@@ -55,8 +56,11 @@ test('mock POST launch and callback require CSRF before any launch or wallet pro
   // rejects before the wallet processor can be invoked or mutate its balance.
   let balance = 2000;
   let walletCalls = 0;
-  const missingToken = () => { throw new Error('CSRF_INVALID'); };
-  assert.throws(() => missingToken(), /CSRF_INVALID/);
+  const processWallet = () => { walletCalls += 1; balance -= 100; };
+  assert.throws(() => {
+    requireCsrf({ headers: {} }, { csrf: 'expected-session-csrf' });
+    processWallet();
+  }, error => error?.code === 'CSRF_INVALID');
   assert.equal(walletCalls, 0);
   assert.equal(balance, 2000);
 });
