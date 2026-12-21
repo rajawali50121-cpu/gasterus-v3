@@ -307,15 +307,22 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     }
     const snapshot=await query(`
       INSERT INTO sportsbook_internal_prediction_snapshots(
-        provider_event_id,model_version,competition_id,home_team_id,away_team_id,
+        provider_event_id,model_version,forecast_hash,competition_id,home_team_id,away_team_id,
         kickoff_at,expected_home_goals,expected_away_goals,
         home_elo_before,away_elo_before,home_matches_before,away_matches_before,forecasts
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
-      ON CONFLICT(provider_event_id,model_version) DO NOTHING
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
+      ON CONFLICT(provider_event_id,model_version,forecast_hash) DO NOTHING
       RETURNING id
     `,[
-      event.provider_event_id,MODEL_VERSION,event.competition_id||null,
-      pair.home.id,pair.away.id,event.scheduled_at,
+      event.provider_event_id,MODEL_VERSION,
+      createHash("sha256").update(JSON.stringify({
+        forecasts,
+        expectedHomeGoals:model.expectedHomeGoals,
+        expectedAwayGoals:model.expectedAwayGoals,
+        homeElo:ratings.homeRating,awayElo:ratings.awayRating,
+        homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
+      })).digest("hex"),
+      event.competition_id||null,pair.home.id,pair.away.id,event.scheduled_at,
       model.expectedHomeGoals,model.expectedAwayGoals,
       ratings.homeRating,ratings.awayRating,ratings.homeMatches,ratings.awayMatches,
       JSON.stringify(forecasts)
