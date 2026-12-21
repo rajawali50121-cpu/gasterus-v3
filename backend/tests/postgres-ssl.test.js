@@ -61,6 +61,16 @@ test("Supabase session-pooler URL strips SSL query options for explicit verified
   }
 });
 
+test("Supabase URLs fail closed when DATABASE_PROVIDER is not explicitly supabase", () => {
+  assert.throws(
+    () => normalizeSupabasePgConnectionString(
+      "postgresql://postgres.project-ref@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres",
+      "railway"
+    ),
+    /requires DATABASE_PROVIDER=supabase/
+  );
+});
+
 test("Supabase PostgreSQL TLS requires a CA and verifies the server certificate", () => {
   const ca = "-----BEGIN CERTIFICATE-----\nTEST_CA\n-----END CERTIFICATE-----";
   const options = resolveSupabasePgSslOptions(Buffer.from(ca).toString("base64"));
