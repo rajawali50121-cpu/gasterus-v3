@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
   createAutoBetstop, assertMarketAcceptingBets,
-  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, evaluateOddsMovement
 } from "../src/sportsbook-next/internal-odds-engine.js";
+import { createInternalSportsbookMarket } from "../src/sportsbook-next/internal-market-service.js";
 
 const oneXTwo = [
   { key: "HOME", fairProbability: 0.5 },
@@ -153,4 +154,75 @@ test("three aggregate risk limits are mandatory and enforced with safe integer a
     SPORTSBOOK_MAX_MEMBER_EXPOSURE:"not-a-number",
     SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5"
   }).configured,false);
+});
+
+
+test("odds movement guard accepts bounded changes and rejects sudden price jumps", () => {
+  const previousSelections = [
+    { key: "HOME", oddsDecimal: "2.0000" },
+    { key: "DRAW", oddsDecimal: "3.5000" },
+    { key: "AWAY", oddsDecimal: "4.0000" }
+  ];
+  const bounded = evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [
+      { key: "HOME", oddsDecimal: "2.2000" },
+      { key: "DRAW", oddsDecimal: "3.4000" },
+      { key: "AWAY", oddsDecimal: "4.1000" }
+    ],
+    maxMovementBps: 2000
+  });
+  assert.equal(bounded.allowed, true);
+  assert.equal(bounded.largestMovementBps, 1000);
+  const jump = evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [
+      { key: "HOME", oddsDecimal: "2.5000" },
+      { key: "DRAW", oddsDecimal: "3.5000" },
+      { key: "AWAY", oddsDecimal: "4.0000" }
+    ],
+    maxMovementBps: 2000
+  });
+  assert.equal(jump.allowed, false);
+  assert.equal(jump.largestMovementBps, 2500);
+  assert.throws(() => evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [{ key: "HOME", oddsDecimal: "2.1" }],
+    maxMovementBps: 2000
+  }), { code: "INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH" });
+  assert.throws(() => evaluateOddsMovement({
+    previousSelections,
+    nextSelections: previousSelections,
+    maxMovementBps: 6000
+  }), { code: "INTERNAL_ODDS_MOVEMENT_INPUT_INVALID" });
+});
+
+
+test("uncalibrated HT Asian Handicap and totals are rejected before database access", async () => {
+  const selectionsByMarket = {
+    SOCCER_ASIAN_HANDICAP_2WAY: [
+      { selectionCode: "HOME_HANDICAP", fairProbability: 0.52 },
+      { selectionCode: "AWAY_HANDICAP", fairProbability: 0.48 }
+    ],
+    SOCCER_TOTALS_2WAY: [
+      { selectionCode: "OVER", fairProbability: 0.52 },
+      { selectionCode: "UNDER", fairProbability: 0.48 }
+    ]
+  };
+  for (const [marketCode, selections] of Object.entries(selectionsByMarket)) {
+    await assert.rejects(
+      createInternalSportsbookMarket({
+        actorType: "OWNER",
+        input: {
+          providerEventId: "sr:sport_event:12345",
+          marketCode,
+          periodCode: "HT",
+          lineValue: 0.5,
+          marginBps: 500,
+          selections
+        }
+      }),
+      error => error?.code === "INTERNAL_HT_MARKET_NOT_CALIBRATED"
+    );
+  }
 });
