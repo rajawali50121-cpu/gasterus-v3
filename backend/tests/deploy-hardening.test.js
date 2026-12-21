@@ -100,9 +100,9 @@ test('predeploy guarantees a usable owner exists without rotating an existing ow
   assert.match(manualBootstrap,/mfa_enabled,mfa_secret_encrypted,rules_accepted_at\) VALUES\(\$1,\$2,\$3,'ACTIVE',false,NULL,now\(\)\)/);
   assert.match(manualBootstrap,/refusing privilege escalation/);
   const auth=read('backend/src/auth.js');
-  assert.match(auth,/if\\(user\\.mfa_enabled===true\\)/);
-  assert.match(auth,/verifyTotp\\(payload\\.secret,input\\.totpCode\\)/);
-  assert.match(auth,/consumeOwnerRecoveryCode\\(user\\.id,input\\.recoveryCode\\)/);
+  assert.match(auth,/if\(user\.mfa_enabled===true\)/);
+  assert.match(auth,/verifyTotp\(payload\.secret,input\.totpCode\)/);
+  assert.match(auth,/consumeOwnerRecoveryCode\(user\.id,input\.recoveryCode\)/);
 });
 
 
