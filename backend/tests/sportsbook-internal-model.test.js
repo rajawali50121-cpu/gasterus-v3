@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings
+  calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, calculateAsianSettlementProbabilities, updateEloRatings
 } from "../src/sportsbook-next/internal-soccer-model.js";
 
 test("internal Elo update is zero-sum and rewards the stronger-than-expected result", () => {
@@ -163,4 +163,20 @@ test("the full-time totals ladder remains priceable for sparse-sample fixtures",
     assert.equal(prices.length,2);
     assert.ok(prices.every(item=>Number(item.oddsDecimal)<=1000));
   }
+});
+
+test("Regular v1 model blend scales down when either team has sparse verified history", () => {
+  const weight=(homeMatches,awayMatches)=>calculateAdaptiveModelBlendBps({
+    baseBlendBps:1000,homeMatches,awayMatches
+  });
+  assert.equal(weight(0,0),0);
+  assert.equal(weight(10,0),0);
+  assert.equal(weight(1,1),100);
+  assert.equal(weight(2,2),200);
+  assert.equal(weight(5,10),707);
+  assert.equal(weight(10,10),1000);
+  assert.equal(weight(25,40),1000);
+  assert.throws(()=>calculateAdaptiveModelBlendBps({
+    baseBlendBps:1000,homeMatches:-1,awayMatches:2
+  }),/INTERNAL_MODEL_BLEND_CONFIDENCE_INPUT_INVALID/);
 });
