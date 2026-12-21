@@ -235,7 +235,7 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal pricing publishes FT 1X2/AH/O-U and HT 1X2 only, while rotating bounded fixture batches", async () => {
+test("internal pricing retains six shadow candidates but publishes only calibrated HT markets", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   const cleanup = await read("../src/sportsbook-next/market-cleanup.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
@@ -273,12 +273,17 @@ test("internal pricing publishes FT 1X2/AH/O-U and HT 1X2 only, while rotating b
   assert.ok(!cleanup.includes("line_value=2.5"));
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
   const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
-  assert.equal(markets.length, 4);
+  assert.equal(markets.length, 6);
   assert.deepEqual(new Set(markets.map(m => m.periodCode)), new Set(["FT","HT"]));
-  for (const marketCode of ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]) {
-    assert.ok(markets.some(m => m.periodCode === "FT" && m.marketCode === marketCode));
+  for (const period of ["FT","HT"]) {
+    for (const marketCode of ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]) {
+      assert.ok(markets.some(m => m.periodCode === period && m.marketCode === marketCode));
+    }
   }
-  assert.ok(markets.some(m => m.periodCode === "HT" && m.marketCode === "SOCCER_1X2_3WAY"));
-  assert.ok(!markets.some(m => m.periodCode === "HT" &&
-    ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(m.marketCode)));
+  const modelModule = await import("../src/sportsbook-next/internal-soccer-model.js");
+  for (const marketCode of ["SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"]) {
+    assert.equal(modelModule.shouldPublishInternalSoccerMarket({
+      periodCode:"HT",hasBaseline:false,homeMatches:10,awayMatches:10
+    }),false,marketCode+" must remain shadow-only without an independent HT baseline");
+  }
 });
