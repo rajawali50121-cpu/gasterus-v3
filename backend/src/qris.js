@@ -8,7 +8,7 @@ import { audit } from './audit.js';
 import { createMemberNotification } from './notifications.js';
 import { fingerprintWalletRequest, MONEY_CURRENCY, recordMoneyEvent } from './money.js';
 import { enforceResponsiblePlay } from './responsible-play.js';
-import { getQrisOrderStatus } from './qris-order-status.js';
+import { getQrisOrderStatus, parseExactQrisAmount } from './qris-order-status.js';
 import { danaConfigured, generateQris } from './qris-dana.js';
 
 // ============================================================================
@@ -159,7 +159,7 @@ export async function handleQrisNotify(rawBodyBuffer,headers){
   let payload;
   try{payload=JSON.parse(rawBodyBuffer.toString('utf8'));}catch{throw new AppError(400,'Format JSON tidak valid.','INVALID_JSON');}
   const partnerRef=String(payload.partnerReferenceNo||payload.partnerReference||payload.reference||'');
-  const amount=Math.round(Number(payload.amount?.value??payload.amount));
+  const amount=parseExactQrisAmount(payload);
   const status=String(payload.status||payload.resultStatus||payload.transactionStatus||'').toUpperCase();
   assert(partnerRef&&Number.isSafeInteger(amount)&&amount>0,400,'Payload webhook tidak valid.','QRIS_NOTIFY_INVALID');
   if(!PAID_STATUSES.has(status))return{ok:true,ignored:status||'UNKNOWN'};
