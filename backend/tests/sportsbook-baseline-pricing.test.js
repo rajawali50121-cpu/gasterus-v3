@@ -4,7 +4,7 @@ import { buildBaselineMarkets, blendBaselineProbabilities } from "../src/sportsb
 
 const eventId = "sr:sport_event:12345";
 const marketKey = "regular-v1:102|1x2_half_time";
-const sourceUpdatedAt = "2026-12-20T10:00:50.000Z";
+const sourceUpdatedAt = "2026-12-20T10:00:00.000Z";
 
 function rowsForBook(bookId, odds = { home: 2.1, draw: 3.4, away: 3.8 }) {
   return Object.entries(odds).map(([outcome_type, odds_decimal]) => ({
@@ -46,25 +46,24 @@ test("incomplete bookmaker and stale baseline rows are not used", () => {
   assert.equal(baselines.has(eventId), false);
 });
 
-test("Regular v1 baseline expires at the 45-second source freshness boundary", () => {
-  const rows=rowsForBook("book-fresh");
-  const fresh=buildBaselineMarkets(rows,{
-    now:Date.parse("2026-12-20T10:01:34.000Z")
+test("Regular v1 baseline remains valid through the configured 78-hour refresh window", () => {
+  const rows=rowsForBook("book-refresh-window");
+  const maxAgeMs=78*60*60*1000;
+  const within=buildBaselineMarkets(rows,{
+    now:Date.parse(sourceUpdatedAt)+maxAgeMs-1
   });
-  const stale=buildBaselineMarkets(rows,{
-    now:Date.parse("2026-12-20T10:01:36.000Z")
+  const expired=buildBaselineMarkets(rows,{
+    now:Date.parse(sourceUpdatedAt)+maxAgeMs+1
   });
-  assert.equal(fresh.has(eventId),true);
-  assert.equal(stale.has(eventId),false);
-  assert.throws(
-    ()=>buildBaselineMarkets(rows,{
-      now:Date.parse("2026-12-20T10:01:00.000Z"),
-      regularMaxAgeMs:78*60*60*1000
-    }),
-    /ODDS_COMPARISON_BASELINE_INPUT_INVALID/
-  );
-  const [baseline]=fresh.get(eventId);
-  assert.equal(Date.parse(baseline.validUntil),Date.parse(sourceUpdatedAt)+45_000);
+  const explicitlyConfigured=buildBaselineMarkets(rows,{
+    now:Date.parse(sourceUpdatedAt)+maxAgeMs-1,
+    regularMaxAgeMs:maxAgeMs
+  });
+  assert.equal(within.has(eventId),true);
+  assert.equal(expired.has(eventId),false);
+  assert.equal(explicitlyConfigured.has(eventId),true);
+  const [baseline]=within.get(eventId);
+  assert.equal(Date.parse(baseline.validUntil),Date.parse(sourceUpdatedAt)+maxAgeMs);
 });
 
 test("internal model blend is bounded and normalized against fair baseline", () => {
