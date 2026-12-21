@@ -9,7 +9,7 @@ import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings }
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
-import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
+import { selectFixtureBatchPage, isColdStartFixture, shouldShadowColdStartFixture } from "./internal-model-fixture-batch.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -182,7 +182,8 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
 
   let skipped=0,unpriceable=0,failed=0;
-  let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
+  let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0,coldStartShadowMarkets=0;
+  const coldStartEventIds=new Set();
   const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
   const baselineByEvent=await loadRegularV1Baseline(
     fixtureBatch.map(event=>event.provider_event_id)
@@ -206,11 +207,26 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       )
     );
     const hasMarketSpecificBaseline=mainMarkets.some(market=>Boolean(baselineForMarket(market)));
-    if(ratings.homeMatches<3&&ratings.awayMatches<3&&!hasMarketSpecificBaseline){
+    const coldStart=isColdStartFixture({
+      homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
+    });
+    if(coldStart)coldStartEventIds.add(event.provider_event_id);
+    if(shouldShadowColdStartFixture({
+      homeMatches:ratings.homeMatches,
+      awayMatches:ratings.awayMatches,
+      hasMarketSpecificBaseline
+    })){
       coldStartShadowFixtures++;
+      coldStartShadowMarkets+=mainMarkets.length;
+      continue;
     }
     for(const market of mainMarkets){
       const baseline=baselineForMarket(market);
+      if(coldStart&&!baseline){
+        baselineMissing++;
+        coldStartShadowMarkets++;
+        continue;
+      }
       let selections=market.selections;
       if(baseline){
         selections=blendBaselineProbabilities({
@@ -235,6 +251,22 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       }:null;
       marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
     }
+  }
+
+  // Existing generic-prior prices must not remain active for cold-start fixtures.
+  // Suspend first; only market-specific Regular v1 baselines are reopened below.
+  if(!stopping&&coldStartEventIds.size){
+    await query(`
+      WITH suspended_markets AS (
+        UPDATE sportsbook_internal_markets
+        SET status='SUSPENDED',version=version+1,updated_at=now()
+        WHERE provider_event_id=ANY($1::text[]) AND odds_origin='MODEL' AND status='ACTIVE'
+        RETURNING id
+      )
+      UPDATE sportsbook_internal_selections
+      SET status='CLOSED',version=version+1,updated_at=now()
+      WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
+    `,[[...coldStartEventIds]]);
   }
 
   // The shared Supabase session pool is intentionally capped at two connections.
@@ -323,7 +355,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
-    baselineApplied,baselineMissing,coldStartShadowFixtures,
+    baselineApplied,baselineMissing,coldStartShadowFixtures,coldStartShadowMarkets,
     baselineModelBlendBps,
     pricingSource:baselineApplied>0
       ?"gasterus-internal-model+regular-v1-fair-prior"
