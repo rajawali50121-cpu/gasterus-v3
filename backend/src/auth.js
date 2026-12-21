@@ -1,9 +1,9 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { query, tx } from './db.js';
 import { redis } from './redis.js';
 import { config } from './config.js';
 import { AppError, assert } from './errors.js';
-import { apiKeyHash, decryptSecret, encryptSecret, generateTotpSecret, hashPassword, hmac, randomToken, verifyPassword, verifyTotp } from './security.js';
+import { apiKeyHash, hashPassword, hmac, randomToken, verifyPassword } from './security.js';
 import { bearerToken, cookie, cookies } from './http.js';
 import { audit } from './audit.js';
 import { recordSecurityEvent } from './security-events.js';
@@ -11,16 +11,16 @@ import { isValidMemberEmail, isValidMemberPassword, isValidMemberUsername } from
 
 const cookieNames={MEMBER:'a7_member_session',OWNER:'a7_owner_session'};
 const sessionKey=(channel,token)=>`session:${channel.toLowerCase()}:${hmac(token)}`;
-function sanitizeUser(row,roles=[]) { return {id:row.id,username:row.username,email:row.email,phone:row.phone,status:row.status,balance:Number(row.current_balance||0),bankName:row.bank_name||null,accountName:row.account_name||null,accountNumber:row.account_number||null,rulesAccepted:Boolean(row.rules_accepted_at),mfaEnabled:Boolean(row.mfa_enabled),roles}; }
+function sanitizeUser(row,roles=[]) { return {id:row.id,username:row.username,email:row.email,phone:row.phone,status:row.status,balance:Number(row.current_balance||0),bankName:row.bank_name||null,accountName:row.account_name||null,accountNumber:row.account_number||null,rulesAccepted:Boolean(row.rules_accepted_at),roles}; }
 export async function userById(id) {
   const {rows}=await query(`SELECT u.*,a.current_balance FROM users u LEFT JOIN ledger_accounts a ON a.owner_user_id=u.id WHERE u.id=$1`,[id]);
   if(!rows[0])throw new AppError(404,'Akun tidak ditemukan.','USER_NOT_FOUND');
   const roleRows=await query('SELECT role_code FROM user_roles WHERE user_id=$1 ORDER BY role_code',[id]);
   return sanitizeUser(rows[0],roleRows.rows.map(x=>x.role_code));
 }
-async function createSession(user,channel,roles=[],extra={}) {
+async function createSession(user,channel,roles=[]) {
   const token=randomToken(40),csrf=randomToken(24),ttl=channel==='OWNER'?config.ownerSessionTtl:config.memberSessionTtl;
-  const value={userId:user.id,channel,csrf,roles,createdAt:new Date().toISOString(),...extra};
+  const value={userId:user.id,channel,csrf,roles,createdAt:new Date().toISOString()};
   await redis.set(sessionKey(channel,token),JSON.stringify(value),{EX:ttl});
   return {token,sessionToken:token,csrfToken:csrf,user:sanitizeUser(user,roles),ttl};
 }
@@ -145,61 +145,8 @@ export async function loginOwner(input,ip='',userAgent='') {
   if(!valid){await recordSecurityEvent({memberId:user?.id||null,channel:'ADMIN',eventType:'ADMIN_LOGIN_FAILED',severity:'HIGH',usernameHint:username,ip,userAgent});assert(false,401,'Username atau password salah.','LOGIN_FAILED');}
   assert(user.status==='ACTIVE',403,'Akun tidak aktif.','ACCOUNT_INACTIVE');
   const roleRows=await query('SELECT role_code FROM user_roles WHERE user_id=$1',[user.id]); const roles=roleRows.rows.map(x=>x.role_code); assert(roles.includes('OWNER'),403,'Akun tidak memiliki akses OWNER.','CHANNEL_INVALID');
-  let mfaRecoveryRequired=false;
-  if(user.mfa_enabled===true){
-    assert(user.mfa_secret_encrypted,503,'Konfigurasi MFA OWNER tidak tersedia.','OWNER_MFA_UNAVAILABLE');
-    const payload=ownerMfaPayload(user.mfa_secret_encrypted);
-    const totpValid=String(input.totpCode||'').trim()&&verifyTotp(payload.secret,input.totpCode);
-    if(!totpValid){
-      if(!String(input.recoveryCode||'').trim()){
-        await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_CHALLENGE_FAILED',severity:'HIGH',usernameHint:username,ip,userAgent});
-        assert(false,401,'Kode autentikator atau recovery code wajib diisi.','OWNER_MFA_REQUIRED');
-      }
-      const consumed=await consumeOwnerRecoveryCode(user.id,input.recoveryCode);
-      if(!consumed){
-        await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_CHALLENGE_FAILED',severity:'HIGH',usernameHint:username,ip,userAgent});
-        assert(false,401,'Kode autentikator atau recovery code tidak valid.','OWNER_MFA_INVALID');
-      }
-      mfaRecoveryRequired=true;
-      await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'OWNER_MFA_RECOVERY_LOGIN',severity:'HIGH',usernameHint:username,ip,userAgent});
-    }
-  }
-  const result=await createSession(user,'OWNER',['OWNER'],{mfaRecoveryRequired});
-  result.user={...result.user,mfaRecoveryRequired};
-  await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'ADMIN_LOGIN_SUCCESS',severity:mfaRecoveryRequired?'HIGH':'INFO',usernameHint:username,ip,userAgent});
-  await audit({actorId:user.id,actorRole:'OWNER',action:mfaRecoveryRequired?'OWNER_MFA_RECOVERY_LOGIN':'OWNER_LOGIN',targetType:'SESSION',targetId:hmac(result.token),ip});
-  return result;
-}
-export async function startOwnerMfaEnrollment(ownerSession,input){
-  assert(ownerSession.channel==='OWNER'&&ownerSession.roles?.includes('OWNER'),403,'Akses tidak diizinkan.','FORBIDDEN');
-  const current=(await query(`SELECT password_hash FROM users WHERE id=$1 AND status='ACTIVE' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role_code='OWNER')`,[ownerSession.userId])).rows[0];
-  assert(current&&await verifyPassword(input.currentPassword,current.password_hash),401,'Password saat ini tidak sesuai.','CURRENT_PASSWORD_INVALID');
-  const secret=generateTotpSecret();
-  const pendingKey=`owner:mfa:enroll:${ownerSession.userId}:${hmac(ownerSession.token)}`;
-  await redis.set(pendingKey,secret,{EX:600});
-  return {secret,otpauthUri:`otpauth://totp/GASTERUS:OWNER?secret=${secret}&issuer=GASTERUS&algorithm=SHA1&digits=6&period=30`,expiresInSeconds:600};
-}
-export async function confirmOwnerMfaEnrollment(ownerSession,code,ip=''){
-  assert(ownerSession.channel==='OWNER'&&ownerSession.roles?.includes('OWNER'),403,'Akses tidak diizinkan.','FORBIDDEN');
-  const pendingKey=`owner:mfa:enroll:${ownerSession.userId}:${hmac(ownerSession.token)}`;
-  const secret=await redis.get(pendingKey);
-  assert(secret,410,'Sesi enrollment MFA telah kedaluwarsa. Mulai ulang enrollment.','OWNER_MFA_ENROLLMENT_EXPIRED');
-  assert(verifyTotp(secret,code),401,'Kode TOTP tidak valid. Periksa jam perangkat dan coba lagi.','OWNER_MFA_CODE_INVALID');
-  const recoveryCodes=Array.from({length:10},()=>randomToken(12).replace(/[-_]/g,'').toUpperCase().slice(0,16));
-  const payload={version:1,secret,recoveryHashes:recoveryCodes.map(ownerRecoveryHash)};
-  const updated=await query(`UPDATE users SET mfa_enabled=TRUE,mfa_secret_encrypted=$1,updated_at=now() WHERE id=$2 AND status='ACTIVE' AND EXISTS(SELECT 1 FROM user_roles WHERE user_id=$2 AND role_code='OWNER') RETURNING id`,[encryptSecret(JSON.stringify(payload)),ownerSession.userId]);
-  assert(updated.rows[0],409,'Akun OWNER berubah saat enrollment. Coba kembali.','OWNER_MFA_ENROLLMENT_CONFLICT');
-  await redis.del(pendingKey);
-  const sessionKeyForOwner=sessionKey('OWNER',ownerSession.token);
-  const rawSession=await redis.get(sessionKeyForOwner);
-  if(rawSession){
-    const value=JSON.parse(rawSession);
-    delete value.mfaRecoveryRequired;
-    await redis.set(sessionKeyForOwner,JSON.stringify(value),{EX:config.ownerSessionTtl});
-  }
-  await audit({actorId:ownerSession.userId,actorRole:'OWNER',action:'OWNER_MFA_ENROLLED',targetType:'USER',targetId:ownerSession.userId,details:{recoveryCodesIssued:recoveryCodes.length},ip});
-  await recordSecurityEvent({memberId:ownerSession.userId,channel:'ADMIN',eventType:'OWNER_MFA_ENROLLED',severity:'HIGH',ip});
-  return {enabled:true,recoveryCodes};
+  // OWNER login uses username and password only. MFA is intentionally not required.
+  const result=await createSession(user,'OWNER',['OWNER']); await recordSecurityEvent({memberId:user.id,channel:'ADMIN',eventType:'ADMIN_LOGIN_SUCCESS',severity:'INFO',usernameHint:username,ip,userAgent});await audit({actorId:user.id,actorRole:'OWNER',action:'OWNER_LOGIN',targetType:'SESSION',targetId:hmac(result.token),ip}); return result;
 }
 export async function changeOwnerPassword(ownerSession,input,ip=''){
   assert(ownerSession.channel==='OWNER'&&ownerSession.roles?.includes('OWNER'),403,'Akses tidak diizinkan.','FORBIDDEN');
