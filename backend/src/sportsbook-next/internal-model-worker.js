@@ -16,6 +16,7 @@ import { suspendStaleModelMarkets } from "./market-cleanup.js";
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
+const MODEL_VERSION=String(process.env.SPORTSBOOK_INTERNAL_MODEL_VERSION||"gasterus-soccer-elo-poisson-v1").trim();
 const LOCK_TTL_MS=4*60*1000;
 const shutdown=new AbortController();
 let stopping=false;
@@ -174,7 +175,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
   if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
   const eligibleResult=await query(
-    "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
+    "SELECT e.provider_event_id,e.home_name,e.away_name,e.competition_id,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
     "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
@@ -193,6 +194,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const preparationStartedAt=Date.now();
 
   let skipped=0,unpriceable=0,failed=0,eventStateChanged=0;
+  let predictionSnapshotsInserted=0,predictionSnapshotsExisting=0;
   let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
   let adaptiveBlendMarkets=0,adaptiveBlendBpsTotal=0;
   const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
@@ -226,6 +228,11 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const model=calculateSoccerFairMarkets(ratings);
     const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
     const mainMarkets=selectMainSoccerMarkets(model.markets);
+    const kickoffAt=Date.parse(String(event.scheduled_at||""));
+    if(!Number.isFinite(kickoffAt)||kickoffAt<=Date.now()){
+      skipped++;
+      continue;
+    }
     const baselineForMarket=market=>eventBaselines.find(item=>
       item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
       Date.parse(String(item.validUntil||""))>Date.now()+30_000&&(
@@ -274,6 +281,47 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       }:null;
       marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
     }
+    const forecasts={};
+    for(const market of mainMarkets){
+      const baseline=baselineForMarket(market);
+      const effectiveBlend=baseline?calculateAdaptiveModelBlendBps({
+        baseBlendBps:baselineModelBlendBps,
+        homeMatches:ratings.homeMatches,
+        awayMatches:ratings.awayMatches
+      }):0;
+      const selections=baseline
+        ?blendBaselineProbabilities({
+          baselineSelections:baseline.selections,
+          modelSelections:market.selections,
+          modelBlendBps:effectiveBlend
+        }).map(item=>({selectionCode:item.selectionCode,fairProbability:item.fairProbability}))
+        :market.selections;
+      const key=[market.periodCode,market.marketCode,market.lineValue==null?"none":String(market.lineValue)].join(":");
+      forecasts[key]={
+        periodCode:market.periodCode,
+        marketCode:market.marketCode,
+        lineValue:market.lineValue??null,
+        forecastMethod:market.periodCode==="HT"?"FT_SCALE_0.45_UNCALIBRATED":"INTERNAL_ELO_POISSON",
+        selections
+      };
+    }
+    const snapshot=await query(`
+      INSERT INTO sportsbook_internal_prediction_snapshots(
+        provider_event_id,model_version,competition_id,home_team_id,away_team_id,
+        kickoff_at,expected_home_goals,expected_away_goals,
+        home_elo_before,away_elo_before,home_matches_before,away_matches_before,forecasts
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
+      ON CONFLICT(provider_event_id,model_version) DO NOTHING
+      RETURNING id
+    `,[
+      event.provider_event_id,MODEL_VERSION,event.competition_id||null,
+      pair.home.id,pair.away.id,event.scheduled_at,
+      model.expectedHomeGoals,model.expectedAwayGoals,
+      ratings.homeRating,ratings.awayRating,ratings.homeMatches,ratings.awayMatches,
+      JSON.stringify(forecasts)
+    ]);
+    if(snapshot.rowCount)predictionSnapshotsInserted++;
+    else predictionSnapshotsExisting++;
   }
 
   const marketPreparationDurationMs=Date.now()-preparationStartedAt;
@@ -366,6 +414,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     marketPreparationDurationMs,databasePublishDurationMs,
     durationMs:Date.now()-publishStartedAt,
     baselineApplied,baselineMissing,coldStartShadowFixtures,
+    predictionSnapshotsInserted,predictionSnapshotsExisting,
     adaptiveBlendMarkets,adaptiveBlendBpsAverage:adaptiveBlendMarkets?Math.round(adaptiveBlendBpsTotal/adaptiveBlendMarkets):0,
     expectedMainMarkets,
     suspendedMarkets,suspendedSelections,
