@@ -9,7 +9,7 @@ import { audit } from "../audit.js";
 import {
   priceMarket, balanceMarketLiability, decimalOddsToMicros, evaluateOddsMovement,
   assertMarketAcceptingBets, createAutoBetstop,
-  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, assertSportsbookEventLiability
 } from "./internal-odds-engine.js";
 import {
   getSportsbookBetLimits, getSportsbookTicketLimits, calculateSportsbookBetAmounts,
@@ -716,6 +716,16 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     `,[requiredLedgerCodes]);
     assert(lockedLedgerAccounts.rowCount===requiredLedgerCodes.length,503,
       "Akun ledger sportsbook tidak lengkap.","SPORTSBOOK_LEDGER_ACCOUNTS_UNAVAILABLE");
+    // Serialize all tickets sharing an event before reading aggregate event risk.
+    // Stable ordering prevents deadlocks for parlays spanning multiple events.
+    const lockedEventIds=[...new Set(legs.map(leg=>leg.providerEventId))].sort();
+    for(const eventId of lockedEventIds){
+      const eventLock=await client.query(
+        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR UPDATE",
+        [eventId]
+      );
+      assert(eventLock.rowCount===1,409,"Pertandingan tidak ditemukan.","INTERNAL_EVENT_NOT_FOUND");
+    }
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
       a.internalMarketId.localeCompare(b.internalMarketId)||a.internalSelectionId.localeCompare(b.internalSelectionId));
@@ -813,6 +823,40 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       } catch (error) {
         const status = error?.code === "SPORTSBOOK_RISK_LIMIT_CONFIG_INVALID" ? 503 : 409;
         fail(status,"Batas risiko sportsbook terlampaui.",error?.code||"SPORTSBOOK_RISK_LIMIT_REJECTED");
+      }
+    }
+    for(const eventId of lockedEventIds){
+      const eventExposureResult=await client.query(`
+        SELECT COALESCE(SUM(market_liability),0)::text AS exposure
+        FROM (
+          SELECT m.id,MAX(COALESCE(exposure.gross_liability,0)::bigint) AS market_liability
+          FROM sportsbook_internal_markets m
+          LEFT JOIN sportsbook_internal_selections selection
+            ON selection.market_id=m.id AND selection.status='ACTIVE'
+          LEFT JOIN sportsbook_internal_exposure exposure
+            ON exposure.market_id=m.id AND exposure.selection_id=selection.id
+          WHERE m.provider_event_id=$1 AND m.status='ACTIVE'
+          GROUP BY m.id
+        ) event_markets
+      `,[eventId]);
+      const currentEventLiability=Number(eventExposureResult.rows[0]?.exposure);
+      assert(Number.isSafeInteger(currentEventLiability)&&currentEventLiability>=0,503,
+        "Liabilitas event tidak dapat diverifikasi.","SPORTSBOOK_EVENT_LIABILITY_UNAVAILABLE");
+      const affectedMarketCount=new Set(resolved
+        .filter(item=>item.row.provider_event_id===eventId)
+        .map(item=>item.row.market_id)).size;
+      const newEventLiability=newLiability*affectedMarketCount;
+      assert(Number.isSafeInteger(newEventLiability),503,
+        "Liabilitas event melampaui rentang numerik.","SPORTSBOOK_EVENT_LIABILITY_UNAVAILABLE");
+      try{
+        assertSportsbookEventLiability({
+          currentEventLiability,newEventLiability,
+          maxEventLiability:riskLimits.maxEventLiability
+        });
+      }catch(error){
+        const status=error?.code==="SPORTSBOOK_EVENT_LIABILITY_CONFIG_INVALID"?503:409;
+        fail(status,"Batas liabilitas pertandingan terlampaui.",
+          error?.code||"SPORTSBOOK_EVENT_LIABILITY_REJECTED");
       }
     }
     const metadata={
