@@ -118,6 +118,19 @@ export class SoccerV4Client {
       clearTimeout(timeout);
     }
   }
+  async getSeasonSummaries(seasonId, { start = 0, limit = 100 } = {}) {
+    if (typeof seasonId !== "string" || !/^sr:season:\\d+$/.test(seasonId)) {
+      throw new TypeError("SOCCER_V4_SEASON_ID_INVALID");
+    }
+    if (!Number.isSafeInteger(start) || start < 0 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError("SOCCER_V4_PAGINATION_INVALID");
+    }
+    const url = this.config.baseUrl + "/seasons/" + encodeURIComponent(seasonId) +
+      "/summaries.json?start=" + start + "&limit=" + limit;
+    return this.requestJson(url, "summaries");
+  }
+
   async getDailySchedules(date, { start = 0, limit = 200 } = {}) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z"))) {
       throw new TypeError("SOCCER_V4_DATE_INVALID");
