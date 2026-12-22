@@ -43,11 +43,15 @@ const parseJson = raw => { try { return raw ? JSON.parse(raw) : null; } catch { 
 const safeInt = value => Number.isSafeInteger(Number(value)) ? Number(value) : null;
 
 function fail(status, message, code, details) { throw new AppError(status, message, code, details); }
-function assertFreshFixtureForPricing(event){
+function getInternalFixtureMaxAgeSeconds(){
   const raw=String(process.env.SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS??"900").trim();
   const maxAgeSeconds=/^\d+$/.test(raw)?Number(raw):NaN;
   assert(Number.isSafeInteger(maxAgeSeconds)&&maxAgeSeconds>=60&&maxAgeSeconds<=86400,503,
     "Batas usia data fixture internal tidak valid.","INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID");
+  return maxAgeSeconds;
+}
+function assertFreshFixtureForPricing(event){
+  const maxAgeSeconds=getInternalFixtureMaxAgeSeconds();
   try{
     return assertFreshInternalFixture({
       snapshotAt:event?.snapshot_at,
@@ -162,6 +166,7 @@ function parseMarketRows(rows, now) {
 }
 
 export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) {
+  const fixtureMaxAgeSeconds=getInternalFixtureMaxAgeSeconds();
   const { rows } = await query(`
     SELECT e.provider_event_id,e.sport_id,e.competition_id,e.competition_name,
            e.scheduled_at,e.event_status,e.home_name,e.away_name,e.provider_payload,
@@ -181,12 +186,18 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
     LEFT JOIN sportsbook_internal_selections s ON s.market_id=m.id
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
+      AND e.snapshot_at IS NOT NULL
+      AND e.snapshot_at > now()-($1::int * interval '1 second')
+      AND e.snapshot_at <= now()+interval '60 seconds'
+      AND e.provider_generated_at IS NOT NULL
+      AND e.provider_generated_at > now()-($1::int * interval '1 second')
+      AND e.provider_generated_at <= now()+interval '60 seconds'
       AND lower(e.event_status) IN ('not_started','scheduled')
       AND m.status <> 'CLOSED'
       AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
              s.selection_code
-  `);
+  `,[fixtureMaxAgeSeconds]);
   const parsedEvents = parseMarketRows(rows, now);
   const coverage = filterCompleteBettableEvents(parsedEvents,{now});
   const events = coverage.events;
@@ -211,6 +222,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
 export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
   assert(Number.isSafeInteger(limit) && limit >= 1 && limit <= 200, 400,
     "Batas fixture tidak valid.", "INTERNAL_FIXTURE_LIMIT_INVALID");
+  const fixtureMaxAgeSeconds=getInternalFixtureMaxAgeSeconds();
   const { rows } = await query(`
     SELECT e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
            e.home_name,e.away_name,
@@ -225,12 +237,18 @@ export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
      AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
+      AND e.snapshot_at IS NOT NULL
+      AND e.snapshot_at > now()-($2::int * interval '1 second')
+      AND e.snapshot_at <= now()+interval '60 seconds'
+      AND e.provider_generated_at IS NOT NULL
+      AND e.provider_generated_at > now()-($2::int * interval '1 second')
+      AND e.provider_generated_at <= now()+interval '60 seconds'
       AND lower(e.event_status) IN ('not_started','scheduled')
     GROUP BY e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
              e.home_name,e.away_name,e.provider_payload
     ORDER BY e.scheduled_at ASC
     LIMIT $1
-  `,[limit]);
+  `,[limit,fixtureMaxAgeSeconds]);
   return rows.map(row=>({
     providerEventId:row.provider_event_id,
     competition:row.competition_name,
