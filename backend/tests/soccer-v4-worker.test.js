@@ -629,7 +629,7 @@ test("Soccer v4 rejects a polling cadence that exceeds remaining rolling quota",
 });
 
 
-test("fixture quota reserve defaults to 20 percent while protecting result monitoring", () => {
+test("fixture quota reserve defaults to at least 200 calls while protecting result monitoring", () => {
   const config = loadSoccerV4Config({
     SPORTRADAR_SOCCER_ENABLED: "true",
     SPORTRADAR_SOCCER_API_KEY: "test-key",
