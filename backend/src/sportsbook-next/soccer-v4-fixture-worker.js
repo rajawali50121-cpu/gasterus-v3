@@ -59,7 +59,7 @@ function eventParts(item){
     }
   };
 }
-async function persistFixtures(items){
+async function persistFixtures(items,providerGeneratedAt){
   const normalized=items.map(eventParts).filter(Boolean);
   return tx(async client=>{
     let inserted=0,updated=0;
@@ -67,8 +67,8 @@ async function persistFixtures(items){
       const result=await client.query(`
         INSERT INTO sportsbook_v2_events(
           provider_event_id,sport_id,competition_id,competition_name,scheduled_at,
-          event_status,home_name,away_name,snapshot_at,provider_payload
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),$9::jsonb)
+          event_status,home_name,away_name,snapshot_at,provider_generated_at,provider_payload
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),$9::timestamptz,$10::jsonb)
         ON CONFLICT(provider_event_id) DO UPDATE SET
           sport_id=EXCLUDED.sport_id,
           competition_id=EXCLUDED.competition_id,
@@ -80,10 +80,12 @@ async function persistFixtures(items){
             ELSE EXCLUDED.event_status
           END,
           home_name=EXCLUDED.home_name,away_name=EXCLUDED.away_name,
-          snapshot_at=now(),provider_payload=EXCLUDED.provider_payload
+          snapshot_at=now(),provider_generated_at=EXCLUDED.provider_generated_at,
+          provider_payload=EXCLUDED.provider_payload
         RETURNING (xmax=0) AS inserted
       `,[event.eventId,event.sportId,event.competitionId,event.competitionName,
-        event.scheduledAt,event.eventStatus,event.homeName,event.awayName,JSON.stringify(event.payload)]);
+        event.scheduledAt,event.eventStatus,event.homeName,event.awayName,
+        providerGeneratedAt,JSON.stringify(event.payload)]);
       if(result.rows[0]?.inserted)inserted++;else updated++;
     }
     return {received:items.length,normalized:normalized.length,inserted,updated};
@@ -180,7 +182,8 @@ async function runCycle(config,client,{now=Date.now()}={}){
       const start=cursors[date]||0;
       const response=await client.getDailySchedules(date,{start,limit:200});
       const schedules=response.body.schedules;
-      const persisted=await persistFixtures(schedules);
+      const providerGeneratedAt=parseSoccerGeneratedAt(response.body.generated_at);
+      const persisted=await persistFixtures(schedules,providerGeneratedAt);
       received+=persisted.received;inserted+=persisted.inserted;updated+=persisted.updated;
       const nextStart=getSoccerNextPageStart({
         start,limit:200,returned:response.metadata.pageResultCount??schedules.length,
