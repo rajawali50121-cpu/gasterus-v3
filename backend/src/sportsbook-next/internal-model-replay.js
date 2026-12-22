@@ -16,7 +16,7 @@ function teamFromEvent(event, qualifier) {
   if (!team?.name) return null;
   const name = String(team.name).trim().slice(0, 180);
   const rawId = String(team.id || "").trim();
-  const id = /^sr:competitor:\\d+$/.test(rawId)
+  const id = /^sr:competitor:\d+$/.test(rawId)
     ? rawId
     : "name:" + createHash("sha256").update(name.toLowerCase()).digest("hex").slice(0, 32);
   return { id, name };
