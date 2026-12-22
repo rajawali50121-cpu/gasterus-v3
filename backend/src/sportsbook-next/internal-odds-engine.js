@@ -122,7 +122,8 @@ export function readSportsbookRiskGuardLimits(env = process.env) {
   const names = [
     "SPORTSBOOK_MAX_STAKE",
     "SPORTSBOOK_MAX_MEMBER_EXPOSURE",
-    "SPORTSBOOK_MAX_MARKET_LIABILITY"
+    "SPORTSBOOK_MAX_MARKET_LIABILITY",
+    "SPORTSBOOK_MAX_EVENT_LIABILITY"
   ];
   const values = Object.fromEntries(names.map(name => {
     const raw = String(env[name] ?? "").trim();
@@ -133,7 +134,8 @@ export function readSportsbookRiskGuardLimits(env = process.env) {
     configured: names.every(name => values[name] !== null),
     maxStake: values.SPORTSBOOK_MAX_STAKE,
     maxMemberExposure: values.SPORTSBOOK_MAX_MEMBER_EXPOSURE,
-    maxMarketLiability: values.SPORTSBOOK_MAX_MARKET_LIABILITY
+    maxMarketLiability: values.SPORTSBOOK_MAX_MARKET_LIABILITY,
+    maxEventLiability: values.SPORTSBOOK_MAX_EVENT_LIABILITY
   };
 }
 
@@ -155,6 +157,19 @@ export function assertSportsbookRiskExposure({
   }
   if (BigInt(currentMarketLiability) + BigInt(newMarketLiability) > BigInt(maxMarketLiability)) {
     fail("SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED");
+  }
+  return true;
+}
+
+export function assertSportsbookEventLiability({
+  currentEventLiability,newEventLiability,maxEventLiability
+}={}){
+  const values=[currentEventLiability,newEventLiability,maxEventLiability];
+  if(!values.every(Number.isSafeInteger)||values.some(value=>value<0)||maxEventLiability===0){
+    fail("SPORTSBOOK_EVENT_LIABILITY_CONFIG_INVALID");
+  }
+  if(BigInt(currentEventLiability)+BigInt(newEventLiability)>BigInt(maxEventLiability)){
+    fail("SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED");
   }
   return true;
 }
