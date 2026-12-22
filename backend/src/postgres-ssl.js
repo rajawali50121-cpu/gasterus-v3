@@ -65,7 +65,7 @@ export function getSupabasePgSslOptions(env = process.env) {
   if(!certificates||certificates.join("\n").replace(/\s/g,"")!==ca.replace(/\s/g,"")){
     throw new Error("DATABASE_SSL_CA_CERT_PEM_INVALID");
   }
-  return Object.freeze({ca,rejectUnauthorized:true});
+  return {ca,rejectUnauthorized:true};
 }
 
 export function normalizeSupabasePgConnectionString(connectionString, provider = process.env.DATABASE_PROVIDER) {
