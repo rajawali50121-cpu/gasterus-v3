@@ -1,13 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
-import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart } from "../src/sportsbook-next/soccer-v4-client.js";
+import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
 import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
+
+test("Soccer v4 provider generated_at must be a valid timestamp",()=>{
+  assert.equal(parseSoccerGeneratedAt("2026-12-22T04:30:00Z"),"2026-12-22T04:30:00.000Z");
+  assert.throws(()=>parseSoccerGeneratedAt(null),/SOCCER_V4_GENERATED_AT_MISSING/);
+  assert.throws(()=>parseSoccerGeneratedAt("not-a-timestamp"),/SOCCER_V4_GENERATED_AT_INVALID/);
+});
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
   const config = loadSoccerV4Config({});
@@ -602,7 +608,7 @@ test("Soccer v4 daily schedules use the documented schedules endpoint and valida
     fetchImpl: async (url, init) => {
       requestedUrl = String(url);
       assert.equal(init.headers["x-api-key"], "test-key");
-      return new Response(JSON.stringify({ schedules: [] }), {
+      return new Response(JSON.stringify({ generated_at: "2026-12-15T00:00:00Z", schedules: [] }), {
         status: 200, headers: { "content-type": "application/json", "cache-control": "max-age=1" }
       });
     }
