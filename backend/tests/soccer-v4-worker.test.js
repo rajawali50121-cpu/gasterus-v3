@@ -637,7 +637,7 @@ test("fixture quota reserve defaults to 20 percent while protecting result monit
     SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
   });
-  assert.equal(config.resultsReserveCallsPer30Days, 160);
+  assert.equal(config.resultsReserveCallsPer30Days, 200);
 });
 
 test("fixture quota reservations cannot consume the result settlement reserve", async () => {
