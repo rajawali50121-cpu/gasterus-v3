@@ -99,6 +99,32 @@ test("Soccer v4 client calls only the Soccer summaries endpoint with x-api-key",
   assert.doesNotMatch(requested, /oddscomparison/);
 });
 
+test("Soccer v4 Season Summaries uses the documented season endpoint and 100-item pagination", async () => {
+  let requestedUrl = "";
+  let beforeRequestCount = 0;
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, {
+    beforeRequest: async () => { beforeRequestCount += 1; },
+    fetchImpl: async (url, init) => {
+      requestedUrl = String(url);
+      assert.equal(init.headers["x-api-key"], "test-key");
+      return new Response(JSON.stringify({ generated_at: "2026-12-15T00:00:00Z", summaries: [] }), {
+        status: 200, headers: { "content-type": "application/json", "x-max-results": "381", "x-result": "100" }
+      });
+    }
+  });
+  const result = await client.getSeasonSummaries("sr:season:12345", { start: 100, limit: 100 });
+  assert.match(requestedUrl, /\\/seasons\\/sr%3Aseason%3A12345\\/summaries\\.json\\?start=100&limit=100$/);
+  assert.equal(result.metadata.maxResults, 381);
+  assert.equal(result.metadata.pageResultCount, 0);
+  assert.equal(beforeRequestCount, 1);
+  await assert.rejects(() => client.getSeasonSummaries("season:12345"), /SOCCER_V4_SEASON_ID_INVALID/);
+  await assert.rejects(() => client.getSeasonSummaries("sr:season:12345", { limit: 101 }), /SOCCER_V4_PAGINATION_INVALID/);
+});
+
 test("Soccer v4 quota has a namespace separate from Odds Comparison monthly quota", () => {
   assert.equal(__soccerQuota.CALLS_KEY, "sportsbook:soccer-v4:quota:calls:v1");
   assert.equal(__soccerQuota.BASELINE_KEY, "sportsbook:soccer-v4:quota:baseline:v1");
@@ -595,6 +621,28 @@ test("fixture quota reservations cannot consume the result settlement reserve", 
   }, 1000, { purpose: "feed" });
   assert.equal(captured.arguments[5], "feed");
   assert.equal(captured.arguments[6], "160");
+});
+
+test("historical imports preserve a minimum 200-call quota floor and the larger settlement reserve", async () => {
+  let captured;
+  const redis = { eval: async (_script, args) => { captured = args; return [1, 600, 800]; } };
+  const config = {
+    initialCallsUsed30Days: 599,
+    maxCallsPer30Days: 800,
+    resultsReserveCallsPer30Days: 160
+  };
+  const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000, {
+    purpose: "historical", minimumRemaining: 200
+  });
+  assert.deepEqual(result, { used: 600, limit: 800 });
+  assert.equal(captured.arguments[5], "historical");
+  assert.equal(captured.arguments[6], "200");
+  await assert.rejects(
+    reserveSoccerV4Call(redis, config, 1_800_000_000_000, {
+      purpose: "historical", minimumRemaining: 199
+    }),
+    /SOCCER_V4_HISTORICAL_QUOTA_FLOOR_INVALID/
+  );
 });
 
 test("Soccer v4 daily schedules use the documented schedules endpoint and validate dates", async () => {
