@@ -102,7 +102,7 @@ async function processVerifiedResults(limit=200){
       const byId=new Map(ratingRows.rows.map(item=>[item.team_id,item]));
       const homeRating=byId.get(pair.home.id),awayRating=byId.get(pair.away.id);
       const homeScore=Number(row.home_score),awayScore=Number(row.away_score);
-      if(!Number.isSafeInteger(homeScore)||!Number.isSafeInteger(awayScore)||homeScore<0||awayScore<0)return false;
+      if(!Number.isSafeInteger(homeScore)||!Number.isSafeInteger(awayScore)||homeScore<0||awayScore<0){skipped++;return false;}
       const elo=updateEloRatings({
         homeRating:Number(homeRating.elo_rating),awayRating:Number(awayRating.elo_rating),
         homeScore,awayScore
