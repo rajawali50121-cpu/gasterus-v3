@@ -64,8 +64,10 @@ export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
 
 export async function reserveSoccerV4Call(redis, config, now = Date.now(), { purpose = "results", minimumRemaining = 200 } = {}) {
   if (!["results", "feed", "historical"].includes(purpose)) throw new TypeError("SOCCER_V4_QUOTA_PURPOSE_INVALID");
+  const configuredReserve = config.resultsReserveCallsPer30Days ?? 0;
   if (!Number.isSafeInteger(config.maxCallsPer30Days) || config.maxCallsPer30Days < 1 ||
-      !Number.isSafeInteger(config.resultsReserveCallsPer30Days) || config.resultsReserveCallsPer30Days < 1) {
+      !Number.isSafeInteger(configuredReserve) || configuredReserve < 0 ||
+      (purpose !== "results" && configuredReserve < 1)) {
     throw new TypeError("SOCCER_V4_QUOTA_CONFIG_INVALID");
   }
   if (purpose === "historical" &&
@@ -74,8 +76,8 @@ export async function reserveSoccerV4Call(redis, config, now = Date.now(), { pur
     throw new TypeError("SOCCER_V4_HISTORICAL_QUOTA_FLOOR_INVALID");
   }
   const protectedReserve = purpose === "historical"
-    ? Math.max(config.resultsReserveCallsPer30Days, minimumRemaining)
-    : config.resultsReserveCallsPer30Days;
+    ? Math.max(configuredReserve, minimumRemaining)
+    : configuredReserve;
   const result = await redis.eval(RESERVE_SCRIPT, {
     keys: [CALLS_KEY, BASELINE_KEY],
     arguments: [String(now - WINDOW_MS), String(now), String(config.initialCallsUsed30Days), String(config.maxCallsPer30Days), randomUUID(), purpose, String(protectedReserve)]
