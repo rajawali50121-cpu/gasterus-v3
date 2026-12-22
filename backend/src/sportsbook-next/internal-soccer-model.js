@@ -195,13 +195,13 @@ export function calculateAdaptiveModelBlendBps({
 }
 
 export function shouldPublishInternalSoccerMarket({
-  periodCode,marketCode,hasBaseline,homeMatches,awayMatches
+  periodCode,marketCode,homeMatches,awayMatches
 }={}){
   const period=String(periodCode||"").toUpperCase();
   if(!["FT","HT"].includes(period))
     throw new TypeError("INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID");
-  if(period==="HT"&&marketCode!=="SOCCER_1X2_3WAY")return false;
-  if(hasBaseline===true)return true;
+  // HT pricing remains closed until the internal first-half model is
+  // independently calibrated. A provider baseline must never bypass this gate.
   if(period==="HT")return false;
   const home=Number(homeMatches),away=Number(awayMatches);
   return Number.isSafeInteger(home)&&Number.isSafeInteger(away)&&home>=3&&away>=3;
