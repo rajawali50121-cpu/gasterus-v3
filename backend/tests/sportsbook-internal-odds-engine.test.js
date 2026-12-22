@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
   createAutoBetstop, assertMarketAcceptingBets,
-  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, evaluateOddsMovement
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, assertSportsbookEventLiability, evaluateOddsMovement
 } from "../src/sportsbook-next/internal-odds-engine.js";
 import { createInternalSportsbookMarket } from "../src/sportsbook-next/internal-market-service.js";
 
@@ -112,14 +112,16 @@ test("extreme favourites retain valid decimal prices with a feasibility-capped m
 });
 
 
-test("three aggregate risk limits are mandatory and enforced with safe integer arithmetic", () => {
+test("four aggregate risk limits are mandatory and event liability is enforced atomically", () => {
   const limits = readSportsbookRiskGuardLimits({
     SPORTSBOOK_MAX_STAKE: "1000000",
     SPORTSBOOK_MAX_MEMBER_EXPOSURE: "5000000",
-    SPORTSBOOK_MAX_MARKET_LIABILITY: "10000000"
+    SPORTSBOOK_MAX_MARKET_LIABILITY: "10000000",
+    SPORTSBOOK_MAX_EVENT_LIABILITY: "15000000"
   });
   assert.equal(limits.configured,true);
   assert.equal(limits.maxStake,1_000_000);
+  assert.equal(limits.maxEventLiability,15_000_000);
   assert.equal(assertSportsbookRiskExposure({
     stake:100_000,maxStake:limits.maxStake,
     currentMemberExposure:0,newMemberExposure:200_000,
@@ -148,11 +150,23 @@ test("three aggregate risk limits are mandatory and enforced with safe integer a
     currentMarketLiability:0,newMarketLiability:10_000_001,
     maxMarketLiability:limits.maxMarketLiability
   }),{code:"SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED"});
+  assert.equal(assertSportsbookEventLiability({
+    currentEventLiability:8_000_000,newEventLiability:2_000_000,
+    maxEventLiability:10_000_000
+  }),true);
+  assert.throws(()=>assertSportsbookEventLiability({
+    currentEventLiability:9_000_000,newEventLiability:2_000_000,
+    maxEventLiability:10_000_000
+  }),{code:"SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED"});
+  assert.throws(()=>assertSportsbookEventLiability({
+    currentEventLiability:0,newEventLiability:1,maxEventLiability:0
+  }),{code:"SPORTSBOOK_EVENT_LIABILITY_CONFIG_INVALID"});
   assert.equal(readSportsbookRiskGuardLimits({}).configured,false);
   assert.equal(readSportsbookRiskGuardLimits({
     SPORTSBOOK_MAX_STAKE:"0",
     SPORTSBOOK_MAX_MEMBER_EXPOSURE:"not-a-number",
-    SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5"
+    SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5",
+    SPORTSBOOK_MAX_EVENT_LIABILITY:"-1"
   }).configured,false);
 });
 
