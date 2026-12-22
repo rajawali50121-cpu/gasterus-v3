@@ -216,6 +216,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       SPORTSBOOK_MAX_STAKE:"10000",
       SPORTSBOOK_MAX_MEMBER_EXPOSURE:"50000",
       SPORTSBOOK_MAX_MARKET_LIABILITY:"50000",
+      SPORTSBOOK_MAX_EVENT_LIABILITY:"100000",
       SPORTRADAR_API_KEY:"integration-test-key",
       SPORTRADAR_SOCCER_API_KEY:"integration-test-key",
       SPORTRADAR_SOCCER_ENABLED:"true",
