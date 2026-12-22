@@ -67,7 +67,7 @@ test("Supabase TLS requires a base64 PEM CA and enables certificate verification
   assert.throws(()=>getSupabasePgSslOptions({
     DATABASE_SSL_CA_CERT_BASE64:Buffer.from("not a certificate").toString("base64")
   }),/DATABASE_SSL_CA_CERT_PEM_INVALID/);
-  const ca="-----BEGIN CERTIFICATE-----\\nQUJDREVGRw==\\n-----END CERTIFICATE-----";
+  const ca=["-----BEGIN CERTIFICATE-----","QUJDREVGRw==","-----END CERTIFICATE-----"].join(String.fromCharCode(10));
   const ssl=getSupabasePgSslOptions({DATABASE_SSL_CA_CERT_BASE64:Buffer.from(ca).toString("base64")});
   assert.equal(ssl.ca,ca);
   assert.equal(ssl.rejectUnauthorized,true);
