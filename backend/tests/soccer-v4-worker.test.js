@@ -13,6 +13,7 @@ test("Soccer v4 provider generated_at must be a valid timestamp",()=>{
   assert.equal(parseSoccerGeneratedAt("2026-12-22T04:30:00Z"),"2026-12-22T04:30:00.000Z");
   assert.throws(()=>parseSoccerGeneratedAt(null),/SOCCER_V4_GENERATED_AT_MISSING/);
   assert.throws(()=>parseSoccerGeneratedAt("not-a-timestamp"),/SOCCER_V4_GENERATED_AT_INVALID/);
+  assert.throws(()=>parseSoccerGeneratedAt("2026-12-22"),/SOCCER_V4_GENERATED_AT_INVALID/);
 });
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
