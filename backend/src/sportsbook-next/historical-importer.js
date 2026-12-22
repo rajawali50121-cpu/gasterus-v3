@@ -116,7 +116,7 @@ export async function runHistoricalSoccerImport({
       const generatedAt = parseSoccerGeneratedAt(response.body.generated_at);
       const summaries = response.body.summaries;
       const eventPersist = await persistHistoricalEvents(summaries, generatedAt);
-      const normalized = normalizeSoccerResults(response.body, new Date().toISOString(), generatedAt)
+      const normalized = normalizeSoccerResults(response.body, new Date().toISOString())
         .map(result => ({ ...result, eventId: normalizeSportEventId(result.eventId) }))
         .filter(result => result.eventId !== null);
       const resultPersist = await persistSoccerResultRevisions(normalized);
