@@ -36,6 +36,11 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
+  assert.match(oddsEngine, /SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED/);
+  assert.match(service, /SPORTSBOOK_EVENT_LIABILITY_UNAVAILABLE/);
+  assert.match(service, /lockedEventIds=\[\.\.\.new Set\(legs\.map\(leg=>leg\.providerEventId\)\)\]\.sort\(\)/);
+  assert.match(service, /MAX\(COALESCE\(exposure\.gross_liability,0\)::bigint\)/);
+  assert.match(service, /assertSportsbookEventLiability/);
   const ticketAcceptance = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
   const riskGuardPosition = ticketAcceptance.indexOf("assertSportsbookRiskExposure");
   const ticketInsertPosition = ticketAcceptance.indexOf("INSERT INTO sportsbook_v2_tickets");
