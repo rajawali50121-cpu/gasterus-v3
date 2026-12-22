@@ -175,6 +175,9 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "AND e.snapshot_at IS NOT NULL "+
     "AND e.snapshot_at > now()-($2::int * interval '1 second') "+
     "AND e.snapshot_at <= now()+interval '60 seconds' "+
+    "AND e.provider_generated_at IS NOT NULL "+
+    "AND e.provider_generated_at > now()-($2::int * interval '1 second') "+
+    "AND e.provider_generated_at <= now()+interval '60 seconds' "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
