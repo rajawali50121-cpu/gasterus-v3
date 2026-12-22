@@ -74,7 +74,19 @@ async function persistHistoricalEvents(items, providerGeneratedAt) {
           provider_event_id,sport_id,competition_id,competition_name,scheduled_at,
           event_status,home_name,away_name,snapshot_at,provider_generated_at,provider_payload
         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),$9::timestamptz,$10::jsonb)
-        ON CONFLICT(provider_event_id) DO NOTHING
+        ON CONFLICT(provider_event_id) DO UPDATE SET
+          sport_id=EXCLUDED.sport_id,
+          competition_id=EXCLUDED.competition_id,
+          competition_name=EXCLUDED.competition_name,
+          scheduled_at=EXCLUDED.scheduled_at,
+          event_status=EXCLUDED.event_status,
+          home_name=EXCLUDED.home_name,
+          away_name=EXCLUDED.away_name,
+          snapshot_at=now(),
+          provider_generated_at=EXCLUDED.provider_generated_at,
+          provider_payload=EXCLUDED.provider_payload
+        WHERE sportsbook_v2_events.provider_generated_at IS NULL
+           OR EXCLUDED.provider_generated_at > sportsbook_v2_events.provider_generated_at
         RETURNING provider_event_id
       `, [
         event.eventId,event.sportId,event.competitionId,event.competitionName,
