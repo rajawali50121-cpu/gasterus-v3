@@ -31,7 +31,7 @@ async function main() {
 
   try {
     const preview = await previewInternalModelReplay();
-    if (!preview.matchesProcessed || preview.skipped) {
+    if (!preview.matchesProcessed || preview.skipped?.length) {
       throw new Error("INTERNAL_ELO_REPLAY_PREVIEW_INCOMPLETE");
     }
     if (!apply) {
