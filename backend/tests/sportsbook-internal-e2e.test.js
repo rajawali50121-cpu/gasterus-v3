@@ -244,13 +244,11 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
   assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets)"));
-  assert.ok(worker.includes("const baselineForMarket=market=>eventBaselines.find(item=>"));
-  assert.ok(worker.includes("item.marketCode===market.marketCode&&item.periodCode===market.periodCode"));
-  assert.ok(worker.includes("Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8"));
   assert.ok(worker.includes("for(const market of mainMarkets)"));
-  assert.ok(worker.includes("source:baseline.source"));
-  assert.ok(worker.includes("providerMarketKeys:baseline.providerMarketKeys"));
-  assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
+  assert.ok(worker.includes('pricingSource:"gasterus-elo-poisson-internal"'));
+  assert.ok(worker.includes('regularV1Role:"benchmark-only"'));
+  assert.ok(worker.includes("pricingEvidence:null"));
+  assert.doesNotMatch(worker,/loadRegularV1Baseline|blendBaselineProbabilities|calculateAdaptiveModelBlendBps/);
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($1::int * interval '1 hour')"));
   const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
@@ -267,7 +265,6 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
   assert.ok(worker.includes("fixtureBatchTruncated"));
   assert.ok(worker.includes("shouldPublishInternalSoccerMarket"));
-  assert.ok(worker.includes("calculateAdaptiveModelBlendBps"));
   assert.ok(worker.includes("suspendStaleModelMarkets"));
   const cleanup = await read("../src/sportsbook-next/market-cleanup.js");
   assert.match(cleanup,/status='SUSPENDED'/);
@@ -281,20 +278,17 @@ test("internal model generates six candidates but publishes only calibrated FT/H
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_TOTALS_2WAY"));
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
   }
-  const baselineBacked = markets.filter(m => model.shouldPublishInternalSoccerMarket({
-    periodCode:m.periodCode,marketCode:m.marketCode,hasBaseline:true,homeMatches:0,awayMatches:0
-  }));
-  assert.equal(baselineBacked.length,4);
-  assert.ok(baselineBacked.some(m=>m.periodCode==="HT"&&m.marketCode==="SOCCER_1X2_3WAY"));
-  assert.equal(baselineBacked.filter(m=>m.periodCode==="HT").length,1);
+  assert.equal(markets.filter(m => model.shouldPublishInternalSoccerMarket({
+    periodCode:m.periodCode,marketCode:m.marketCode,homeMatches:0,awayMatches:0
+  })).length,0);
   assert.equal(model.shouldPublishInternalSoccerMarket({
-    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:20,awayMatches:20
+    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",homeMatches:20,awayMatches:20
   }),false);
   assert.equal(model.shouldPublishInternalSoccerMarket({
-    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:3,awayMatches:3
+    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",homeMatches:3,awayMatches:3
   }),true);
   assert.equal(model.shouldPublishInternalSoccerMarket({
-    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",hasBaseline:false,homeMatches:2,awayMatches:10
+    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",homeMatches:2,awayMatches:10
   }),false);
 });
 
