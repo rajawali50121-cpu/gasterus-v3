@@ -143,7 +143,7 @@ test("Soccer v4 Season Summaries uses the documented season endpoint and 100-ite
     }
   });
   const result = await client.getSeasonSummaries("sr:season:12345", { start: 100, limit: 100 });
-  assert.match(requestedUrl, /\\/seasons\\/sr%3Aseason%3A12345\\/summaries\\.json\\?start=100&limit=100$/);
+assert.ok(requestedUrl.endsWith("/seasons/sr%3Aseason%3A12345/summaries.json?start=100&limit=100"));
   assert.equal(result.metadata.maxResults, 381);
   assert.equal(result.metadata.pageResultCount, 0);
   assert.equal(beforeRequestCount, 1);
