@@ -67,7 +67,7 @@ function historicalEventParts(item, providerGeneratedAt) {
 async function persistHistoricalEvents(items, providerGeneratedAt) {
   const events = items.map(item => historicalEventParts(item, providerGeneratedAt)).filter(Boolean);
   return tx(async client => {
-    let inserted = 0;
+    let persisted = 0;
     for (const event of events) {
       const result = await client.query(`
         INSERT INTO sportsbook_v2_events(
@@ -93,9 +93,9 @@ async function persistHistoricalEvents(items, providerGeneratedAt) {
         event.scheduledAt,event.eventStatus,event.homeName,event.awayName,
         event.providerGeneratedAt,JSON.stringify(event.payload)
       ]);
-      inserted += result.rowCount;
+      persisted += result.rowCount;
     }
-    return { received: items.length, normalized: events.length, inserted };
+    return { received: items.length, normalized: events.length, persisted };
   });
 }
 
@@ -113,7 +113,7 @@ export async function runHistoricalSoccerImport({
   maxCalls = plan.maxCalls;
   minimumRemaining = plan.minimumRemaining;
 
-  let calls = 0, eventsReceived = 0, eventsInserted = 0;
+  let calls = 0, eventsReceived = 0, eventsPersisted = 0;
   let revisionsInserted = 0, verifiedResults = 0, seasonsCompleted = 0;
   const seasonResults = [];
   for (const seasonId of seasonIds) {
@@ -139,7 +139,7 @@ export async function runHistoricalSoccerImport({
         resultCountHeader: response.metadata.resultCountHeader
       });
       eventsReceived += eventPersist.received;
-      eventsInserted += eventPersist.inserted;
+      eventsPersisted += eventPersist.persisted;
       revisionsInserted += resultPersist.inserted;
       verifiedResults += resultPersist.verified;
       complete = nextStart === 0;
@@ -153,7 +153,7 @@ export async function runHistoricalSoccerImport({
       seasonResults.push({
         seasonId, start: complete ? start : start - 100,
         returned: summaries.length, nextStart, complete,
-        eventsInserted: eventPersist.inserted,
+        eventsPersisted: eventPersist.persisted,
         revisionsInserted: resultPersist.inserted,
         verified: resultPersist.verified
       });
@@ -164,7 +164,7 @@ export async function runHistoricalSoccerImport({
 
   return {
     calls, maxCalls, minimumRemaining, seasonsRequested: seasonIds.length,
-    seasonsCompleted, eventsReceived, eventsInserted, revisionsInserted,
+    seasonsCompleted, eventsReceived, eventsPersisted, revisionsInserted,
     verifiedResults, complete: seasonsCompleted === seasonIds.length,
     seasonResults, completedAt: new Date(now).toISOString()
   };
