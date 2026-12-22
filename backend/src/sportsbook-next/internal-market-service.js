@@ -8,7 +8,7 @@ import { enforceResponsiblePlay } from "../responsible-play.js";
 import { audit } from "../audit.js";
 import {
   priceMarket, balanceMarketLiability, decimalOddsToMicros, evaluateOddsMovement,
-  assertMarketAcceptingBets, createAutoBetstop,
+  assertMarketAcceptingBets, assertFreshInternalFixture, createAutoBetstop,
   readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, assertSportsbookEventLiability
 } from "./internal-odds-engine.js";
 import {
@@ -43,6 +43,24 @@ const parseJson = raw => { try { return raw ? JSON.parse(raw) : null; } catch { 
 const safeInt = value => Number.isSafeInteger(Number(value)) ? Number(value) : null;
 
 function fail(status, message, code, details) { throw new AppError(status, message, code, details); }
+function assertFreshFixtureForPricing(event){
+  const raw=String(process.env.SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS??"900").trim();
+  const maxAgeSeconds=/^\\d+$/.test(raw)?Number(raw):NaN;
+  assert(Number.isSafeInteger(maxAgeSeconds)&&maxAgeSeconds>=60&&maxAgeSeconds<=86400,503,
+    "Batas usia data fixture internal tidak valid.","INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID");
+  try{
+    return assertFreshInternalFixture({
+      snapshotAt:event?.snapshot_at,
+      providerGeneratedAt:event?.provider_generated_at,
+      maxAgeSeconds,
+      now:Date.now()
+    });
+  }catch(error){
+    fail(409,"Data pertandingan dari provider sudah kedaluwarsa atau tidak lengkap.",
+      error?.code||"INTERNAL_FIXTURE_STALE");
+  }
+}
+
 function getInternalOddsMovementLimitBps(){
   const raw=String(process.env.SPORTSBOOK_INTERNAL_MAX_ODDS_MOVE_BPS??"2000").trim();
   const value=/^[0-9]+$/.test(raw)?Number(raw):NaN;
@@ -440,7 +458,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   const effectiveOddsExpiresAt=new Date(effectiveExpiryAt);
   return tx(async client=>{
     const event=await client.query(`
-      SELECT provider_event_id,sport_id,event_status,scheduled_at,
+      SELECT provider_event_id,sport_id,event_status,scheduled_at,snapshot_at,provider_generated_at,
              COALESCE((provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
              EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                     WHERE b.provider_event_id=sportsbook_v2_events.provider_event_id AND b.active=TRUE) AS betstop_active
@@ -448,6 +466,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
     `,[providerEventId]);
     assert(event.rowCount===1,404,"Pertandingan tidak ditemukan di feed Soccer v4.","INTERNAL_EVENT_NOT_FOUND");
     const e=event.rows[0];
+    assertFreshFixtureForPricing(e);
     assert(e.sport_id==="sr:sport:1"&&["not_started","scheduled"].includes(String(e.event_status).toLowerCase())&&
       e.start_time_confirmed===true&&e.betstop_active!==true&&
       e.scheduled_at&&new Date(e.scheduled_at)>new Date(),409,
@@ -732,7 +751,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     const locked=new Map();
     for(const leg of ordered){
       const result=await client.query(`
-        SELECT e.provider_event_id,e.sport_id,e.event_status,e.scheduled_at,
+        SELECT e.provider_event_id,e.sport_id,e.event_status,e.scheduled_at,e.snapshot_at,e.provider_generated_at,
                COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
                NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
                m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
@@ -749,6 +768,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       `,[leg.providerEventId,leg.internalMarketId,leg.internalSelectionId]);
       assert(result.rowCount===1,409,"Harga internal tidak ditemukan atau sudah diubah.","INTERNAL_PRICE_UNAVAILABLE");
       const row=result.rows[0];
+      assertFreshFixtureForPricing(row);
       assert(row.period_code!=="HT"||row.market_code==="SOCCER_1X2_3WAY",409,
         "HT Asian Handicap dan Over/Under ditutup sampai kalibrasi model tervalidasi.",
         "INTERNAL_HT_MARKET_NOT_CALIBRATED");
