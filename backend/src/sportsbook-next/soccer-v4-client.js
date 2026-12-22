@@ -9,7 +9,11 @@ function providerError(code, message, details = {}) {
 
 export function parseSoccerGeneratedAt(value) {
   if(typeof value!=="string"||!value.trim())throw new TypeError("SOCCER_V4_GENERATED_AT_MISSING");
-  const timestamp=Date.parse(value);
+  const normalized=value.trim();
+  if(!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(normalized)){
+    throw new TypeError("SOCCER_V4_GENERATED_AT_INVALID");
+  }
+  const timestamp=Date.parse(normalized);
   if(!Number.isFinite(timestamp))throw new TypeError("SOCCER_V4_GENERATED_AT_INVALID");
   return new Date(timestamp).toISOString();
 }
