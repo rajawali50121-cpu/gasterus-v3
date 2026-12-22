@@ -832,10 +832,10 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
           SELECT m.id,MAX(COALESCE(exposure.gross_liability,0)::bigint) AS market_liability
           FROM sportsbook_internal_markets m
           LEFT JOIN sportsbook_internal_selections selection
-            ON selection.market_id=m.id AND selection.status='ACTIVE'
+            ON selection.market_id=m.id
           LEFT JOIN sportsbook_internal_exposure exposure
             ON exposure.market_id=m.id AND exposure.selection_id=selection.id
-          WHERE m.provider_event_id=$1 AND m.status='ACTIVE'
+          WHERE m.provider_event_id=$1
           GROUP BY m.id
         ) event_markets
       `,[eventId]);
