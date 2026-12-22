@@ -73,11 +73,41 @@ BEGIN
         AND lower(event.event_status)='not_started'
         AND COALESCE((event.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE
         AND price.provider_market_id=mapping.provider_market_id
+        AND price.provider_book_id IS NOT NULL
         AND price.is_active=TRUE
         AND price.odds_decimal>1
         AND price.received_at>now()-interval '24 hours'
+        AND (mapping.provider_market_id NOT IN ('3','5')
+             OR price.line_value ~ '^-?[0-9]+(\\.[0-9]+)?
+      HAVING CASE mapping.provider_market_id
+        WHEN '2' THEN
+          COUNT(DISTINCT lower(price.outcome_type))=3
+          AND BOOL_AND(lower(price.outcome_type) IN ('home','draw','away'))
+        WHEN '3' THEN
+          COUNT(DISTINCT lower(price.outcome_type))=2
+          AND BOOL_AND(lower(price.outcome_type) IN ('over','under'))
+          AND BOOL_AND(NULLIF(price.line_value,'') IS NOT NULL)
+        WHEN '5' THEN
+          COUNT(DISTINCT lower(price.outcome_type))=2
+          AND BOOL_AND(lower(price.outcome_type) IN ('home','away'))
+          AND BOOL_AND(price.line_value ~ '^-?[0-9]+(\\.[0-9]+)?$')
+          AND ABS(SUM(CASE WHEN lower(price.outcome_type)='home'
+                           THEN price.line_value::numeric ELSE 0 END)
+                + SUM(CASE WHEN lower(price.outcome_type)='away'
+                           THEN price.line_value::numeric ELSE 0 END))<0.000001
+        ELSE FALSE
+      END
+    );
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  RETURN affected;
+END;
+$$;
+
+COMMIT;
+)
       GROUP BY market.provider_event_id,market.provider_market_key,price.provider_book_id,
-        CASE WHEN mapping.provider_market_id='3' THEN price.line_value ELSE NULL END
+        CASE WHEN mapping.provider_market_id='3' THEN price.line_value ELSE NULL END,
+        CASE WHEN mapping.provider_market_id='5' THEN ABS(price.line_value::numeric) ELSE NULL END
       HAVING CASE mapping.provider_market_id
         WHEN '2' THEN
           COUNT(DISTINCT lower(price.outcome_type))=3
