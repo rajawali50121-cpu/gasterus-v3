@@ -51,15 +51,16 @@ export function loadSoccerV4Config(env = process.env) {
   // hourly match-day polls, configured pending-result lookback, and correction watch.
   // Runtime quota reservation remains authoritative for every actual provider request.
   const minimumCallsForOneTicketDate = 24 + maxLookbackDays + correctionWatchDays;
+  const minimumQuotaReserve = Math.max(minimumCallsForOneTicketDate, 200);
   const defaultResultsReserve = Math.max(
-    minimumCallsForOneTicketDate,
+    minimumQuotaReserve,
     Math.floor(maxCallsPer30Days * 0.20)
   );
   const resultsReserveCallsPer30Days = positiveInteger(
     "SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS",
     env.SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS ?? defaultResultsReserve
   );
-  if (resultsReserveCallsPer30Days < minimumCallsForOneTicketDate ||
+  if (resultsReserveCallsPer30Days < minimumQuotaReserve ||
       resultsReserveCallsPer30Days >= maxCallsPer30Days ||
       maxCallsPer30Days - initialCallsUsed30Days < resultsReserveCallsPer30Days) {
     throw new Error("Soccer quota budget is insufficient: reserve at least one ticket-date result cycle and fit within remaining provider quota");
