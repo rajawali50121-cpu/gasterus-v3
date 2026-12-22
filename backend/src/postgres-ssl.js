@@ -61,7 +61,7 @@ export function getSupabasePgSslOptions(env = process.env) {
   if(!encoded)throw new Error("DATABASE_SSL_CA_CERT_BASE64_REQUIRED");
   if(!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))throw new Error("DATABASE_SSL_CA_CERT_BASE64_INVALID");
   const ca=Buffer.from(encoded,"base64").toString("utf8").trim();
-  const certificates=ca.match(/-----BEGIN CERTIFICATE-----[\s\\S]+?-----END CERTIFICATE-----/g);
+  const certificates=ca.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
   if(!certificates||certificates.join("\n").replace(/\s/g,"")!==ca.replace(/\s/g,"")){
     throw new Error("DATABASE_SSL_CA_CERT_PEM_INVALID");
   }
