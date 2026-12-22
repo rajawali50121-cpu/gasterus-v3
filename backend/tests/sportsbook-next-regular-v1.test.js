@@ -496,6 +496,23 @@ test("Regular v1 persistence deactivates only namespaced rows", async () => {
   assert.ok(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ft_mappings")));
 });
 
+test("Regular v1 FT mapping migration keeps unobserved contracts pending and requires complete observed outcomes",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const path=fileURLToPath(new URL("../migrations/075_regular_v1_ft_mapping_verification.sql",import.meta.url));
+  const sql=await readFile(path,"utf8");
+  for(const token of [
+    "'2','3way','FT'","'3','total','FT'","'5','asian_handicap','FT'",
+    "'SOCCER_1X2_3WAY','PENDING',FALSE",
+    "'SOCCER_TOTALS_2WAY','PENDING',FALSE",
+    "'SOCCER_ASIAN_HANDICAP_2WAY','PENDING',FALSE",
+    "activate_observed_regular_v1_ft_mappings",
+    "requires_observed_complete_market","provider_book_id IS NOT NULL",
+    "COUNT(DISTINCT lower(price.outcome_type))=3",
+    "COUNT(DISTINCT lower(price.outcome_type))=2"
+  ])assert.ok(sql.includes(token),token);
+  assert.doesNotMatch(sql,/UPDATE\s+sportsbook_v2_provider_market_mappings[\s\S]*?SET\s+mapping_status='VERIFIED'[\s\S]*?WHERE[\s\S]*?OR\s+TRUE/i);
+});
+
 test("Regular v1 schema migration is additive and does not retire FT rows", async () => {
   const { readFile } = await import("node:fs/promises");
   const { fileURLToPath } = await import("node:url");
@@ -1320,7 +1337,7 @@ test("Regular v1 repository persists supported FT line markets without touching 
   const transaction=async callback=>callback({
     query:async(sql,params)=>{
       statements.push({sql:String(sql),params});
-      if(String(sql).includes("to_regprocedure"))return {rows:[{available:false}],rowCount:1};
+      if(String(sql).includes("to_regprocedure"))return {rows:[{ht_available:true,ft_available:true}],rowCount:1};
       return {rows:[],rowCount:1};
     }
   });
@@ -1377,4 +1394,6 @@ test("Regular v1 partial persistence upserts only returned events and skips date
   assert.ok(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=ANY($1::text[])")));
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets m SET is_active=FALSE FROM sportsbook_v2_events")),false);
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_prices p SET is_active=FALSE FROM sportsbook_v2_events")),false);
+  assert.equal(statements.some(item=>item.sql.includes("to_regprocedure")),false);
+  assert.equal(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ft_mappings")),false);
 });
