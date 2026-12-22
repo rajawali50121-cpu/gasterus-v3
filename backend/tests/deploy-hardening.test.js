@@ -64,6 +64,7 @@ test('all Supabase PostgreSQL pools require the trusted CA and reject unauthenti
   assert.match(ssl,/rejectUnauthorized:true/);
   assert.match(verify,/075_regular_v1_ft_mapping_verification\.sql/);
   assert.match(fixtureWorker,/parseSoccerGeneratedAt\(response\.body\.generated_at\)/);
+  assert.match(fixtureWorker,/import \{ SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt \}/);
   assert.match(fixtureWorker,/provider_generated_at=EXCLUDED\.provider_generated_at/);
 });
 
