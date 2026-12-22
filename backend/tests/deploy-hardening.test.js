@@ -56,12 +56,15 @@ test('all Supabase PostgreSQL pools require the trusted CA and reject unauthenti
   const workerDb=read('backend/src/sportsbook-next/db.js');
   const wait=read('backend/migrations/wait-dependencies.js');
   const verify=read('backend/migrations/verify-sportsbook-v2-go-live.js');
+  const fixtureWorker=read('backend/src/sportsbook-next/soccer-v4-fixture-worker.js');
   for(const source of [apiDb,workerDb,wait,verify]){
     assert.match(source,/getSupabasePgSslOptions/);
   }
   assert.match(ssl,/DATABASE_SSL_CA_CERT_BASE64_REQUIRED/);
   assert.match(ssl,/rejectUnauthorized:true/);
   assert.match(verify,/075_regular_v1_ft_mapping_verification\.sql/);
+  assert.match(fixtureWorker,/parseSoccerGeneratedAt\(response\.body\.generated_at\)/);
+  assert.match(fixtureWorker,/provider_generated_at=EXCLUDED\.provider_generated_at/);
 });
 
 test('Railway launcher does not unconditionally seed on every restart',()=>{
