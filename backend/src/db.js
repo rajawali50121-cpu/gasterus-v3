@@ -2,7 +2,7 @@ import pg from 'pg';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { configurePostgresTypeParsers } from './postgres-types.js';
-import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString } from './postgres-ssl.js';
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString, getSupabasePgSslOptions } from './postgres-ssl.js';
 const { Pool, types } = pg;
 // BIGINT values are safe here because all configured limits remain below Number.MAX_SAFE_INTEGER.
 types.setTypeParser(20, value => Number(value));
@@ -17,7 +17,9 @@ export const pool = new Pool({
   max: config.pgPoolMax,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
-  ...(databaseProvider === 'supabase' ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }),
+  ssl: databaseProvider === 'supabase'
+    ? getSupabasePgSslOptions(process.env)
+    : (shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined),
   application_name: String(process.env.PGAPPNAME || 'gasterus-core').trim().slice(0, 63) || 'gasterus-core'
 });
 pool.on('error', error => logger.error('Unexpected PostgreSQL pool error', { error: error.message }));
