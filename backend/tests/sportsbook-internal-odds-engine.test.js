@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
-  createAutoBetstop, assertMarketAcceptingBets,
+  createAutoBetstop, assertMarketAcceptingBets, assertFreshInternalFixture,
   readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, assertSportsbookEventLiability, evaluateOddsMovement
 } from "../src/sportsbook-next/internal-odds-engine.js";
 import { createInternalSportsbookMarket } from "../src/sportsbook-next/internal-market-service.js";
@@ -76,6 +76,28 @@ test("incident betstop is idempotency-key ready and validates event and incident
   assert.throws(() => createAutoBetstop({
     eventId: "123", incidentType: "GOAL", reason: "goal"
   }), { code: "INTERNAL_BETSTOP_EVENT_INVALID" });
+});
+
+test("internal pricing and ticket acceptance require fresh provider and local fixture timestamps",()=>{
+  const now=Date.parse("2026-12-15T10:00:00.000Z");
+  const fresh={
+    snapshotAt:"2026-12-15T09:59:30.000Z",
+    providerGeneratedAt:"2026-12-15T09:59:00.000Z",
+    maxAgeSeconds:900,now
+  };
+  assert.equal(assertFreshInternalFixture(fresh),true);
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,providerGeneratedAt:"2026-12-15T09:44:59.000Z"
+  }),{code:"INTERNAL_FIXTURE_STALE"});
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,snapshotAt:null
+  }),{code:"INTERNAL_FIXTURE_STALE"});
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,providerGeneratedAt:"2026-12-15T10:01:01.000Z"
+  }),{code:"INTERNAL_FIXTURE_STALE"});
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,maxAgeSeconds:0
+  }),{code:"INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID"});
 });
 
 test("bet acceptance rejects suspended, live, betstopped and expired markets", () => {
