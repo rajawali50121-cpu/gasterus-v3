@@ -123,11 +123,12 @@ test('production deployment uses explicit runtime configuration and pinned Node 
 });
 
 
-test('predeploy refuses to start the API without all three aggregate sportsbook risk caps',()=>{
+test('predeploy refuses to start the API without all four aggregate sportsbook risk caps',()=>{
   const pre=read('deploy/predeploy.js');
   assert.match(pre,/readSportsbookRiskGuardLimits\(process\.env\)/);
   assert.match(pre,/SPORTSBOOK_MAX_STAKE/);
   assert.match(pre,/SPORTSBOOK_MAX_MEMBER_EXPOSURE/);
   assert.match(pre,/SPORTSBOOK_MAX_MARKET_LIABILITY/);
+  assert.match(pre,/SPORTSBOOK_MAX_EVENT_LIABILITY/);
   assert.match(pre,/riskCapsConfigured:true/);
 });
