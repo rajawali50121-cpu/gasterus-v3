@@ -39,6 +39,12 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(oddsEngine, /SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED/);
   assert.match(service, /SPORTSBOOK_EVENT_LIABILITY_UNAVAILABLE/);
   assert.match(service, /function assertFreshFixtureForPricing/);
+  const publicSnapshot=service.slice(service.indexOf("export async function readInternalSportsbookSnapshot"));
+  const fixtureList=service.slice(service.indexOf("export async function listInternalSportsbookFixtures"));
+  assert.match(publicSnapshot,/e\.provider_generated_at IS NOT NULL/);
+  assert.match(publicSnapshot,/e\.snapshot_at IS NOT NULL/);
+  assert.match(fixtureList,/e\.provider_generated_at IS NOT NULL/);
+  assert.match(fixtureList,/e\.snapshot_at IS NOT NULL/);
   assert.match(service, /snapshot_at,provider_generated_at/);
   assert.ok((service.match(/assertFreshFixtureForPricing\(/g)||[]).length>=3,
     "fixture freshness must be checked at market creation and ticket acceptance");
