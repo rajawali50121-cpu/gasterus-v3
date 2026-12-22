@@ -50,6 +50,20 @@ test('migration runner records each migration in the same transaction',()=>{
   assert.match(s,/pg_advisory_lock/);
 });
 
+test('all Supabase PostgreSQL pools require the trusted CA and reject unauthenticated TLS',()=>{
+  const ssl=read('backend/src/postgres-ssl.js');
+  const apiDb=read('backend/src/db.js');
+  const workerDb=read('backend/src/sportsbook-next/db.js');
+  const wait=read('backend/migrations/wait-dependencies.js');
+  const verify=read('backend/migrations/verify-sportsbook-v2-go-live.js');
+  for(const source of [apiDb,workerDb,wait,verify]){
+    assert.match(source,/getSupabasePgSslOptions/);
+  }
+  assert.match(ssl,/DATABASE_SSL_CA_CERT_BASE64_REQUIRED/);
+  assert.match(ssl,/rejectUnauthorized:true/);
+  assert.match(verify,/075_regular_v1_ft_mapping_verification\.sql/);
+});
+
 test('Railway launcher does not unconditionally seed on every restart',()=>{
   const s=read('deploy/launcher.js');
   assert.match(s,/const onRailway=/);
