@@ -13,7 +13,11 @@ async function main() {
   const enabled = String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_ENABLED || "").toLowerCase() === "true";
   if (!enabled) throw new Error("INTERNAL_ELO_REPLAY_DISABLED");
   const apply = process.argv.includes("--apply");
-  if (apply && String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_CONFIRM_STAGING || "").toLowerCase() !== "true") {
+  if (apply && (
+      String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_CONFIRM_STAGING || "").toLowerCase() !== "true" ||
+      String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_TARGET || "").toLowerCase() !== "staging" ||
+      String(process.env.DATABASE_PROVIDER || "").toLowerCase() !== "supabase"
+  )) {
     throw new Error("INTERNAL_ELO_REPLAY_STAGING_CONFIRMATION_REQUIRED");
   }
 
