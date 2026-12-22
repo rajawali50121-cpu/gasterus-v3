@@ -126,6 +126,8 @@ export class SoccerV4Client {
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new TypeError("SOCCER_V4_PAGINATION_INVALID");
     }
+    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    this.signal?.throwIfAborted();
     const url = this.config.baseUrl + "/seasons/" + encodeURIComponent(seasonId) +
       "/summaries.json?start=" + start + "&limit=" + limit;
     return this.requestJson(url, "summaries");
