@@ -173,8 +173,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     await pool.query(
       `INSERT INTO sportsbook_v2_events(
          provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
-         snapshot_at,provider_payload
-       ) VALUES($1,'sr:sport:1',$2,'not_started','Internal Home','Internal Away',now(),$3::jsonb)`,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Internal Home','Internal Away',now(),now(),$3::jsonb)`,
       [internalEventId,internalScheduledAt,JSON.stringify({startTimeConfirmed:true})]
     );
     const internalMarket = await createInternalSportsbookMarket({
