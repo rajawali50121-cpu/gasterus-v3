@@ -119,7 +119,7 @@ export class SoccerV4Client {
     }
   }
   async getSeasonSummaries(seasonId, { start = 0, limit = 100 } = {}) {
-    if (typeof seasonId !== "string" || !/^sr:season:\\d+$/.test(seasonId)) {
+    if (typeof seasonId !== "string" || !/^sr:season:\d+$/.test(seasonId)) {
       throw new TypeError("SOCCER_V4_SEASON_ID_INVALID");
     }
     if (!Number.isSafeInteger(start) || start < 0 ||
