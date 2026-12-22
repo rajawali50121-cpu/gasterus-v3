@@ -45,7 +45,7 @@ const safeInt = value => Number.isSafeInteger(Number(value)) ? Number(value) : n
 function fail(status, message, code, details) { throw new AppError(status, message, code, details); }
 function assertFreshFixtureForPricing(event){
   const raw=String(process.env.SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS??"900").trim();
-  const maxAgeSeconds=/^\\d+$/.test(raw)?Number(raw):NaN;
+  const maxAgeSeconds=/^\d+$/.test(raw)?Number(raw):NaN;
   assert(Number.isSafeInteger(maxAgeSeconds)&&maxAgeSeconds>=60&&maxAgeSeconds<=86400,503,
     "Batas usia data fixture internal tidak valid.","INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID");
   try{
