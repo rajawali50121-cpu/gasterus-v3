@@ -4,7 +4,7 @@ import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
-import { SoccerV4Client, getSoccerNextPageStart } from "./soccer-v4-client.js";
+import { SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt } from "./soccer-v4-client.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soccer-v4-fixture-scheduler.js";
 import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 import { normalizeSportEventId } from "./results.js";
