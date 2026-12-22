@@ -27,7 +27,7 @@ function positiveInteger(name, value, min, max) {
 function approvedSeasonIds(raw) {
   const values = String(raw || "").split(",").map(value => value.trim()).filter(Boolean);
   if (!values.length || values.length > 250 ||
-      values.some(value => !/^sr:season:\\d+$/.test(value)) ||
+      values.some(value => !/^sr:season:\d+$/.test(value)) ||
       new Set(values).size !== values.length) {
     throw new Error("SPORTSBOOK_HISTORICAL_SEASON_IDS must contain 1-250 unique approved sr:season IDs");
   }
@@ -68,7 +68,7 @@ export function validateHistoricalImportPlan({
 } = {}) {
   if (!config?.enabled) throw new Error("SOCCER_V4_DISABLED");
   if (!Array.isArray(seasonIds) || !seasonIds.length || seasonIds.length > 250 ||
-      seasonIds.some(value => typeof value !== "string" || !/^sr:season:\\d+$/.test(value)) ||
+      seasonIds.some(value => typeof value !== "string" || !/^sr:season:\d+$/.test(value)) ||
       new Set(seasonIds).size !== seasonIds.length) {
     throw new TypeError("SOCCER_V4_HISTORICAL_SEASONS_INVALID");
   }
