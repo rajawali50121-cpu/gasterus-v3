@@ -330,8 +330,8 @@ test("OWNER sportsbook monitoring exposes ticket and exact liability summaries",
 
 test("internal model does not publish from partially replayed or invalid verified-result batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
-  assert.match(worker, /ORDER BY e\\.scheduled_at ASC,e\\.provider_event_id ASC/);
-  assert.match(worker, /if\\(resultSync\\.candidates>=resultsBatchLimit\\|\\|resultSync\\.skipped>0\\)/);
+  assert.match(worker, /ORDER BY e\.scheduled_at ASC,e\.provider_event_id ASC/);
+  assert.match(worker, /if\(resultSync\.candidates>=resultsBatchLimit\|\|resultSync\.skipped>0\)/);
   assert.match(worker, /verified result backlog or invalid model input/);
-  assert.match(worker, /if\\(!Number\\.isSafeInteger\\(homeScore\\)\\|\\|!Number\\.isSafeInteger\\(awayScore\\)\\|\\|homeScore<0\\|\\|awayScore<0\\)\\{skipped\\+\\+;return false;\\}/);
+  assert.match(worker, /if\(!Number\.isSafeInteger\(homeScore\)\|\|!Number\.isSafeInteger\(awayScore\)\|\|homeScore<0\|\|awayScore<0\)\{skipped\+\+;return false;\}/);
 });
