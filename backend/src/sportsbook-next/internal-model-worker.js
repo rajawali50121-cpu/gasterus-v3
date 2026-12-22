@@ -163,6 +163,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   };
   const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
   if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
+  const fixtureMaxAgeSeconds=safeInt("SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS",900,60,86400);
   const eligibleResult=await query(
     "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
@@ -171,12 +172,15 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
     "AND e.scheduled_at < now()+($1::int * interval '1 hour') "+
+    "AND e.snapshot_at IS NOT NULL "+
+    "AND e.snapshot_at > now()-($2::int * interval '1 second') "+
+    "AND e.snapshot_at <= now()+interval '60 seconds' "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
     "ORDER BY e.scheduled_at,e.provider_event_id",
-    [lookaheadHours]
+    [lookaheadHours,fixtureMaxAgeSeconds]
   );
   const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
@@ -286,7 +290,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
-    lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
+    lookaheadHours,fixtureMaxAgeSeconds,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
     coldStartShadowFixtures,mappingMissing,
     expectedMainMarkets:cleanup.expectedMainMarkets,
