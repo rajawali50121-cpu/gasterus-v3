@@ -63,6 +63,24 @@ function historicalEventParts(item, providerGeneratedAt) {
   };
 }
 
+export function validateHistoricalImportPlan({
+  config, seasonIds, maxCalls = 50, minimumRemaining = 200
+} = {}) {
+  if (!config?.enabled) throw new Error("SOCCER_V4_DISABLED");
+  if (!Array.isArray(seasonIds) || !seasonIds.length || seasonIds.length > 250 ||
+      seasonIds.some(value => typeof value !== "string" || !/^sr:season:\\d+$/.test(value)) ||
+      new Set(seasonIds).size !== seasonIds.length) {
+    throw new TypeError("SOCCER_V4_HISTORICAL_SEASONS_INVALID");
+  }
+  if (!Number.isSafeInteger(config.maxCallsPer30Days) || config.maxCallsPer30Days <= 200 ||
+      !Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 50 ||
+      !Number.isSafeInteger(minimumRemaining) || minimumRemaining < 200 ||
+      minimumRemaining >= config.maxCallsPer30Days) {
+    throw new TypeError("SOCCER_V4_HISTORICAL_BUDGET_INVALID");
+  }
+  return { seasonIds: [...seasonIds], maxCalls, minimumRemaining };
+}
+
 async function persistHistoricalEvents(items, providerGeneratedAt) {
   const events = items.map(item => historicalEventParts(item, providerGeneratedAt)).filter(Boolean);
   return tx(async client => {
@@ -95,16 +113,10 @@ export async function runHistoricalSoccerImport({
   minimumRemaining = 200,
   now = Date.now()
 }) {
-  if (!config?.enabled) throw new Error("SOCCER_V4_DISABLED");
-  if (!Array.isArray(seasonIds) || !seasonIds.length ||
-      seasonIds.some(value => !/^sr:season:\\d+$/.test(value)) ||
-      new Set(seasonIds).size !== seasonIds.length) {
-    throw new TypeError("SOCCER_V4_HISTORICAL_SEASONS_INVALID");
-  }
-  if (!Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 50 ||
-      !Number.isSafeInteger(minimumRemaining) || minimumRemaining < 200) {
-    throw new TypeError("SOCCER_V4_HISTORICAL_BUDGET_INVALID");
-  }
+  const plan = validateHistoricalImportPlan({ config, seasonIds, maxCalls, minimumRemaining });
+  seasonIds = plan.seasonIds;
+  maxCalls = plan.maxCalls;
+  minimumRemaining = plan.minimumRemaining;
 
   let calls = 0, eventsReceived = 0, eventsInserted = 0;
   let revisionsInserted = 0, verifiedResults = 0, seasonsCompleted = 0;
