@@ -187,6 +187,22 @@ export function createAutoBetstop({ eventId, reason, incidentType, now = new Dat
   };
 }
 
+export function assertFreshInternalFixture({
+  snapshotAt,providerGeneratedAt,maxAgeSeconds,now=Date.now()
+}={}){
+  if(!Number.isSafeInteger(maxAgeSeconds)||maxAgeSeconds<60||maxAgeSeconds>86400||
+     !Number.isFinite(now))fail("INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID");
+  const snapshot=Date.parse(snapshotAt);
+  const generated=Date.parse(providerGeneratedAt);
+  const maxAgeMs=maxAgeSeconds*1000;
+  if(!Number.isFinite(snapshot)||!Number.isFinite(generated)||
+     snapshot>now+60_000||generated>now+60_000||
+     now-snapshot>maxAgeMs||now-generated>maxAgeMs){
+    fail("INTERNAL_FIXTURE_STALE");
+  }
+  return true;
+}
+
 export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopActive, oddsStatus, now = Date.now(), oddsExpiresAt }) {
   if (marketActive !== true || oddsStatus !== "ACTIVE") fail("INTERNAL_MARKET_NOT_ACTIVE");
   if (!["not_started", "scheduled"].includes(String(eventStatus).toLowerCase())) fail("INTERNAL_EVENT_NOT_PREMATCH");
