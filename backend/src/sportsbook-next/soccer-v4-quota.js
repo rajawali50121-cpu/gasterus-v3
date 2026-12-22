@@ -29,7 +29,7 @@ const RESERVE_SCRIPT = [
 "local purpose = ARGV[6]",
 "local reserved = tonumber(ARGV[7])",
 "if used >= limit then return {0, used, limit} end",
-"if purpose == 'feed' and used >= limit - reserved then return {0, used, limit} end",
+"if (purpose == 'feed' or purpose == 'historical') and used >= limit - reserved then return {0, used, limit} end",
 "redis.call('ZADD', KEYS[1], now, ARGV[5])",
 "redis.call('EXPIRE', KEYS[1], 2678400)",
 "return {1, used + 1, limit}"
@@ -62,11 +62,23 @@ export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
   };
 }
 
-export async function reserveSoccerV4Call(redis, config, now = Date.now(), { purpose = "results" } = {}) {
-  if (!["results", "feed"].includes(purpose)) throw new TypeError("SOCCER_V4_QUOTA_PURPOSE_INVALID");
+export async function reserveSoccerV4Call(redis, config, now = Date.now(), { purpose = "results", minimumRemaining = 200 } = {}) {
+  if (!["results", "feed", "historical"].includes(purpose)) throw new TypeError("SOCCER_V4_QUOTA_PURPOSE_INVALID");
+  if (!Number.isSafeInteger(config.maxCallsPer30Days) || config.maxCallsPer30Days < 1 ||
+      !Number.isSafeInteger(config.resultsReserveCallsPer30Days) || config.resultsReserveCallsPer30Days < 1) {
+    throw new TypeError("SOCCER_V4_QUOTA_CONFIG_INVALID");
+  }
+  if (purpose === "historical" &&
+      (!Number.isSafeInteger(minimumRemaining) || minimumRemaining < 200 ||
+       minimumRemaining >= config.maxCallsPer30Days)) {
+    throw new TypeError("SOCCER_V4_HISTORICAL_QUOTA_FLOOR_INVALID");
+  }
+  const protectedReserve = purpose === "historical"
+    ? Math.max(config.resultsReserveCallsPer30Days, minimumRemaining)
+    : config.resultsReserveCallsPer30Days;
   const result = await redis.eval(RESERVE_SCRIPT, {
     keys: [CALLS_KEY, BASELINE_KEY],
-    arguments: [String(now - WINDOW_MS), String(now), String(config.initialCallsUsed30Days), String(config.maxCallsPer30Days), randomUUID(), purpose, String(config.resultsReserveCallsPer30Days)]
+    arguments: [String(now - WINDOW_MS), String(now), String(config.initialCallsUsed30Days), String(config.maxCallsPer30Days), randomUUID(), purpose, String(protectedReserve)]
   });
   const [allowed, used, limit] = Array.isArray(result) ? result.map(Number) : [0, config.initialCallsUsed30Days, config.maxCallsPer30Days];
   if (allowed === 1) return { used, limit };
