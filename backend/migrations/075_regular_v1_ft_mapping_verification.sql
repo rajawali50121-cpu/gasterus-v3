@@ -85,7 +85,7 @@ BEGIN
         WHEN '3' THEN
           COUNT(DISTINCT lower(price.outcome_type))=2
           AND BOOL_AND(lower(price.outcome_type) IN ('over','under'))
-          AND NULLIF(price.line_value,'') IS NOT NULL
+          AND BOOL_AND(NULLIF(price.line_value,'') IS NOT NULL)
         WHEN '5' THEN
           COUNT(DISTINCT lower(price.outcome_type))=2
           AND BOOL_AND(lower(price.outcome_type) IN ('home','away'))
