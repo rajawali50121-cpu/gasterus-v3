@@ -180,8 +180,17 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   );
   const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
+  await query("SELECT public.activate_observed_regular_v1_ft_mappings()");
+  const mappingResult=await query(
+    "SELECT market_code,period_code FROM sportsbook_v2_provider_market_mappings "+
+    "WHERE provider_product='oddscomparison-regular-v1' AND sport_id='sr:sport:1' "+
+    "AND mapping_status='VERIFIED' AND enabled=TRUE"
+  );
+  const verifiedMappingKeys=new Set((mappingResult.rows||[]).map(row=>
+    String(row.market_code||"").toUpperCase()+":"+String(row.period_code||"").toUpperCase()
+  ));
 
-  let skipped=0,unpriceable=0,failed=0;
+  let skipped=0,unpriceable=0,failed=0,mappingMissing=0;
   let coldStartShadowFixtures=0;
   const marketTasks=[];
   for(const event of fixtureBatch){
@@ -193,6 +202,10 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const mainMarkets=selectMainSoccerMarkets(model.markets);
     if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
     for(const market of mainMarkets){
+      // A provider mapping proves only market identity/settlement semantics;
+      // it is never a source of member probabilities or odds.
+      const mappingKey=market.marketCode+":"+market.periodCode;
+      if(!verifiedMappingKeys.has(mappingKey)){skipped++;mappingMissing++;continue;}
       // Regular v1 is a benchmark only. Member probabilities and prices are
       // generated exclusively by the internal Elo/Poisson model.
       const publishable=shouldPublishInternalSoccerMarket({
@@ -275,7 +288,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
-    coldStartShadowFixtures,
+    coldStartShadowFixtures,mappingMissing,
     expectedMainMarkets:cleanup.expectedMainMarkets,
     suspendedMarkets:cleanup.suspendedMarkets,
     suspendedSelections:cleanup.suspendedSelections,
