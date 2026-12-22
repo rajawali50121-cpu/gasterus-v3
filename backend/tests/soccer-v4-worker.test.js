@@ -8,7 +8,7 @@ import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } fro
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
-import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-importer.js";
+import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
 
 test("historical import requires explicit season IDs, a 50-call cap and a 200-call floor", () => {
   const config = { enabled: true, maxCallsPer30Days: 800 };
@@ -137,7 +137,7 @@ test("Soccer v4 Season Summaries uses the documented season endpoint and 100-ite
     fetchImpl: async (url, init) => {
       requestedUrl = String(url);
       assert.equal(init.headers["x-api-key"], "test-key");
-      return new Response(JSON.stringify({ generated_at: "2026-12-15T00:00:00Z", summaries: [] }), {
+      return new Response(JSON.stringify({ generated_at: "2026-12-15T00:00:00Z", summaries: Array.from({ length: 100 }, (_, index) => ({ id: index })) }), {
         status: 200, headers: { "content-type": "application/json", "x-max-results": "381", "x-result": "100" }
       });
     }
