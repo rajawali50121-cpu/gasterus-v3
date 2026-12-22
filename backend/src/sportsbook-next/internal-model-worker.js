@@ -72,7 +72,7 @@ async function processVerifiedResults(limit=200){
       AND COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')<>'true'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')<>'true'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
-    ORDER BY e.scheduled_at ASC
+    ORDER BY e.scheduled_at ASC,e.provider_event_id ASC
     LIMIT $1
   `,[limit]);
   let processed=0,skipped=0;
@@ -342,8 +342,21 @@ async function runCycle(){
   cycleInProgress=true;
   startLeaseRenewal(token);
   try{
-    const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
+    const resultsBatchLimit=safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000);
+    const resultSync=await processVerifiedResults(resultsBatchLimit);
     if(stopping)return {skipped:"shutdown",resultSync};
+    // Never publish prices from a partially caught-up rating state. A full batch
+    // means more verified results may remain; one skipped verified row means
+    // its team/score data needs investigation before publication can resume.
+    if(resultSync.candidates>=resultsBatchLimit||resultSync.skipped>0){
+      const status={
+        healthy:false,completedAt:new Date().toISOString(),resultSync,
+        published:{skipped:true,reason:"verified result backlog or invalid model input"}
+      };
+      latestCycleStatus=status;
+      await refreshHeartbeat();
+      return status;
+    }
     const published=await publishMarkets({
       limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
