@@ -476,7 +476,7 @@ test("Regular v1 persistence deactivates only namespaced rows", async () => {
   const transaction=async callback=>callback({
     query:async(sql,params)=> {
       statements.push({sql:String(sql),params});
-      if (String(sql).includes("to_regprocedure")) return {rows:[{available:false}],rowCount:1};
+      if (String(sql).includes("to_regprocedure")) return {rows:[{ht_available:true,ft_available:true}],rowCount:1};
       return {rows:[],rowCount:1};
     }
   });
@@ -492,6 +492,8 @@ test("Regular v1 persistence deactivates only namespaced rows", async () => {
   assert.match(priceDeactivation.sql,/provider_market_key LIKE 'regular-v1:%'/);
   assert.ok(statements.some(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets")));
   assert.ok(statements.some(item=>item.sql.includes("INSERT INTO sportsbook_v2_prices")));
+  assert.ok(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ht_mappings")));
+  assert.ok(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ft_mappings")));
 });
 
 test("Regular v1 schema migration is additive and does not retire FT rows", async () => {
