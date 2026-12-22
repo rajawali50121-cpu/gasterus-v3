@@ -4,8 +4,7 @@ import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket } from "./internal-market-service.js";
-import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
-import { calculateAdaptiveModelBlendBps, calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket } from "./internal-soccer-model.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
@@ -183,11 +182,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
 
   let skipped=0,unpriceable=0,failed=0;
-  let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
-  const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
-  const baselineByEvent=await loadRegularV1Baseline(
-    fixtureBatch.map(event=>event.provider_event_id)
-  );
+  let coldStartShadowFixtures=0;
   const marketTasks=[];
   for(const event of fixtureBatch){
     if(stopping)break;
@@ -195,55 +190,17 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
-    const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
     const mainMarkets=selectMainSoccerMarkets(model.markets);
-    const baselineForMarket=market=>eventBaselines.find(item=>
-      item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
-      Date.parse(String(item.validUntil||""))>Date.now()+30_000&&(
-        market.lineValue==null
-          ? item.lineValue==null
-          : item.lineValue!=null&&Number.isFinite(Number(item.lineValue))&&
-            Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8
-      )
-    );
-    const hasMarketSpecificBaseline=mainMarkets.some(market=>Boolean(baselineForMarket(market)));
-    if(ratings.homeMatches<3&&ratings.awayMatches<3&&!hasMarketSpecificBaseline){
-      coldStartShadowFixtures++;
-    }
+    if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
     for(const market of mainMarkets){
-      const baseline=baselineForMarket(market);
+      // Regular v1 is a benchmark only. Member probabilities and prices are
+      // generated exclusively by the internal Elo/Poisson model.
       const publishable=shouldPublishInternalSoccerMarket({
         periodCode:market.periodCode,marketCode:market.marketCode,
-        hasBaseline:Boolean(baseline),homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
+        hasBaseline:false,homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
       });
       if(!publishable){skipped++;continue;}
-      const modelBlendBps=baseline?calculateAdaptiveModelBlendBps({
-        baseBlendBps:baselineModelBlendBps,
-        homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
-      }):0;
-      let selections=market.selections;
-      if(baseline){
-        selections=blendBaselineProbabilities({
-          baselineSelections:baseline.selections,
-          modelSelections:market.selections,
-          modelBlendBps
-        }).map(item=>({
-          selectionCode:item.selectionCode,
-          fairProbability:item.fairProbability
-        }));
-        baselineApplied++;
-      }else{
-        baselineMissing++;
-      }
-      const pricingEvidence=baseline?{
-        source:baseline.source,
-        sourceUpdatedAt:baseline.sourceUpdatedAt,
-        validUntil:baseline.validUntil,
-        providerMarketKeys:baseline.providerMarketKeys,
-        bookCount:baseline.bookCount,
-        modelBlendBps
-      }:null;
-      marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
+      marketTasks.push({eventId:event.provider_event_id,market:{...market,pricingEvidence:null}});
     }
   }
 
@@ -318,14 +275,12 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
-    baselineApplied,baselineMissing,coldStartShadowFixtures,
+    coldStartShadowFixtures,
     expectedMainMarkets:cleanup.expectedMainMarkets,
     suspendedMarkets:cleanup.suspendedMarkets,
     suspendedSelections:cleanup.suspendedSelections,
-    baselineModelBlendBps,
-    pricingSource:baselineApplied>0
-      ?"gasterus-internal-model+regular-v1-fair-prior"
-      :"gasterus-elo-poisson-internal",
+    pricingSource:"gasterus-elo-poisson-internal",
+    regularV1Role:"benchmark-only",
     providerBaselineRequired:false,interrupted:stopping
   };
 }
