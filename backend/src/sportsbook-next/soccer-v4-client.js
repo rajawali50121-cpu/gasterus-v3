@@ -7,6 +7,13 @@ function providerError(code, message, details = {}) {
   return error;
 }
 
+export function parseSoccerGeneratedAt(value) {
+  if(typeof value!=="string"||!value.trim())throw new TypeError("SOCCER_V4_GENERATED_AT_MISSING");
+  const timestamp=Date.parse(value);
+  if(!Number.isFinite(timestamp))throw new TypeError("SOCCER_V4_GENERATED_AT_INVALID");
+  return new Date(timestamp).toISOString();
+}
+
 export function parseSoccerCacheTtlMs(cacheControl) {
   if (typeof cacheControl !== "string") return null;
   const match = cacheControl.match(/(?:^|,)\s*max-age\s*=\s*(\d+)/i);
