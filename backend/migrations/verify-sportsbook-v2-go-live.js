@@ -1,12 +1,17 @@
 import pg from "pg";
-import { shouldUsePostgresSsl, normalizeSupabasePgConnectionString } from "../src/postgres-ssl.js";
+import { shouldUsePostgresSsl, normalizeSupabasePgConnectionString, getSupabasePgSslOptions } from "../src/postgres-ssl.js";
 
 const { Pool } = pg;
 const rawConnectionString = String(process.env.DATABASE_URL || "").trim();
 if (!rawConnectionString) throw new Error("DATABASE_URL is required for sportsbook migration verification");
 const connectionString = normalizeSupabasePgConnectionString(rawConnectionString);
 const databaseProvider = String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase();
-const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10_000, ...(databaseProvider === "supabase" ? {} : { ssl: shouldUsePostgresSsl(connectionString) ? { rejectUnauthorized: true } : undefined }) });
+const pool = new Pool({
+  connectionString,max:1,connectionTimeoutMillis:10_000,
+  ssl:databaseProvider==="supabase"
+    ?getSupabasePgSslOptions(process.env)
+    :(shouldUsePostgresSsl(connectionString)?{rejectUnauthorized:true}:undefined)
+});
 const requiredMigrations = [
   "045_sportsbook_v2_result_receipt_times.sql",
   "046_sportsbook_v2_bet_acceptance.sql",
@@ -34,7 +39,8 @@ const requiredMigrations = [
   "067_sportsbook_internal_exposure_release.sql",
   "068_supabase_primary_disable_history_outbox.sql",
   "069_supabase_primary_lockdown_public_schema.sql",
-  "070_sportsbook_settlement_contra_entries.sql"
+  "070_sportsbook_settlement_contra_entries.sql",
+  "075_regular_v1_ft_mapping_verification.sql"
 ];
 const requiredIndexes = [
   "sportsbook_v2_event_results_received_at_idx",
@@ -196,6 +202,45 @@ try {
     throw new Error('HT betting go-live blocked: Regular v1 Soccer HT 1X2 mapping is not verified from a complete observed market');
   }
 
+  const regularFtMappings=await pool.query(`
+    SELECT pm.provider_market_id,pm.provider_market_name,pm.period_code,
+           pm.mapping_status,pm.enabled,catalog.enabled AS catalog_enabled,
+           catalog.settlement_rule,pm.outcomes,pm.market_code,pm.mapping_version,
+           pm.provider_definition->>'source' AS source,
+           pm.provider_definition->>'requires_observed_complete_market' AS requires_observed_complete_market,
+           pm.provider_definition->>'pricing_role' AS pricing_role,
+           pm.provider_definition->>'verification_source' AS verification_source
+    FROM sportsbook_v2_provider_market_mappings pm
+    JOIN sportsbook_v2_market_catalog catalog ON catalog.market_code=pm.market_code
+    WHERE pm.provider_product='oddscomparison-regular-v1'
+      AND pm.sport_id='sr:sport:1'
+      AND pm.period_code='FT'
+      AND pm.provider_market_id=ANY(ARRAY['2','3','5']::text[])
+    ORDER BY pm.provider_market_id
+  `);
+  const expectedFtMappings=[
+    {id:"2",name:"3way",code:"SOCCER_1X2_3WAY",outcomes:{HOME:"HOME",DRAW:"DRAW",AWAY:"AWAY"}},
+    {id:"3",name:"total",code:"SOCCER_TOTALS_2WAY",outcomes:{OVER:"OVER",UNDER:"UNDER"}},
+    {id:"5",name:"asian_handicap",code:"SOCCER_ASIAN_HANDICAP_2WAY",outcomes:{HOME:"HOME",AWAY:"AWAY"}}
+  ];
+  const ftMappingById=new Map(regularFtMappings.rows.map(row=>[row.provider_market_id,row]));
+  const ftMappingVerified=expectedFtMappings.every(expected=>{
+    const row=ftMappingById.get(expected.id);
+    if(!row||row.provider_market_name!==expected.name||row.period_code!=="FT"||
+      row.market_code!==expected.code||row.catalog_enabled!==true||
+      row.settlement_rule!==expected.code||row.source!=="official_odds_comparison_regular_v1"||
+      row.requires_observed_complete_market!=="true"||row.pricing_role!=="benchmark_only"||
+      !regularOutcomesMatch(row.outcomes,expected.outcomes))return false;
+    const pending=row.mapping_status==="PENDING"&&row.enabled===false&&row.mapping_version===1&&!row.verification_source;
+    const verified=row.mapping_status==="VERIFIED"&&row.enabled===true&&row.mapping_version>=2&&
+      row.verification_source==="observed_regular_v1_schedule_payload";
+    return pending||verified;
+  });
+  if(regularFtMappings.rows.length!==3||!ftMappingVerified){
+    throw new Error("Regular v1 Soccer FT mapping registry is missing or has an unsafe state");
+  }
+  const regularFtVerifiedCount=regularFtMappings.rows.filter(row=>row.mapping_status==="VERIFIED"&&row.enabled===true).length;
+
   const settlementCatalog = await pool.query(`
     SELECT market_code,sport_id,settlement_rule,enabled
     FROM sportsbook_v2_market_catalog
@@ -226,12 +271,15 @@ try {
   }
 
   console.log(JSON.stringify({
-    status: regularV1HtMappingCount === 1 ? "internal_pricing_ready_regular_v1_ht_verified" : "internal_pricing_ready_regular_v1_ht_pending",
+    status: regularFtVerifiedCount===3
+      ?(regularV1HtMappingCount===1?"internal_pricing_ready_regular_v1_ft_verified_ht_verified":"internal_pricing_ready_regular_v1_ft_verified_ht_pending")
+      :"internal_pricing_ready_regular_v1_ft_mappings_pending",
     migrations: requiredMigrations.length,
     columns: 29,
     settlementCatalog: 2,
     indexes: requiredIndexes.length,
-    providerFeedMappings: { regularV1Ht: regularV1HtMappingCount },
+    providerFeedMappings: { regularV1Ht: regularV1HtMappingCount,regularV1FtVerified:regularFtVerifiedCount },
+    ftMappingStatus:regularFtVerifiedCount===3?"READY":"PENDING_OBSERVED_REGULAR_V1_MARKET",
     htMappingStatus: regularV1HtMappingCount === 1 ? "READY" : "PENDING_OBSERVED_REGULAR_V1_MARKET",
     htGoLiveRequired: process.env.SPORTSBOOK_REQUIRE_HT_MAPPINGS === "true"
   }));
