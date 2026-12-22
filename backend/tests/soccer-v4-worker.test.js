@@ -8,6 +8,32 @@ import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } fro
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
+import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-importer.js";
+
+test("historical import requires explicit season IDs, a 50-call cap and a 200-call floor", () => {
+  const config = { enabled: true, maxCallsPer30Days: 800 };
+  assert.deepEqual(validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123", "sr:season:456"]
+  }), {
+    seasonIds: ["sr:season:123", "sr:season:456"],
+    maxCalls: 50, minimumRemaining: 200
+  });
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: []
+  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123", "sr:season:123"]
+  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123"], maxCalls: 51
+  }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123"], minimumRemaining: 199
+  }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config: { ...config, enabled: false }, seasonIds: ["sr:season:123"]
+  }), /SOCCER_V4_DISABLED/);
+});
 
 test("Soccer v4 provider generated_at must be a valid timestamp",()=>{
   assert.equal(parseSoccerGeneratedAt("2026-12-22T04:30:00Z"),"2026-12-22T04:30:00.000Z");
