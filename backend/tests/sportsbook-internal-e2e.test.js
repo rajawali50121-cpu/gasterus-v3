@@ -263,6 +263,12 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
+  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS",900,60,86400'));
+  assert.ok(worker.includes("e.snapshot_at IS NOT NULL"));
+  assert.ok(worker.includes("e.snapshot_at > now()-($2::int * interval '1 second')"));
+  assert.ok(worker.includes("activate_observed_regular_v1_ft_mappings"));
+  assert.ok(worker.includes("verifiedMappingKeys.has(mappingKey)"));
+  assert.ok(worker.includes("mappingMissing"));
   assert.ok(worker.includes("fixtureBatchTruncated"));
   assert.ok(worker.includes("shouldPublishInternalSoccerMarket"));
   assert.ok(worker.includes("suspendStaleModelMarkets"));
