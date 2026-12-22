@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
@@ -10,6 +10,7 @@ import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
 import { suspendStaleModelMarkets } from "./market-cleanup.js";
+import { parseInternalModelTeamPair } from "./internal-model-replay.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -32,24 +33,6 @@ const safeInt=(name,fallback,min,max)=>{
   if(!Number.isSafeInteger(number)||number<min||number>max)throw new Error("INTERNAL_MODEL_CONFIG_INVALID");
   return number;
 };
-function teamFromEvent(event,qualifier){
-  const payload=parseJson(event.provider_payload);
-  const competitors=payload?.sport_event?.competitors;
-  if(!Array.isArray(competitors))return null;
-  const team=competitors.find(item=>String(item?.qualifier||"").toLowerCase()===qualifier);
-  if(!team?.name)return null;
-  const name=String(team.name).trim().slice(0,180);
-  const rawId=String(team.id||"").trim();
-  const id=/^sr:competitor:\d+$/.test(rawId)
-    ? rawId
-    : "name:"+createHash("sha256").update(name.toLowerCase()).digest("hex").slice(0,32);
-  return {id,name};
-}
-function parseTeamPair(event){
-  const home=teamFromEvent(event,"home"),away=teamFromEvent(event,"away");
-  if(!home||!away||home.id===away.id)return null;
-  return {home,away};
-}
 async function ensureRating(client,team){
   await client.query(`
     INSERT INTO sportsbook_internal_team_ratings(team_id,team_name)
@@ -78,7 +61,7 @@ async function processVerifiedResults(limit=200){
   let processed=0,skipped=0;
   for(const row of candidates.rows){
     if(stopping)break;
-    const pair=parseTeamPair(row);
+    const pair=parseInternalModelTeamPair(row);
     if(!pair){skipped++;continue;}
     const result=await tx(async client=>{
       const eventLock=await client.query(
@@ -91,6 +74,23 @@ async function processVerifiedResults(limit=200){
         [row.provider_event_id]
       );
       if(exists.rowCount)return false;
+      const outOfOrder = await client.query(`
+        SELECT 1
+        FROM sportsbook_internal_model_results processed
+        JOIN sportsbook_v2_events processed_event
+          ON processed_event.provider_event_id=processed.provider_event_id
+        WHERE (processed.home_team_id=ANY($3::text[]) OR processed.away_team_id=ANY($3::text[]))
+          AND (processed_event.scheduled_at,processed_event.provider_event_id) >
+              ($1::timestamptz,$2::text)
+        LIMIT 1
+      `,[row.scheduled_at,row.provider_event_id,[pair.home.id,pair.away.id]]);
+      if(outOfOrder.rowCount){
+        skipped++;
+        logger.warn("Internal model result arrived behind an already processed team match; replay required",{
+          eventId:row.provider_event_id,scheduledAt:row.scheduled_at
+        });
+        return false;
+      }
       await ensureRating(client,pair.home);
       await ensureRating(client,pair.away);
       const ratingRows=await client.query(`
@@ -202,7 +202,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const marketTasks=[];
   for(const event of fixtureBatch){
     if(stopping)break;
-    const pair=parseTeamPair(event);
+    const pair=parseInternalModelTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
     const model=calculateSoccerFairMarkets(ratings);
