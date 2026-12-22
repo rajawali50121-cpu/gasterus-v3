@@ -81,3 +81,16 @@ test("chronological Elo replay excludes unverified, non-regulation and malformed
   assert.equal(replay.skipped.length, 2);
   assert.equal(replay.ratings[0].matchesPlayed, 1);
 });
+
+test("chronological Elo replay rejects competitors without canonical Sportradar IDs", () => {
+  const row = match({
+    id: 30, date: "2026-01-01T12:00:00Z", homeId: 11, awayId: 22,
+    homeScore: 1, awayScore: 0
+  });
+  row.provider_payload.sport_event.competitors[0].id = null;
+  const replay = buildChronologicalEloReplay([row]);
+  assert.equal(replay.results.length, 0);
+  assert.equal(replay.ratings.length, 0);
+  assert.deepEqual(replay.skipped, ["sr:sport_event:30"]);
+  assert.equal(parseInternalModelTeamPair(row), null);
+});
