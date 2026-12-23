@@ -86,7 +86,7 @@ export function settleOriginalSlotGrid(grid, betPerLine) {
   }
 
   const scatterCount = grid.flat().filter(symbol => symbol === SYMBOLS.SCATTER).length;
-  const scatterMultiplier = SCATTER_MULTIPLIER[scatterCount] || 0;
+  const scatterMultiplier = SCATTER_MULTIPLIER[Math.min(scatterCount, 5)] || 0;
   const scatterPayout = totalBet * scatterMultiplier;
   const payout = linePayout + scatterPayout;
   assert(Number.isSafeInteger(payout), 400, 'Total payout demo di luar batas.', 'CASINO_SLOT_PAYOUT_INVALID');
