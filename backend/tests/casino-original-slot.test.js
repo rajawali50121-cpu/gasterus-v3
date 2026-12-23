@@ -66,7 +66,7 @@ test('three or more scatter symbols award the configured scatter payout', () => 
   ];
   const result = settleOriginalSlotGrid(grid, 5);
   assert.equal(result.scatterCount, 3);
-  assert.equal(result.scatterPayout, result.totalBet * 2);
+  assert.equal(result.scatterPayout, result.totalBet * 5);
 });
 
 test('slot rejects fractional, unsafe and out-of-range demo stakes', () => {
