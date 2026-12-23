@@ -92,6 +92,7 @@ jobs:
           node --check frontend/js/original-slot.js
           node --check frontend/js/original-plinko.js
           node --check frontend/js/original-fishing.js
+          node --check frontend/js/original-crash.js
           node --check deploy/predeploy.js
           node --check deploy/launcher.js
           node --check scripts/reset-admin-password.mjs
