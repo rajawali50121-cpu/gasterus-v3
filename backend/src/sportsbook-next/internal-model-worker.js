@@ -245,6 +245,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     try{
       const published=await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
+        redisClient:redis,
         input:{
           providerEventId:eventId,
           marketCode:market.marketCode,
