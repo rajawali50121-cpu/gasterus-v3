@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
-import { createInternalSportsbookMarket } from "./internal-market-service.js";
+import { createInternalSportsbookMarket, readInternalSportsbookSnapshot } from "./internal-market-service.js";
+import { publishSportsbookEvent } from "./odds-publisher.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
@@ -232,6 +233,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     try{
       const published=await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
+        redisClient:redis,
         input:{
           providerEventId:eventId,
           marketCode:market.marketCode,
@@ -290,6 +292,13 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const cleanup=!stopping&&fixtureIds.length
     ?await suspendStaleModelMarkets(query,marketTasks,fixtureIds)
     :{expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0};
+  if(cleanup.suspendedMarkets>0){
+    try{
+      const snapshot=await readInternalSportsbookSnapshot();
+      const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MODEL_CLEANUP"},{redisClient:redis});
+      if(!published)logger.warn("Internal model cleanup snapshot publish unavailable");
+    }catch(error){logger.warn("Internal model cleanup snapshot refresh failed",{code:error?.code||"SPORTSBOOK_SNAPSHOT_FAILED"});}
+  }
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
