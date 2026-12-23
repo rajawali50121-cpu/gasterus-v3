@@ -9,7 +9,7 @@ import {
   getInternalSportsbookReadiness,
   combineInternalSportsbookReadiness
 } from "./internal-market-service.js";
-import { SPORTSBOOK_WS_CHANNEL, SPORTSBOOK_WS_SEQUENCE_KEY } from "./odds-publisher.js";
+import { SPORTSBOOK_WS_CHANNEL, publishSportsbookEvent } from "./odds-publisher.js";
 
 const WS_PATH = "/ws/sportsbook";
 const HEARTBEAT_MS = 25_000;
@@ -89,8 +89,9 @@ async function createSnapshotMessage() {
     getInternalSportsbookReadiness({ redis })
   ]);
   const readiness = combineInternalSportsbookReadiness(baseReadiness, snapshot);
-  const seq = await redis.incr(SPORTSBOOK_WS_SEQUENCE_KEY);
-  return { type: "SNAPSHOT", seq, ts: Date.now(), data: publicSnapshot(snapshot, readiness) };
+  const message = await publishSportsbookEvent("SNAPSHOT", publicSnapshot(snapshot, readiness));
+  if (!message) throw new Error("Unable to publish synchronized sportsbook snapshot");
+  return message;
 }
 
 function send(client, message) {
@@ -176,13 +177,7 @@ export async function attachSportsbookWebSocket(server) {
       client.isAlive = false;
       client.ping();
     }
-    try {
-      const seq = await redis.incr(SPORTSBOOK_WS_SEQUENCE_KEY);
-      const ping = { type: "PING", seq, ts: Date.now(), data: null };
-      for (const client of wss.clients) send(client, ping);
-    } catch (error) {
-      logger.warn("Sportsbook WebSocket heartbeat sequence failed", { error: error.message });
-    }
+    await publishSportsbookEvent("PING", null);
   }, HEARTBEAT_MS);
   heartbeat.unref?.();
 
