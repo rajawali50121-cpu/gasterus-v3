@@ -1,0 +1,42 @@
+name: Original casino engine checks
+
+on:
+  push:
+    branches:
+      - feature/gasterus-original-casino
+    paths:
+      - "backend/src/casino/**"
+      - "backend/src/app.js"
+      - "backend/src/config.js"
+      - "backend/tests/original-slot-engine.test.js"
+      - "frontend/original-slot.html"
+      - "frontend/js/original-slot.js"
+      - "frontend/css/original-slot.css"
+      - ".github/workflows/original-casino-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  original-slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.2"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+      - name: Check backend and browser source syntax
+        run: |
+          node --check backend/src/casino/original-slot-engine.js
+          node --check backend/src/app.js
+          node --check backend/src/config.js
+          node --check frontend/js/original-slot.js
+      - name: Run original slot engine tests
+        run: node --test --test-reporter=spec backend/tests/original-slot-engine.test.js
