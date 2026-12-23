@@ -25,11 +25,11 @@ ALTER TABLE casino_original_game_rounds ENABLE ROW LEVEL SECURITY;
 CREATE OR REPLACE FUNCTION prevent_casino_original_round_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $gasterus$
 BEGIN
   RAISE EXCEPTION 'casino original game rounds are append-only';
 END;
-$;
+$gasterus$;
 
 DROP TRIGGER IF EXISTS casino_original_round_no_update_delete ON casino_original_game_rounds;
 CREATE TRIGGER casino_original_round_no_update_delete
