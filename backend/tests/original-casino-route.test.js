@@ -43,22 +43,22 @@ test('original Plinko route is authenticated, CSRF-protected, rate-limited and d
   const routeStart = app.indexOf("casino-original-plinko-drop");
   assert.ok(routeStart >= 0, 'original Plinko route is not registered');
   const route = app.slice(routeStart - 320, routeStart + 500);
-  assert.match(route, /memberSession\\(req\\)/);
-  assert.match(route, /requireCsrf\\(req,s\\)/);
-  assert.match(route, /rateLimit\\(req,'casino-original-plinko-drop',20,60\\)/);
-  assert.match(route, /assert\\(config\\.originalCasinoEnabled,503/);
+  assert.match(route, /memberSession\(req\)/);
+  assert.match(route, /requireCsrf\(req,s\)/);
+  assert.match(route, /rateLimit\(req,'casino-original-plinko-drop',20,60\)/);
+  assert.match(route, /assert\(config\.originalCasinoEnabled,503/);
 });
 
 test('Plinko engine uses cryptographic randomness and has no wallet dependency', () => {
   const engine = read('backend/src/casino/original-plinko-engine.js');
-  const imports = engine.split('\\n').filter(line => line.startsWith('import ')).join('\\n');
+  const imports = engine.split('\n').filter(line => line.startsWith('import ')).join('\n');
   assert.match(imports, /from 'node:crypto'/);
   assert.doesNotMatch(imports, /postTransfer|memberAccount|ledger|casino-wallet|Betnex/i);
 });
 
 test('Plinko browser sends only demo stake and does not choose the path', () => {
   const browser = read('frontend/js/original-plinko.js');
-  assert.match(browser, /api\\.post\\('\\/api\\/member\\/casino\\/original\\/plinko\\/drop'/);
+  assert.match(browser, /api\.post\('\/api\/member\/casino\/original\/plinko\/drop'/);
   assert.match(browser, /betCredits/);
-  assert.doesNotMatch(browser, /randomInt|Math\\.random|path:\\s*\\[/i);
+  assert.doesNotMatch(browser, /randomInt|Math\.random|path:\s*\[/i);
 });
