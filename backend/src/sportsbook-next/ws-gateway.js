@@ -15,6 +15,11 @@ const WS_PATH = "/ws/sportsbook";
 const HEARTBEAT_MS = 25_000;
 const CONNECT_LIMIT = 30;
 const CONNECT_WINDOW_SECONDS = 60;
+const RATE_LIMIT_SCRIPT = `
+  local count = redis.call("INCR", KEYS[1])
+  if count == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]) end
+  return count
+`;
 const MESSAGE_TYPES = new Set(["SNAPSHOT", "ODDS_DELTA", "MARKET_STATUS", "PING"]);
 
 function allowedOrigin(origin) {
@@ -136,8 +141,10 @@ export async function attachSportsbookWebSocket(server) {
     try {
       const ip = clientIp(request);
       const rateKey = "sportsbook:ws:connect:" + ip;
-      const count = await redis.incr(rateKey);
-      if (count === 1) await redis.expire(rateKey, CONNECT_WINDOW_SECONDS);
+      const count = Number(await redis.eval(RATE_LIMIT_SCRIPT, {
+        keys: [rateKey],
+        arguments: [String(CONNECT_WINDOW_SECONDS)]
+      }));
       if (count > CONNECT_LIMIT) {
         socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
         socket.destroy();
