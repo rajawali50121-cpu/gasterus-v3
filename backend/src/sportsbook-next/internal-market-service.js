@@ -17,6 +17,7 @@ import {
 } from "./betting-service.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { redis as apiRedis } from "../redis.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
@@ -387,7 +388,7 @@ function validateMarketInput(input) {
   return {marketCode,periodCode,lineValue,marginBps,selections:normalized,odds};
 }
 
-export async function createInternalSportsbookMarket({ actorId = null, actorType = "OWNER", input }) {
+export async function createInternalSportsbookMarket({ actorId = null, actorType = "OWNER", input, redisClient = apiRedis }) {
   assert(["OWNER","RISK_ENGINE"].includes(actorType),400,
     "Tipe aktor pricing tidak valid.","INTERNAL_MARKET_ACTOR_INVALID");
   const oddsOrigin=String(input?.oddsOrigin||"OWNER").toUpperCase();
@@ -574,7 +575,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   if(!result.skipped){
     try{
       const snapshot=await readInternalSportsbookSnapshot();
-      await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MARKET_UPDATED"});
+      await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MARKET_UPDATED"},{redisClient});
     }catch{}
   }
   return result;
