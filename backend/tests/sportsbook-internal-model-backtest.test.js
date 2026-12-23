@@ -26,10 +26,10 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
   assert.equal(result.sample.validRows,40);
   assert.equal(result.sample.trainingRows,28);
   assert.equal(result.sample.oosRows,12);
-  assert.ok(result.sample.oosPredictions>0);
+  assert.ok(result.sample.ftPredictions>0);
   assert.ok(Number.isFinite(result.metrics.fullTimeOneXTwo.brier));
   assert.ok(Number.isFinite(result.metrics.fullTimeOneXTwo.logLoss));
-  assert.ok(Number.isFinite(result.metrics.overUnder25.brier));
+  assert.ok(Number.isFinite(result.metrics.fullTimeOverUnder25.brier));
   assert.ok(Number.isFinite(result.metrics.fullTimeOverUnder25.logLoss));
   assert.ok(Number.isFinite(result.metrics.halfTimeCurrent45Percent.brier));
   assert.ok(Number.isFinite(result.metrics.halfTimeIndependent.logLoss));
