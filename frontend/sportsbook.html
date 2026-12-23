@@ -68,7 +68,7 @@
             <option value="bettable">Market siap dipasang</option>
           </select>
         </label>
-        <label class="control-select">
+        <label class="control-select" hidden>
           <span class="sr-only">Periode market</span>
           <select id="period-filter">
             <option value="all">Semua periode</option>
@@ -76,6 +76,11 @@
             <option value="HT">Half Time (HT)</option>
           </select>
         </label>
+        <div class="period-toggle" role="group" aria-label="Periode taruhan">
+          <button type="button" data-period-filter="all" aria-pressed="true">SEMUA</button>
+          <button type="button" data-period-filter="FT" aria-pressed="false">FT</button>
+          <button type="button" data-period-filter="HT" aria-pressed="false">HT</button>
+        </div>
         <label class="control-select control-date">
           <span class="sr-only">Filter tanggal pertandingan</span>
           <input id="event-date-filter" type="date" aria-label="Filter tanggal pertandingan">
