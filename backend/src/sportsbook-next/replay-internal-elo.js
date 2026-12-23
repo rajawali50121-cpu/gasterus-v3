@@ -4,23 +4,42 @@ import { resolve } from "node:path";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase } from "../db.js";
 import { logger } from "../logger.js";
+import { config } from "../config.js";
 import { previewInternalModelReplay, replayInternalModelRatings } from "./internal-model-replay.js";
 
 const MODEL_LOCK_KEY = "sportsbook:internal-model:lock:v4";
 const REPLAY_APPLIED_KEY = "sportsbook:internal-model:elo-replay-applied:v1";
 const LEASE_TTL_MS = 30 * 60 * 1000;
+const STAGING_PROJECT_REF = "vuyoctyyrnctetkpbvyw";
+
+export function assertStagingDatabaseIdentity({
+  env = process.env,
+  databaseUrl = env.DATABASE_URL_OVERRIDE || config.databaseUrl
+} = {}) {
+  if (String(env.DATABASE_PROVIDER || "").toLowerCase() !== "supabase" ||
+      String(env.SPORTSBOOK_INTERNAL_ELO_REPLAY_CONFIRM_STAGING || "").toLowerCase() !== "true" ||
+      String(env.SPORTSBOOK_INTERNAL_ELO_REPLAY_TARGET || "").toLowerCase() !== "staging" ||
+      String(env.SUPABASE_PROJECT_REF || "") !== STAGING_PROJECT_REF) {
+    throw new Error("INTERNAL_ELO_REPLAY_STAGING_CONFIRMATION_REQUIRED");
+  }
+  let parsed;
+  try { parsed = new URL(String(databaseUrl || "")); }
+  catch { throw new Error("INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_UNVERIFIABLE"); }
+  const hostMatch = parsed.hostname.toLowerCase().match(/^(?:db\\.)?([a-z0-9]{20})\\.supabase\\.co$/);
+  const username = decodeURIComponent(parsed.username || "");
+  const userMatch = username.match(/(?:^|\\.)([a-z0-9]{20})$/);
+  const observedRefs = [hostMatch?.[1], userMatch?.[1]].filter(Boolean);
+  if (!observedRefs.length || observedRefs.some(ref => ref !== STAGING_PROJECT_REF)) {
+    throw new Error("INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_MISMATCH");
+  }
+  return { projectRefMatch: true, projectRef: STAGING_PROJECT_REF };
+}
 
 async function main() {
   const enabled = String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_ENABLED || "").toLowerCase() === "true";
   if (!enabled) throw new Error("INTERNAL_ELO_REPLAY_DISABLED");
   const apply = process.argv.includes("--apply");
-  if (apply && (
-      String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_CONFIRM_STAGING || "").toLowerCase() !== "true" ||
-      String(process.env.SPORTSBOOK_INTERNAL_ELO_REPLAY_TARGET || "").toLowerCase() !== "staging" ||
-      String(process.env.DATABASE_PROVIDER || "").toLowerCase() !== "supabase"
-  )) {
-    throw new Error("INTERNAL_ELO_REPLAY_STAGING_CONFIRMATION_REQUIRED");
-  }
+  const databaseIdentity = apply ? assertStagingDatabaseIdentity() : null;
 
   await connectRedis();
   const token = randomUUID();
@@ -37,6 +56,7 @@ async function main() {
   try {
     const preview = await previewInternalModelReplay();
     logger.info("Internal Elo replay preview", {
+      ...(databaseIdentity || {}),
       sourceRows: preview.sourceRows,
       matchesProcessed: preview.matchesProcessed,
       teams: preview.teams,
