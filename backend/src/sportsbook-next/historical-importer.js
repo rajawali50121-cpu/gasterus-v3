@@ -15,6 +15,7 @@ import { validateHistoricalImportPlan } from "./historical-import-plan.js";
 
 const IMPORT_LOCK_KEY = "sportsbook:soccer-v4:historical-import-lock:v1";
 const IMPORT_STATUS_KEY = "sportsbook:soccer-v4:historical-import-status:v1";
+const IMPORT_ATTEMPT_KEY = "sportsbook:soccer-v4:historical-import-attempt:v1";
 const CURSOR_PREFIX = "sportsbook:soccer-v4:historical-import-cursor:v1:";
 
 function positiveInteger(name, value, min, max) {
@@ -184,31 +185,50 @@ async function main() {
   );
 
   await connectRedis();
+  if (await redis.get(IMPORT_ATTEMPT_KEY)) {
+    logger.info("Soccer v4 historical import already attempted; skipping duplicate run");
+    return;
+  }
   const lockToken = randomUUID();
   const locked = await redis.set(IMPORT_LOCK_KEY, lockToken, { NX: true, PX: 30 * 60 * 1000 });
   if (!locked) throw new Error("SOCCER_V4_HISTORICAL_IMPORT_ALREADY_RUNNING");
 
-  const client = new SoccerV4Client(config, {
-    beforeRequest: async signal => {
-      signal?.throwIfAborted();
-      if (client.cycleCalls >= maxCalls) throw new Error("SOCCER_V4_HISTORICAL_CALL_BUDGET_EXHAUSTED");
-      await waitForSoccerV4RequestSlot(redis, { signal });
-      signal?.throwIfAborted();
-      await reserveSoccerV4Call(redis, config, Date.now(), {
-        purpose: "historical", minimumRemaining
-      });
-    },
-    onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
-    onResponse: metadata => logger.info("Soccer v4 historical importer response", metadata)
-  });
-
   try {
-    const status = await runHistoricalSoccerImport({
-      config, client, redisClient: redis, seasonIds, maxCalls, minimumRemaining
+    const claimed = await redis.set(IMPORT_ATTEMPT_KEY, lockToken, {
+      NX: true, EX: 30 * 24 * 60 * 60
     });
-    await redis.set(IMPORT_STATUS_KEY, JSON.stringify(status), { EX: 30 * 24 * 60 * 60 });
-    logger.info("Soccer v4 historical import finished", status);
-    if (!status.complete) process.exitCode = 2;
+    if (!claimed) {
+      logger.info("Soccer v4 historical import already attempted; skipping duplicate run");
+      return;
+    }
+    const client = new SoccerV4Client(config, {
+      beforeRequest: async signal => {
+        signal?.throwIfAborted();
+        if (client.cycleCalls >= maxCalls) throw new Error("SOCCER_V4_HISTORICAL_CALL_BUDGET_EXHAUSTED");
+        await waitForSoccerV4RequestSlot(redis, { signal });
+        signal?.throwIfAborted();
+        await reserveSoccerV4Call(redis, config, Date.now(), {
+          purpose: "historical", minimumRemaining
+        });
+      },
+      onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
+      onResponse: metadata => logger.info("Soccer v4 historical importer response", metadata)
+    });
+    try {
+      const status = await runHistoricalSoccerImport({
+        config, client, redisClient: redis, seasonIds, maxCalls, minimumRemaining
+      });
+      await redis.set(IMPORT_STATUS_KEY, JSON.stringify(status), { EX: 30 * 24 * 60 * 60 });
+      logger.info("Soccer v4 historical import finished", status);
+      if (!status.complete) process.exitCode = 2;
+    } catch (error) {
+      await redis.set(IMPORT_STATUS_KEY, JSON.stringify({
+        complete: false, failed: true,
+        errorCode: error?.code || "SOCCER_V4_HISTORICAL_IMPORT_FAILED",
+        completedAt: new Date().toISOString()
+      }), { EX: 30 * 24 * 60 * 60 }).catch(() => {});
+      throw error;
+    }
   } finally {
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
       keys: [IMPORT_LOCK_KEY], arguments: [lockToken]
