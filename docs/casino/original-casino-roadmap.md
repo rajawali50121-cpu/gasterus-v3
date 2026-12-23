@@ -25,7 +25,7 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - Engine: backend/src/casino/original-plinko-engine.js
 - Test: backend/tests/original-plinko-engine.test.js
 - 12 server-generated left/right decisions, 13 payout buckets.
-- Symmetric bucket multipliers have an exact theoretical expected return of 96.328125% before integer-credit rounding. This is a mathematical expectation from the binomial path distribution, not regulatory certification or production approval.
+- Symmetric bucket multipliers have an exact theoretical expected return of 96.328125% for the allowed 20-credit bet increments under uniform left/right steps. This is a mathematical expectation from the binomial path distribution, not regulatory certification or production approval.
 - Server uses crypto.randomInt; browser cannot choose the path.
 - Demo only; no wallet, ledger, cash balance, or persisted round state.
 - Stake range: 20–100,000 demo credits, in steps of 20.
