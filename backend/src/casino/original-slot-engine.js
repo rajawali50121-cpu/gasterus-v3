@@ -10,7 +10,7 @@ export const ORIGINAL_SLOT_CONFIG = Object.freeze({
   minBetCredits: 20,
   maxBetCredits: 100000,
   betStepCredits: 20,
-  freeSpinsByScatters: Object.freeze({ 3: 8, 4: 12, 5: 20 })
+  freeSpinsByScatters: Object.freeze({ 4: 1, 5: 5 })
 });
 
 const REEL_STRIPS = Object.freeze([
@@ -33,15 +33,15 @@ const PAYLINES = Object.freeze([
 
 // Multipliers are stored in tenths to avoid floating-point money arithmetic.
 const PAYTABLE_TENTHS = Object.freeze({
-  A: Object.freeze({ 3: 35, 4: 140, 5: 525 }),
-  B: Object.freeze({ 3: 26, 4: 105, 5: 385 }),
-  C: Object.freeze({ 3: 18, 4: 70, 5: 280 }),
-  D: Object.freeze({ 3: 18, 4: 52, 5: 210 }),
-  E: Object.freeze({ 3: 9, 4: 35, 5: 140 }),
-  F: Object.freeze({ 3: 9, 4: 26, 5: 105 }),
-  W: Object.freeze({ 3: 88, 4: 350, 5: 1400 })
+  A: Object.freeze({ 3: 32, 4: 126, 5: 473 }),
+  B: Object.freeze({ 3: 23, 4: 95, 5: 347 }),
+  C: Object.freeze({ 3: 16, 4: 63, 5: 252 }),
+  D: Object.freeze({ 3: 16, 4: 47, 5: 189 }),
+  E: Object.freeze({ 3: 8, 4: 32, 5: 126 }),
+  F: Object.freeze({ 3: 8, 4: 23, 5: 95 }),
+  W: Object.freeze({ 3: 79, 4: 315, 5: 1260 })
 });
-const SCATTER_PAY_TENTHS = Object.freeze({ 3: 9, 4: 53, 5: 350 });
+const SCATTER_PAY_TENTHS = Object.freeze({ 3: 8, 4: 48, 5: 315 });
 const MAX_PAYOUT_MULTIPLIER_TENTHS = 50000;
 
 function assertBetCredits(value) {
