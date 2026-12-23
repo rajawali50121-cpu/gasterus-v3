@@ -96,8 +96,11 @@ jobs:
           node --check backend/scripts/simulate-original-slot.js
       - name: Run full repository test suite
         run: npm test
-      - name: Run seeded GASTERUS Fortune math simulation
-        run: node backend/scripts/simulate-original-slot.js 50000 20261223
+      - name: Run seeded GASTERUS Fortune math simulations
+        run: |
+          node backend/scripts/simulate-original-slot.js 500000 20261223
+          node backend/scripts/simulate-original-slot.js 500000 20261224
+          node backend/scripts/simulate-original-slot.js 500000 20261225
       - name: Run isolated settlement worker shutdown and recovery integration
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
