@@ -10,8 +10,9 @@ export const ORIGINAL_PLINKO_CONFIG = Object.freeze({
   betStepCredits: 20
 });
 
-// Multipliers are x100. The symmetric 12-row distribution has an exact
-// theoretical return of 96.328125% before integer-credit rounding.
+// Multipliers are x100. With twelve independent, uniform left/right steps,
+// the symmetric bucket distribution returns 96.328125% in exact expectation
+// for the allowed 20-credit bet increments.
 export const PLINKO_MULTIPLIERS_X100 = Object.freeze([
   1200, 500, 250, 150, 100, 80, 60, 80, 100, 150, 250, 500, 1200
 ]);
