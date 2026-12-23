@@ -4,6 +4,8 @@ import { decimalOddsToMicros } from "./sportsbook-odds.js";
 const root=document.querySelector("#events");
 const SPORTSBOOK_API_BASE=String(window.GASTERUS_API_BASE||"/api").replace(/\/+$/,"");
 const statusEl=document.querySelector("#feed-status");
+const realtimeStatusEl=document.querySelector("#realtime-status");
+const dateFilterInput=document.querySelector("#event-date-filter");
 const notice=document.querySelector("#notice");
 const countEl=document.querySelector("#event-count");
 const updatedEl=document.querySelector("#updated-at");
@@ -17,6 +19,11 @@ const oddsFormatSelect=document.querySelector("#odds-format");
 let allEvents=[];
 let activeTab="early";
 let oddsFormat="decimal";
+let sportsbookSocket=null;
+let realtimeSequence=0;
+let reconnectAttempts=0;
+let reconnectTimer=null;
+let realtimeConnected=false;
 
 const betslip=document.querySelector("#betslip");
 const betslipSelections=document.querySelector("#betslip-selections");
@@ -133,6 +140,40 @@ function clearPendingTicketKey(fingerprint){
 }
 
 function setStatus(state,label){statusEl.dataset.state=state;statusEl.querySelector("span").textContent=label;}
+function setRealtimeStatus(state,label,detail){
+  if(!realtimeStatusEl)return;
+  realtimeStatusEl.className="realtime-status is-"+state;
+  realtimeStatusEl.querySelector("strong").textContent=label;
+  realtimeStatusEl.querySelector("small").textContent=detail||"";
+}
+function selectedLegsNeedReview(){return [...selectedLegs.values()].some(leg=>leg.priceChanged||leg.priceSuspended);}
+function updateSelectedLegPrices(events){
+  const eventById=new Map(events.map(event=>[event.id,event]));
+  for(const leg of selectedLegs.values()){
+    const event=eventById.get(leg.sportEventId);
+    const market=event?.markets?.find(item=>item.internalMarketId===leg.internalMarketId);
+    const outcome=market?.books?.flatMap(book=>book.outcomes||[]).find(item=>item.internalSelectionId===leg.internalSelectionId);
+    const expiresAt=market?.oddsExpiresAt?Date.parse(market.oddsExpiresAt):NaN;
+    const active=Boolean(event&&market&&outcome&&event.betstopActive!==true&&market.isActive!==false&&
+      outcome.bettable===true&&(!Number.isFinite(expiresAt)||expiresAt>Date.now()));
+    leg.priceSuspended=!active;
+    if(outcome&&isValidOdds(outcome.oddsDecimal)&&String(outcome.oddsDecimal)!==leg.expectedOdds){
+      leg.priceChanged=true;
+      leg.pendingOdds=String(outcome.oddsDecimal);
+    }else if(active&&!leg.priceChanged){
+      leg.pendingOdds=null;
+    }
+  }
+}
+function acceptSelectedLegPrice(eventId){
+  const leg=selectedLegs.get(eventId);
+  if(!leg||leg.priceSuspended||!leg.pendingOdds)return;
+  leg.expectedOdds=leg.pendingOdds;
+  leg.pendingOdds=null;
+  leg.priceChanged=false;
+  renderBetslip();
+  syncSelectionButtons();
+}
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;}
 function money(value){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(value);}
 function isValidOdds(value){return typeof value==="number"&&Number.isFinite(value)&&value>1.00;}
@@ -355,7 +396,9 @@ function renderMarketPanel(event,market,{allBooks=false,compact=false}={}){
     if(!compact)block.append(el("div","book-label",book.name||book.id||`PASAR ${index+1}`));
     const outcomes=el("div","outcomes");
     (book.outcomes||[]).filter(outcome=>isValidOdds(outcome?.oddsDecimal)).forEach(outcome=>{
-      const selectable=outcome.bettable===true&&Boolean(event.id&&market.key&&book.id&&outcome.selectionKey);
+      const expiry=market?.oddsExpiresAt?Date.parse(market.oddsExpiresAt):NaN;
+      const selectable=outcome.bettable===true&&market.isActive!==false&&event.betstopActive!==true&&
+        (!Number.isFinite(expiry)||expiry>Date.now())&&Boolean(event.id&&market.key&&book.id&&outcome.selectionKey);
       const item=selectable?el("button","outcome outcome-select"):el("span","outcome is-display-only");
       if(selectable){
         item.type="button";
@@ -432,6 +475,8 @@ function updateTabCounts(){
 function renderEventList(){
   const query=String(searchInput?.value||"").trim().toLocaleLowerCase("id-ID");
   let events=eventsForTab(activeTab).filter(event=>eventMatchesSearch(event,query));
+  const selectedDate=String(dateFilterInput?.value||"");
+  if(selectedDate)events=events.filter(event=>dateKey(event.scheduled)===selectedDate);
   const selectedPeriod=periodFilterSelect?.value||"all";
   events=eventsMatchingPeriod(events,selectedPeriod,activeTab);
   events.sort((a,b)=>new Date(a.scheduled||0)-new Date(b.scheduled||0));
@@ -532,6 +577,18 @@ function renderBetslip(){
     info.append(el("strong","",leg.eventLabel));
     info.append(el("span","",`${leg.selectionLabel} · ${leg.marketLabel} · ${leg.priceSourceLabel}`));
     row.append(info);
+    if(leg.priceChanged||leg.priceSuspended){
+      const warning=el("div","slip-price-warning",leg.priceSuspended
+        ?"🔒 Market ditangguhkan, betstop, atau odds kedaluwarsa. Pilihan tidak dapat dipasang."
+        :`Harga berubah menjadi ${Number(leg.pendingOdds).toFixed(2)}. Setujui harga baru sebelum memasang taruhan.`);
+      row.append(warning);
+      if(leg.priceChanged&&!leg.priceSuspended){
+        const accept=el("button","slip-accept-price","Setujui harga baru");
+        accept.type="button";
+        accept.addEventListener("click",()=>acceptSelectedLegPrice(leg.sportEventId));
+        row.append(accept);
+      }
+    }
     const price=el("b","",Number(leg.expectedOdds).toFixed(2));
     const remove=el("button","slip-remove","×");
     remove.type="button";remove.setAttribute("aria-label","Hapus pilihan");
@@ -544,15 +601,18 @@ function renderBetslip(){
   betslipSummary.querySelector(".limit-warning")?.remove();
   if(summary&&!summary.withinLimits)betslipSummary.append(el("p","limit-warning",summary.limitMessage));
   const loggedIn=Boolean(localStorage.getItem("gasterus_token"));
-  submitBet.disabled=!betAcceptanceEnabled||!legs.length||!summary||!summary.withinLimits;
-  submitBet.textContent=!betAcceptanceEnabled?"Taruhan belum aktif":loggedIn?"Pasang taruhan":"Login untuk bertaruh";
+  submitBet.disabled=!betAcceptanceEnabled||!legs.length||!summary||!summary.withinLimits||selectedLegsNeedReview();
+  submitBet.textContent=selectedLegsNeedReview()?"Konfirmasi harga dulu":!betAcceptanceEnabled?"Taruhan belum aktif":loggedIn?"Pasang taruhan":"Login untuk bertaruh";
   betslipStatus.textContent=!betAcceptanceEnabled
     ?`Taruhan terkunci. ${betAcceptanceReasons.map(readinessReasonText).join(" ")}`
+    :selectedLegsNeedReview()?"Harga pilihan berubah atau market ditangguhkan. Periksa dan setujui harga terbaru sebelum melanjutkan."
     :loggedIn?"Periksa pilihan dan nominal sebelum mengirim tiket.":"Login untuk mengirim tiket.";
 }
 function toggleSelection(event,market,book,outcome){
   // Selection and payout preview remain available while real-money acceptance is gated.
-  if(outcome.bettable!==true)return;
+  const expiry=market?.oddsExpiresAt?Date.parse(market.oddsExpiresAt):NaN;
+  if(outcome.bettable!==true||market?.isActive===false||event?.betstopActive===true||
+    (Number.isFinite(expiry)&&expiry<=Date.now()))return;
   const hadSelections=selectedLegs.size>0;
   if(selectedLegs.has(event.id)){
     const old=selectedLegs.get(event.id);
@@ -618,7 +678,7 @@ function outcomeSide(outcome,kind){const type=String(outcome?.type||"").toLowerC
 function primaryMarketBook(market){const book=selectPrimaryBook(market);return book&&Array.isArray(book.outcomes)?book:null;}
 function lineGroups(markets,kind,period){const rows=Array.isArray(markets)?markets:markets?[markets]:[];const groups=new Map();for(const market of rows){const book=primaryMarketBook(market);if(!book)continue;for(const outcome of book.outcomes){if(!isValidOdds(outcome?.oddsDecimal))continue;const side=outcomeSide(outcome,kind);if(!side)continue;const raw=Number(outcome.line);if(!Number.isFinite(raw))continue;const key=(kind==="hdp"?Math.abs(raw):raw).toFixed(3);if(!groups.has(key))groups.set(key,{value:kind==="hdp"?Math.abs(raw):raw,items:{},market,book});groups.get(key).items[side]=outcome;}}return [...groups.values()].filter(group=>kind==="hdp"?group.items.home&&group.items.away:group.items.over&&group.items.under).sort((x,y)=>x.value-y.value);}
 function handicapFavoredSide(market){const book=primaryMarketBook(market);for(const outcome of book?.outcomes||[]){if(!isValidOdds(outcome?.oddsDecimal)||!Number.isFinite(Number(outcome.line))||Number(outcome.line)>=0)continue;const side=outcomeSide(outcome,"hdp");if(side)return side;}return null;}
-function makeMatrixSelection(event,market,book,outcome,kind,marker){const selectable=outcome?.bettable===true&&Boolean(event.id&&market?.key&&book?.id&&outcome.selectionKey);const item=selectable?el("button","sb-odds-button outcome-select"):el("span","sb-odds-button is-display-only");if(selectable){item.type="button";item.dataset.eventId=event.id;item.dataset.internalMarketKey=market.key;item.dataset.priceSourceId=book.id;item.dataset.internalSelectionKey=outcome.selectionKey;const selected=selectedLegs.get(event.id);item.dataset.selected=String(Boolean(selected&&selected.internalSelectionKey===outcome.selectionKey&&selected.internalMarketKey===market.key&&selected.priceSourceId===book.id));if(item.dataset.selected==="true")item.classList.add("selected");item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));}const line=kind==="1x2"?null:linePresentation(outcome,market);if(line)item.append(el("span","sb-line-value",line.text));const price=oddsPresentation(outcome.oddsDecimal);item.append(el("b",`sb-odds-value ${price.className}`,price.text));const indicator=oddsChangeIndicator(event,market,book,outcome);if(indicator)item.append(indicator);item.setAttribute("aria-label",`${marker} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());const row=el("div","sb-selection-row");row.append(el("span","sb-side-label",marker),item);return row;}
+function makeMatrixSelection(event,market,book,outcome,kind,marker){const expiry=market?.oddsExpiresAt?Date.parse(market.oddsExpiresAt):NaN;const selectable=outcome?.bettable===true&&market?.isActive!==false&&event?.betstopActive!==true&&(!Number.isFinite(expiry)||expiry>Date.now())&&Boolean(event.id&&market?.key&&book?.id&&outcome.selectionKey);const item=selectable?el("button","sb-odds-button outcome-select"):el("span","sb-odds-button is-display-only");if(selectable){item.type="button";item.dataset.eventId=event.id;item.dataset.internalMarketKey=market.key;item.dataset.priceSourceId=book.id;item.dataset.internalSelectionKey=outcome.selectionKey;const selected=selectedLegs.get(event.id);item.dataset.selected=String(Boolean(selected&&selected.internalSelectionKey===outcome.selectionKey&&selected.internalMarketKey===market.key&&selected.priceSourceId===book.id));if(item.dataset.selected==="true")item.classList.add("selected");item.addEventListener("click",()=>toggleSelection(event,market,book,outcome));}const line=kind==="1x2"?null:linePresentation(outcome,market);if(line)item.append(el("span","sb-line-value",line.text));const price=oddsPresentation(outcome.oddsDecimal);item.append(el("b",`sb-odds-value ${price.className}`,price.text));const indicator=oddsChangeIndicator(event,market,book,outcome);if(indicator)item.append(indicator);item.setAttribute("aria-label",`${marker} ${line?.text||""} odds ${outcome.oddsDecimal}`.trim());const row=el("div","sb-selection-row");row.append(el("span","sb-side-label",marker),item);return row;}
 function renderMatrixColumn(event,markets,kind,period){if(!markets.length)return null;const market=markets[0];const book=primaryMarketBook(market);if(!book)return null;const label=period==="HT"?"B1":"BP";const titles={hdp:`Handicap ${label}`,ou:`Atas/Bawah ${label}`,"1x2":`1X2 ${label}`};const column=el("section",`sb-market-column sb-market-${kind}`);column.dataset.marketKind=kind;column.append(el("h4","sb-market-title",titles[kind]));if(kind==="1x2"){const order=[["home","H"],["away","A"],["draw","D"]];const outcomes=order.map(([side])=>book.outcomes.find(outcome=>outcomeSide(outcome,kind)===side&&isValidOdds(outcome?.oddsDecimal))).filter(Boolean);outcomes.forEach(outcome=>column.append(makeMatrixSelection(event,market,book,outcome,kind,({home:"H",away:"A",draw:"D"})[outcomeSide(outcome,kind)])));return outcomes.length?column:null;}const groups=lineGroups(markets,kind,period);if(!groups.length)return null;column.dataset.lineCount=String(groups.length);const lines=el("div","sb-lines-grid");groups.forEach(group=>{const lineColumn=el("div","sb-line-column");lineColumn.dataset.line=String(group.value);const order=kind==="hdp"?[["home","H"],["away","A"]]:[["over","O"],["under","U"]];order.forEach(([side,marker])=>{const outcome=group.items[side];if(outcome)lineColumn.append(makeMatrixSelection(event,group.market,group.book,outcome,kind,marker));});lines.append(lineColumn);});column.append(lines);return column;}
 function renderPeriodBlock(event,markets,period){const byKind={hdp:[],ou:[], "1x2":[]};for(const market of markets){if(marketPeriod(market)!==period)continue;const kind=marketKind(market);if(kind&&byKind[kind])byKind[kind].push(market);}const columns=["hdp","ou","1x2"].map(kind=>renderMatrixColumn(event,byKind[kind],kind,period)).filter(Boolean);if(!columns.length)return null;const block=el("section",`sb-period-block sb-period-${period.toLowerCase()} sb-columns-${columns.length}`);if(period==="HT"&&columns.length===1&&columns[0].dataset.marketKind==="1x2"&&(periodFilterSelect?.value||"all")==="all")block.classList.add("sb-period-single-1x2");block.append(el("div","sb-period-heading",period==="HT"?"BABAK PERTAMA · B1":"BABAK PENUH · BP"));const grid=el("div","sb-period-grid");columns.forEach(column=>grid.append(column));block.append(grid);return {element:block,markets:Object.values(byKind).flat()};}
 function renderEvent(event){
@@ -757,6 +817,11 @@ async function loadTicketHistory(){
   }finally{refreshTickets.disabled=false;}
 }
 async function submitTicket(){
+  if(selectedLegsNeedReview()){
+    betslipStatus.textContent="Harga berubah atau market ditangguhkan. Setujui harga terbaru atau hapus pilihan sebelum memasang taruhan.";
+    renderBetslip();
+    return;
+  }
   const summary=preview();
   if(!summary||!summary.withinLimits||!selectedLegs.size)return;
   if(!localStorage.getItem("gasterus_token")){window.location.href="/index.html?redirect=%2Fsportsbook";return;}
@@ -899,7 +964,94 @@ function backgroundPoll(){
   if(document.visibilityState!=="visible")return Promise.resolve(false);
   return refreshSnapshot({background:true});
 }
-setInterval(()=>{if(document.visibilityState==="visible")backgroundPoll();},15000);
+setInterval(()=>{
+  if(document.visibilityState==="visible"&&(!sportsbookSocket||sportsbookSocket.readyState!==WebSocket.OPEN))backgroundPoll();
+},15000);
+
+function applyRealtimeSnapshot(snapshot){
+  if(!snapshot||!Array.isArray(snapshot.events))return;
+  oddsSnapshotTracker.accept(snapshot.events);
+  const liveEvents=allEvents.filter(isLiveEvent);
+  allEvents=[...snapshot.events,...liveEvents];
+  const limits=snapshot.bettingLimits||{};
+  bettingLimits={single:normalizeLimitSet(limits.single),parlay:normalizeLimitSet(limits.parlay)};
+  betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
+  betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true&&Boolean(bettingLimits.single&&bettingLimits.parlay);
+  updateStakeInputLimits();
+  updateSelectedLegPrices(snapshot.events);
+  countEl.textContent=allEvents.length.toLocaleString("id-ID");
+  const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>isValidOdds(outcome.oddsDecimal)))).length,0);
+  const outcomeCount=allEvents.reduce((total,event)=>total+validOutcomeCount(event),0);
+  const marketCountEl=document.querySelector("#market-count"),outcomeCountEl=document.querySelector("#outcome-count");
+  if(marketCountEl)marketCountEl.textContent=marketCount.toLocaleString("id-ID");
+  if(outcomeCountEl)outcomeCountEl.textContent=outcomeCount.toLocaleString("id-ID");
+  if(snapshot.fetchedAt)updatedEl.textContent=scheduleLabel(snapshot.fetchedAt);
+  updateTabCounts();renderEventList();renderBetslip();
+  if(selectedLegsNeedReview())betslipStatus.textContent="Harga pilihan berubah atau market ditangguhkan. Persetujuan harga baru diperlukan.";
+}
+function applyMarketStatus(data){
+  if(!data||typeof data.eventId!=="string")return;
+  const event=allEvents.find(item=>item.id===data.eventId);
+  if(!event)return;
+  event.betstopActive=data.betstopActive===true;
+  for(const market of event.markets||[]){
+    market.isActive=false;
+    for(const book of market.books||[])for(const outcome of book.outcomes||[])outcome.bettable=false;
+  }
+  updateSelectedLegPrices(allEvents);
+  renderEventList();renderBetslip();
+}
+function scheduleRealtimeReconnect(){
+  if(reconnectTimer||!localStorage.getItem("gasterus_token"))return;
+  const delay=Math.min(30_000,1_000*(2**Math.min(reconnectAttempts,5)))+Math.floor(Math.random()*400);
+  reconnectAttempts++;
+  setRealtimeStatus("reconnecting","Menghubungkan ulang...","Realtime terputus · mencoba kembali");
+  reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectRealtime();},delay);
+}
+async function connectRealtime(){
+  if(typeof WebSocket!=="function"){setRealtimeStatus("fallback","Mode Fallback","Browser tidak mendukung WebSocket");return;}
+  if(!localStorage.getItem("gasterus_token")){setRealtimeStatus("fallback","Mode Fallback","Login diperlukan untuk kanal realtime");return;}
+  try{
+    const response=await api.post("/sportsbook/ws-ticket",{});
+    const ticket=response.data?.ticket||response.ticket;
+    if(typeof ticket!=="string"||!/^[a-f0-9]{48}$/.test(ticket))throw new Error("Tiket realtime tidak valid.");
+    const apiUrl=new URL(SPORTSBOOK_API_BASE,window.location.origin);
+    apiUrl.pathname=apiUrl.pathname.replace(/\/api\/?$/,"")+"/ws/sportsbook";
+    apiUrl.protocol=apiUrl.protocol==="https:"?"wss:":"ws:";
+    apiUrl.search="";
+    apiUrl.searchParams.set("ticket",ticket);
+    const socket=new WebSocket(apiUrl.toString());
+    sportsbookSocket=socket;
+    socket.addEventListener("open",()=>{
+      reconnectAttempts=0;realtimeConnected=true;
+      setRealtimeStatus("live","LIVE • Terhubung","Odds internal GASTERUS realtime");
+    });
+    socket.addEventListener("message",event=>{
+      let message;
+      try{message=JSON.parse(event.data);}catch{return;}
+      if(!message||!Number.isSafeInteger(message.seq)||message.seq<=realtimeSequence)return;
+      if(realtimeSequence&&message.seq>realtimeSequence+1&&message.type!=="SNAPSHOT"){
+        realtimeSequence=message.seq;
+        socket.send("RESYNC");
+        return;
+      }
+      realtimeSequence=message.seq;
+      if(message.type==="SNAPSHOT")applyRealtimeSnapshot(message.data);
+      else if(message.type==="MARKET_STATUS")applyMarketStatus(message.data);
+    });
+    socket.addEventListener("close",()=>{
+      if(sportsbookSocket===socket)sportsbookSocket=null;
+      realtimeConnected=false;
+      setRealtimeStatus("fallback","Mode Fallback","Polling snapshot aktif sampai realtime pulih");
+      scheduleRealtimeReconnect();
+    });
+    socket.addEventListener("error",()=>{try{socket.close();}catch{}});
+  }catch(error){
+    realtimeConnected=false;
+    setRealtimeStatus("fallback","Mode Fallback",error.message||"Realtime tidak tersedia · polling aktif");
+    scheduleRealtimeReconnect();
+  }
+}
 
 stakeInput.addEventListener("input",renderBetslip);
 submitBet.addEventListener("click",submitTicket);
@@ -937,7 +1089,9 @@ document.querySelector("#nav-history")?.addEventListener("click",()=>{
 document.querySelector("#match-detail-close")?.addEventListener("click",()=>detailDialog?.close());
 detailDialog?.addEventListener("click",event=>{if(event.target===detailDialog)detailDialog.close();});
 periodFilterSelect?.addEventListener("change",()=>{renderEventList();updateTabCounts();});
+dateFilterInput?.addEventListener("change",renderEventList);
 renderBetslip();
 updateTabCounts();
 load();
 loadTicketHistory();
+connectRealtime();
