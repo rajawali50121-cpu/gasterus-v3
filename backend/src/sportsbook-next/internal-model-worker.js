@@ -5,7 +5,7 @@ import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
 import { createInternalSportsbookMarket, readInternalSportsbookSnapshot } from "./internal-market-service.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
-import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket } from "./internal-soccer-model.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket, isInternalMarketSettlementEnabled } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
@@ -197,6 +197,15 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   const verifiedMappingKeys=new Set((mappingResult.rows||[]).map(row=>
     String(row.market_code||"").toUpperCase()+":"+String(row.period_code||"").toUpperCase()
   ));
+  // Member prices are internal. Publication is gated by the enabled GASTERUS
+  // settlement catalog, never by the optional Regular v1 benchmark feed.
+  const settlementCatalogResult=await query(
+    "SELECT market_code FROM sportsbook_v2_market_catalog "+
+    "WHERE sport_id='sr:sport:1' AND enabled=TRUE AND settlement_rule=market_code"
+  );
+  const enabledSettlementMarketCodes=new Set((settlementCatalogResult.rows||[]).map(row=>
+    String(row.market_code||"").toUpperCase()
+  ));
 
   let skipped=0,unpriceable=0,failed=0,mappingMissing=0;
   let coldStartShadowFixtures=0;
@@ -213,7 +222,12 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       // A provider mapping proves only market identity/settlement semantics;
       // it is never a source of member probabilities or odds.
       const mappingKey=market.marketCode+":"+market.periodCode;
-      if(!verifiedMappingKeys.has(mappingKey)){skipped++;mappingMissing++;continue;}
+      if(!isInternalMarketSettlementEnabled(market.marketCode,enabledSettlementMarketCodes)){
+        skipped++;mappingMissing++;continue;
+      }
+      // Provider mapping observations remain diagnostic/benchmark evidence;
+      // they do not gate the independent GASTERUS settlement contract.
+      if(!verifiedMappingKeys.has(mappingKey))mappingMissing++;
       // Regular v1 is a benchmark only. Member probabilities and prices are
       // generated exclusively by the internal Elo/Poisson model.
       const publishable=shouldPublishInternalSoccerMarket({
