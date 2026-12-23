@@ -81,7 +81,7 @@ async function getCachedSportsbookReadinessWithSnapshot(){
 }
 async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } = {}) {
   const [snapshotResult, baseReadiness] = await Promise.all([
-    readInternalSportsbookSnapshot()
+    readInternalSportsbookSnapshot({publicOnly:true})
       .then(snapshot => ({ snapshot }))
       .catch(error => ({ error })),
     getInternalSportsbookReadiness({ redis })
