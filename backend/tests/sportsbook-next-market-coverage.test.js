@@ -5,7 +5,6 @@ import { filterCompleteBettableEvents, hasCompleteBettableMarketSet } from "../s
 const now=Date.parse("2026-12-21T00:00:00.000Z");
 const requirements=[
   ["FT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
-  ["HT","SOCCER_1X2_3WAY",null,["home","draw","away"]],
   ["FT","SOCCER_ASIAN_HANDICAP_2WAY","-0.25",["home_handicap","away_handicap"]],
   ["FT","SOCCER_TOTALS_2WAY","2.5",["over","under"]]
 ];
@@ -28,13 +27,28 @@ function makeEvent(){
   };
 }
 
-test("FT 1X2/AH/O-U plus HT 1X2 is eligible and bettable",()=>{
+test("FT 1X2/AH/O-U is eligible without HT 1X2",()=>{
   const event=makeEvent();
   assert.equal(hasCompleteBettableMarketSet(event,now),true);
   const result=filterCompleteBettableEvents([event],{now});
   assert.equal(result.events.length,1);
   assert.equal(result.eligibleEvents,1);
   assert.equal(result.incompleteEvents,0);
+});
+
+test("HT 1X2 remains optional and does not block FT publication",()=>{
+  const event=makeEvent();
+  assert.equal(hasCompleteBettableMarketSet(event,now),true);
+  event.markets.push({
+    marketCode:"SOCCER_1X2_3WAY",periodCode:"HT",lineValue:null,isActive:false,
+    oddsExpiresAt:new Date(now+10*60_000).toISOString(),
+    books:[{id:"GASTERUS",outcomes:[
+      {type:"home",bettable:false,oddsDecimal:2.0},
+      {type:"draw",bettable:false,oddsDecimal:3.0},
+      {type:"away",bettable:false,oddsDecimal:4.0}
+    ]}]
+  });
+  assert.equal(hasCompleteBettableMarketSet(event,now),true);
 });
 
 test("an expired market hides the entire event from the member feed",()=>{
