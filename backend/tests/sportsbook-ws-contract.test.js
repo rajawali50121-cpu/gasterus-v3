@@ -29,6 +29,8 @@ test("WebSocket messages use one Redis-wide sequence and a strict public event c
   assert.match(gateway, /HEARTBEAT_MS = 25_000/);
   assert.match(gateway, /bettable: outcome\.bettable === true && readiness\.enabled === true/);
   assert.match(gateway, /MARKET_STATUS/);
+  assert.match(gateway, /readInternalSportsbookLiveSnapshot/);
+  assert.match(gateway, /publicLiveEvents/);
   assert.doesNotMatch(gateway, /sessionToken|Authorization/);
 });
 
@@ -44,5 +46,6 @@ test("Cloudflare proxy preserves the WebSocket upgrade and frontend uses sequenc
   assert.match(frontend, /readyState!==WebSocket\.OPEN/);
   assert.match(frontend, /selectedLegsNeedReview\(\)/);
   assert.match(frontend, /priceSuspended/);
+  assert.match(frontend, /message\.type==="PING".*applyLiveEvents/);
   assert.doesNotMatch(frontend, /searchParams\.set\(["']token["']/);
 });
