@@ -19,6 +19,7 @@ import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 import { redis as apiRedis } from "../redis.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
+import { logger } from "../logger.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -28,6 +29,8 @@ const SETTLEMENT_STATUS = "sportsbook:settlement:status:v1";
 const SETTLEMENT_HEARTBEAT = "sportsbook:settlement:heartbeat:v1";
 const MODEL_STATUS = "sportsbook:internal-model:status:v1";
 const MODEL_HEARTBEAT = "sportsbook:internal-model:heartbeat:v1";
+let lastReadinessDiagnosticAt = 0;
+const READINESS_DIAGNOSTIC_INTERVAL_MS = 60_000;
 const SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const MARKET = Object.freeze({
@@ -309,6 +312,38 @@ export async function getInternalSportsbookReadiness({
     settlementHeartbeatAt:settlementHeartbeat||null,
     kickoffCutoffMinutes:5
   };
+  const readinessReasons = [...new Set(reasons)];
+  if (!result.enabled) {
+    const diagnosticNow = Date.now();
+    if (diagnosticNow - lastReadinessDiagnosticAt >= READINESS_DIAGNOSTIC_INTERVAL_MS) {
+      lastReadinessDiagnosticAt = diagnosticNow;
+      const failed = new Set(readinessReasons);
+      const checkCodes = [
+        "SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED",
+        "BET_ACCEPTANCE_DISABLED",
+        "SETTLEMENT_ENGINE_DISABLED",
+        "SOCCER_RESULTS_WORKER_DISABLED",
+        "SOCCER_RESULTS_CONFIGURATION_INVALID",
+        "SINGLE_BET_LIMITS_NOT_CONFIGURED",
+        "PARLAY_BET_LIMITS_NOT_CONFIGURED",
+        "RISK_RESERVE_BELOW_MAX_SINGLE_TICKET_PROFIT",
+        "RISK_RESERVE_ACCOUNT_UNAVAILABLE",
+        "SPORTSBOOK_WORKER_STATE_UNAVAILABLE",
+        "SOCCER_RESULTS_WORKER_UNHEALTHY",
+        "SOCCER_FIXTURE_FEED_UNHEALTHY",
+        "SETTLEMENT_WORKER_UNHEALTHY",
+        "INTERNAL_ODDS_MODEL_UNHEALTHY",
+        "SPORTSBOOK_SETTLEMENT_LIQUIDITY_BLOCKED",
+        "SPORTSBOOK_RESULT_REVIEW_STATE_UNAVAILABLE"
+      ];
+      logger.warn("Sportsbook readiness diagnostic", {
+        enabled: false,
+        reasons: readinessReasons,
+        checks: Object.fromEntries(checkCodes.map(code => [code, !failed.has(code)]))
+      });
+    }
+  }
+  result.reasons = readinessReasons;
   return result;
 }
 
