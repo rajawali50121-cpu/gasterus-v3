@@ -158,7 +158,9 @@ export async function attachSportsbookWebSocket(server) {
       if (message.type === "SNAPSHOT" && message.data && Array.isArray(message.data.events)) {
         const [baseReadiness, liveEvents] = await Promise.all([
           getInternalSportsbookReadiness({ redis }),
-          readLiveEventsBestEffort()
+          Array.isArray(message.data.liveEvents)
+            ? Promise.resolve(publicLiveEvents(message.data.liveEvents))
+            : readLiveEventsBestEffort()
         ]);
         const readiness = combineInternalSportsbookReadiness(baseReadiness, message.data);
         message = { ...message, data: publicSnapshot(message.data, readiness, liveEvents) };
