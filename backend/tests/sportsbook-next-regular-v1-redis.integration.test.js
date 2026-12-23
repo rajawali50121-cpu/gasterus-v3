@@ -23,6 +23,8 @@ test("Regular v1 quota Lua enforces worker cap and safety headroom in real Redis
   ];
   const config = {
     initialCallsUsed30Days: 30,
+    initialManagedCallsUsed30Days: 0,
+    initialWorkerCallsUsed30Days: 0,
     providerQuotaPer30Days: 1000,
     managedBudgetPer30Days: 800,
     workerCallsLimitPer30Days: 480
@@ -46,6 +48,42 @@ test("Regular v1 quota Lua enforces worker cap and safety headroom in real Redis
     assert.equal(usage.workerUsed, 480);
     assert.equal(usage.managedRemaining, 320);
     assert.equal(usage.workerRemaining, 0);
+  } finally {
+    await redis.del(keys).catch(() => {});
+    await redis.quit();
+  }
+});
+
+test("Regular v1 quota Lua restores provider, managed, and worker baselines after Redis starts empty", {
+  skip: !redisUrl
+}, async () => {
+  const redis = createClient({ url: redisUrl });
+  await redis.connect();
+  const keys = [
+    __regularV1Quota.ALL_KEY,
+    __regularV1Quota.BASELINE_KEY,
+    __regularV1Quota.WORKER_KEY,
+  ];
+  const config = {
+    initialCallsUsed30Days: 30,
+    initialManagedCallsUsed30Days: 10,
+    initialWorkerCallsUsed30Days: 20,
+    providerQuotaPer30Days: 1000,
+    managedBudgetPer30Days: 800,
+    workerCallsLimitPer30Days: 480
+  };
+  const now = Date.now();
+  try {
+    await redis.del(keys);
+    const initial = await getRegularV1QuotaUsage(redis, config, now);
+    assert.equal(initial.used, 30);
+    assert.equal(initial.managedUsed, 10);
+    assert.equal(initial.workerUsed, 20);
+    await reserveRegularV1Call(redis, config, now + 1);
+    const after = await getRegularV1QuotaUsage(redis, config, now + 2);
+    assert.equal(after.used, 31);
+    assert.equal(after.managedUsed, 11);
+    assert.equal(after.workerUsed, 21);
   } finally {
     await redis.del(keys).catch(() => {});
     await redis.quit();
