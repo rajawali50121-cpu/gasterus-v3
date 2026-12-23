@@ -110,6 +110,9 @@ test('reproducible slot simulation reports metrics without claiming certificatio
   assert.equal(report.mode, 'SIMULATION_ONLY');
   assert.equal(report.certification, 'NOT_CERTIFIED');
   assert.ok(report.rtpPercent > 90 && report.rtpPercent < 105);
+  assert.equal(report.rtp95ConfidenceIntervalPercent.length, 2);
+  assert.ok(report.rtp95ConfidenceIntervalPercent[0] <= report.rtpPercent);
+  assert.ok(report.rtp95ConfidenceIntervalPercent[1] >= report.rtpPercent);
   assert.ok(report.hitFrequencyPercent > 0 && report.hitFrequencyPercent < 100);
   assert.ok(report.maximumPayoutMultiplier > 0);
 });
