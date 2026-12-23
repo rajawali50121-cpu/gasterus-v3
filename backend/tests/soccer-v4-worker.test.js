@@ -833,9 +833,11 @@ test("Soccer v4 client classifies schedules, results, live timelines and histori
     beforeRequest: async (_signal, request) => { purposes.push(request.purpose); },
     fetchImpl: async url => {
       const path = String(url);
-      const body = path.includes("/schedules/live/")
-        ? { sport_event_timelines: [] }
-        : path.includes("/seasons/")
+      const body = path.endsWith("timelines_delta.json")
+        ? { sport_event_timeline_deltas: [] }
+        : path.includes("/schedules/live/")
+          ? { sport_event_timelines: [] }
+          : path.includes("/seasons/")
           ? { summaries: [] }
           : path.endsWith("/schedules.json?start=0&limit=200")
             ? { schedules: [] }
