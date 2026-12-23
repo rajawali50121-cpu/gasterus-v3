@@ -522,7 +522,10 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       ORDER BY s.selection_code
       FOR UPDATE OF s
     `,[marketId]):{rows:[]};
-    if(existing.rowCount && beforeRows.rows.length===normalized.selections.length){
+    const existingMarketIsCurrent=existing.rowCount===1 &&
+      existing.rows[0].status==="ACTIVE" &&
+      Date.parse(existing.rows[0].odds_expires_at)>Date.now()+60_000;
+    if(existingMarketIsCurrent && beforeRows.rows.length===normalized.selections.length){
       const previousSelections=beforeRows.rows.map(row=>({
         key:row.selection_code,oddsDecimal:Number(row.odds_decimal)
       }));
