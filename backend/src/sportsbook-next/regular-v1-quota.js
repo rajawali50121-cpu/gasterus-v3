@@ -6,6 +6,8 @@ const ALL_KEY = "sportsbook:regular-v1:quota:v1";
 const BASELINE_KEY = "sportsbook:regular-v1:quota-baseline:v1";
 const WORKER_KEY = "sportsbook:regular-v1:quota-worker:v1";
 
+// Persist provider, managed, and worker usage baselines together so a fresh durable Redis volume can restore all three independent 30-day budgets.
+
 const RESERVE_SCRIPT = [
 "local now = tonumber(ARGV[1])",
 "local cutoff = tonumber(ARGV[2])",
