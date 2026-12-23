@@ -75,23 +75,23 @@ export function calculateSoccerFairMarkets({
   homeMatches=0,awayMatches=0,
   homeGoalsFor=0,homeGoalsAgainst=0,
   awayGoalsFor=0,awayGoalsAgainst=0,
-  homeAdvantage=65,homeGoalBaseline=1.45,awayGoalBaseline=1.15
+  homeAdvantage=65,homeGoalBaseline=1.45,awayGoalBaseline=1.15,
+  leagueGoalsPerTeam=1.30,priorMatches=10
 }={}){
   const inputs=[homeRating,awayRating,homeAdvantage,homeGoalBaseline,awayGoalBaseline,
-    homeMatches,awayMatches,homeGoalsFor,homeGoalsAgainst,awayGoalsFor,awayGoalsAgainst];
+    leagueGoalsPerTeam,priorMatches,homeMatches,awayMatches,homeGoalsFor,homeGoalsAgainst,
+    awayGoalsFor,awayGoalsAgainst];
   if(!inputs.every(Number.isFinite)||homeGoalBaseline<=0||awayGoalBaseline<=0||
+     leagueGoalsPerTeam<=0||!Number.isSafeInteger(priorMatches)||priorMatches<1||priorMatches>100||
      homeMatches<0||awayMatches<0||homeGoalsFor<0||homeGoalsAgainst<0||
      awayGoalsFor<0||awayGoalsAgainst<0)
     throw new TypeError("INTERNAL_MODEL_INPUT_INVALID");
-  // Shrink small-sample goal rates toward the neutral league prior. Without this,
-  // one or two extreme scorelines can saturate attack/defence multipliers and
-  // produce implausible prices across an entire fixture batch.
-  const LEAGUE_GOALS_PER_TEAM=1.30;
-  const PRIOR_MATCHES=10;
+  // Shrink small-sample goal rates toward an explicit league prior. Defaults
+  // preserve the existing FT model; first-half backtests can supply their own prior.
   const teamFactor=(goals,matches)=>{
     if(matches<=0)return 1;
-    const shrunkRate=(goals+LEAGUE_GOALS_PER_TEAM*PRIOR_MATCHES)/(matches+PRIOR_MATCHES);
-    return clamp(Math.sqrt(shrunkRate/LEAGUE_GOALS_PER_TEAM),0.80,1.20);
+    const shrunkRate=(goals+leagueGoalsPerTeam*priorMatches)/(matches+priorMatches);
+    return clamp(Math.sqrt(shrunkRate/leagueGoalsPerTeam),0.80,1.20);
   };
   const homeAttack=teamFactor(homeGoalsFor,homeMatches);
   const homeDefence=teamFactor(homeGoalsAgainst,homeMatches);
@@ -101,7 +101,7 @@ export function calculateSoccerFairMarkets({
   // side can still contribute signal when its opponent is cold-started.
   // The combined sample shrinks the rating effect instead of zeroing it until
   // both teams independently cross the prior-match threshold.
-  const ratingReliability=Math.sqrt(Math.min(1,(homeMatches+awayMatches)/(2*PRIOR_MATCHES)));
+  const ratingReliability=Math.sqrt(Math.min(1,(homeMatches+awayMatches)/(2*priorMatches)));
   const ratingDelta=(homeRating-awayRating+homeAdvantage)*ratingReliability;
   const homeMean=clamp(homeGoalBaseline*Math.exp(clamp(ratingDelta/900,-0.30,0.30))*homeAttack*awayDefence,0.20,4.50);
   const awayMean=clamp(awayGoalBaseline*Math.exp(clamp(-ratingDelta/900,-0.30,0.30))*awayAttack*homeDefence,0.15,4.00);
