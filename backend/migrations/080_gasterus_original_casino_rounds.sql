@@ -20,4 +20,23 @@ CREATE INDEX IF NOT EXISTS casino_original_game_rounds_member_created_idx
 CREATE INDEX IF NOT EXISTS casino_original_game_rounds_game_created_idx
   ON casino_original_game_rounds(game_code, created_at DESC);
 
+CREATE OR REPLACE FUNCTION prevent_casino_original_round_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+  RAISE EXCEPTION 'casino original game rounds are append-only';
+END;
+$;
+
+DROP TRIGGER IF EXISTS casino_original_round_no_update_delete ON casino_original_game_rounds;
+CREATE TRIGGER casino_original_round_no_update_delete
+  BEFORE UPDATE OR DELETE ON casino_original_game_rounds
+  FOR EACH ROW EXECUTE FUNCTION prevent_casino_original_round_mutation();
+
+DROP TRIGGER IF EXISTS casino_original_round_no_truncate ON casino_original_game_rounds;
+CREATE TRIGGER casino_original_round_no_truncate
+  BEFORE TRUNCATE ON casino_original_game_rounds
+  FOR EACH STATEMENT EXECUTE FUNCTION prevent_casino_original_round_mutation();
+
 COMMIT;
