@@ -55,11 +55,21 @@ The paytable is preliminary. No total RTP claim is approved or verified. Run the
 - The discrete distribution has approximately 97% expected return for permitted fixed cashout targets under its mathematical model. This is not a real-time multiplayer game or regulatory certification.
 - Demo only; no wallet, ledger, persistent round state, or cash value.
 
+## Fifth game: Royal Baccarat
+
+- Route: POST /api/member/casino/original/baccarat/round
+- UI: /original-baccarat.html
+- Engine: backend/src/casino/original-baccarat-engine.js
+- Test: backend/tests/original-baccarat-engine.test.js
+- Server-side Fisher-Yates shuffle using cryptographic randomInt; standard Player/Banker third-card rules.
+- Demo payout rules: Player 1:1, Banker 0.95:1, Tie 8:1; Player/Banker bets push on a tie.
+- Demo only; no wallet, ledger, persistent shoe, or cash value. A production shoe needs persistent round/deck state and stronger audit controls.
+
 ## Remaining game families
 
 These are roadmap items, not implemented or verified by this first slice:
 1. Additional arcade / instant games beyond Plinko and Fishing.
-2. Table games.
+2. Additional table games beyond Baccarat.
 3. Live casino through a licensed provider integration.
 
 Each game family needs its own rules specification, independent simulation/tests, risk limits, audit model, and UX. All real-money game flows must reuse the existing GASTERUS wallet/ledger boundary through a separately reviewed atomic integration. Do not create a second wallet.
