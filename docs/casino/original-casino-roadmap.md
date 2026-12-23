@@ -35,14 +35,23 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 
 The paytable is preliminary. No total RTP claim is approved or verified. Run the deterministic seeded simulator with `node backend/scripts/simulate-original-slot.js 50000 20261223`; it reports base-game and total return including the non-retriggering free-spin awards. Review results across multiple seeds and sample sizes, then require independent paytable sign-off before any real-money consideration.
 
+## Third game: Reef Hunter Fishing
+
+- Route: POST /api/member/casino/original/fishing/shot
+- UI: /original-fishing.html
+- Engine: backend/src/casino/original-fishing-engine.js
+- Test: backend/tests/original-fishing-engine.test.js
+- Fish tier and catch outcome are generated server-side using cryptographic randomness.
+- The weighted tier probabilities, catch probabilities, and payout multipliers produce a 97% theoretical expected return under independent uniform draws. This is a mathematical model, not certification.
+- Demo only; no wallet, ledger, persistent fish field, or cash value.
+
 ## Remaining game families
 
 These are roadmap items, not implemented or verified by this first slice:
-1. Fishing arcade.
-2. Crash.
-3. Additional arcade / instant games beyond Plinko.
-4. Table games.
-5. Live casino through a licensed provider integration.
+1. Crash.
+2. Additional arcade / instant games beyond Plinko and Fishing.
+3. Table games.
+4. Live casino through a licensed provider integration.
 
 Each game family needs its own rules specification, independent simulation/tests, risk limits, audit model, and UX. All real-money game flows must reuse the existing GASTERUS wallet/ledger boundary through a separately reviewed atomic integration. Do not create a second wallet.
 
