@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#071326">
+  <title>GASTERUS Skybreak — Crash Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css?v=20261014-svg-ui-r1">
+  <style>
+    :root{color-scheme:dark}body{margin:0;background:radial-gradient(circle at 50% 0,#17345a,#071326 64%);color:#f8fafc;font-family:Inter,system-ui,sans-serif}
+    .crash-shell{width:min(920px,100% - 28px);margin:28px auto 48px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.top a{color:#93c5fd;text-decoration:none}
+    .kicker{color:#67e8f9;font-size:.76rem;font-weight:800;letter-spacing:.16em}.sub{color:#a9bbd1;line-height:1.5}
+    .demo-note{margin:18px 0;padding:12px 14px;border:1px solid #b7791f;border-radius:12px;background:#3a260d;color:#ffdf9a;font-size:.88rem}
+    .stage{position:relative;display:grid;place-items:center;min-height:300px;margin-top:22px;padding:20px;border:1px solid #2b527c;border-radius:22px;overflow:hidden;background:radial-gradient(circle at 50% 80%,#123c5d,#07172b 70%);box-shadow:0 20px 60px #0008}
+    .stage:after{content:"";position:absolute;inset:auto 8% 18% 8%;height:1px;background:linear-gradient(90deg,transparent,#38bdf8,transparent);box-shadow:0 0 22px #38bdf8}
+    .multiplier{z-index:1;font-size:clamp(3.2rem,13vw,7rem);font-weight:900;letter-spacing:-.06em;color:#e0f2fe;text-shadow:0 0 28px #38bdf899}
+    .multiplier.crashed{color:#fb7185;text-shadow:0 0 28px #e11d4899}.stage-label{z-index:1;color:#94a3b8;font-weight:700;letter-spacing:.16em;font-size:.75rem}
+    .controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}.field{display:grid;gap:6px;color:#a9bbd1;font-size:.82rem}.field input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #41617e;background:#071326;color:white;font:inherit}
+    .play{grid-column:1/-1;min-height:48px;border:0;border-radius:12px;background:linear-gradient(120deg,#22d3ee,#2563eb);color:#041426;font-weight:900;font-size:1rem;cursor:pointer}.play:disabled{opacity:.55;cursor:wait}
+    .result{min-height:30px;margin-top:16px;font-weight:700}.result small{display:block;margin-top:6px;color:#9fb3ca;font-weight:400}
+    .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.pill{padding:7px 10px;border:1px solid #34516c;border-radius:999px;color:#bdd1e5;font-size:.76rem}
+    @media(max-width:560px){.crash-shell{width:calc(100% - 20px);margin-top:18px}.controls{grid-template-columns:1fr 1fr}.field:first-child{grid-column:1/-1}}
+  </style>
+</head>
+<body>
+  <main class="crash-shell">
+    <header class="top"><a href="/casino.html">← Kembali ke Casino</a><span class="kicker">GASTERUS ORIGINAL</span></header>
+    <h1>Skybreak Crash</h1>
+    <p class="sub">Tentukan target auto-cashout, lalu lihat apakah kurva server melewati target sebelum crash.</p>
+    <div class="demo-note"><strong>MODE DEMO SAJA.</strong> Tidak memakai saldo member dan tidak ada taruhan uang sungguhan. Hasil demo tidak dapat ditarik. Kurva, RTP, dan distribusi belum disertifikasi.</div>
+    <section class="stage" aria-live="polite">
+      <div class="stage-label" id="stage-label">SIAP</div>
+      <div class="multiplier" id="multiplier">1.00×</div>
+    </section>
+    <section class="controls" aria-label="Pengaturan ronde demo">
+      <label class="field" for="crash-bet">Taruhan demo
+        <input id="crash-bet" type="number" min="1" max="10000" step="1" value="100" inputmode="numeric">
+      </label>
+      <label class="field" for="crash-target">Target cashout (×)
+        <input id="crash-target" type="number" min="1.01" max="10" step="0.01" value="1.50" inputmode="decimal">
+      </label>
+      <button class="play" id="crash-play" type="button">MULAI RONDE DEMO</button>
+    </section>
+    <div class="result" id="crash-result" role="status">Atur taruhan dan target, lalu mulai ronde.</div>
+    <div class="meta"><span class="pill">SERVER RNG</span><span class="pill">AUTO CASHOUT</span><span class="pill">DEMO ONLY</span><span class="pill">NO WALLET</span></div>
+  </main>
+  <script type="module" src="/js/original-crash.js?v=20261224-crash-demo-r1"></script>
+</body>
+</html>
