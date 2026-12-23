@@ -173,8 +173,8 @@ test("Soccer v4 parses Cache-Control max-age and safely ignores absent TTL", () 
 test("Soccer v4 reserves against its own rolling quota keys", async () => {
   let argsSeen;
   const redis = { eval: async (_script, args) => { argsSeen = args; return [1, 121, 500]; } };
-  const config = { initialCallsUsed30Days: 120, maxCallsPer30Days: 500 };
-  const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000);
+  const config = { initialCallsUsed30Days: 120, maxCallsPer30Days: 500, resultsReserveCallsPer30Days: 200 };
+  const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000, { purpose: "critical_live_settlement" });
   assert.deepEqual(result, { used: 121, limit: 500 });
   assert.deepEqual(argsSeen.keys, [__soccerQuota.CALLS_KEY, __soccerQuota.BASELINE_KEY]);
 });
@@ -182,7 +182,7 @@ test("Soccer v4 reserves against its own rolling quota keys", async () => {
 test("Soccer v4 monthly quota fails closed when its independent limit is exhausted", async () => {
   const redis = { eval: async () => [0, 500, 500] };
   await assert.rejects(
-    reserveSoccerV4Call(redis, { initialCallsUsed30Days: 500, maxCallsPer30Days: 500 }),
+    reserveSoccerV4Call(redis, { initialCallsUsed30Days: 500, maxCallsPer30Days: 500, resultsReserveCallsPer30Days: 200 }, Date.now(), { purpose: "critical_live_settlement" }),
     error => error.code === "SOCCER_V4_30_DAY_QUOTA_EXHAUSTED" && error.quotaUsed === 500
   );
 });
@@ -640,7 +640,7 @@ test("fixture quota reserve defaults to at least 200 calls while protecting resu
   assert.equal(config.resultsReserveCallsPer30Days, 200);
 });
 
-test("fixture quota reservations cannot consume the result settlement reserve", async () => {
+test("schedule quota reservations cannot consume the critical live and settlement reserve", async () => {
   let captured;
   const stubRedis = {
     async eval(script, args) {
@@ -651,10 +651,10 @@ test("fixture quota reservations cannot consume the result settlement reserve", 
   await reserveSoccerV4Call(stubRedis, {
     maxCallsPer30Days: 800,
     initialCallsUsed30Days: 10,
-    resultsReserveCallsPer30Days: 160
-  }, 1000, { purpose: "feed" });
-  assert.equal(captured.arguments[5], "feed");
-  assert.equal(captured.arguments[6], "160");
+    resultsReserveCallsPer30Days: 200
+  }, 1000, { purpose: "schedule_sync" });
+  assert.equal(captured.arguments[5], "schedule_sync");
+  assert.equal(captured.arguments[6], "200");
 });
 
 test("historical imports preserve a minimum 200-call quota floor and the larger settlement reserve", async () => {
@@ -663,17 +663,17 @@ test("historical imports preserve a minimum 200-call quota floor and the larger 
   const config = {
     initialCallsUsed30Days: 599,
     maxCallsPer30Days: 800,
-    resultsReserveCallsPer30Days: 160
+    resultsReserveCallsPer30Days: 200
   };
   const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000, {
-    purpose: "historical", minimumRemaining: 200
+    purpose: "historical_bulk", minimumRemaining: 200
   });
   assert.deepEqual(result, { used: 600, limit: 800 });
-  assert.equal(captured.arguments[5], "historical");
+  assert.equal(captured.arguments[5], "historical_bulk");
   assert.equal(captured.arguments[6], "200");
   await assert.rejects(
     reserveSoccerV4Call(redis, config, 1_800_000_000_000, {
-      purpose: "historical", minimumRemaining: 199
+      purpose: "historical_bulk", minimumRemaining: 199
     }),
     /SOCCER_V4_HISTORICAL_QUOTA_FLOOR_INVALID/
   );
@@ -815,4 +815,46 @@ test("Soccer ingestion flag requires the exact string true", () => {
     assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: value }).enabled, false);
   }
   assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: "true" }).enabled, true);
+});
+
+
+test("quota script protects one shared 200-call reserve for critical live and settlement traffic", () => {
+  assert.match(__soccerQuota.RESERVE_SCRIPT, /purpose == 'schedule_sync' or purpose == 'historical_bulk'/);
+  assert.doesNotMatch(__soccerQuota.RESERVE_SCRIPT, /purpose == 'feed' or purpose == 'historical'/);
+});
+
+test("Soccer v4 client classifies schedules, results, live timelines and historical calls", async () => {
+  const purposes = [];
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, {
+    beforeRequest: async (_signal, request) => { purposes.push(request.purpose); },
+    fetchImpl: async url => {
+      const path = String(url);
+      const body = path.includes("/schedules/live/")
+        ? { sport_event_timelines: [] }
+        : path.includes("/seasons/")
+          ? { summaries: [] }
+          : path.endsWith("/schedules.json?start=0&limit=200")
+            ? { schedules: [] }
+            : { summaries: [] };
+      return new Response(JSON.stringify(body), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  await client.getDailySchedules("2026-12-15");
+  await client.getDailySummaries("2026-12-15");
+  await client.getLiveTimelines();
+  await client.getLiveTimelinesDelta();
+  await client.getSeasonSummaries("sr:season:12345");
+  assert.deepEqual(purposes, [
+    "schedule_sync",
+    "critical_live_settlement",
+    "critical_live_settlement",
+    "critical_live_settlement",
+    "historical_bulk"
+  ]);
 });
