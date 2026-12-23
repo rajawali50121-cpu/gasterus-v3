@@ -20,6 +20,8 @@ CREATE INDEX IF NOT EXISTS casino_original_game_rounds_member_created_idx
 CREATE INDEX IF NOT EXISTS casino_original_game_rounds_game_created_idx
   ON casino_original_game_rounds(game_code, created_at DESC);
 
+ALTER TABLE casino_original_game_rounds ENABLE ROW LEVEL SECURITY;
+
 CREATE OR REPLACE FUNCTION prevent_casino_original_round_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
