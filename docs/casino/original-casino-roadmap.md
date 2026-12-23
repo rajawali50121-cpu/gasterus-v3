@@ -18,7 +18,7 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - Test: backend/tests/original-slot-engine.test.js
 - Stake range: 20–100,000 demo credits, in steps of 20.
 - Symbols: six regular symbols, Wild, Scatter.
-- Free spins: 3/4/5 or more scatters award 8/12/20 demo free spins respectively.
+- Free spins: 4 scatters award 1 free spin; 5 or more award 5. Three scatters pay the scatter award but do not grant free spins. Free spins do not retrigger in this demo build.
 - Paytable arithmetic uses tenths and integer demo credits; no floating-point money arithmetic.
 
 The paytable is preliminary. No total RTP claim is approved or verified. A reproducible simulation must include free-spin awards and their payout chains, then undergo independent review and paytable sign-off before any real-money consideration.
