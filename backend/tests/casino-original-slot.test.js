@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   ORIGINAL_SLOT_GAME_CODE,
   ORIGINAL_SLOT_PAYLINES,
@@ -82,4 +84,21 @@ test('slot rejects malformed grids and symbols', () => {
 
 test('slot rejects an injected RNG returning an invalid index', () => {
   assert.throws(() => spinOriginalSlot({ betPerLine: 1, randomIndex: () => -1 }), { code: 'CASINO_SLOT_RNG_INVALID' });
+});
+
+test('reproducible slot simulation reports metrics without claiming certification', () => {
+  const script = fileURLToPath(new URL('../scripts/simulate-original-slot.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [script, '--spins=100000', '--seed=20261224'], {
+    encoding: 'utf8',
+    timeout: 60000
+  });
+  assert.equal(run.status, 0, run.stderr || 'simulation process failed');
+  const report = JSON.parse(run.stdout);
+  assert.equal(report.spins, 100000);
+  assert.equal(report.seed, 20261224);
+  assert.equal(report.mode, 'SIMULATION_ONLY');
+  assert.equal(report.certification, 'NOT_CERTIFIED');
+  assert.ok(report.rtpPercent > 90 && report.rtpPercent < 105);
+  assert.ok(report.hitFrequencyPercent > 0 && report.hitFrequencyPercent < 100);
+  assert.ok(report.maximumPayoutMultiplier > 0);
 });
