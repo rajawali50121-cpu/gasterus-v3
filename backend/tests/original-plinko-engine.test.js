@@ -46,3 +46,12 @@ test('Plinko rejects invalid stakes and RNG values', () => {
     error => error?.code === 'ORIGINAL_PLINKO_RNG_UNAVAILABLE'
   );
 });
+
+test('Plinko bucket distribution has the documented exact expected return', () => {
+  const binomialWeights = [1, 12, 66, 220, 495, 792, 924, 792, 495, 220, 66, 12, 1];
+  const weightedMultiplierX100 = binomialWeights.reduce(
+    (sum, weight, index) => sum + weight * PLINKO_MULTIPLIERS_X100[index],
+    0
+  ) / 4096;
+  assert.equal(weightedMultiplierX100, 96.328125);
+});
