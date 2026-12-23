@@ -28,6 +28,8 @@ import { requestMemberPasswordReset, resetMemberPasswordByToken } from './passwo
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
+import { issueSportsbookWsTicket } from './sportsbook-next/ws-ticket.js';
+import { readInternalSportsbookLiveSnapshot } from './sportsbook-next/live-snapshot-service.js';
 import {
   readInternalSportsbookSnapshot, getInternalSportsbookReadiness, listInternalSportsbookFixtures,
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
@@ -115,6 +117,14 @@ add('GET',new RegExp('^/api/health/toto-markets/detail$'),totoMarketsDetail);
 add('GET',new RegExp('^/api/health/simple$'),simpleHealth);
 add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await redis.get(config.workerHeartbeatKey);healthy=isWorkerHeartbeatFresh(raw,{staleAfterSeconds:Math.max(config.workerHeartbeatMaxAgeSeconds*2,120)});}catch{healthy=false;}ok(res,{status:healthy?'ok':'degraded'},healthy?200:503);});
 
+add('POST',/^\/api\/sportsbook\/ws-ticket$/,async({req,res})=>{
+  await body(req);
+  const member=await session(req,'MEMBER');
+  requireCsrf(req,member);
+  await rateLimit(req,'sportsbook-ws-ticket',10,60);
+  ok(res,await issueSportsbookWsTicket(member),201);
+});
+
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
   const {snapshot,readiness}=await getCachedSportsbookReadinessWithSnapshot();
@@ -122,47 +132,7 @@ add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
 });
 add('GET',/^\/api\/public\/sportsbook\/v2\/live$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-live',60,60);
-  const {rows}=await query(
-    "SELECT e.provider_event_id AS id,e.competition_name AS competition,"+
-    "e.home_name AS home,e.away_name AS away,e.scheduled_at AS scheduled,"+
-    "e.event_status AS status,e.provider_payload->'liveStatus'->>'homeScore' AS home_score,"+
-    "e.provider_payload->'liveStatus'->>'awayScore' AS away_score,"+
-    "e.provider_payload->'liveStatus'->>'clock' AS clock,"+
-    "e.provider_payload->'liveStatus'->>'generatedAt' AS source_updated_at,"+
-    "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
-    "COALESCE((SELECT json_agg(json_build_object('eventType',t.event_type,'period',t.period,"+
-    "'occurredAt',t.occurred_at,'description',t.description) ORDER BY t.occurred_at DESC) "+
-    "FROM (SELECT event_type,payload->>'period' AS period,occurred_at,description "+
-    "FROM sportsbook_soccer_v4_timeline_events "+
-    "WHERE provider_event_id=e.provider_event_id "+
-    "ORDER BY occurred_at DESC NULLS LAST LIMIT 8) t),'[]'::json) AS timeline "+
-    "FROM sportsbook_v2_events e "+
-    "WHERE e.sport_id='sr:sport:1' "+
-    "AND lower(e.event_status) IN ('started','live','inprogress','in_progress','1st_period','2nd_period','halftime','paused') "+
-    "AND e.scheduled_at>=now()-interval '6 hours' AND e.scheduled_at<=now()+interval '1 hour' "+
-    "AND e.provider_payload ? 'liveStatus' "+
-    "ORDER BY e.scheduled_at DESC LIMIT 100"
-  );
-  const now=Date.now();
-  const events=rows.map(row=>{
-    const sourceTimestamp=Date.parse(String(row.source_updated_at||""));
-    const sourceUpdatedAt=Number.isFinite(sourceTimestamp)?new Date(sourceTimestamp).toISOString():null;
-    const sourceAgeSeconds=Number.isFinite(sourceTimestamp)?Math.max(0,Math.floor((now-sourceTimestamp)/1000)):null;
-    const homeScore=row.home_score==null||row.home_score===""?NaN:Number(row.home_score);
-    const awayScore=row.away_score==null||row.away_score===""?NaN:Number(row.away_score);
-    return {
-      id:row.id,competition:row.competition,home:row.home,away:row.away,
-      scheduled:row.scheduled,status:String(row.status||"started").toLowerCase(),
-      liveScore:Number.isFinite(homeScore)&&Number.isFinite(awayScore)?{home:homeScore,away:awayScore}:null,
-      clock:row.clock||null,sourceUpdatedAt,sourceAgeSeconds,
-      stale:sourceAgeSeconds===null||sourceAgeSeconds>10_800,
-      betstopActive:row.betstop_active===true,
-      timeline:Array.isArray(row.timeline)?row.timeline:[]
-    };
-  });
-  ok(res,{fetchedAt:new Date(now).toISOString(),events,bettable:false,
-    freshnessPolicy:"STALE_AFTER_180_MINUTES"});
+  ok(res,await readInternalSportsbookLiveSnapshot());
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   await memberSession(req);
