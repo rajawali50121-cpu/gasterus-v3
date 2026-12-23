@@ -86,3 +86,28 @@ footer{text-align:center;color:#7898b8;font-size:9px;padding:18px;border-top:1px
 
 /* SBOTOP match matrix shared layout. */
 .sb-event-card{display:block!important;min-width:0;max-width:100%;overflow:hidden;border:1px solid #cbd8e7;border-radius:6px;background:#fff;color:#17324f;box-shadow:0 2px 7px #0b2d5012}.sb-event-top{display:flex;align-items:center;gap:9px;min-width:0;padding:6px 9px;background:linear-gradient(90deg,#082d59,#155b9b);color:#fff}.sb-event-top.is-live{background:linear-gradient(90deg,#9f1422,#d52b3b)}.sb-event-state{flex:none;font-size:9px;font-weight:900;letter-spacing:.04em}.sb-event-competition{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:800}.sb-team-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #e4ebf3}.sb-team-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#17324f;font-size:12px;font-weight:900}.sb-team-name.is-giver{color:#d51f32}.sb-away{text-align:right}.sb-kickoff{white-space:nowrap;color:#60758c;font-size:9px;font-weight:800;font-variant-numeric:tabular-nums}.sb-period-block{min-width:0;padding:5px 7px 6px;border-bottom:1px solid #dce5ef}.sb-period-heading{margin:0 0 4px;color:#174d7d;font-size:9px;font-weight:900;letter-spacing:.06em}.sb-period-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;min-width:0}.sb-market-column{min-width:0;padding:0 4px;border-right:1px solid #e5ebf2}.sb-market-column:last-child{border-right:0}.sb-market-title{margin:0 0 4px;color:#536b83;font-size:9px;font-weight:900;text-align:center;white-space:nowrap}.sb-lines-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;min-width:0}.sb-line-column{display:grid;gap:3px;min-width:0}.sb-selection-row{display:grid;grid-template-columns:12px minmax(0,1fr);align-items:stretch;gap:2px;min-width:0}.sb-side-label{display:grid;place-items:center;color:#536b83;font-size:8px;font-weight:900}.sb-odds-button{display:flex;min-width:0;min-height:37px;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:3px 2px;border:1px solid #d2dfec;border-radius:4px;background:#f4f8fc;color:#172f49;text-align:center;cursor:pointer}.sb-odds-button:hover,.sb-odds-button.selected{border-color:#267ac0;background:#e6f3ff}.sb-odds-button.is-display-only{cursor:default;opacity:.85}.sb-line-value{color:#176fc0;font-size:9px;font-weight:900;line-height:1.1;white-space:nowrap;font-variant-numeric:tabular-nums}.sb-odds-value{color:#111827;font-size:10px;font-weight:900;line-height:1.1;white-space:nowrap;font-variant-numeric:tabular-nums}.sb-odds-value.is-negative{color:#d71935}.sb-odds-value.is-positive{color:#111827}.sb-period-block.sb-columns-1 .sb-period-grid{grid-template-columns:minmax(0,1fr)}.sb-event-footer{display:flex;justify-content:flex-end;align-items:center;padding:4px 7px;background:#f0f2f5}.sb-event-footer .event-more{position:static;min-width:34px;height:23px;margin:0;padding:3px 8px;border:0;border-radius:4px;background:#176fc0;color:#fff;font-size:10px;font-weight:900}.sb-event-footer .event-more:hover{background:#0f579b}
+
+/* Realtime connection and price-change safety states. */
+.realtime-status{display:flex;align-items:center;gap:9px;margin:0 12px 10px;padding:8px 11px;border:1px solid #31577b;border-radius:6px;background:#102f50;color:#e7f1fc;font-size:10px}
+.realtime-status strong{font-size:10px;font-weight:900}
+.realtime-status small{margin-left:auto;color:#b7cbe0;font-size:9px}
+.realtime-dot{width:8px;height:8px;flex:none;border-radius:50%;background:#d6a64b;box-shadow:0 0 0 3px #d6a64b22}
+.realtime-status.is-live .realtime-dot{background:#28c27b;box-shadow:0 0 0 3px #28c27b25}
+.realtime-status.is-reconnecting .realtime-dot{background:#e0a43e;animation:realtime-pulse 1s infinite}
+.realtime-status.is-fallback .realtime-dot{background:#d06b56}
+.control-date input{width:100%;min-height:36px;padding:7px 9px;border:1px solid #31577b;border-radius:5px;background:#0b294b;color:#eef6ff;font:700 10px system-ui,sans-serif}
+.slip-price-warning{grid-column:1/-1;padding:7px 8px;border-left:3px solid #d69a38;border-radius:4px;background:#4a3519;color:#ffe0a0;font-size:9px;line-height:1.45}
+.slip-accept-price{grid-column:1/-1;justify-self:start;padding:6px 9px;border:1px solid #69bd91;border-radius:4px;background:#174a36;color:#e5fff0;font-size:9px;font-weight:900;cursor:pointer}
+.outcome.is-display-only,.sb-odds-button.is-display-only{cursor:not-allowed}
+@keyframes realtime-pulse{50%{opacity:.45}}
+@media(max-width:760px){.realtime-status{margin:0 8px 8px;padding:7px 9px}.realtime-status small{font-size:8px}.control-date input{min-height:34px;font-size:9px}}
+@media(prefers-reduced-motion:reduce){.realtime-status.is-reconnecting .realtime-dot{animation:none}}
+
+.outcome.is-locked,.sb-odds-button.is-locked{position:relative;filter:saturate(.55);opacity:.78}
+.outcome.is-locked:after,.sb-odds-button.is-locked:after{content:"🔒";position:absolute;top:2px;right:3px;font-size:8px;line-height:1}
+
+.period-toggle{display:flex;align-items:stretch;min-width:0;border:1px solid #31577b;border-radius:5px;overflow:hidden;background:#0b294b}
+.period-toggle button{flex:1;min-width:38px;padding:7px 10px;border:0;border-right:1px solid #31577b;background:transparent;color:#d5e5f5;font-size:9px;font-weight:900;cursor:pointer}
+.period-toggle button:last-child{border-right:0}
+.period-toggle button[aria-pressed="true"]{background:linear-gradient(180deg,#f2dfad,#c49a53);color:#26364b}
+@media(max-width:760px){.period-toggle button{min-height:34px;padding:6px 8px;font-size:8px}}
