@@ -97,6 +97,29 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
   }), /rolling budget is insufficient/);
 });
 
+test("Regular v1 rejects baselines that consume the protected 160-call headroom", () => {
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"300",
+    SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"1000",
+    SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"100"
+  }), /rolling budget is insufficient/);
+  const valid = loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"300",
+    SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"1000",
+    SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"100",
+    SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE:"100"
+  });
+  assert.equal(valid.minimumWorkerCalls30Days,380);
+  assert.equal(valid.headroomCallsPer30Days,220);
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"0",
+    SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE:"1"
+  }), /initial managed or worker usage/);
+});
+
 test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle ceilings", () => {
   for (const [name, value] of [
     ["SPORTRADAR_REGULAR_POLL_MINUTES","720"],
