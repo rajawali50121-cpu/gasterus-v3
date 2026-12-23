@@ -81,7 +81,7 @@ export function settleOriginalSlotGrid(grid, betPerLine) {
       const payout = betPerLine * multiplier;
       assert(Number.isSafeInteger(payout), 400, 'Payout demo di luar batas.', 'CASINO_SLOT_PAYOUT_INVALID');
       linePayout += payout;
-      lineWins.push({ line: lineIndex + 1, symbol: target, count, multiplier, payout });
+      lineWins.push({ line: lineIndex + 1, symbol: target, count, multiplier, payout, cells: line.map((row, reel) => ({ row, reel })) });
     }
   }
 
