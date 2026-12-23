@@ -42,3 +42,18 @@ RTP is marked **NOT CERTIFIED**. A deterministic simulation utility is included:
 - No change to sportsbook odds, fixtures, tickets, acceptance, settlement or worker behavior.
 - No use of production databases or provider quota during development.
 - No production deployment, restart, secret/configuration change or merge as part of this work.
+
+
+## Original Crash — Skybreak (DEMO)
+
+The second first-party game is a one-round, server-authoritative Crash prototype. A member selects a demo stake and an auto-cashout target; the server generates the crash point using Node.js cryptographic randomness and stores the immutable result with member-scoped idempotency. The browser never supplies the crash point or payout.
+
+- Game code: `GASTERUS_ORIGINAL_CRASH_01`
+- Route: `POST /api/member/casino/original/crash/play`
+- Mode: `DEMO` only; no wallet or ledger mutation.
+- Multiplier values are stored as integer basis points to avoid floating-point payout arithmetic.
+- Outcomes are append-only in `casino_original_crash_rounds`.
+- The current multiplier curve is a prototype, capped at 10.00×. It is not a certified RTP, fairness proof, or commercial game math.
+- This prototype resolves a single auto-cashout target per round; it is not a real-time manual cashout stream.
+
+A real-money or live-streaming implementation requires a separate audited state machine, atomic stake/payout ledger integration, independent math review, responsible-play controls, operational monitoring, and explicit release approval.
