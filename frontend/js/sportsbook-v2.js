@@ -916,6 +916,7 @@ async function refreshSnapshot({background=false}={}){
         selectedLegs.delete(liveEvent.id);
       }
       allEvents=[...eventMap.values()];
+      updateSelectedLegPrices(snapshot.events);
       const marketCount=allEvents.reduce((total,event)=>total+(event.markets||[]).filter(market=>(market.books||[]).some(book=>(book.outcomes||[]).some(outcome=>isValidOdds(outcome.oddsDecimal)))).length,0);
       const outcomeCount=allEvents.reduce((total,event)=>total+validOutcomeCount(event),0);
       countEl.textContent=allEvents.length.toLocaleString("id-ID");
