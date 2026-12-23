@@ -234,6 +234,9 @@ const server = createServer((request, response) => {
     if (request.method !== 'POST') return send(response, 405, 'Method not allowed');
     return proxy(request, response, `${url.pathname}${url.search}`);
   }
+  // Member-facing realtime ticket issuance is handled by Core, where MEMBER session,
+  // CSRF and one-time ticket validation are enforced. Keep this route narrowly allowlisted.
+  if (url.pathname === '/api/sportsbook/ws-ticket') return proxy(request, response, `${url.pathname}${url.search}`);
   if (url.pathname.startsWith('/api/member/') || url.pathname.startsWith('/member-api/')) return proxy(request, response, `${url.pathname}${url.search}`);
   if (url.pathname.startsWith('/api/public/')) return proxy(request, response, `${url.pathname}${url.search}`);
   if (!['GET', 'HEAD'].includes(request.method ?? 'GET')) return send(response, 405, 'Method not allowed');
