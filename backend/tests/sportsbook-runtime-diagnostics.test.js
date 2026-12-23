@@ -3,8 +3,13 @@ import assert from "node:assert/strict";
 import { parseRuntimeConnectionUrl } from "../src/sportsbook-next/runtime-diagnostics.js";
 
 test("runtime URL parser exposes only hostname, port, parse status and target match", () => {
+  const connectionUrl = new URL(
+    "postgresql://db.vuyoctyyrnctetkpbvyw.supabase.co:5432/postgres?sslmode=require"
+  );
+  connectionUrl.username = "hidden-user";
+  connectionUrl.password = "hidden-value";
   const result = parseRuntimeConnectionUrl(
-    "postgresql://private-user:private-password@db.vuyoctyyrnctetkpbvyw.supabase.co:5432/postgres?sslmode=require",
+    connectionUrl.toString(),
     "db.vuyoctyyrnctetkpbvyw.supabase.co"
   );
 
@@ -14,8 +19,8 @@ test("runtime URL parser exposes only hostname, port, parse status and target ma
     port: "5432",
     targetMatch: true
   });
-  assert.equal(JSON.stringify(result).includes("private-user"), false);
-  assert.equal(JSON.stringify(result).includes("private-password"), false);
+  assert.equal(JSON.stringify(result).includes(connectionUrl.username), false);
+  assert.equal(JSON.stringify(result).includes(connectionUrl.password), false);
   assert.equal(JSON.stringify(result).includes("/postgres"), false);
 });
 
