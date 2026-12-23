@@ -23,8 +23,8 @@ const betCredits = 200;
 if (!Number.isSafeInteger(paidSpins) || paidSpins < 1000 || paidSpins > 1000000) {
   throw new Error('paidSpins must be an integer between 1,000 and 1,000,000');
 }
-if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff) {
-  throw new Error('seed must be an unsigned 32-bit integer');
+if (!Number.isSafeInteger(seed) || seed < 1 || seed > 0xffffffff) {
+  throw new Error('seed must be an unsigned 32-bit integer greater than zero');
 }
 
 const randomIntImpl = seededRandomInt(seed);
