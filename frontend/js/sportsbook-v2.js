@@ -995,7 +995,8 @@ function applyRealtimeSnapshot(snapshot){
   const limits=snapshot.bettingLimits||{};
   bettingLimits={single:normalizeLimitSet(limits.single),parlay:normalizeLimitSet(limits.parlay)};
   betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
-  betAcceptanceEnabled=snapshot.betAcceptanceEnabled===true&&Boolean(bettingLimits.single&&bettingLimits.parlay);
+  betAcceptanceEnabled=snapshot.complete===true&&snapshot.quotaLimited!==true&&
+    snapshot.betAcceptanceEnabled===true&&Boolean(bettingLimits.single&&bettingLimits.parlay);
   updateStakeInputLimits();
   updateSelectedLegPrices(snapshot.events);
   countEl.textContent=allEvents.length.toLocaleString("id-ID");
