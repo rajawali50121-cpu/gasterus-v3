@@ -12,6 +12,14 @@ function poisson(mean){
   const total=values.reduce((sum,value)=>sum+value,0);
   return values.map(value=>value/total);
 }
+export function buildPoissonScoreMatrix(homeMean,awayMean){
+  if(!Number.isFinite(homeMean)||!Number.isFinite(awayMean)||homeMean<=0||awayMean<=0)
+    throw new TypeError("INTERNAL_MODEL_SCORE_MATRIX_INPUT_INVALID");
+  const home=poisson(homeMean),away=poisson(awayMean),matrix=[];
+  for(let h=0;h<=MAX_GOALS;h++)for(let a=0;a<=MAX_GOALS;a++)
+    matrix.push({home:h,away:a,p:home[h]*away[a]});
+  return matrix;
+}
 const roundProbability=value=>Number(clamp(value,0.000001,0.999999).toFixed(8));
 function splitQuarterLine(value){
   if(!Number.isFinite(value)||Math.abs(value)>20||Math.abs(value*4-Math.round(value*4))>1e-8)
@@ -98,10 +106,7 @@ export function calculateSoccerFairMarkets({
   const homeMean=clamp(homeGoalBaseline*Math.exp(clamp(ratingDelta/900,-0.30,0.30))*homeAttack*awayDefence,0.20,4.50);
   const awayMean=clamp(awayGoalBaseline*Math.exp(clamp(-ratingDelta/900,-0.30,0.30))*awayAttack*homeDefence,0.15,4.00);
   function distribution(scale=1){
-    const home=poisson(homeMean*scale),away=poisson(awayMean*scale);
-    const matrix=[];
-    for(let h=0;h<=MAX_GOALS;h++)for(let a=0;a<=MAX_GOALS;a++)
-      matrix.push({home:h,away:a,p:home[h]*away[a]});
+    const matrix=buildPoissonScoreMatrix(homeMean*scale,awayMean*scale);
     const homeWin=matrix.filter(x=>x.home>x.away).reduce((s,x)=>s+x.p,0);
     const draw=matrix.filter(x=>x.home===x.away).reduce((s,x)=>s+x.p,0);
     const awayWin=matrix.filter(x=>x.home<x.away).reduce((s,x)=>s+x.p,0);
