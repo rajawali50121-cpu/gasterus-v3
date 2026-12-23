@@ -33,15 +33,15 @@ const PAYLINES = Object.freeze([
 
 // Multipliers are stored in tenths to avoid floating-point money arithmetic.
 const PAYTABLE_TENTHS = Object.freeze({
-  A: Object.freeze({ 3: 32, 4: 126, 5: 473 }),
-  B: Object.freeze({ 3: 23, 4: 95, 5: 347 }),
-  C: Object.freeze({ 3: 16, 4: 63, 5: 252 }),
-  D: Object.freeze({ 3: 16, 4: 47, 5: 189 }),
-  E: Object.freeze({ 3: 8, 4: 32, 5: 126 }),
-  F: Object.freeze({ 3: 8, 4: 23, 5: 95 }),
-  W: Object.freeze({ 3: 79, 4: 315, 5: 1260 })
+  A: Object.freeze({ 3: 30, 4: 118, 5: 445 }),
+  B: Object.freeze({ 3: 22, 4: 89, 5: 326 }),
+  C: Object.freeze({ 3: 15, 4: 59, 5: 237 }),
+  D: Object.freeze({ 3: 15, 4: 44, 5: 178 }),
+  E: Object.freeze({ 3: 8, 4: 30, 5: 118 }),
+  F: Object.freeze({ 3: 8, 4: 22, 5: 89 }),
+  W: Object.freeze({ 3: 74, 4: 296, 5: 1184 })
 });
-const SCATTER_PAY_TENTHS = Object.freeze({ 3: 8, 4: 48, 5: 315 });
+const SCATTER_PAY_TENTHS = Object.freeze({ 3: 8, 4: 45, 5: 296 });
 const MAX_PAYOUT_MULTIPLIER_TENTHS = 50000;
 
 function assertBetCredits(value) {
