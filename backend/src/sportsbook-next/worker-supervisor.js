@@ -57,6 +57,26 @@ export async function runInternalEloReplayChild({
   throw new Error("INTERNAL_ELO_REPLAY_CHILD_FAILED");
 }
 
+export async function runInternalModelBacktestChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_INTERNAL_MODEL_BACKTEST_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const child = spawnProcess(process.execPath, [
+    "backend/src/sportsbook-next/backtest-internal-soccer-model.js"
+  ], { stdio: "inherit", env });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, readOnly: true };
+  log.error("Internal Soccer model backtest failed; worker startup held fail-closed", {
+    code: "INTERNAL_MODEL_BACKTEST_CHILD_FAILED"
+  });
+  throw new Error("INTERNAL_MODEL_BACKTEST_CHILD_FAILED");
+}
+
 export function createWorkerSupervisor({
   spawnProcess = nodeSpawn,
   log = defaultLogger,
@@ -214,6 +234,8 @@ if (isMainModule) {
       if (importResult.ran) defaultLogger.info("One-shot Soccer v4 historical import child completed", importResult);
       const replayResult = await runInternalEloReplayChild();
       if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
+      const backtestResult = await runInternalModelBacktestChild();
+      if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
     } catch (error) {
       defaultLogger.error("One-shot sportsbook data preparation failed; worker startup held fail-closed", {
         code: error?.code || "SPORTSBOOK_DATA_PREPARATION_FAILED"
