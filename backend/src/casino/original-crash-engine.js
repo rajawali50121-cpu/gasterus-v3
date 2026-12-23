@@ -23,7 +23,7 @@ export function crashPointFromRandomIndex(index) {
     500, 'Sumber RNG menghasilkan indeks tidak valid.', 'CASINO_CRASH_RNG_INVALID');
   // Discrete 1% house-edge-style demo curve, capped at 10.00x.
   // This is a game prototype, not a certified RTP or provably-fair scheme.
-  const raw = Math.floor((99 * 1_000_000) / (1_000_000 - index));
+  const raw = Math.floor((9900 * 1_000_000) / (1_000_000 - index));
   return Math.min(CRASH_MAX_MULTIPLIER_BP, Math.max(CRASH_BASIS_POINTS, raw));
 }
 
