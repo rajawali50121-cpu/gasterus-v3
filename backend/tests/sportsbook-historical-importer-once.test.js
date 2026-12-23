@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { runHistoricalImportChild } from "../src/sportsbook-next/worker-supervisor.js";
+import { isHistoricalImportStatusComplete } from "../src/sportsbook-next/historical-importer.js";
 
 test("historical importer remains disabled by default", async () => {
   let spawned = false;
@@ -50,4 +51,18 @@ test("historical import has a Redis one-shot guard, max 50 calls, and a 200-call
   assert.match(importer, /NX:\s*true,\s*EX:\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
   assert.match(importer, /SPORTSBOOK_HISTORICAL_MAX_CALLS[\s\S]*1,\s*50/);
   assert.match(importer, /SPORTSBOOK_HISTORICAL_MIN_REMAINING[\s\S]*200/);
+});
+
+
+test("one-shot import duplicate is complete only when every season and verified result was persisted", () => {
+  const complete = {
+    complete:true,seasonsRequested:10,seasonsCompleted:10,
+    eventsReceived:1200,verifiedResults:980,calls:22,maxCalls:50,minimumRemaining:200
+  };
+  assert.equal(isHistoricalImportStatusComplete(complete),true);
+  assert.equal(isHistoricalImportStatusComplete({...complete,seasonsCompleted:9}),false);
+  assert.equal(isHistoricalImportStatusComplete({...complete,eventsReceived:0}),false);
+  assert.equal(isHistoricalImportStatusComplete({...complete,verifiedResults:0}),false);
+  assert.equal(isHistoricalImportStatusComplete({...complete,minimumRemaining:199}),false);
+  assert.equal(isHistoricalImportStatusComplete(null),false);
 });
