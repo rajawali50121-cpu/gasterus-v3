@@ -26,18 +26,19 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
   assert.equal(result.sample.validRows,40);
   assert.equal(result.sample.trainingRows,28);
   assert.equal(result.sample.oosRows,12);
-  assert.ok(result.sample.ftPredictions>0);
-  assert.ok(Number.isFinite(result.metrics.fullTimeOneXTwo.brier));
-  assert.ok(Number.isFinite(result.metrics.fullTimeOneXTwo.logLoss));
-  assert.ok(Number.isFinite(result.metrics.fullTimeOverUnder25.brier));
-  assert.ok(Number.isFinite(result.metrics.fullTimeOverUnder25.logLoss));
-  assert.ok(Number.isFinite(result.metrics.halfTimeCurrent45Percent.brier));
-  assert.ok(Number.isFinite(result.metrics.halfTimeIndependent.logLoss));
-  assert.ok(Number.isFinite(result.calibration.fullTimeOneXTwo.ece));
-  assert.ok(Number.isFinite(result.calibration.halfTimeCurrent45Percent.ece));
-  assert.ok(Number.isFinite(result.calibration.halfTimeIndependent.ece));
+  assert.ok(result.sample.strictOos.ftPredictions>0);
+  assert.ok(result.sample.walkForward.ftPredictions>result.sample.strictOos.ftPredictions);
+  assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOneXTwo.brier));
+  assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOneXTwo.logLoss));
+  assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.brier));
+  assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.logLoss));
+  assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeCurrent45Percent.brier));
+  assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeIndependent.logLoss));
+  assert.ok(Number.isFinite(result.metrics.walkForward.fullTimeOneXTwo.brier));
+  assert.ok(Number.isFinite(result.calibration.strictOos.fullTimeOneXTwo.ece));
+  assert.ok(Number.isFinite(result.calibration.walkForward.halfTimeIndependent.ece));
   assert.equal(result.sample.halfTimeScoreRows,40);
-  assert.ok(result.sample.halfTimeIndependentPredictions>0);
+  assert.ok(result.sample.strictOos.halfTimeIndependentPredictions>0);
 });
 
 test("walk-forward backtest sorts by scheduled time then event id",()=>{
