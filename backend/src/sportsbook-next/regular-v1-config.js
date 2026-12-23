@@ -48,7 +48,8 @@ export function loadRegularV1Config(env = process.env) {
   const providerRemainingAtBaseline = providerQuotaPer30Days - initialCallsUsed30Days;
   const managedBudgetPer30Days = Math.min(INTERNAL_MAX_CALLS_PER_30_DAYS, providerRemainingAtBaseline);
   if (initialManagedCallsUsed30Days > managedBudgetPer30Days ||
-      initialWorkerCallsUsed30Days > WORKER_CALLS_PER_30_DAYS) {
+      initialWorkerCallsUsed30Days > WORKER_CALLS_PER_30_DAYS ||
+      initialWorkerCallsUsed30Days > initialManagedCallsUsed30Days) {
     throw new Error("Regular v1 initial managed or worker usage exceeds its internal quota");
   }
 
@@ -73,18 +74,19 @@ export function loadRegularV1Config(env = process.env) {
     throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
   }
 
-  const minimumWorkerCalls30Days = WORKER_CALLS_PER_30_DAYS;
-  if (managedBudgetPer30Days < minimumWorkerCalls30Days + HEADROOM_CALLS_PER_30_DAYS) {
+  const workerCallsLimitPer30Days = WORKER_CALLS_PER_30_DAYS;
+  const minimumWorkerCalls30Days = workerCallsLimitPer30Days - initialWorkerCallsUsed30Days;
+  const managedCallsRemainingAtBaseline = managedBudgetPer30Days - initialManagedCallsUsed30Days;
+  if (managedCallsRemainingAtBaseline < minimumWorkerCalls30Days + HEADROOM_CALLS_PER_30_DAYS) {
     throw new Error(
-      "Regular v1 rolling budget is insufficient: projected worker calls " +
+      "Regular v1 rolling budget is insufficient: remaining worker calls " +
       minimumWorkerCalls30Days + ", safety headroom " +
-      HEADROOM_CALLS_PER_30_DAYS + ", effective GASTERUS budget " +
-      managedBudgetPer30Days + ", provider remaining at baseline " +
+      HEADROOM_CALLS_PER_30_DAYS + ", managed calls remaining " +
+      managedCallsRemainingAtBaseline + ", provider remaining at baseline " +
       providerRemainingAtBaseline
     );
   }
-  const workerCallsLimitPer30Days = WORKER_CALLS_PER_30_DAYS;
-  const headroomCallsPer30Days = managedBudgetPer30Days - workerCallsLimitPer30Days;
+  const headroomCallsPer30Days = managedCallsRemainingAtBaseline - minimumWorkerCalls30Days;
   if (headroomCallsPer30Days < HEADROOM_CALLS_PER_30_DAYS) {
     throw new Error("Regular v1 must preserve at least 160 calls of safety headroom");
   }
