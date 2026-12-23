@@ -236,13 +236,13 @@ async function main() {
       return;
     }
     const client = new SoccerV4Client(config, {
-      beforeRequest: async signal => {
+      beforeRequest: async (signal, request = {}) => {
         signal?.throwIfAborted();
         if (client.cycleCalls >= maxCalls) throw new Error("SOCCER_V4_HISTORICAL_CALL_BUDGET_EXHAUSTED");
         await waitForSoccerV4RequestSlot(redis, { signal });
         signal?.throwIfAborted();
         await reserveSoccerV4Call(redis, config, Date.now(), {
-          purpose: "historical", minimumRemaining
+          purpose: request.purpose, minimumRemaining
         });
       },
       onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
