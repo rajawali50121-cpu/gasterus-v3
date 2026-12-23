@@ -102,3 +102,6 @@ footer{text-align:center;color:#7898b8;font-size:9px;padding:18px;border-top:1px
 @keyframes realtime-pulse{50%{opacity:.45}}
 @media(max-width:760px){.realtime-status{margin:0 8px 8px;padding:7px 9px}.realtime-status small{font-size:8px}.control-date input{min-height:34px;font-size:9px}}
 @media(prefers-reduced-motion:reduce){.realtime-status.is-reconnecting .realtime-dot{animation:none}}
+
+.outcome.is-locked,.sb-odds-button.is-locked{position:relative;filter:saturate(.55);opacity:.78}
+.outcome.is-locked:after,.sb-odds-button.is-locked:after{content:"🔒";position:absolute;top:2px;right:3px;font-size:8px;line-height:1}
