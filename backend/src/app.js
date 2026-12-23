@@ -28,6 +28,7 @@ import { requestMemberPasswordReset, resetMemberPasswordByToken } from './passwo
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
+import { issueSportsbookWsTicket } from './sportsbook-next/ws-ticket.js';
 import {
   readInternalSportsbookSnapshot, getInternalSportsbookReadiness, listInternalSportsbookFixtures,
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
@@ -115,6 +116,12 @@ add('GET',new RegExp('^/api/health/toto-markets/detail$'),totoMarketsDetail);
 add('GET',new RegExp('^/api/health/simple$'),simpleHealth);
 add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await redis.get(config.workerHeartbeatKey);healthy=isWorkerHeartbeatFresh(raw,{staleAfterSeconds:Math.max(config.workerHeartbeatMaxAgeSeconds*2,120)});}catch{healthy=false;}ok(res,{status:healthy?'ok':'degraded'},healthy?200:503);});
 
+add('POST',/^\/api\/sportsbook\/ws-ticket$/,async({req,res})=>{
+  const member=await session(req,'MEMBER');
+  requireCsrf(req,member);
+  await rateLimit(req,'sportsbook-ws-ticket',10,60);
+  ok(res,await issueSportsbookWsTicket(member),201);
+});
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
   const {snapshot,readiness}=await getCachedSportsbookReadinessWithSnapshot();
