@@ -69,6 +69,17 @@ test('three or more scatter symbols award the configured scatter payout', () => 
   assert.equal(result.scatterPayout, result.totalBet * 5);
 });
 
+test('five or more scatter symbols use the five-scatter top tier', () => {
+  const grid = [
+    ['SCATTER','SCATTER','SCATTER','SCATTER','SCATTER'],
+    ['SCATTER','GEM','ORB','LOTUS','TIGER'],
+    ['ORB','LOTUS','GEM','TIGER','CROWN']
+  ];
+  const result = settleOriginalSlotGrid(grid, 5);
+  assert.equal(result.scatterCount, 6);
+  assert.equal(result.scatterPayout, result.totalBet * 123);
+});
+
 test('slot rejects fractional, unsafe and out-of-range demo stakes', () => {
   const grid = Array.from({ length: 3 }, () => Array(5).fill('ORB'));
   for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER, 10001, '10']) {
