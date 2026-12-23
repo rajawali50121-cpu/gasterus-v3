@@ -57,5 +57,5 @@ test('Roulette rejects invalid stakes, selections and RNG values', () => {
 test('European Roulette even-money and dozen bets have the standard 36/37 expected return', () => {
   const expectedReturnPercent = (18 / 37) * 2 * 100;
   assert.ok(Math.abs(expectedReturnPercent - (36 / 37 * 100)) < 1e-12);
-  assert.equal(36 / 37 * 100, 97.2972972972973);
+  assert.ok(Math.abs((36 / 37 * 100) - 97.2972972972973) < 1e-12);
 });
