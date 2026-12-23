@@ -111,12 +111,9 @@ export default {
         wsHeaders.set('x-forwarded-for', clientIp);
       }
       try {
-        const upstreamRequest = new Request(backendOrigin + url.pathname + url.search, {
-          method: 'GET',
-          headers: wsHeaders,
-          redirect: 'manual'
-        });
-        return await fetch(upstreamRequest);
+        const upstreamRequest = new Request(backendOrigin + url.pathname + url.search, request);
+        const forwardedRequest = new Request(upstreamRequest, { headers: wsHeaders });
+        return await fetch(forwardedRequest);
       } catch {
         return unavailable('BACKEND_UNAVAILABLE', 'Realtime sportsbook is temporarily unavailable.');
       }
