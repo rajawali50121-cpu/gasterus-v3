@@ -44,7 +44,7 @@ test("every enabled provider client gates each HTTP request through the shared c
   for (const path of paths) {
     const source = await readFile(new URL(path, import.meta.url), "utf8");
     assert.match(source, /signal:\s*(?:shutdown\.signal|shutdownController\.signal)/);
-    assert.match(source, /beforeRequest:\s*async\s*signal\s*=>/);
+    assert.match(source, /beforeRequest:\s*async\s*(?:signal|\(\s*signal\s*,\s*request\s*=\s*\{\}\s*\))\s*=>/);
     assert.match(source, /await waitFor(?:RegularV1Request|SoccerV4RequestSlot)\(redis,\s*\{\s*signal\s*\}\)/);
   }
 });
