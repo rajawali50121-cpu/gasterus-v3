@@ -94,6 +94,7 @@ jobs:
           node --check frontend/js/original-fishing.js
           node --check frontend/js/original-crash.js
           node --check frontend/js/original-baccarat.js
+          node --check frontend/js/original-roulette.js
           node --check deploy/predeploy.js
           node --check deploy/launcher.js
           node --check scripts/reset-admin-password.mjs
