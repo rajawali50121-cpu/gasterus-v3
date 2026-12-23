@@ -66,7 +66,7 @@ const USAGE_SCRIPT = [
 "  if not managedBaseline then redis.call('HSET', KEYS[2], 'managed_count', ARGV[4]); managedBaseline = ARGV[4] end",
 "  if not workerBaseline then redis.call('HSET', KEYS[2], 'worker_count', ARGV[5]); workerBaseline = ARGV[5] end",
 "end",
-"baselineCount = tonumber(baselineCount)"
+"baselineCount = tonumber(baselineCount)",
 "redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)",
 "redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', cutoff)",
 "local providerUsed = baselineCount + redis.call('ZCARD', KEYS[1])",
