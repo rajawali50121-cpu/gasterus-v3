@@ -172,6 +172,25 @@ async function runCycle(config,client,{now=Date.now()}={}){
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
     const futurePollMs=24*60*60*1000;
     let fetched=0,received=0,inserted=0,updated=0;
+    // Live timeline has first claim on the cycle budget and may consume the
+    // protected critical reserve. Schedule sync is lower priority by design.
+    const timelinePollMinutes=envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440);
+    const previousTimeline=Number(await redis.get(LAST_TIMELINE_KEY)||0);
+    let timeline=null;
+    const hasLiveEvents=await query(`
+      SELECT 1 FROM sportsbook_v2_events
+      WHERE sport_id='sr:sport:1'
+        AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
+        AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
+      LIMIT 1
+    `);
+    const quotaBeforeSchedule=await getSoccerV4QuotaUsage(redis,config,now);
+    if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
+       quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
+      const response=await client.getLiveTimelines();
+      timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
+      await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
+    }
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
@@ -200,27 +219,9 @@ async function runCycle(config,client,{now=Date.now()}={}){
       await redis.set(HEARTBEAT_KEY,new Date(now).toISOString(),{EX:26*60*60});
     }
 
-    const timelinePollMinutes=envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440);
-    const previousTimeline=Number(await redis.get(LAST_TIMELINE_KEY)||0);
-    let timeline=null;
-    const hasLiveEvents=await query(`
-      SELECT 1 FROM sportsbook_v2_events
-      WHERE sport_id='sr:sport:1'
-        AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
-        AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
-      LIMIT 1
-    `);
     const finalCursors={};
     for(const date of candidates)finalCursors[date]=Number(await redis.get(PAGE_CURSOR_PREFIX+date)||0);
     const partialDates=listPartialSoccerFixtureDates(candidates,finalCursors);
-    const quota=await getSoccerV4QuotaUsage(redis,config,now);
-    const keepForResults=Math.max(30,Math.floor(config.maxCallsPer30Days*0.25));
-    if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
-       quota.remaining>keepForResults&&client.cycleCalls<config.maxCallsPerCycle){
-      const response=await client.getLiveTimelines();
-      timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
-      await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
-    }
     const status={
       healthy:true,
       complete:partialDates.length===0,
