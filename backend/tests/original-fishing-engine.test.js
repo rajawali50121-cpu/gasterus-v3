@@ -50,5 +50,5 @@ test('Fishing tier probabilities and hit rates produce 97% theoretical expected 
     (2500 / 10000) * (4000 / 10000) * 250 +
     (1200 / 10000) * (2000 / 10000) * 800 +
     (300 / 10000) * (800 / 10000) * 2500;
-  assert.equal(expectedX100, 97);
+  assert.ok(Math.abs(expectedX100 - 97) < 1e-9);
 });
