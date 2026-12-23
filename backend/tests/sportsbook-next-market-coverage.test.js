@@ -53,7 +53,7 @@ test("HT 1X2 remains optional and does not block FT publication",()=>{
 
 test("an expired market hides the entire event from the member feed",()=>{
   const event=makeEvent();
-  event.markets[3].oddsExpiresAt=new Date(now-1).toISOString();
+  event.markets[2].oddsExpiresAt=new Date(now-1).toISOString();
   const result=filterCompleteBettableEvents([event],{now});
   assert.equal(result.events.length,0);
   assert.equal(result.eligibleEvents,1);
@@ -62,7 +62,7 @@ test("an expired market hides the entire event from the member feed",()=>{
 
 test("a missing or non-bettable outcome hides the event",()=>{
   const event=makeEvent();
-  event.markets[2].books[0].outcomes[1].bettable=false;
+  event.markets[1].books[0].outcomes[1].bettable=false;
   assert.equal(hasCompleteBettableMarketSet(event,now),false);
 });
 
@@ -80,7 +80,7 @@ test("unconfirmed, replaced or betstopped events are excluded from coverage",()=
 test("a fresh alternate line is accepted after an older line expires",()=>{
   const event=makeEvent();
   event.markets.unshift({
-    ...event.markets[2],
+    ...event.markets[1],
     lineValue:"-0.5",
     oddsExpiresAt:new Date(now-1).toISOString(),
     books:[{id:"GASTERUS",outcomes:[
