@@ -8,6 +8,7 @@ import {
 } from "./betting-service.js";
 
 const SUPABASE_STAGING_HOST = "db.vuyoctyyrnctetkpbvyw.supabase.co";
+const SUPABASE_STAGING_POOLER_HOST = "aws-1-ap-southeast-1.pooler.supabase.com";
 const REDIS_STAGING_HOST = "redis.railway.internal";
 const DIAGNOSTIC_INTERVAL_MS = 60_000;
 let lastDiagnosticAt = 0;
@@ -64,6 +65,8 @@ export async function emitSportsbookRuntimeDiagnostic({
   const databaseUrl = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
   const database = parseRuntimeConnectionUrl(databaseUrl, SUPABASE_STAGING_HOST);
   const redis = parseRuntimeConnectionUrl(config.redisUrl, REDIS_STAGING_HOST);
+  const supabaseStagingRegionMatch = database.hostname === SUPABASE_STAGING_HOST ||
+    database.hostname === SUPABASE_STAGING_POOLER_HOST;
   const limits = getSportsbookBetLimits(process.env);
   const requiredRiskReserveBalance = calculateRequiredSportsbookRiskReserve(limits);
 
@@ -86,7 +89,8 @@ export async function emitSportsbookRuntimeDiagnostic({
       urlParsed: database.parsed,
       hostname: database.hostname,
       port: database.port,
-      supabaseStagingTargetMatch: database.targetMatch
+      supabaseStagingTargetMatch: database.targetMatch,
+      supabaseStagingRegionMatch
     },
     redis: {
       urlParsed: redis.parsed,
@@ -111,8 +115,9 @@ export async function emitSportsbookRuntimeDiagnostic({
     riskReserveBalance,
     riskReserveReadStatus,
     riskReserveCoversRequired: Number.isSafeInteger(requiredRiskReserveBalance) &&
-      Number.isSafeInteger(riskReserveBalance) &&
-      riskReserveBalance >= requiredRiskReserveBalance
+      Number.isSafeInteger(riskReserveBalance)
+      ? riskReserveBalance >= requiredRiskReserveBalance
+      : null
   });
 
   return { emitted: true };
