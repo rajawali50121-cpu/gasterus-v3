@@ -184,7 +184,18 @@ export async function attachSportsbookWebSocket(server) {
       client.isAlive = false;
       client.ping();
     }
-    await publishSportsbookEvent("PING", null);
+    if (!subscriber.isReady) {
+      for (const client of wss.clients) client.close(1011, "Realtime subscriber unavailable");
+      return;
+    }
+    const ping = await publishSportsbookEvent("PING", null);
+    if (!ping) {
+      for (const client of wss.clients) client.close(1011, "Realtime publisher unavailable");
+      return;
+    }
+    // Direct delivery keeps this process's clients alive even if its Pub/Sub
+    // callback is delayed; the duplicate Pub/Sub copy is rejected by seq guard.
+    for (const client of wss.clients) send(client, ping);
   }, HEARTBEAT_MS);
   heartbeat.unref?.();
 
