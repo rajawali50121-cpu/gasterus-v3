@@ -35,8 +35,22 @@ export function loadRegularV1Config(env = process.env) {
       initialCallsUsed30Days < 0 || initialCallsUsed30Days > providerQuotaPer30Days) {
     throw new Error("SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE is invalid");
   }
+  if (env.SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE === undefined ||
+      env.SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE === undefined) {
+    throw new Error("Regular v1 requires explicit managed and worker initial usage baselines");
+  }
+  const initialManagedCallsUsed30Days = Number(env.SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE);
+  const initialWorkerCallsUsed30Days = Number(env.SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE);
+  if (!Number.isSafeInteger(initialManagedCallsUsed30Days) || initialManagedCallsUsed30Days < 0 ||
+      !Number.isSafeInteger(initialWorkerCallsUsed30Days) || initialWorkerCallsUsed30Days < 0) {
+    throw new Error("Regular v1 managed and worker initial usage baselines are invalid");
+  }
   const providerRemainingAtBaseline = providerQuotaPer30Days - initialCallsUsed30Days;
   const managedBudgetPer30Days = Math.min(INTERNAL_MAX_CALLS_PER_30_DAYS, providerRemainingAtBaseline);
+  if (initialManagedCallsUsed30Days > managedBudgetPer30Days ||
+      initialWorkerCallsUsed30Days > WORKER_CALLS_PER_30_DAYS) {
+    throw new Error("Regular v1 initial managed or worker usage exceeds its internal quota");
+  }
 
   const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 4320);
   if (pollMinutes !== 4320) {
@@ -92,6 +106,7 @@ export function loadRegularV1Config(env = process.env) {
     marketProbeEventId: probeEventId || null,
     regularBaseUrl: "https://api.sportradar.com/oddscomparison-" + packageType + accessCode + "1/" + language + "/" + oddsFormat,
     providerQuotaPer30Days, initialCallsUsed30Days,
+    initialManagedCallsUsed30Days, initialWorkerCallsUsed30Days,
     internalMaxCallsPer30Days: INTERNAL_MAX_CALLS_PER_30_DAYS,
     providerRemainingAtBaseline, managedBudgetPer30Days,
     workerCallsLimitPer30Days, headroomCallsPer30Days,
