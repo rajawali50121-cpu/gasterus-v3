@@ -691,7 +691,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   });
   if(!result.skipped){
     try{
-      const snapshot=await readInternalSportsbookSnapshot();
+      const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
       const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MARKET_UPDATED"},{redisClient});
       if(!published)logger.warn("Sportsbook market snapshot publish unavailable",{providerEventId});
     }catch(error){logger.warn("Sportsbook market snapshot refresh failed",{code:error?.code||"SPORTSBOOK_SNAPSHOT_FAILED"});}
@@ -1097,7 +1097,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
   });
   if(!result.duplicate){
     try{
-      const snapshot=await readInternalSportsbookSnapshot();
+      const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
       const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"TICKET_ACCEPTED"});
       if(!published)logger.warn("Sportsbook ticket snapshot publish unavailable");
     }catch(error){logger.warn("Sportsbook ticket snapshot refresh failed",{code:error?.code||"SPORTSBOOK_SNAPSHOT_FAILED"});}
