@@ -104,7 +104,7 @@ export function buildChronologicalEloReplay(rows) {
   };
 }
 
-const VERIFIED_RESULTS_SQL = `
+export const VERIFIED_RESULTS_SQL = `
   SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
          r.event_status,r.home_score,r.away_score,r.verified,
          r.provider_payload AS result_payload
