@@ -19,7 +19,7 @@ try{
   logger.error("Sportsbook WebSocket unavailable; HTTP polling fallback remains enabled",{error:error.message});
   server.on("upgrade",(request,socket)=>{
     if(new URL(request.url||"/","http://localhost").pathname==="/ws/sportsbook"){
-      socket.write("HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\n\\r\\n");
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       socket.destroy();
     }
   });
