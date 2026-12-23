@@ -3,7 +3,7 @@ import { api } from './api.js';
 const symbols = Object.freeze({
   A: '🐉', B: '🐅', C: '🏯', D: '💎', E: '🪷', F: '🪙', W: '⭐', S: '🎴'
 });
-const state = { freeSpins: 0, freeSpinBetCredits: null, busy: false };
+const state = { enabled: false, freeSpins: 0, freeSpinBetCredits: null, busy: false };
 const el = id => document.getElementById(id);
 
 function renderGrid(grid) {
@@ -28,10 +28,10 @@ function setBusy(busy) {
   const spin = el('slot-spin');
   const free = el('slot-free-spin');
   if (machine) machine.classList.toggle('is-spinning', busy);
-  if (spin) spin.disabled = busy || state.freeSpins > 0;
+  if (spin) spin.disabled = busy || !state.enabled || state.freeSpins > 0;
   const bet = el('slot-bet');
   if (bet) bet.disabled = busy || state.freeSpins > 0;
-  if (free) free.disabled = busy || state.freeSpins < 1;
+  if (free) free.disabled = busy || !state.enabled || state.freeSpins < 1;
 }
 
 async function spin(freeSpin = false) {
@@ -76,3 +76,20 @@ async function spin(freeSpin = false) {
 
 el('slot-spin')?.addEventListener('click', () => spin(false));
 el('slot-free-spin')?.addEventListener('click', () => spin(true));
+
+async function init() {
+  try {
+    const response = await api.get('/api/member/casino/original/status');
+    const status = response?.data ?? response;
+    state.enabled = status?.enabled === true && status?.mode === 'DEMO';
+    el('slot-result').textContent = state.enabled
+      ? 'Game demo siap. Kredit demo tidak memiliki nilai uang.'
+      : 'GASTERUS Fortune belum diaktifkan pada environment ini.';
+  } catch (error) {
+    state.enabled = false;
+    el('slot-result').textContent = error?.data?.error?.message || 'Status game tidak dapat diverifikasi. Permainan dikunci.';
+  }
+  setBusy(false);
+}
+
+init();
