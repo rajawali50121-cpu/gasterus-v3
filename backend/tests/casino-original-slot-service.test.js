@@ -83,5 +83,6 @@ test('original casino migration is demo-only, idempotent and non-destructive', (
   assert.match(migration, /ON DELETE RESTRICT/);
   assert.match(migration, /BEFORE UPDATE OR DELETE ON casino_original_game_rounds/);
   assert.match(migration, /BEFORE TRUNCATE ON casino_original_game_rounds/);
+  assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
   assert.doesNotMatch(migration, /DROP TABLE|TRUNCATE|DELETE FROM/i);
 });
