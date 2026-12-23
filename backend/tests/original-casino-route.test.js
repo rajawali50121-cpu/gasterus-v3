@@ -13,8 +13,8 @@ test('original casino feature is OFF by default and its spin route is protected'
   const statusStart = app.indexOf("casino-original-status");
   assert.ok(statusStart >= 0, 'original slot status route is not registered');
   const statusRoute = app.slice(statusStart - 220, statusStart + 300);
-  assert.match(statusRoute, /memberSession\\(req\\)/);
-  assert.match(statusRoute, /config\\.originalCasinoEnabled/);
+  assert.match(statusRoute, /memberSession\(req\)/);
+  assert.match(statusRoute, /config\.originalCasinoEnabled/);
   const routeStart = app.indexOf("casino-original-slot-spin");
   assert.ok(routeStart >= 0, 'original slot route is not registered');
   const route = app.slice(routeStart - 320, routeStart + 500);
