@@ -583,7 +583,7 @@ function renderBetslip(){
     row.append(info);
     if(leg.priceChanged||leg.priceSuspended){
       const warning=el("div","slip-price-warning",leg.priceSuspended
-        ?"🔒 Market ditangguhkan, betstop, atau odds kedaluwarsa. Pilihan tidak dapat dipasang."
+        ?"🔒 Market ditangguhkan, betstop, kedaluwarsa, atau gerbang penerimaan taruhan terkunci."
         :`Harga berubah menjadi ${Number(leg.pendingOdds).toFixed(2)}. Setujui harga baru sebelum memasang taruhan.`);
       row.append(warning);
       if(leg.priceChanged&&!leg.priceSuspended){
@@ -1058,6 +1058,7 @@ async function connectRealtime(){
       }
       realtimeSequence=message.seq;
       if(message.type==="SNAPSHOT")applyRealtimeSnapshot(message.data);
+      else if(message.type==="ODDS_DELTA")socket.send("RESYNC");
       else if(message.type==="MARKET_STATUS")applyMarketStatus(message.data);
     });
     socket.addEventListener("close",()=>{
