@@ -9,11 +9,12 @@ import {
 
 const SUPABASE_STAGING_HOST = "db.vuyoctyyrnctetkpbvyw.supabase.co";
 const SUPABASE_STAGING_POOLER_HOST = "aws-1-ap-southeast-1.pooler.supabase.com";
+const SUPABASE_STAGING_PROJECT_REF = "vuyoctyyrnctetkpbvyw";
 const REDIS_STAGING_HOST = "redis.railway.internal";
 const DIAGNOSTIC_INTERVAL_MS = 60_000;
 let lastDiagnosticAt = 0;
 
-export function parseRuntimeConnectionUrl(value, expectedHostname) {
+export function parseRuntimeConnectionUrl(value, expectedHostname, expectedProjectRef = null) {
   try {
     const parsed = new URL(String(value ?? ""));
     const hostname = parsed.hostname.toLowerCase();
@@ -21,10 +22,15 @@ export function parseRuntimeConnectionUrl(value, expectedHostname) {
       parsed: hostname.length > 0,
       hostname: hostname || null,
       port: parsed.port || null,
-      targetMatch: hostname === expectedHostname
+      targetMatch: hostname === expectedHostname,
+      projectRefMatch: Boolean(expectedProjectRef) &&
+        parsed.username.endsWith("." + expectedProjectRef)
     };
   } catch {
-    return { parsed: false, hostname: null, port: null, targetMatch: false };
+    return {
+      parsed: false, hostname: null, port: null,
+      targetMatch: false, projectRefMatch: false
+    };
   }
 }
 
@@ -63,12 +69,20 @@ export async function emitSportsbookRuntimeDiagnostic({
   lastDiagnosticAt = now;
 
   const databaseUrl = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
-  const database = parseRuntimeConnectionUrl(databaseUrl, SUPABASE_STAGING_HOST);
+  const database = parseRuntimeConnectionUrl(
+    databaseUrl, SUPABASE_STAGING_HOST, SUPABASE_STAGING_PROJECT_REF
+  );
   const redis = parseRuntimeConnectionUrl(config.redisUrl, REDIS_STAGING_HOST);
   const supabaseStagingRegionMatch = database.hostname === SUPABASE_STAGING_HOST ||
     database.hostname === SUPABASE_STAGING_POOLER_HOST;
-  const limits = getSportsbookBetLimits(process.env);
-  const requiredRiskReserveBalance = calculateRequiredSportsbookRiskReserve(limits);
+
+  // Bet placement limits are API acceptance configuration, not worker configuration.
+  // Worker diagnostics must not misreport intentionally absent API-only variables.
+  const betLimitsApplicable = runtimeRole === "api";
+  const limits = betLimitsApplicable ? getSportsbookBetLimits(process.env) : null;
+  const requiredRiskReserveBalance = limits
+    ? calculateRequiredSportsbookRiskReserve(limits)
+    : null;
 
   let riskReserveBalance = null;
   let riskReserveReadStatus = "unavailable";
@@ -90,7 +104,8 @@ export async function emitSportsbookRuntimeDiagnostic({
       hostname: database.hostname,
       port: database.port,
       supabaseStagingTargetMatch: database.targetMatch,
-      supabaseStagingRegionMatch
+      supabaseStagingRegionMatch,
+      supabaseProjectRefMatch: database.projectRefMatch
     },
     redis: {
       urlParsed: redis.parsed,
@@ -103,14 +118,15 @@ export async function emitSportsbookRuntimeDiagnostic({
       RAILWAY_ENVIRONMENT_NAME: safeRuntimeMetadata(process.env.RAILWAY_ENVIRONMENT_NAME),
       RAILWAY_SERVICE_NAME: safeRuntimeMetadata(process.env.RAILWAY_SERVICE_NAME)
     },
-    betLimits: {
+    betLimitsApplicable,
+    betLimits: limits ? {
       SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR: limits.single.minStakeIdr,
       SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR: limits.single.maxStakeIdr,
       SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR: limits.single.maxPayoutIdr,
       SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR: limits.parlay.minStakeIdr,
       SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR: limits.parlay.maxStakeIdr,
       SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: limits.parlay.maxPayoutIdr
-    },
+    } : null,
     requiredRiskReserveBalance,
     riskReserveBalance,
     riskReserveReadStatus,
