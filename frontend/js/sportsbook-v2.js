@@ -1121,6 +1121,5 @@ document.querySelectorAll("[data-period-filter]").forEach(button=>button.addEven
 dateFilterInput?.addEventListener("change",renderEventList);
 renderBetslip();
 updateTabCounts();
-load();
+load().finally(()=>connectRealtime());
 loadTicketHistory();
-connectRealtime();
