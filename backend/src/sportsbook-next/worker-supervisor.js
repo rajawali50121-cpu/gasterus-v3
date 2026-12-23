@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger as defaultLogger } from "../logger.js";
 import { probeDatabaseRuntime, closeDatabase } from "../db.js";
+import { emitSportsbookRuntimeDiagnostic } from "./runtime-diagnostics.js";
 
 const DEFAULT_GRACE_MS = 12_000;
 const defaultSpecs = [
@@ -159,6 +160,11 @@ if (isMainModule) {
         code: error?.code || "WORKER_DATABASE_PROBE_FAILED"
       });
     } finally {
+      try {
+        await emitSportsbookRuntimeDiagnostic({ runtimeRole: "worker" });
+      } catch {
+        defaultLogger.warn("Sportsbook worker runtime diagnostic unavailable");
+      }
       await closeDatabase().catch(() => {});
     }
     supervisor.start();
