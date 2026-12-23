@@ -29,7 +29,7 @@ const RESERVE_SCRIPT = [
 "local purpose = ARGV[6]",
 "local reserved = tonumber(ARGV[7])",
 "if used >= limit then return {0, used, limit} end",
-"if (purpose == 'feed' or purpose == 'historical') and used >= limit - reserved then return {0, used, limit} end",
+"if (purpose == 'schedule_sync' or purpose == 'historical_bulk') and used >= limit - reserved then return {0, used, limit} end",
 "redis.call('ZADD', KEYS[1], now, ARGV[5])",
 "redis.call('EXPIRE', KEYS[1], 2678400)",
 "return {1, used + 1, limit}"
@@ -62,22 +62,26 @@ export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
   };
 }
 
-export async function reserveSoccerV4Call(redis, config, now = Date.now(), { purpose = "results", minimumRemaining = 200 } = {}) {
-  if (!["results", "feed", "historical"].includes(purpose)) throw new TypeError("SOCCER_V4_QUOTA_PURPOSE_INVALID");
-  const configuredReserve = config.resultsReserveCallsPer30Days ?? 0;
-  if (!Number.isSafeInteger(config.maxCallsPer30Days) || config.maxCallsPer30Days < 1 ||
-      !Number.isSafeInteger(configuredReserve) || configuredReserve < 0 ||
-      (purpose !== "results" && configuredReserve < 1)) {
+export async function reserveSoccerV4Call(redis, config, now = Date.now(), { purpose, minimumRemaining = 200 } = {}) {
+  const purposes = ["critical_live_settlement", "schedule_sync", "historical_bulk"];
+  if (!purposes.includes(purpose)) throw new TypeError("SOCCER_V4_QUOTA_PURPOSE_INVALID");
+  const configuredReserve = config.resultsReserveCallsPer30Days;
+  if (!Number.isSafeInteger(config.maxCallsPer30Days) || config.maxCallsPer30Days < 201 ||
+      !Number.isSafeInteger(configuredReserve) || configuredReserve < 200 ||
+      configuredReserve >= config.maxCallsPer30Days) {
     throw new TypeError("SOCCER_V4_QUOTA_CONFIG_INVALID");
   }
-  if (purpose === "historical" &&
+  if (purpose === "historical_bulk" &&
       (!Number.isSafeInteger(minimumRemaining) || minimumRemaining < 200 ||
        minimumRemaining >= config.maxCallsPer30Days)) {
     throw new TypeError("SOCCER_V4_HISTORICAL_QUOTA_FLOOR_INVALID");
   }
-  const protectedReserve = purpose === "historical"
+  const protectedReserve = purpose === "historical_bulk"
     ? Math.max(configuredReserve, minimumRemaining)
     : configuredReserve;
+  if (protectedReserve >= config.maxCallsPer30Days) {
+    throw new TypeError("SOCCER_V4_QUOTA_CONFIG_INVALID");
+  }
   const result = await redis.eval(RESERVE_SCRIPT, {
     keys: [CALLS_KEY, BASELINE_KEY],
     arguments: [String(now - WINDOW_MS), String(now), String(config.initialCallsUsed30Days), String(config.maxCallsPer30Days), randomUUID(), purpose, String(protectedReserve)]
@@ -89,6 +93,7 @@ export async function reserveSoccerV4Call(redis, config, now = Date.now(), { pur
   error.quotaScope = "30_days";
   error.quotaUsed = used;
   error.quotaLimit = limit;
+  error.quotaPurpose = purpose;
   throw error;
 }
 
