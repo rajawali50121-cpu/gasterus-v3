@@ -34,15 +34,15 @@ const REEL_STRIPS = Object.freeze([
 ]);
 
 const PAYTABLE = Object.freeze({
-  CROWN: Object.freeze({ 3: 5, 4: 15, 5: 60 }),
-  TIGER: Object.freeze({ 3: 4, 4: 10, 5: 35 }),
-  LOTUS: Object.freeze({ 3: 3, 4: 8, 5: 25 }),
-  GEM: Object.freeze({ 3: 2, 4: 6, 5: 18 }),
-  ORB: Object.freeze({ 3: 1, 4: 4, 5: 12 }),
-  WILD: Object.freeze({ 3: 10, 4: 30, 5: 100 })
+  CROWN: Object.freeze({ 3: 12, 4: 36, 5: 148 }),
+  TIGER: Object.freeze({ 3: 10, 4: 25, 5: 88 }),
+  LOTUS: Object.freeze({ 3: 8, 4: 20, 5: 64 }),
+  GEM: Object.freeze({ 3: 5, 4: 15, 5: 44 }),
+  ORB: Object.freeze({ 3: 3, 4: 10, 5: 29 }),
+  WILD: Object.freeze({ 3: 25, 4: 74, 5: 246 })
 });
 
-const SCATTER_MULTIPLIER = Object.freeze({ 3: 2, 4: 10, 5: 50 });
+const SCATTER_MULTIPLIER = Object.freeze({ 3: 5, 4: 24, 5: 123 });
 
 function validateBetPerLine(value) {
   assert(Number.isSafeInteger(value) && value >= 1 && value <= 10000,
