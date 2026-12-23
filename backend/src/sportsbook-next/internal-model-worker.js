@@ -12,6 +12,7 @@ import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
 import { suspendStaleModelMarkets } from "./market-cleanup.js";
 import { parseInternalModelTeamPair } from "./internal-model-replay.js";
+import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -156,6 +157,24 @@ async function loadRatings(home,away){
 const FIXTURE_BATCH_CURSOR_KEY="sportsbook:internal-model:fixture-batch:v1";
 
 async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
+  const publicationGate=evaluateMarketPublicationGate({
+    publicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
+    // No trusted provider-baseline validator or approved OOS-threshold evaluator
+    // is wired into this worker yet. Keep both evidence paths closed until they are.
+    providerBaselineValidated:false,
+    oosCalibrationPassed:false
+  });
+  if(!publicationGate.allowed){
+    return {
+      fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
+      events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
+      publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
+      pricingSource:"gasterus-elo-poisson-internal",
+      publicationGate:publicationGate.reason,
+      marketPublicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
+      providerBaselineRequired:true,interrupted:stopping
+    };
+  }
   if(stopping)return {
     fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
     events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
@@ -406,6 +425,10 @@ async function runCycle(){
 }
 
 async function main(){
+  if(process.env.SPORTSBOOK_INTERNAL_MODEL_ENABLED!=="true"){
+    logger.info("GASTERUS internal model worker disabled by explicit configuration");
+    return;
+  }
   await connectRedis();
   const previousStatus=parseJson(await redis.get(STATUS_KEY));
   const hasCycleEvidence=previousStatus&&typeof previousStatus==="object"&&(
