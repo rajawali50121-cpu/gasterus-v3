@@ -11,15 +11,15 @@ const SYMBOL_ICON = Object.freeze({
 });
 
 function renderGrid(grid, winningLines = []) {
-  const winningRows = new Set();
+  const winningCells = new Set();
   for (const win of winningLines) {
-    if (win.line === 1) winningRows.add(0);
+    for (const cell of win.cells || []) winningCells.add(cell.row + ':' + cell.reel);
   }
   gridNode.replaceChildren();
   for (let row = 0; row < 3; row += 1) {
     for (let reel = 0; reel < 5; reel += 1) {
       const cell = document.createElement('div');
-      cell.className = 'reel-cell' + (winningRows.has(row) ? ' win' : '');
+      cell.className = 'reel-cell' + (winningCells.has(row + ':' + reel) ? ' win' : '');
       cell.textContent = SYMBOL_ICON[grid[row][reel]] || '•';
       cell.setAttribute('aria-label', grid[row][reel]);
       gridNode.appendChild(cell);
