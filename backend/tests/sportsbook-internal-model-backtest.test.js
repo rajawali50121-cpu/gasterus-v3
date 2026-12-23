@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildWalkForwardSoccerBacktest } from "../src/sportsbook-next/internal-model-backtest.js";
+import { isInternalMarketSettlementEnabled } from "../src/sportsbook-next/internal-soccer-model.js";
 
 function row(index,homeScore,awayScore){
   return {
@@ -51,4 +52,15 @@ test("walk-forward backtest rejects invalid competitor identities without throwi
   const rows=[row(1,1,0),{...row(2,0,0),provider_payload:{sport_event:{competitors:[]}}},row(3,2,1),row(4,1,0),row(5,0,0),row(6,2,0),row(7,1,1),row(8,0,1),row(9,2,2),row(10,1,0)];
   const result=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.5});
   assert.equal(result.sample.invalidRows,1);
+});
+
+
+test("internal market publication uses GASTERUS settlement catalog, not optional Regular v1 mappings", () => {
+  const enabled = new Set(["SOCCER_1X2_3WAY", "SOCCER_TOTALS_2WAY", "SOCCER_ASIAN_HANDICAP_2WAY"]);
+  assert.equal(isInternalMarketSettlementEnabled("SOCCER_1X2_3WAY", enabled), true);
+  assert.equal(isInternalMarketSettlementEnabled("SOCCER_TOTALS_2WAY", enabled), true);
+  assert.equal(isInternalMarketSettlementEnabled("SOCCER_ASIAN_HANDICAP_2WAY", enabled), true);
+  assert.equal(isInternalMarketSettlementEnabled("SOCCER_1X2_3WAY", new Set()), false);
+  assert.equal(isInternalMarketSettlementEnabled("UNSUPPORTED_MARKET", enabled), false);
+  assert.equal(isInternalMarketSettlementEnabled("SOCCER_1X2_3WAY", null), false);
 });
