@@ -6,8 +6,14 @@ import { logger } from './logger.js';
 import { startMemoryGuard } from './memory-guard.js';
 import { startMarketOpenScheduler } from './markets.js';
 import { attachSportsbookWebSocket } from './sportsbook-next/ws-gateway.js';
+import { emitSportsbookRuntimeDiagnostic } from './sportsbook-next/runtime-diagnostics.js';
 
 await initialize();
+try {
+  await emitSportsbookRuntimeDiagnostic({ runtimeRole: "api" });
+} catch {
+  logger.warn("Sportsbook API runtime diagnostic unavailable");
+}
 startMemoryGuard({ label: 'core' });
 const stopMarketCloseScheduler=startMarketCloseScheduler();
 const stopMarketOpenScheduler=startMarketOpenScheduler();
