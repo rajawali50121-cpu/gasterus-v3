@@ -7,29 +7,39 @@ import {
   getSportsbookBetLimits
 } from "./betting-service.js";
 
-const SUPABASE_STAGING_HOST = "db.vuyoctyyrnctetkpbvyw.supabase.co";
-const SUPABASE_STAGING_POOLER_HOST = "aws-1-ap-southeast-1.pooler.supabase.com";
-const SUPABASE_STAGING_PROJECT_REF = "vuyoctyyrnctetkpbvyw";
-const REDIS_STAGING_HOST = "redis.railway.internal";
 const DIAGNOSTIC_INTERVAL_MS = 60_000;
 let lastDiagnosticAt = 0;
 
-export function parseRuntimeConnectionUrl(value, expectedHostname, expectedProjectRef = null) {
+function expectedHost(name) {
+  const value = String(process.env[name] ?? "").trim().toLowerCase();
+  return value || null;
+}
+
+function expectedProjectRef() {
+  const value = String(process.env.EXPECTED_SUPABASE_PROJECT_REF ?? "").trim();
+  return value || null;
+}
+
+export function parseRuntimeConnectionUrl(value, expectedHostname = null, expectedProjectRef = null) {
   try {
     const parsed = new URL(String(value ?? ""));
     const hostname = parsed.hostname.toLowerCase();
+    const normalizedExpectedHostname = String(expectedHostname ?? "").trim().toLowerCase();
+    const normalizedExpectedProjectRef = String(expectedProjectRef ?? "").trim();
     return {
       parsed: hostname.length > 0,
       hostname: hostname || null,
       port: parsed.port || null,
-      targetMatch: hostname === expectedHostname,
-      projectRefMatch: Boolean(expectedProjectRef) &&
-        parsed.username.endsWith("." + expectedProjectRef)
+      targetMatch: normalizedExpectedHostname ? hostname === normalizedExpectedHostname : null,
+      projectRefMatch: normalizedExpectedProjectRef
+        ? parsed.username.endsWith("." + normalizedExpectedProjectRef)
+        : null
     };
   } catch {
     return {
       parsed: false, hostname: null, port: null,
-      targetMatch: false, projectRefMatch: false
+      targetMatch: expectedHostname ? false : null,
+      projectRefMatch: expectedProjectRef ? false : null
     };
   }
 }
@@ -69,12 +79,22 @@ export async function emitSportsbookRuntimeDiagnostic({
   lastDiagnosticAt = now;
 
   const databaseUrl = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
+  const expectedSupabaseHost = expectedHost("EXPECTED_SUPABASE_HOST");
+  const expectedSupabasePoolerHost = expectedHost("EXPECTED_SUPABASE_POOLER_HOST");
   const database = parseRuntimeConnectionUrl(
-    databaseUrl, SUPABASE_STAGING_HOST, SUPABASE_STAGING_PROJECT_REF
+    databaseUrl,
+    expectedSupabaseHost,
+    expectedProjectRef()
   );
-  const redis = parseRuntimeConnectionUrl(config.redisUrl, REDIS_STAGING_HOST);
-  const supabaseStagingRegionMatch = database.hostname === SUPABASE_STAGING_HOST ||
-    database.hostname === SUPABASE_STAGING_POOLER_HOST;
+  const databasePooler = expectedSupabasePoolerHost
+    ? parseRuntimeConnectionUrl(databaseUrl, expectedSupabasePoolerHost)
+    : null;
+  const expectedRedisHost = expectedHost("EXPECTED_REDIS_HOST");
+  const redis = parseRuntimeConnectionUrl(config.redisUrl, expectedRedisHost);
+  const expectedDatabaseHosts = [expectedSupabaseHost, expectedSupabasePoolerHost].filter(Boolean);
+  const supabaseExpectedHostMatch = expectedDatabaseHosts.length
+    ? expectedDatabaseHosts.includes(database.hostname)
+    : null;
 
   // Bet placement limits are API acceptance configuration, not worker configuration.
   // Worker diagnostics must not misreport intentionally absent API-only variables.
@@ -103,15 +123,16 @@ export async function emitSportsbookRuntimeDiagnostic({
       urlParsed: database.parsed,
       hostname: database.hostname,
       port: database.port,
-      supabaseStagingTargetMatch: database.targetMatch,
-      supabaseStagingRegionMatch,
+      expectedSupabaseHostMatch: expectedSupabaseHost ? database.targetMatch : null,
+      expectedSupabasePoolerHostMatch: databasePooler?.targetMatch ?? null,
+      expectedSupabaseHostOrPoolerMatch: supabaseExpectedHostMatch,
       supabaseProjectRefMatch: database.projectRefMatch
     },
     redis: {
       urlParsed: redis.parsed,
       hostname: redis.hostname,
       port: redis.port,
-      redisStagingTargetMatch: redis.targetMatch
+      expectedRedisHostMatch: redis.targetMatch
     },
     runtimeMetadata: {
       DATABASE_PROVIDER: safeProvider(process.env.DATABASE_PROVIDER),
