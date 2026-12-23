@@ -21,6 +21,7 @@ import { redis as apiRedis } from "../redis.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
 import { logger } from "../logger.js";
 import { filterCompleteBettableEvents, hasCompleteBettableMarketSet } from "./market-coverage.js";
+import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -172,8 +173,11 @@ function parseMarketRows(rows, now) {
   }));
 }
 
-export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) {
+export async function readInternalSportsbookSnapshot({ now = Date.now(), publicOnly = false } = {}) {
   const fixtureMaxAgeSeconds=getInternalFixtureMaxAgeSeconds();
+  const marketPublicationEnabled=process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED === "true";
+  // No trusted provider-baseline or approved OOS validator is connected yet.
+  const modelPublicationEvidenceValidated=false;
   const { rows } = await query(`
     SELECT e.provider_event_id,e.sport_id,e.competition_id,e.competition_name,
            e.scheduled_at,e.event_status,e.home_name,e.away_name,e.provider_payload,
@@ -182,7 +186,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                   WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,
            m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
-           m.status AS market_status,m.odds_expires_at,
+           m.status AS market_status,m.odds_expires_at,m.odds_origin AS market_odds_origin,
            CASE m.market_code WHEN 'SOCCER_1X2_3WAY' THEN '1x2'
              WHEN 'SOCCER_ASIAN_HANDICAP_2WAY' THEN 'handicap' ELSE 'total' END AS market_name,
            s.id AS selection_id,s.selection_code,s.line_value AS selection_line_value,
@@ -205,7 +209,11 @@ export async function readInternalSportsbookSnapshot({ now = Date.now() } = {}) 
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
              s.selection_code
   `,[fixtureMaxAgeSeconds]);
-  const parsedEvents = parseMarketRows(rows, now);
+  const visibleRows = publicOnly
+    ? rows.filter(row => marketPublicationEnabled &&
+        (row.market_odds_origin !== "MODEL" || modelPublicationEvidenceValidated))
+    : rows;
+  const parsedEvents = parseMarketRows(visibleRows, now);
   const coverage = filterCompleteBettableEvents(parsedEvents,{now});
   const events = coverage.events;
   return {
@@ -297,6 +305,7 @@ export async function getInternalSportsbookReadiness({
   if (!riskGuardLimits.configured) reasons.push("SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
   if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
+  if (env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED !== "true") reasons.push("MARKET_PUBLICATION_DISABLED");
   let soccerConfig = null, soccerQuota = null;
   try {
     soccerConfig = loadSoccerV4Config(env);
@@ -464,6 +473,16 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   assert(["OWNER","RISK_ENGINE"].includes(actorType),400,
     "Tipe aktor pricing tidak valid.","INTERNAL_MARKET_ACTOR_INVALID");
   const oddsOrigin=String(input?.oddsOrigin||"OWNER").toUpperCase();
+  if(oddsOrigin==="MODEL"){
+    const publicationGate=evaluateMarketPublicationGate({
+      publicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
+      providerBaselineValidated:false,
+      oosCalibrationPassed:false
+    });
+    assert(publicationGate.allowed,503,
+      "Publikasi odds model ditolak karena flag atau bukti pricing tervalidasi belum tersedia.",
+      publicationGate.reason);
+  }
   assert(["OWNER","MODEL"].includes(oddsOrigin),400,
     "Sumber pricing tidak valid.","INTERNAL_MARKET_ORIGIN_INVALID");
   const providerEventId=String(input?.providerEventId||"");
