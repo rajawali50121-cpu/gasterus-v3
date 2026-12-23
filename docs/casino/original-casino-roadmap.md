@@ -8,7 +8,7 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - The browser sends only the demo stake and free-spin request; it never sends symbols or reel stops.
 - Outcomes use Node.js crypto.randomInt on the server.
 - Demo credits are not IDR, have no cash value, and never touch the member wallet, ledger, provider callbacks, or settlement.
-- The initial demo has no persistent balance or persisted game history. Do not present it as a real-money game.
+- The initial demo has no persistent balance, persisted free-spin entitlement, or persisted game history. Demo free-spin count is held in the browser and is not suitable for money play. Do not present it as a real-money game.
 
 ## First game
 
@@ -21,7 +21,7 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - Free spins: 4 scatters award 1 free spin; 5 or more award 5. Three scatters pay the scatter award but do not grant free spins. Free spins do not retrigger in this demo build.
 - Paytable arithmetic uses tenths and integer demo credits; no floating-point money arithmetic.
 
-The paytable is preliminary. No total RTP claim is approved or verified. A reproducible simulation must include free-spin awards and their payout chains, then undergo independent review and paytable sign-off before any real-money consideration.
+The paytable is preliminary. No total RTP claim is approved or verified. Run the deterministic seeded simulator with `node backend/scripts/simulate-original-slot.js 50000 20261223`; it reports base-game and total return including the non-retriggering free-spin awards. Review results across multiple seeds and sample sizes, then require independent paytable sign-off before any real-money consideration.
 
 ## Remaining game families
 
