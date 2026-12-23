@@ -14,7 +14,7 @@ function setBusy(busy) {
   const machine = document.querySelector('.crash-machine');
   if (machine) {
     machine.classList.toggle('is-running', busy);
-    if (!busy) machine.classList.remove('is-bust');
+    if (busy) machine.classList.remove('is-bust');
   }
 }
 
