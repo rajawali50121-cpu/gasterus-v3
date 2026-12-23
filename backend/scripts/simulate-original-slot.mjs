@@ -43,7 +43,10 @@ for (let index = 0; index < spins; index += 1) {
 }
 
 const meanReturn = totalPayout / totalStake;
-const variance = Math.max(0, squaredReturnSum / spins - meanReturn * meanReturn);
+const populationVariance = Math.max(0, squaredReturnSum / spins - meanReturn * meanReturn);
+const sampleVariance = spins > 1 ? populationVariance * spins / (spins - 1) : 0;
+const standardError = Math.sqrt(sampleVariance / spins);
+const confidenceMargin = 1.96 * standardError;
 const report = {
   gameCode: 'GASTERUS_ORIGINAL_SLOT_01',
   mode: 'SIMULATION_ONLY',
@@ -54,7 +57,11 @@ const report = {
   totalPayout,
   rtpPercent: Number((meanReturn * 100).toFixed(4)),
   hitFrequencyPercent: Number((winningSpins / spins * 100).toFixed(4)),
-  standardDeviationPerStake: Number(Math.sqrt(variance).toFixed(6)),
+  standardDeviationPerStake: Number(Math.sqrt(populationVariance).toFixed(6)),
+  rtp95ConfidenceIntervalPercent: [
+    Number(Math.max(0, (meanReturn - confidenceMargin) * 100).toFixed(4)),
+    Number(((meanReturn + confidenceMargin) * 100).toFixed(4))
+  ],
   maximumPayoutMultiplier: Number((maximumPayout / 20).toFixed(4)),
   certification: 'NOT_CERTIFIED'
 };
