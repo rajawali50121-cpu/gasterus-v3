@@ -116,7 +116,7 @@ async function main() {
   await connectRedis();
   const client = new SoccerV4Client(config, {
     signal: shutdownController.signal,
-    beforeRequest: async signal => {
+    beforeRequest: async (signal, request = {}) => {
       signal?.throwIfAborted();
       if (client.cycleCalls >= config.maxCallsPerCycle) {
         const error = new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");
@@ -125,7 +125,7 @@ async function main() {
       }
       await waitForSoccerV4RequestSlot(redis, { signal });
       signal?.throwIfAborted();
-      await reserveSoccerV4Call(redis, config);
+      await reserveSoccerV4Call(redis, config, Date.now(), { purpose: request.purpose });
     },
     onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
     onResponse: details => logger.info("Sportradar Soccer v4 response", details)
