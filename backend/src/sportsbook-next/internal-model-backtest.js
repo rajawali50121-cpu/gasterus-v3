@@ -52,15 +52,6 @@ function calibrationSummary(rows, bins=10){
   return {ece:Number(ece.toFixed(6)),bins:output};
 }
 
-function poissonProbabilities(mean){
-  const values=Array.from({length:13},(_,goal)=>{
-    let factorial=1;for(let i=2;i<=goal;i++)factorial*=i;
-    return Math.exp(-mean)*(mean**goal)/factorial;
-  });
-  const total=values.reduce((sum,value)=>sum+value,0);
-  return values.map(value=>value/total);
-}
-
 export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN_FRACTION}={}){
   if(!Array.isArray(rows)||!Number.isFinite(trainFraction)||trainFraction<0.5||trainFraction>=0.9)
     throw new TypeError("INTERNAL_MODEL_BACKTEST_INPUT_INVALID");
@@ -93,7 +84,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const baselineOver=trainOver/(trainOver+trainUnder),baselineUnder=1-baselineOver;
   const teamState=new Map(),predictions1x2=[],predictionsOu=[],coldStartExcluded=0;
   const stateFor=(team)=>teamState.get(team.id)||{eloRating:1500,matchesPlayed:0,goalsFor:0,goalsAgainst:0};
-  const trainStart=valid[0]?.scheduled_at||null,trainEnd=training.at(-1)?.scheduled_at||null;
+  const trainEnd=training.at(-1)?.scheduled_at||null;
   for(let index=0;index<valid.length;index++){
     const row=valid[index],pair=row._pair,home=stateFor(pair.home),away=stateFor(pair.away);
     if(index>=splitIndex){
