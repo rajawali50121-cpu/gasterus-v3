@@ -25,9 +25,9 @@ export function assertStagingDatabaseIdentity({
   let parsed;
   try { parsed = new URL(String(databaseUrl || "")); }
   catch { throw new Error("INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_UNVERIFIABLE"); }
-  const hostMatch = parsed.hostname.toLowerCase().match(/^(?:db\\.)?([a-z0-9]{20})\\.supabase\\.co$/);
+  const hostMatch = parsed.hostname.toLowerCase().match(/^(?:db\.)?([a-z0-9]{20})\.supabase\.co$/);
   const username = decodeURIComponent(parsed.username || "");
-  const userMatch = username.match(/(?:^|\\.)([a-z0-9]{20})$/);
+  const userMatch = username.match(/(?:^|\.)([a-z0-9]{20})$/);
   const observedRefs = [hostMatch?.[1], userMatch?.[1]].filter(Boolean);
   if (!observedRefs.length || observedRefs.some(ref => ref !== STAGING_PROJECT_REF)) {
     throw new Error("INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_MISMATCH");
