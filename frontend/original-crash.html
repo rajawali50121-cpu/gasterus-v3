@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071525">
+  <title>GASTERUS Crash — Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css?v=20261014-svg-ui-r1">
+  <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
+  <link rel="stylesheet" href="/css/original-slot.css?v=20261223-original-slot-r1">
+  <link rel="stylesheet" href="/css/original-crash.css?v=20261223-crash-r1">
+</head>
+<body class="original-slot-page">
+  <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
+  <main class="slot-shell">
+    <header class="slot-header">
+      <a href="/casino.html" class="slot-back" aria-label="Kembali ke casino">← Casino</a>
+      <div class="slot-brand">GASTERUS <span>CRASH</span></div>
+      <span class="slot-mode">DEMO ONLY</span>
+    </header>
+    <section class="slot-hero">
+      <p class="slot-eyebrow">ORIGINAL GASTERUS ARCADE</p>
+      <h1>Sky Rocket</h1>
+      <p>Tentukan target auto cashout. Server menghasilkan titik crash dan memutuskan hasil ronde.</p>
+    </section>
+    <section class="crash-machine">
+      <div class="crash-sky">
+        <div class="crash-stars">✦　·　✧　　 ·　✦　　✧</div>
+        <div class="crash-rocket" id="crash-rocket">🚀</div>
+        <div class="crash-multiplier" id="crash-point">1.00×</div>
+      </div>
+      <div class="crash-controls">
+        <label class="slot-bet-control">Taruhan demo
+          <select id="crash-bet">
+            <option value="20">20 kredit</option>
+            <option value="40">40 kredit</option>
+            <option value="100" selected>100 kredit</option>
+            <option value="200">200 kredit</option>
+            <option value="500">500 kredit</option>
+            <option value="1000">1.000 kredit</option>
+          </select>
+        </label>
+        <label class="slot-bet-control">Target auto cashout
+          <select id="crash-cashout">
+            <option value="110">1,10×</option>
+            <option value="120">1,20×</option>
+            <option value="150" selected>1,50×</option>
+            <option value="200">2,00×</option>
+            <option value="300">3,00×</option>
+            <option value="500">5,00×</option>
+            <option value="1000">10,00×</option>
+            <option value="2000">20,00×</option>
+            <option value="5000">50,00×</option>
+            <option value="10000">100,00×</option>
+          </select>
+        </label>
+        <button id="crash-start" class="slot-spin-button" type="button" disabled>START ROUND</button>
+      </div>
+      <div class="crash-result" id="crash-result" role="status" aria-live="polite">Memeriksa ketersediaan game demo…</div>
+    </section>
+    <section class="slot-info">
+      <div><strong id="crash-win">0</strong><span>Kredit payout</span></div>
+      <div><strong id="crash-target">1,50×</strong><span>Target auto cashout</span></div>
+      <div><strong id="crash-net">0</strong><span>Hasil bersih demo</span></div>
+    </section>
+    <p class="slot-disclaimer">Crash ini adalah demo auto-cashout satu ronde, bukan permainan multiplayer real-time. Kredit demo tidak memiliki nilai uang dan tidak memengaruhi wallet atau ledger GASTERUS.</p>
+    <footer class="slot-footer"><a href="/casino.html">Kembali ke Lobby Casino</a> · <a href="/rules.html">Aturan Bermain</a></footer>
+  </main>
+  <script type="module" src="/js/original-crash.js?v=20261223-crash-r1"></script>
+</body>
+</html>
