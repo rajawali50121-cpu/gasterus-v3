@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createWorkerSupervisor } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createWorkerSupervisor } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -148,4 +148,47 @@ test("SIGINT uses the same graceful drain contract as SIGTERM", async () => {
   const result = await harness.supervisor.shutdown("SIGINT");
   assert.equal(result.graceful, true);
   assert.deepEqual(child.signals, ["SIGINT"]);
+});
+
+
+test("Soccer v4 ingestion flag does not enable the internal model worker", () => {
+  const specs = createDefaultWorkerSpecs({ SPORTRADAR_SOCCER_ENABLED: "true" });
+  const ingestionWorkers = specs.filter(item =>
+    ["soccer-v4-results", "soccer-v4-fixtures-timeline"].includes(item.name)
+  );
+  const modelWorker = specs.find(item => item.name === "sportsbook-internal-model");
+  assert.deepEqual(ingestionWorkers.map(item => item.enabled), [true, true]);
+  assert.equal(modelWorker.enabled, false);
+});
+
+test("internal model worker requires its own exact true flag", () => {
+  for (const value of [undefined, "", "false", "TRUE", "True", "1"]) {
+    const specs = createDefaultWorkerSpecs({
+      SPORTRADAR_SOCCER_ENABLED: "true",
+      SPORTSBOOK_INTERNAL_MODEL_ENABLED: value
+    });
+    assert.equal(
+      specs.find(item => item.name === "sportsbook-internal-model").enabled,
+      false,
+      `expected value ${String(value)} to remain disabled`
+    );
+  }
+  const enabled = createDefaultWorkerSpecs({
+    SPORTSBOOK_INTERNAL_MODEL_ENABLED: "true"
+  });
+  assert.equal(
+    enabled.find(item => item.name === "sportsbook-internal-model").enabled,
+    true
+  );
+});
+
+test("all supervisor worker flags default closed and require exact true", () => {
+  const specs = createDefaultWorkerSpecs({});
+  assert.ok(specs.every(item => item.enabled === false));
+  const mixedCase = createDefaultWorkerSpecs({
+    SPORTRADAR_REGULAR_ENABLED: "TRUE",
+    SPORTRADAR_SOCCER_ENABLED: "True",
+    SPORTSBOOK_SETTLEMENT_ENABLED: "1"
+  });
+  assert.ok(mixedCase.every(item => item.enabled === false));
 });
