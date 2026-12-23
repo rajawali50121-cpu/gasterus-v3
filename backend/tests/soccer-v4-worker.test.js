@@ -808,3 +808,11 @@ test("an established side still contributes Elo signal against a cold-start oppo
   const model=calculateSoccerFairMarkets({homeRating:1700,awayRating:1500,homeMatches:12,awayMatches:0});
   assert.ok(model.expectedHomeGoals>1.45);
 });
+
+
+test("Soccer ingestion flag requires the exact string true", () => {
+  for (const value of [undefined, "", "false", "TRUE", "True", "1"]) {
+    assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: value }).enabled, false);
+  }
+  assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: "true" }).enabled, true);
+});
