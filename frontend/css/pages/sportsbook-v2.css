@@ -105,3 +105,9 @@ footer{text-align:center;color:#7898b8;font-size:9px;padding:18px;border-top:1px
 
 .outcome.is-locked,.sb-odds-button.is-locked{position:relative;filter:saturate(.55);opacity:.78}
 .outcome.is-locked:after,.sb-odds-button.is-locked:after{content:"🔒";position:absolute;top:2px;right:3px;font-size:8px;line-height:1}
+
+.period-toggle{display:flex;align-items:stretch;min-width:0;border:1px solid #31577b;border-radius:5px;overflow:hidden;background:#0b294b}
+.period-toggle button{flex:1;min-width:38px;padding:7px 10px;border:0;border-right:1px solid #31577b;background:transparent;color:#d5e5f5;font-size:9px;font-weight:900;cursor:pointer}
+.period-toggle button:last-child{border-right:0}
+.period-toggle button[aria-pressed="true"]{background:linear-gradient(180deg,#f2dfad,#c49a53);color:#26364b}
+@media(max-width:760px){.period-toggle button{min-height:34px;padding:6px 8px;font-size:8px}}
