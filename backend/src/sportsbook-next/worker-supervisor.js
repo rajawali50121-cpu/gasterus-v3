@@ -36,6 +36,27 @@ export async function runHistoricalImportChild({
   throw new Error("SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED");
 }
 
+export async function runInternalEloReplayChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_INTERNAL_ELO_REPLAY_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const apply = String(env.SPORTSBOOK_INTERNAL_ELO_REPLAY_APPLY || "").toLowerCase() === "true";
+  const args = ["backend/src/sportsbook-next/replay-internal-elo.js"];
+  if (apply) args.push("--apply");
+  const child = spawnProcess(process.execPath, args, { stdio: "inherit", env });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, apply };
+  log.error("Chronological internal Elo replay child failed; worker startup held fail-closed", {
+    code: "INTERNAL_ELO_REPLAY_CHILD_FAILED"
+  });
+  throw new Error("INTERNAL_ELO_REPLAY_CHILD_FAILED");
+}
+
 export function createWorkerSupervisor({
   spawnProcess = nodeSpawn,
   log = defaultLogger,
@@ -191,9 +212,11 @@ if (isMainModule) {
     try {
       const importResult = await runHistoricalImportChild();
       if (importResult.ran) defaultLogger.info("One-shot Soccer v4 historical import child completed", importResult);
+      const replayResult = await runInternalEloReplayChild();
+      if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
     } catch (error) {
-      defaultLogger.error("One-shot Soccer v4 historical import failed; worker startup held fail-closed", {
-        code: error?.code || "SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED"
+      defaultLogger.error("One-shot sportsbook data preparation failed; worker startup held fail-closed", {
+        code: error?.code || "SPORTSBOOK_DATA_PREPARATION_FAILED"
       });
       process.exitCode = 1;
       return;
