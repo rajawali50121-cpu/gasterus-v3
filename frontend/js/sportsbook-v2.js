@@ -991,8 +991,11 @@ setInterval(()=>{
 function applyRealtimeSnapshot(snapshot){
   if(!snapshot||!Array.isArray(snapshot.events))return;
   oddsSnapshotTracker.accept(snapshot.events);
-  const liveEvents=allEvents.filter(isLiveEvent);
-  allEvents=[...snapshot.events,...liveEvents];
+  const liveEvents=Array.isArray(snapshot.liveEvents)
+    ?snapshot.liveEvents
+    :allEvents.filter(isLiveEvent);
+  const liveById=new Map(liveEvents.map(event=>[event.id,{...event,markets:[]}]));
+  allEvents=[...snapshot.events.filter(event=>!liveById.has(event.id)),...liveById.values()];
   const limits=snapshot.bettingLimits||{};
   bettingLimits={single:normalizeLimitSet(limits.single),parlay:normalizeLimitSet(limits.parlay)};
   betAcceptanceReasons=Array.isArray(snapshot.betAcceptanceReasons)?snapshot.betAcceptanceReasons:[];
@@ -1009,6 +1012,17 @@ function applyRealtimeSnapshot(snapshot){
   if(snapshot.fetchedAt)updatedEl.textContent=scheduleLabel(snapshot.fetchedAt);
   updateTabCounts();renderEventList();renderBetslip();
   if(selectedLegsNeedReview())betslipStatus.textContent="Harga pilihan berubah atau market ditangguhkan. Persetujuan harga baru diperlukan.";
+}
+function applyLiveEvents(events){
+  if(!Array.isArray(events))return;
+  const liveById=new Map(events.map(event=>[event.id,{...event,markets:[]}]));
+  allEvents=[
+    ...allEvents.filter(event=>!isLiveEvent(event)&&!liveById.has(event.id)),
+    ...liveById.values()
+  ];
+  updateSelectedLegPrices(allEvents);
+  countEl.textContent=allEvents.length.toLocaleString("id-ID");
+  updateTabCounts();renderEventList();renderBetslip();
 }
 function applyMarketStatus(data){
   if(!data||typeof data.eventId!=="string")return;
@@ -1060,6 +1074,7 @@ async function connectRealtime(){
       if(message.type==="SNAPSHOT")applyRealtimeSnapshot(message.data);
       else if(message.type==="ODDS_DELTA")socket.send("RESYNC");
       else if(message.type==="MARKET_STATUS")applyMarketStatus(message.data);
+      else if(message.type==="PING")applyLiveEvents(message.data?.liveEvents);
     });
     socket.addEventListener("close",()=>{
       if(sportsbookSocket===socket)sportsbookSocket=null;
