@@ -34,8 +34,8 @@ test("WebSocket messages use one Redis-wide sequence and a strict public event c
 
 test("Cloudflare proxy preserves the WebSocket upgrade and frontend uses sequence/fallback guards", async () => {
   const [worker, frontend] = await Promise.all([
-    read("../../../frontend/_worker.js"),
-    read("../../../frontend/js/sportsbook-v2.js")
+    read("../../frontend/_worker.js"),
+    read("../../frontend/js/sportsbook-v2.js")
   ]);
   assert.match(worker, /pathname === '\/ws\/sportsbook'/);
   assert.match(worker, /new Request\(backendOrigin \+ url\.pathname \+ url\.search/);
