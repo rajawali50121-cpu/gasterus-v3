@@ -45,13 +45,22 @@ The paytable is preliminary. No total RTP claim is approved or verified. Run the
 - The weighted tier probabilities, catch probabilities, and payout multipliers produce a 97% theoretical expected return under independent uniform draws. This is a mathematical model, not certification.
 - Demo only; no wallet, ledger, persistent fish field, or cash value.
 
+## Fourth game: Sky Rocket Crash
+
+- Route: POST /api/member/casino/original/crash/round
+- UI: /original-crash.html
+- Engine: backend/src/casino/original-crash-engine.js
+- Test: backend/tests/original-crash-engine.test.js
+- One-shot auto-cashout demo. The server generates the crash point; the browser only submits stake and target.
+- The discrete distribution has approximately 97% expected return for permitted fixed cashout targets under its mathematical model. This is not a real-time multiplayer game or regulatory certification.
+- Demo only; no wallet, ledger, persistent round state, or cash value.
+
 ## Remaining game families
 
 These are roadmap items, not implemented or verified by this first slice:
-1. Crash.
-2. Additional arcade / instant games beyond Plinko and Fishing.
-3. Table games.
-4. Live casino through a licensed provider integration.
+1. Additional arcade / instant games beyond Plinko and Fishing.
+2. Table games.
+3. Live casino through a licensed provider integration.
 
 Each game family needs its own rules specification, independent simulation/tests, risk limits, audit model, and UX. All real-money game flows must reuse the existing GASTERUS wallet/ledger boundary through a separately reviewed atomic integration. Do not create a second wallet.
 
