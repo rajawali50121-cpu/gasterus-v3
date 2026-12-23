@@ -37,6 +37,10 @@ const MARKET = Object.freeze({
   SOCCER_ASIAN_HANDICAP_2WAY: { id: "SOCCER_ASIAN_HANDICAP_2WAY", name: "handicap", selections: ["HOME_HANDICAP","AWAY_HANDICAP"], line: true },
   SOCCER_TOTALS_2WAY: { id: "SOCCER_TOTALS_2WAY", name: "total", selections: ["OVER","UNDER"], line: true }
 });
+export function isCurrentInternalMarketForMovementGuard(existingMarket, now = Date.now()) {
+  const expiry = Date.parse(existingMarket?.odds_expires_at);
+  return existingMarket?.status === "ACTIVE" && Number.isFinite(expiry) && expiry > now + 60_000;
+}
 const LABEL = Object.freeze({
   HOME: "Home", DRAW: "Draw", AWAY: "Away",
   HOME_HANDICAP: "Home", AWAY_HANDICAP: "Away", OVER: "Over", UNDER: "Under"
@@ -523,8 +527,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       FOR UPDATE OF s
     `,[marketId]):{rows:[]};
     const existingMarketIsCurrent=existing.rowCount===1 &&
-      existing.rows[0].status==="ACTIVE" &&
-      Date.parse(existing.rows[0].odds_expires_at)>Date.now()+60_000;
+      isCurrentInternalMarketForMovementGuard(existing.rows[0]);
     if(existingMarketIsCurrent && beforeRows.rows.length===normalized.selections.length){
       const previousSelections=beforeRows.rows.map(row=>({
         key:row.selection_code,oddsDecimal:Number(row.odds_decimal)
