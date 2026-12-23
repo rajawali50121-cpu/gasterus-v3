@@ -6,14 +6,21 @@ import { probeDatabaseRuntime, closeDatabase } from "../db.js";
 import { emitSportsbookRuntimeDiagnostic } from "./runtime-diagnostics.js";
 
 const DEFAULT_GRACE_MS = 12_000;
-const defaultSpecs = [
-  { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: String(process.env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" },
-  { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
-  { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
-  { name: "sportsbook-settlement", path: "backend/src/sportsbook-next/settlement-worker.js", enabled: String(process.env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() === "true" },
-  { name: "sportsbook-internal-model", path: "backend/src/sportsbook-next/internal-model-worker.js",
-    enabled: String(process.env.SPORTSBOOK_INTERNAL_MODEL_ENABLED || process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" }
-];
+
+const isExplicitlyEnabled = (env, name) => env?.[name] === "true";
+
+export function createDefaultWorkerSpecs(env = process.env) {
+  return [
+    { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_REGULAR_ENABLED") },
+    { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_SOCCER_ENABLED") },
+    { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_SOCCER_ENABLED") },
+    { name: "sportsbook-settlement", path: "backend/src/sportsbook-next/settlement-worker.js", enabled: isExplicitlyEnabled(env, "SPORTSBOOK_SETTLEMENT_ENABLED") },
+    { name: "sportsbook-internal-model", path: "backend/src/sportsbook-next/internal-model-worker.js",
+      enabled: isExplicitlyEnabled(env, "SPORTSBOOK_INTERNAL_MODEL_ENABLED") }
+  ];
+}
+
+const defaultSpecs = createDefaultWorkerSpecs();
 
 export async function runHistoricalImportChild({
   spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
