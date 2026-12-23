@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#071326">
+  <title>GASTERUS Fortune — Slot Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css">
+  <style>
+    :root{color-scheme:dark}body{margin:0;background:radial-gradient(circle at 50% 0,#17345a,#071326 62%);color:#f8fafc;font-family:Inter,system-ui,sans-serif}
+    .slot-shell{width:min(920px,100% - 28px);margin:28px auto 48px}.slot-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .slot-top a{color:#93c5fd;text-decoration:none}.slot-kicker{color:#67e8f9;font-size:.76rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
+    h1{font-size:clamp(1.8rem,5vw,3rem);margin:.35rem 0}.slot-sub{color:#a9bbd1;line-height:1.5}
+    .demo-note{margin:18px 0;padding:12px 14px;border:1px solid #b7791f;border-radius:12px;background:#3a260d;color:#ffdf9a;font-size:.88rem}
+    .machine{margin-top:22px;padding:clamp(12px,3vw,24px);border:1px solid #2b527c;border-radius:22px;background:linear-gradient(145deg,#102b49,#07172b);box-shadow:0 20px 60px #0008}
+    .reels{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;padding:10px;border-radius:16px;background:#030b17;border:1px solid #31516f}
+    .reel-cell{display:grid;place-items:center;min-height:clamp(62px,15vw,112px);border-radius:10px;background:linear-gradient(160deg,#24486a,#10263f);border:1px solid #3b668b;font-size:clamp(1.4rem,6vw,3.2rem);text-shadow:0 3px 12px #0009}
+    .reel-cell.win{outline:2px solid #facc15;background:linear-gradient(160deg,#76551a,#3a2b10)}
+    .slot-controls{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-top:18px}.slot-field{display:grid;gap:6px;color:#a9bbd1;font-size:.82rem}
+    .slot-field input{width:140px;max-width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #41617e;background:#071326;color:white;font:inherit}
+    .spin-button{min-height:46px;padding:0 28px;border:0;border-radius:12px;background:linear-gradient(120deg,#fbbf24,#f97316);color:#241400;font-weight:900;font-size:1rem;cursor:pointer}
+    .spin-button:disabled{opacity:.55;cursor:wait}.result{min-height:28px;margin-top:16px;font-weight:700}.result small{display:block;margin-top:6px;color:#9fb3ca;font-weight:400}
+    .slot-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.slot-pill{padding:7px 10px;border:1px solid #34516c;border-radius:999px;color:#bdd1e5;font-size:.76rem}
+    .slot-foot{margin-top:18px;color:#7f96af;font-size:.78rem;line-height:1.6}
+    @media(max-width:480px){.slot-shell{width:calc(100% - 20px);margin-top:18px}.reels{gap:4px;padding:6px}.reel-cell{min-height:58px}.slot-controls{align-items:stretch}.slot-field{flex:1}.slot-field input{width:100%}.spin-button{width:100%}}
+  </style>
+</head>
+<body>
+  <main class="slot-shell">
+    <header class="slot-top"><a href="/casino.html">← Kembali ke Casino</a><span class="slot-kicker">GASTERUS ORIGINAL</span></header>
+    <h1>Fortune of the Archipelago</h1>
+    <p class="slot-sub">Permainan slot original GASTERUS, 5 reel × 3 baris dengan 20 garis pembayaran.</p>
+    <div class="demo-note"><strong>MODE DEMO SAJA.</strong> Tidak memakai saldo member, tidak ada taruhan uang sungguhan, dan payout di layar bukan uang yang dapat ditarik. RTP belum disertifikasi.</div>
+    <section class="machine" aria-label="Mesin slot demo">
+      <div id="slot-grid" class="reels" aria-live="polite">
+        <div class="reel-cell">🌺</div><div class="reel-cell">🐅</div><div class="reel-cell">💎</div><div class="reel-cell">🔮</div><div class="reel-cell">👑</div>
+        <div class="reel-cell">🐅</div><div class="reel-cell">🌺</div><div class="reel-cell">👑</div><div class="reel-cell">💎</div><div class="reel-cell">🔮</div>
+        <div class="reel-cell">💎</div><div class="reel-cell">🔮</div><div class="reel-cell">🐅</div><div class="reel-cell">🌺</div><div class="reel-cell">👑</div>
+      </div>
+      <div class="slot-controls">
+        <label class="slot-field" for="bet-per-line">Taruhan demo / garis
+          <input id="bet-per-line" type="number" min="1" max="10000" step="1" value="10" inputmode="numeric">
+        </label>
+        <button id="spin-button" class="spin-button" type="button">SPIN</button>
+      </div>
+      <div id="slot-result" class="result" role="status">Siap bermain — 20 garis pembayaran.</div>
+      <div class="slot-meta"><span class="slot-pill">5 REEL</span><span class="slot-pill">3 ROWS</span><span class="slot-pill">20 PAYLINES</span><span class="slot-pill">WILD + SCATTER</span></div>
+      <p class="slot-foot">Setiap hasil dibuat oleh server menggunakan sumber acak kriptografis dan disimpan sebagai ronde demo yang idempotent. Menekan ulang request yang sama tidak membuat ronde baru.</p>
+    </section>
+  </main>
+  <script type="module" src="/js/original-slot.js"></script>
+</body>
+</html>
