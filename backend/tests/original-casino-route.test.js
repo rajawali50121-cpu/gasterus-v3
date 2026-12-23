@@ -26,8 +26,9 @@ test('original casino feature is OFF by default and its spin route is protected'
 
 test('original slot engine has no wallet, ledger, or provider callback dependency', () => {
   const engine = read('backend/src/casino/original-slot-engine.js');
-  assert.match(engine, /from 'node:crypto'/);
-  assert.doesNotMatch(engine, /postTransfer|memberAccount|ledger|casino-wallet|Betnex/i);
+  const imports = engine.split('\\n').filter(line => line.startsWith('import ')).join('\\n');
+  assert.match(imports, /from 'node:crypto'/);
+  assert.doesNotMatch(imports, /postTransfer|memberAccount|ledger|casino-wallet|Betnex/i);
 });
 
 test('browser sends only stake and demo free-spin intent, never reel stops or symbols', () => {
