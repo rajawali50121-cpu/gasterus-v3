@@ -28,7 +28,7 @@ Planned games must not be displayed as available until their engine, persistence
 ## Money and release gates
 Real-money play is **not implemented or enabled** by this vertical slice. Do not connect it to the member ledger merely by removing a feature flag. Before real-money support, separately design and review atomic stake debit + payout credit, system-account liquidity/risk limits, idempotent settlement, maximum exposure, cancellation/timeout handling, ledger reconciliation, responsible-play limits and audit retention. The existing wallet callback is for a third-party provider contract and is not assumed to be a safe local-game settlement API.
 
-RTP is marked **NOT CERTIFIED**. Reel strips and payout values are initial design inputs only; no RTP, volatility, hit-rate, max-win or fairness claim may be made until independent reproducible simulation, math review and release approval are complete.
+RTP is marked **NOT CERTIFIED**. A deterministic simulation utility is included: run `node backend/scripts/simulate-original-slot.mjs --spins=1000000 --seed=20261224`. It reports RTP, hit frequency, standard deviation and maximum observed payout for the chosen seed. A simulation is an estimate, not certification; no RTP, volatility, hit-rate, max-win or fairness claim may be made until independent reproducible simulation, math review and release approval are complete.
 
 ## Release gates
 1. Complete game math and documented paytable; run reproducible simulations and report RTP, hit frequency, volatility, max payout and confidence intervals.
