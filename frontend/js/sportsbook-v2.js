@@ -1057,7 +1057,11 @@ async function connectRealtime(){
     apiUrl.searchParams.set("ticket",ticket);
     const socket=new WebSocket(apiUrl.toString());
     sportsbookSocket=socket;
+    const connectionTimeout=setTimeout(()=>{
+      if(socket.readyState===WebSocket.CONNECTING)socket.close();
+    },10000);
     socket.addEventListener("open",()=>{
+      clearTimeout(connectionTimeout);
       reconnectAttempts=0;realtimeConnected=true;
       setRealtimeStatus("live","LIVE • Terhubung","Odds internal GASTERUS realtime");
     });
@@ -1077,6 +1081,7 @@ async function connectRealtime(){
       else if(message.type==="PING")applyLiveEvents(message.data?.liveEvents);
     });
     socket.addEventListener("close",()=>{
+      clearTimeout(connectionTimeout);
       if(sportsbookSocket===socket)sportsbookSocket=null;
       realtimeConnected=false;
       setRealtimeStatus("fallback","Mode Fallback","Polling snapshot aktif sampai realtime pulih");
