@@ -17,6 +17,17 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - UI: /original-slot.html
 - Engine: backend/src/casino/original-slot-engine.js
 - Test: backend/tests/original-slot-engine.test.js
+
+## Second game: Archipelago Plinko
+
+- Route: POST /api/member/casino/original/plinko/drop
+- UI: /original-plinko.html
+- Engine: backend/src/casino/original-plinko-engine.js
+- Test: backend/tests/original-plinko-engine.test.js
+- 12 server-generated left/right decisions, 13 payout buckets.
+- Symmetric bucket multipliers have an exact theoretical expected return of 96.328125% before integer-credit rounding. This is a mathematical expectation from the binomial path distribution, not regulatory certification or production approval.
+- Server uses crypto.randomInt; browser cannot choose the path.
+- Demo only; no wallet, ledger, cash balance, or persisted round state.
 - Stake range: 20–100,000 demo credits, in steps of 20.
 - Symbols: six regular symbols, Wild, Scatter.
 - Free spins: 4 scatters award 1 free spin; 5 or more award 5. Three scatters pay the scatter award but do not grant free spins. Free spins do not retrigger in this demo build.
@@ -29,7 +40,7 @@ The paytable is preliminary. No total RTP claim is approved or verified. Run the
 These are roadmap items, not implemented or verified by this first slice:
 1. Fishing arcade.
 2. Crash.
-3. Other arcade / instant games.
+3. Additional arcade / instant games beyond Plinko.
 4. Table games.
 5. Live casino through a licensed provider integration.
 
