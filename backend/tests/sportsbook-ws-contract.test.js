@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { publishSportsbookEvent } from "../src/sportsbook-next/odds-publisher.js";
 
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -18,13 +19,46 @@ test("WebSocket tickets are short-lived, one-time, and bound to the active membe
   assert.match(auth, /active\?\.channel==="MEMBER"/);
 });
 
-test("WebSocket messages use one Redis-wide sequence and a strict public event contract", async () => {
-  const [publisher, gateway] = await Promise.all([
+test("WebSocket publisher increments and publishes through the injected process-local Redis client", async t => {
+  for (const processName of ["api", "worker"]) {
+    await t.test(processName, async () => {
+      const calls = [];
+      const redisClient = {
+        async incr(key) {
+          calls.push({ operation: "incr", key });
+          return 73;
+        },
+        async publish(channel, payload) {
+          calls.push({ operation: "publish", channel, payload });
+          return 1;
+        }
+      };
+      const data = { reason: "TEST_ONLY" };
+      const message = await publishSportsbookEvent("SNAPSHOT", data, { redisClient });
+
+      assert.deepEqual(calls.map(call => call.operation), ["incr", "publish"]);
+      assert.equal(calls[0].key, "sb:ws:seq");
+      assert.equal(calls[1].channel, "sportsbook:ws:events:v1");
+      assert.deepEqual(JSON.parse(calls[1].payload), message);
+      assert.equal(message.seq, 73);
+      assert.equal(message.type, "SNAPSHOT");
+      assert.deepEqual(message.data, data);
+    });
+  }
+});
+
+test("worker market creation receives its connected Redis client while API calls default to the API client", async () => {
+  const [publisher, marketService, modelWorker, gateway] = await Promise.all([
     read("../src/sportsbook-next/odds-publisher.js"),
+    read("../src/sportsbook-next/internal-market-service.js"),
+    read("../src/sportsbook-next/internal-model-worker.js"),
     read("../src/sportsbook-next/ws-gateway.js")
   ]);
-  assert.match(publisher, /redis\.incr\(SPORTSBOOK_WS_SEQUENCE_KEY\)/);
-  assert.match(publisher, /redis\.publish\(SPORTSBOOK_WS_CHANNEL/);
+  assert.match(publisher, /redisClient\.incr\(SPORTSBOOK_WS_SEQUENCE_KEY\)/);
+  assert.match(publisher, /redisClient\.publish\(SPORTSBOOK_WS_CHANNEL/);
+  assert.match(marketService, /redisClient = apiRedis/);
+  assert.match(marketService, /reason:"MARKET_UPDATED"\},\{redisClient\}/);
+  assert.match(modelWorker, /redisClient:redis/);
   assert.match(gateway, /new WebSocketServer\(\{ noServer: true/);
   assert.match(gateway, /HEARTBEAT_MS = 25_000/);
   assert.match(gateway, /bettable: outcome\.bettable === true && readiness\.enabled === true/);
