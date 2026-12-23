@@ -219,14 +219,14 @@ server.on('upgrade', (req, socket, head) => {
     const responseHeaders = Object.entries(response.headers)
       .filter(([name]) => !['connection', 'upgrade'].includes(name.toLowerCase()))
       .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`);
-    socket.write(`HTTP/1.1 ${response.statusCode || 101} ${response.statusMessage || 'Switching Protocols'}\\r\\n`);
-    socket.write('Connection: Upgrade\\r\\nUpgrade: websocket\\r\\n');
-    if (response.headers['sec-websocket-accept']) socket.write(`Sec-WebSocket-Accept: ${response.headers['sec-websocket-accept']}\\r\\n`);
-    if (response.headers['sec-websocket-protocol']) socket.write(`Sec-WebSocket-Protocol: ${response.headers['sec-websocket-protocol']}\\r\\n`);
+    socket.write(`HTTP/1.1 ${response.statusCode || 101} ${response.statusMessage || 'Switching Protocols'}\r\n`);
+    socket.write('Connection: Upgrade\r\nUpgrade: websocket\r\n');
+    if (response.headers['sec-websocket-accept']) socket.write(`Sec-WebSocket-Accept: ${response.headers['sec-websocket-accept']}\r\n`);
+    if (response.headers['sec-websocket-protocol']) socket.write(`Sec-WebSocket-Protocol: ${response.headers['sec-websocket-protocol']}\r\n`);
     for (const line of responseHeaders) {
-      if (!/^connection:|^upgrade:|^sec-websocket-accept:|^sec-websocket-protocol:/i.test(line)) socket.write(`${line}\\r\\n`);
+      if (!/^connection:|^upgrade:|^sec-websocket-accept:|^sec-websocket-protocol:/i.test(line)) socket.write(`${line}\r\n`);
     }
-    socket.write('\\r\\n');
+    socket.write('\r\n');
     if (upstreamHead?.length) socket.write(upstreamHead);
     if (head?.length) upstreamSocket.write(head);
     upstreamSocket.pipe(socket);
@@ -239,7 +239,7 @@ server.on('upgrade', (req, socket, head) => {
   upstream.on('response', response => {
     const lines = Object.entries(response.headers)
       .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`);
-    socket.write(`HTTP/1.1 ${response.statusCode || 502} ${response.statusMessage || 'Upstream Rejected'}\\r\\n${lines.join('\\r\\n')}\\r\\n\\r\\n`);
+    socket.write(`HTTP/1.1 ${response.statusCode || 502} ${response.statusMessage || 'Upstream Rejected'}\r\n${lines.join('\r\n')}\r\n\r\n`);
     response.pipe(socket);
   });
   upstream.on('timeout', () => upstream.destroy(new Error('WebSocket upstream timeout')));
