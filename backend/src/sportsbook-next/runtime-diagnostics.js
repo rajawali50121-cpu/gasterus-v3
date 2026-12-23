@@ -1,0 +1,119 @@
+import { config } from "../config.js";
+import { query } from "../db.js";
+import { SYSTEM_ACCOUNTS } from "../ledger.js";
+import { logger } from "../logger.js";
+import {
+  calculateRequiredSportsbookRiskReserve,
+  getSportsbookBetLimits
+} from "./betting-service.js";
+
+const SUPABASE_STAGING_HOST = "db.vuyoctyyrnctetkpbvyw.supabase.co";
+const REDIS_STAGING_HOST = "redis.railway.internal";
+const DIAGNOSTIC_INTERVAL_MS = 60_000;
+let lastDiagnosticAt = 0;
+
+export function parseRuntimeConnectionUrl(value, expectedHostname) {
+  try {
+    const parsed = new URL(String(value ?? ""));
+    const hostname = parsed.hostname.toLowerCase();
+    return {
+      parsed: hostname.length > 0,
+      hostname: hostname || null,
+      port: parsed.port || null,
+      targetMatch: hostname === expectedHostname
+    };
+  } catch {
+    return { parsed: false, hostname: null, port: null, targetMatch: false };
+  }
+}
+
+function safeRuntimeMetadata(value) {
+  const text = String(value ?? "").trim();
+  return /^[A-Za-z0-9_. -]{1,100}$/.test(text) ? text : "unavailable";
+}
+
+function safeProvider(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (normalized === "supabase") return "supabase";
+  return normalized ? "other" : "unset";
+}
+
+async function readRiskReserveBalance() {
+  const result = await query(
+    "SELECT current_balance::bigint AS balance FROM ledger_accounts WHERE account_code=$1",
+    [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]
+  );
+  const balance = Number(result.rows[0]?.balance);
+  return Number.isSafeInteger(balance) && balance >= 0 ? balance : null;
+}
+
+export async function emitSportsbookRuntimeDiagnostic({
+  runtimeRole,
+  now = Date.now(),
+  loadRiskReserveBalance = readRiskReserveBalance,
+  log = logger
+} = {}) {
+  if (!["api", "worker"].includes(runtimeRole)) {
+    throw new TypeError("Unsupported sportsbook runtime diagnostic role");
+  }
+  if (now - lastDiagnosticAt < DIAGNOSTIC_INTERVAL_MS) {
+    return { emitted: false, reason: "RATE_LIMITED" };
+  }
+  lastDiagnosticAt = now;
+
+  const databaseUrl = process.env.DATABASE_URL_OVERRIDE || config.databaseUrl;
+  const database = parseRuntimeConnectionUrl(databaseUrl, SUPABASE_STAGING_HOST);
+  const redis = parseRuntimeConnectionUrl(config.redisUrl, REDIS_STAGING_HOST);
+  const limits = getSportsbookBetLimits(process.env);
+  const requiredRiskReserveBalance = calculateRequiredSportsbookRiskReserve(limits);
+
+  let riskReserveBalance = null;
+  let riskReserveReadStatus = "unavailable";
+  try {
+    riskReserveBalance = await loadRiskReserveBalance();
+    if (Number.isSafeInteger(riskReserveBalance) && riskReserveBalance >= 0) {
+      riskReserveReadStatus = "available";
+    } else {
+      riskReserveBalance = null;
+    }
+  } catch {
+    riskReserveBalance = null;
+  }
+
+  log.info("Sportsbook runtime isolation diagnostic", {
+    runtimeRole,
+    database: {
+      urlParsed: database.parsed,
+      hostname: database.hostname,
+      port: database.port,
+      supabaseStagingTargetMatch: database.targetMatch
+    },
+    redis: {
+      urlParsed: redis.parsed,
+      hostname: redis.hostname,
+      port: redis.port,
+      redisStagingTargetMatch: redis.targetMatch
+    },
+    runtimeMetadata: {
+      DATABASE_PROVIDER: safeProvider(process.env.DATABASE_PROVIDER),
+      RAILWAY_ENVIRONMENT_NAME: safeRuntimeMetadata(process.env.RAILWAY_ENVIRONMENT_NAME),
+      RAILWAY_SERVICE_NAME: safeRuntimeMetadata(process.env.RAILWAY_SERVICE_NAME)
+    },
+    betLimits: {
+      SPORTSBOOK_BET_SINGLE_MIN_STAKE_IDR: limits.single.minStakeIdr,
+      SPORTSBOOK_BET_SINGLE_MAX_STAKE_IDR: limits.single.maxStakeIdr,
+      SPORTSBOOK_BET_SINGLE_MAX_PAYOUT_IDR: limits.single.maxPayoutIdr,
+      SPORTSBOOK_BET_PARLAY_MIN_STAKE_IDR: limits.parlay.minStakeIdr,
+      SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR: limits.parlay.maxStakeIdr,
+      SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR: limits.parlay.maxPayoutIdr
+    },
+    requiredRiskReserveBalance,
+    riskReserveBalance,
+    riskReserveReadStatus,
+    riskReserveCoversRequired: Number.isSafeInteger(requiredRiskReserveBalance) &&
+      Number.isSafeInteger(riskReserveBalance) &&
+      riskReserveBalance >= requiredRiskReserveBalance
+  });
+
+  return { emitted: true };
+}
