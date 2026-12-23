@@ -42,7 +42,7 @@ test('free spins do not debit demo stake and preserve integer payout accounting'
   assert.ok(Number.isSafeInteger(result.winCredits));
 });
 
-test('three scatters award eight free spins and five or more cap at twenty', () => {
+test('four scatters award one free spin, five or more cap at five, and bonus spins do not retrigger', () => {
   const stops3 = [13, 13, 13, 0, 0];
   let index = 0;
   const three = createOriginalSlotSpin({
@@ -50,7 +50,16 @@ test('three scatters award eight free spins and five or more cap at twenty', () 
     randomIntImpl: () => stops3[index++]
   });
   assert.equal(three.scatterCount, 3);
-  assert.equal(three.freeSpinsAwarded, 8);
+  assert.equal(three.freeSpinsAwarded, 0);
+
+  const stops4 = [13, 13, 12, 0, 0];
+  index = 0;
+  const four = createOriginalSlotSpin({
+    betCredits: 200,
+    randomIntImpl: () => stops4[index++]
+  });
+  assert.equal(four.scatterCount, 4);
+  assert.equal(four.freeSpinsAwarded, 1);
 
   const stopsMany = [13, 13, 12, 11, 10];
   index = 0;
@@ -59,7 +68,7 @@ test('three scatters award eight free spins and five or more cap at twenty', () 
     randomIntImpl: () => stopsMany[index++]
   });
   assert.equal(many.scatterCount, 8);
-  assert.equal(many.freeSpinsAwarded, 20);
+  assert.equal(many.freeSpinsAwarded, 5);
 
   index = 0;
   const bonus = createOriginalSlotSpin({
