@@ -972,6 +972,20 @@ function backgroundPoll(){
 setInterval(()=>{
   if(document.visibilityState==="visible"&&(!sportsbookSocket||sportsbookSocket.readyState!==WebSocket.OPEN))backgroundPoll();
 },15000);
+setInterval(()=>{
+  let expired=false;
+  for(const event of allEvents){
+    for(const market of event.markets||[]){
+      const expiry=market.oddsExpiresAt?Date.parse(market.oddsExpiresAt):NaN;
+      if(Number.isFinite(expiry)&&expiry<=Date.now()&&market.isActive!==false){
+        market.isActive=false;
+        for(const book of market.books||[])for(const outcome of book.outcomes||[])outcome.bettable=false;
+        expired=true;
+      }
+    }
+  }
+  if(expired){updateSelectedLegPrices(allEvents);renderEventList();renderBetslip();}
+},1000);
 
 function applyRealtimeSnapshot(snapshot){
   if(!snapshot||!Array.isArray(snapshot.events))return;
@@ -1093,7 +1107,15 @@ document.querySelector("#nav-history")?.addEventListener("click",()=>{
 });
 document.querySelector("#match-detail-close")?.addEventListener("click",()=>detailDialog?.close());
 detailDialog?.addEventListener("click",event=>{if(event.target===detailDialog)detailDialog.close();});
-periodFilterSelect?.addEventListener("change",()=>{renderEventList();updateTabCounts();});
+periodFilterSelect?.addEventListener("change",()=>{
+  document.querySelectorAll("[data-period-filter]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.periodFilter===periodFilterSelect.value)));
+  renderEventList();updateTabCounts();
+});
+document.querySelectorAll("[data-period-filter]").forEach(button=>button.addEventListener("click",()=>{
+  if(periodFilterSelect)periodFilterSelect.value=button.dataset.periodFilter;
+  document.querySelectorAll("[data-period-filter]").forEach(item=>item.setAttribute("aria-pressed",String(item===button)));
+  renderEventList();updateTabCounts();
+}));
 dateFilterInput?.addEventListener("change",renderEventList);
 renderBetslip();
 updateTabCounts();
