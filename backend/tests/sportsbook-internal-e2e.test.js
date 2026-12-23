@@ -217,8 +217,8 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
   const frontend = await read("../../frontend/js/sportsbook-v2.js");
   assert.match(app, /sportsbook.*v2.*live/);
   assert.match(liveSnapshot, /sportsbook_soccer_v4_timeline_events/);
-  assert.match(liveSnapshot, /bettable:false/);
-  assert.match(liveSnapshot, /sourceAgeSeconds===null\|\|sourceAgeSeconds>10_800/);
+  assert.match(liveSnapshot, /bettable:\s*false/);
+  assert.match(liveSnapshot, /sourceAgeSeconds\s*===\s*null\s*\|\|\s*sourceAgeSeconds\s*>\s*10_800/);
   assert.match(frontend, /fetchLiveSportsbookSnapshot/);
   assert.match(frontend, /SPORTSBOOK_API_BASE/);
   assert.match(frontend, /public\/sportsbook\/v2\/live/);
