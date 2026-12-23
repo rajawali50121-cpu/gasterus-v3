@@ -42,6 +42,34 @@ test('free spins do not debit demo stake and preserve integer payout accounting'
   assert.ok(Number.isSafeInteger(result.winCredits));
 });
 
+test('three scatters award eight free spins and five or more cap at twenty', () => {
+  const stops3 = [13, 13, 13, 0, 0];
+  let index = 0;
+  const three = createOriginalSlotSpin({
+    betCredits: 200,
+    randomIntImpl: () => stops3[index++]
+  });
+  assert.equal(three.scatterCount, 3);
+  assert.equal(three.freeSpinsAwarded, 8);
+
+  const stopsMany = [13, 13, 12, 11, 10];
+  index = 0;
+  const many = createOriginalSlotSpin({
+    betCredits: 200,
+    randomIntImpl: () => stopsMany[index++]
+  });
+  assert.equal(many.scatterCount, 8);
+  assert.equal(many.freeSpinsAwarded, 20);
+
+  index = 0;
+  const bonus = createOriginalSlotSpin({
+    betCredits: 200,
+    freeSpin: true,
+    randomIntImpl: () => stopsMany[index++]
+  });
+  assert.equal(bonus.freeSpinsAwarded, 0);
+});
+
 test('invalid RNG output fails closed rather than choosing a browser-controlled result', () => {
   assert.throws(
     () => createOriginalSlotSpin({ betCredits: 200, randomIntImpl: () => 999 }),
