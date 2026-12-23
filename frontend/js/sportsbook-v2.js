@@ -875,7 +875,7 @@ async function fetchSportsbookSnapshot(){
     const payload=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(payload?.error?.message||payload?.message||"Feed belum tersedia.");
     const snapshot=payload.data||payload;
-    if(!snapshot||!Array.isArray(snapshot.events)||snapshot.events.length===0||!snapshot.events.every(event=>event&&typeof event==="object"&&Array.isArray(event.markets)))throw new Error("Respons feed tidak memiliki snapshot pertandingan yang valid.");
+    if(!snapshot||!Array.isArray(snapshot.events)||!snapshot.events.every(event=>event&&typeof event==="object"&&Array.isArray(event.markets)))throw new Error("Respons feed tidak memiliki snapshot pertandingan yang valid.");
     return snapshot;
   }finally{clearTimeout(timeout);}
 }
@@ -935,7 +935,7 @@ async function refreshSnapshot({background=false}={}){
         (!Array.isArray(snapshot.errors)||snapshot.errors.length===0);
       const pendingDates=Array.isArray(snapshot.pendingMarketDates)?snapshot.pendingMarketDates.length:0;
       const horizonComplete=snapshot.horizonComplete!==false;
-      setStatus(complete?(horizonComplete?"ready":"loading"):"error",complete?(horizonComplete?"FEED TERSINKRON":"Melengkapi cakupan event"):"FEED BELUM LENGKAP");
+      setStatus(complete?(horizonComplete?"ready":"loading"):"error",complete?(snapshot.events.length===0?"FEED TERSINKRON — BELUM ADA ODDS AKTIF":horizonComplete?"FEED TERSINKRON":"Melengkapi cakupan event"):"FEED BELUM LENGKAP");
       notice.textContent=complete
         ?(!horizonComplete
           ?`Ada ${allEvents.length.toLocaleString("id-ID")} event dengan odds. Cakupan tanggal berikutnya masih diisi (${pendingDates} tanggal belum tersedia); daftar akan bertambah setelah feed tanggal tersebut berhasil diambil.`
