@@ -199,6 +199,11 @@ export function calculateAdaptiveModelBlendBps({
   return Math.floor(baseBlendBps*Math.sqrt(homeReliability*awayReliability));
 }
 
+export function isInternalMarketSettlementEnabled(marketCode, enabledSettlementMarketCodes) {
+  return enabledSettlementMarketCodes instanceof Set &&
+    enabledSettlementMarketCodes.has(String(marketCode || "").toUpperCase());
+}
+
 export function shouldPublishInternalSoccerMarket({
   periodCode,marketCode,homeMatches,awayMatches
 }={}){
