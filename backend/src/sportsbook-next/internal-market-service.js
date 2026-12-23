@@ -17,6 +17,7 @@ import {
 } from "./betting-service.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { publishSportsbookEvent } from "./odds-publisher.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -407,7 +408,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   assert(effectiveExpiryAt>=pricingNow+30_000,409,
     "Baseline odds sudah melewati batas kesegaran sumber.","INTERNAL_BASELINE_STALE");
   const effectiveOddsExpiresAt=new Date(effectiveExpiryAt);
-  return tx(async client=>{
+  const result=await tx(async client=>{
     const event=await client.query(`
       SELECT provider_event_id,sport_id,event_status,scheduled_at,
              COALESCE((provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
@@ -570,6 +571,13 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       selections:balanced.map(row=>({...row,internalSelectionId:idByCode.get(row.key)}))
     };
   });
+  if(!result.skipped){
+    try{
+      const snapshot=await readInternalSportsbookSnapshot();
+      await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MARKET_UPDATED"});
+    }catch{}
+  }
+  return result;
 }
 
 function ticketFingerprint(stake,legs) {
@@ -632,7 +640,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
   await assertNoPendingSportsbookEventReview(query,eventIds);
   const ticketId=randomUUID();
   const invoice="SB-"+Date.now()+"-"+ticketId.slice(0,8).toUpperCase();
-  return tx(async client=>{
+  const result=await tx(async client=>{
     const duplicate=await client.query(`
       SELECT id,invoice,stake,total_odds,potential_payout,status,ledger_transaction_id,
              balance_before,balance_after,metadata
@@ -907,13 +915,20 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       balanceBefore:ledger.before,balanceAfter:ledger.after,duplicate:false
     };
   });
+  if(!result.duplicate){
+    try{
+      const snapshot=await readInternalSportsbookSnapshot();
+      await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"TICKET_ACCEPTED"});
+    }catch{}
+  }
+  return result;
 }
 
 export async function recordInternalBetstop({eventId,incidentType,reason,sourceEventKey}) {
   const stop=createAutoBetstop({eventId,incidentType,reason});
   assert(typeof sourceEventKey==="string"&&sourceEventKey.trim().length>=8&&sourceEventKey.length<=256,
     400,"Kunci insiden tidak valid.","INTERNAL_BETSTOP_SOURCE_KEY_INVALID");
-  return tx(async client=>{
+  const result=await tx(async client=>{
     // Serialize incident suspension against ticket acceptance's FOR SHARE
     // event guard, so a detected incident cannot race a new debit.
     const event = await client.query(
@@ -937,6 +952,8 @@ export async function recordInternalBetstop({eventId,incidentType,reason,sourceE
     `,[eventId]);
     return {eventId,active:true,incidentType,sourceEventKey};
   });
+  await publishSportsbookEvent("MARKET_STATUS",{eventId,betstopActive:true,requiresReprice:false,marketStatus:"SUSPENDED"});
+  return result;
 }
 
 export async function clearInternalBetstop({eventId,actorId,reason}) {
@@ -944,7 +961,7 @@ export async function clearInternalBetstop({eventId,actorId,reason}) {
     "ID event tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const note=String(reason||"").trim();
   assert(note.length>=20&&note.length<=500,400,"Alasan pembukaan kembali wajib 20–500 karakter.","INTERNAL_BETSTOP_CLEAR_REASON_INVALID");
-  return tx(async client=>{
+  const result=await tx(async client=>{
     const stops=await client.query(`
       UPDATE sportsbook_internal_betstops SET active=FALSE,cleared_at=now(),cleared_by=$2
       WHERE provider_event_id=$1 AND active=TRUE RETURNING id
@@ -963,4 +980,8 @@ export async function clearInternalBetstop({eventId,actorId,reason}) {
     }
     return {eventId,cleared:stops.rowCount,requiresReprice:true};
   });
+  if(result.cleared>0){
+    await publishSportsbookEvent("MARKET_STATUS",{eventId,betstopActive:false,requiresReprice:true,marketStatus:"SUSPENDED"});
+  }
+  return result;
 }
