@@ -354,3 +354,20 @@ test("internal model does not publish from partially replayed or invalid verifie
   assert.match(worker, /verified result backlog or invalid model input/);
   assert.match(worker, /if\(!Number\.isSafeInteger\(homeScore\)\|\|!Number\.isSafeInteger\(awayScore\)\|\|homeScore<0\|\|awayScore<0\)\{skipped\+\+;return false;\}/);
 });
+
+
+test("market publication flag is enforced at model service, public API, and WebSocket snapshot boundaries", async () => {
+  const service = await read("../src/sportsbook-next/internal-market-service.js");
+  const app = await read("../src/app.js");
+  const websocket = await read("../src/sportsbook-next/ws-gateway.js");
+  const modelWorker = await read("../src/sportsbook-next/internal-model-worker.js");
+
+  assert.match(service, /SPORTSBOOK_MARKET_PUBLICATION_ENABLED/);
+  assert.match(service, /evaluateMarketPublicationGate/);
+  assert.match(service, /publicOnly = false/);
+  assert.match(service, /row\.market_odds_origin !== "MODEL" \|\| modelPublicationEvidenceValidated/);
+  assert.match(service, /reasons\.push\("MARKET_PUBLICATION_DISABLED"\)/);
+  assert.match(app, /readInternalSportsbookSnapshot\(\{publicOnly:true\}\)/);
+  assert.match(websocket, /readInternalSportsbookSnapshot\(\{publicOnly:true\}\)/);
+  assert.match(modelWorker, /SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true"/);
+});
