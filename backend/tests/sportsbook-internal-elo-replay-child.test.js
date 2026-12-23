@@ -95,6 +95,6 @@ test("staging replay identity accepts only the configured Supabase project", () 
   }), /INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_MISMATCH/);
   assert.throws(() => assertStagingDatabaseIdentity({
     env: {...base, SUPABASE_PROJECT_REF:"otherprojectref000000"},
-    databaseUrl: "postgresql://postgres.vuyoctyyrnctetkpbvyw:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+    databaseUrl: poolerUrl.toString()
   }), /INTERNAL_ELO_REPLAY_STAGING_CONFIRMATION_REQUIRED/);
 });
