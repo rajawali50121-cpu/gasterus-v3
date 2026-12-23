@@ -222,6 +222,7 @@ async function runCycle(config,client,{now=Date.now()}={}){
     const finalCursors={};
     for(const date of candidates)finalCursors[date]=Number(await redis.get(PAGE_CURSOR_PREFIX+date)||0);
     const partialDates=listPartialSoccerFixtureDates(candidates,finalCursors);
+    const quota=await getSoccerV4QuotaUsage(redis,config,now);
     const status={
       healthy:true,
       complete:partialDates.length===0,
