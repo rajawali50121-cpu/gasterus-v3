@@ -814,7 +814,13 @@ test("Soccer ingestion flag requires the exact string true", () => {
   for (const value of [undefined, "", "false", "TRUE", "True", "1"]) {
     assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: value }).enabled, false);
   }
-  assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: "true" }).enabled, true);
+  assert.equal(loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED: "true",
+    SPORTRADAR_SOCCER_API_KEY: "test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
+    SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
+  }).enabled, true);
 });
 
 
