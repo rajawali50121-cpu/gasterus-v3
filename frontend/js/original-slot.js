@@ -3,7 +3,7 @@ import { api } from './api.js';
 const symbols = Object.freeze({
   A: '🐉', B: '🐅', C: '🏯', D: '💎', E: '🪷', F: '🪙', W: '⭐', S: '🎴'
 });
-const state = { freeSpins: 0, busy: false };
+const state = { freeSpins: 0, freeSpinBetCredits: null, busy: false };
 const el = id => document.getElementById(id);
 
 function renderGrid(grid) {
@@ -28,13 +28,16 @@ function setBusy(busy) {
   const spin = el('slot-spin');
   const free = el('slot-free-spin');
   if (machine) machine.classList.toggle('is-spinning', busy);
-  if (spin) spin.disabled = busy;
+  if (spin) spin.disabled = busy || state.freeSpins > 0;
+  const bet = el('slot-bet');
+  if (bet) bet.disabled = busy || state.freeSpins > 0;
   if (free) free.disabled = busy || state.freeSpins < 1;
 }
 
 async function spin(freeSpin = false) {
-  if (state.busy || (freeSpin && state.freeSpins < 1)) return;
-  const betCredits = Number(el('slot-bet')?.value || 100);
+  if (state.busy || (freeSpin && state.freeSpins < 1) || (!freeSpin && state.freeSpins > 0)) return;
+  const selectedBet = Number(el('slot-bet')?.value || 100);
+  const betCredits = freeSpin ? state.freeSpinBetCredits : selectedBet;
   setBusy(true);
   el('slot-result').textContent = freeSpin ? 'Free spin berjalan…' : 'Gulungan sedang berputar…';
   try {
@@ -47,7 +50,11 @@ async function spin(freeSpin = false) {
       throw new Error('Respons game tidak valid.');
     }
     renderGrid(result.grid);
-    if (freeSpin) state.freeSpins = Math.max(0, state.freeSpins - 1);
+    if (freeSpin) {
+      state.freeSpins = Math.max(0, state.freeSpins - 1);
+      if (state.freeSpins === 0) state.freeSpinBetCredits = null;
+    }
+    if (!freeSpin && Number(result.freeSpinsAwarded || 0) > 0) state.freeSpinBetCredits = betCredits;
     state.freeSpins += Number(result.freeSpinsAwarded || 0);
     el('slot-win').textContent = Number(result.winCredits || 0).toLocaleString('id-ID');
     el('slot-scatter').textContent = String(result.scatterCount || 0);
