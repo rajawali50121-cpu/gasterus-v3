@@ -112,3 +112,28 @@ test('Crash browser sends stake and cashout target but does not determine the cr
   assert.ok(browser.includes('betCredits, cashoutX100'));
   assert.ok(!browser.includes('Math.random'));
 });
+
+test('Baccarat route is authenticated, CSRF-protected, rate-limited and demo-flag gated', () => {
+  const app = read('backend/src/app.js');
+  const routeStart = app.indexOf("casino-original-baccarat-round");
+  assert.ok(routeStart >= 0, 'original Baccarat route is not registered');
+  const route = app.slice(routeStart - 320, routeStart + 500);
+  assert.ok(route.includes('memberSession(req)'));
+  assert.ok(route.includes('requireCsrf(req,s)'));
+  assert.ok(route.includes("rateLimit(req,'casino-original-baccarat-round',20,60)"));
+  assert.ok(route.includes('assert(config.originalCasinoEnabled,503'));
+});
+
+test('Baccarat engine uses cryptographic randomness and has no wallet dependency', () => {
+  const engine = read('backend/src/casino/original-baccarat-engine.js');
+  const imports = engine.split('\n').filter(line => line.startsWith('import ')).join('\n');
+  assert.ok(imports.includes("from 'node:crypto'"));
+  assert.doesNotMatch(imports, /postTransfer|memberAccount|ledger|casino-wallet|Betnex/i);
+});
+
+test('Baccarat browser sends only stake and bet side, never a card deck', () => {
+  const browser = read('frontend/js/original-baccarat.js');
+  assert.ok(browser.includes("api.post('/api/member/casino/original/baccarat/round'"));
+  assert.ok(browser.includes('betCredits, betSide'));
+  assert.ok(!browser.includes('Math.random'));
+});
