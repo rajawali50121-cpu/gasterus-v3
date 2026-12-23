@@ -133,6 +133,6 @@ export function createOriginalSlotSpin({
     lineWinCredits,
     winCredits,
     netCredits: winCredits - (freeSpin ? 0 : betCredits),
-    freeSpinsAwarded: ORIGINAL_SLOT_CONFIG.freeSpinsByScatters[scatterCount] || 0
+    freeSpinsAwarded: freeSpin ? 0 : (ORIGINAL_SLOT_CONFIG.freeSpinsByScatters[Math.min(scatterCount, 5)] || 0)
   });
 }
