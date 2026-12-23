@@ -36,6 +36,17 @@ function approvedSeasonIds(raw) {
   return values;
 }
 
+export function isHistoricalImportStatusComplete(status) {
+  return status?.complete === true &&
+    Number.isSafeInteger(status.seasonsRequested) && status.seasonsRequested > 0 &&
+    status.seasonsCompleted === status.seasonsRequested &&
+    Number.isSafeInteger(status.eventsReceived) && status.eventsReceived > 0 &&
+    Number.isSafeInteger(status.verifiedResults) && status.verifiedResults > 0 &&
+    Number.isSafeInteger(status.calls) && status.calls >= 0 &&
+    Number.isSafeInteger(status.maxCalls) && status.maxCalls <= 50 &&
+    Number.isSafeInteger(status.minimumRemaining) && status.minimumRemaining >= 200;
+}
+
 function historicalEventParts(item, providerGeneratedAt) {
   const event = item?.sport_event;
   const status = item?.sport_event_status || {};
@@ -185,8 +196,31 @@ async function main() {
   );
 
   await connectRedis();
+  const reportPreviousAttempt = async () => {
+    let status = null;
+    const rawStatus = await redis.get(IMPORT_STATUS_KEY);
+    try { status = rawStatus ? JSON.parse(rawStatus) : null; } catch { status = null; }
+    const details = {
+      statusAvailable: Boolean(status),
+      complete: status?.complete === true,
+      seasonsCompleted: status?.seasonsCompleted ?? null,
+      seasonsRequested: status?.seasonsRequested ?? null,
+      eventsReceived: status?.eventsReceived ?? null,
+      verifiedResults: status?.verifiedResults ?? null,
+      calls: status?.calls ?? null,
+      maxCalls: status?.maxCalls ?? null,
+      minimumRemaining: status?.minimumRemaining ?? null
+    };
+    if (isHistoricalImportStatusComplete(status)) {
+      logger.info("Soccer v4 historical import previously completed; duplicate run skipped", details);
+      return true;
+    }
+    logger.error("Soccer v4 historical import has a prior incomplete or unverifiable attempt; worker startup held fail-closed", details);
+    process.exitCode = 2;
+    return false;
+  };
   if (await redis.get(IMPORT_ATTEMPT_KEY)) {
-    logger.info("Soccer v4 historical import already attempted; skipping duplicate run");
+    await reportPreviousAttempt();
     return;
   }
   const lockToken = randomUUID();
@@ -198,7 +232,7 @@ async function main() {
       NX: true, EX: 30 * 24 * 60 * 60
     });
     if (!claimed) {
-      logger.info("Soccer v4 historical import already attempted; skipping duplicate run");
+      await reportPreviousAttempt();
       return;
     }
     const client = new SoccerV4Client(config, {
