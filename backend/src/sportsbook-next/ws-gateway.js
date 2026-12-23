@@ -129,7 +129,7 @@ async function readLiveEventsBestEffort() {
 
 async function createSnapshotMessage({ broadcast = true } = {}) {
   const [snapshot, baseReadiness, liveEvents] = await Promise.all([
-    readInternalSportsbookSnapshot(),
+    readInternalSportsbookSnapshot({publicOnly:true}),
     getInternalSportsbookReadiness({ redis }),
     readLiveEventsBestEffort()
   ]);
