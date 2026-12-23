@@ -5,9 +5,27 @@ import { fileURLToPath } from "node:url";
 import {
   evaluateSoccerMarketLeg, calculateTicketPayout
 } from "../src/sportsbook-next/settlement-rules.js";
-import { normalizeRiskReserveBalance } from "../src/sportsbook-next/internal-market-service.js";
+import {
+  normalizeRiskReserveBalance, isCurrentInternalMarketForMovementGuard
+} from "../src/sportsbook-next/internal-market-service.js";
 
 const read = async relative => readFile(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+
+test("odds movement guard only applies to an active, unexpired market", () => {
+  const now = Date.parse("2026-12-23T12:00:00.000Z");
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"ACTIVE",odds_expires_at:new Date(now+120_000).toISOString()
+  },now),true);
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"SUSPENDED",odds_expires_at:new Date(now+120_000).toISOString()
+  },now),false);
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"ACTIVE",odds_expires_at:new Date(now-1).toISOString()
+  },now),false);
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"ACTIVE",odds_expires_at:"invalid"
+  },now),false);
+});
 
 test("risk reserve balance is read exactly and rejected when outside the safe integer contract", () => {
   assert.equal(normalizeRiskReserveBalance("150000000"), 150000000);
