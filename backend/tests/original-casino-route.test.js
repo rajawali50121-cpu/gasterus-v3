@@ -137,3 +137,28 @@ test('Baccarat browser sends only stake and bet side, never a card deck', () => 
   assert.ok(browser.includes('betCredits, betSide'));
   assert.ok(!browser.includes('Math.random'));
 });
+
+test('Roulette route is authenticated, CSRF-protected, rate-limited and demo-flag gated', () => {
+  const app = read('backend/src/app.js');
+  const routeStart = app.indexOf("casino-original-roulette-spin");
+  assert.ok(routeStart >= 0, 'original Roulette route is not registered');
+  const route = app.slice(routeStart - 320, routeStart + 500);
+  assert.ok(route.includes('memberSession(req)'));
+  assert.ok(route.includes('requireCsrf(req,s)'));
+  assert.ok(route.includes("rateLimit(req,'casino-original-roulette-spin',20,60)"));
+  assert.ok(route.includes('assert(config.originalCasinoEnabled,503'));
+});
+
+test('Roulette engine uses cryptographic randomness and has no wallet dependency', () => {
+  const engine = read('backend/src/casino/original-roulette-engine.js');
+  const imports = engine.split('\n').filter(line => line.startsWith('import ')).join('\n');
+  assert.ok(imports.includes("from 'node:crypto'"));
+  assert.doesNotMatch(imports, /postTransfer|memberAccount|ledger|casino-wallet|Betnex/i);
+});
+
+test('Roulette browser submits bet choices but does not select the winning number', () => {
+  const browser = read('frontend/js/original-roulette.js');
+  assert.ok(browser.includes("api.post('/api/member/casino/original/roulette/spin'"));
+  assert.ok(browser.includes('betCredits, betType, selection'));
+  assert.ok(!browser.includes('Math.random'));
+});
