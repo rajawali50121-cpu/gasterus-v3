@@ -25,6 +25,8 @@ const enabledEnv = {
   SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
   SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
+  SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE: "0",
+  SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE: "0",
 };
 
 const payload = {
@@ -72,6 +74,8 @@ test("Regular v1 Trial config isolates its feed quota and preserves safety headr
   assert.equal(config.providerQuotaPer30Days,1000);
   assert.equal(config.internalMaxCallsPer30Days,800);
   assert.equal(config.providerRemainingAtBaseline,1000);
+  assert.equal(config.initialManagedCallsUsed30Days,0);
+  assert.equal(config.initialWorkerCallsUsed30Days,0);
   assert.equal(config.managedBudgetPer30Days,800);
   assert.equal(config.workerCallsLimitPer30Days,480);
   assert.equal(config.headroomCallsPer30Days,320);
@@ -451,20 +455,21 @@ test("Regular v1 quota reservations use isolated provider and worker keys with s
   );
   assert.deepEqual(args.keys,[__regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,__regularV1Quota.WORKER_KEY]);
   assert.deepEqual(args.arguments.slice(3,6),["1000","800","480"]);
+  assert.deepEqual(args.arguments.slice(7,9),["0","0"]);
 });
 
 test("Regular v1 quota reports provider usage separately from its 800-call internal managed budget", async () => {
-  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"200" });
+  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"200", SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"10", SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE:"5" });
   const redis={eval:async(script,values)=>{
     assert.equal(script,__regularV1Quota.USAGE_SCRIPT);
     assert.equal(values.keys[0],__regularV1Quota.ALL_KEY);
-    return [220,20,15];
+    return [220,30,20];
   }};
   const usage=await getRegularV1QuotaUsage(redis,config,Date.parse("2026-12-11T00:00:00Z"));
   assert.deepEqual(usage,{
     used:220,remaining:780,limit:1000,
-    managedUsed:20,managedRemaining:780,managedLimit:800,
-    workerUsed:15,workerRemaining:465,workerLimit:480
+    managedUsed:30,managedRemaining:770,managedLimit:800,
+    workerUsed:20,workerRemaining:460,workerLimit:480
   });
 });
 
@@ -676,7 +681,9 @@ test("Regular v1 quota baseline is retained until its original rolling 30-day wi
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
   assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
   assert.match(__regularV1Quota.RESERVE_SCRIPT,/local providerUsed = tonumber\(baselineCount\) \+ redis.call\('ZCARD', KEYS\[1\]\)/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local managedUsed = redis.call\('ZCARD', KEYS\[1\]\)/);
+  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local managedUsed = tonumber\(managedBaseline\) \+ redis.call\('ZCARD', KEYS\[1\]\)/);
+  assert.match(__regularV1Quota.RESERVE_SCRIPT,/managed_count/);
+  assert.match(__regularV1Quota.RESERVE_SCRIPT,/worker_count/);
 });
 
 
@@ -691,7 +698,7 @@ test("HT mapping migration adds provider product identity without destructive ti
 
 
 test("Regular v1 usage script initializes and rolls the baseline like the reservation script", () => {
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\], 'captured_at', now/);
+  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\], 'managed_count', ARGV\[4\], 'worker_count', ARGV\[5\], 'captured_at', now/);
   assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', 0, 'captured_at', now/);
   assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
 });
