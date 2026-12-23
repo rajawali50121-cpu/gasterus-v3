@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071525">
+  <title>GASTERUS Fortune — Slot Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css">
+  <link rel="stylesheet" href="/css/original-slot.css">
+</head>
+<body class="original-slot-page">
+  <main class="slot-shell">
+    <header class="slot-header">
+      <a href="/casino.html" class="slot-back" aria-label="Kembali ke casino">← Casino</a>
+      <div class="slot-brand">GASTERUS <span>FORTUNE</span></div>
+      <span class="slot-mode">DEMO ONLY</span>
+    </header>
+    <section class="slot-hero">
+      <p class="slot-eyebrow">ORIGINAL GASTERUS GAME</p>
+      <h1>Fortune of the Archipelago</h1>
+      <p>Putar lima gulungan, temukan simbol Wild dan Scatter, dan kumpulkan putaran gratis.</p>
+    </section>
+    <section class="slot-machine" aria-label="Mesin slot GASTERUS Fortune">
+      <div class="slot-reel-frame">
+        <div class="slot-reels" id="slot-reels" aria-live="polite">
+          <div class="slot-reel"><span>🐉</span><span>🪷</span><span>🪙</span></div>
+          <div class="slot-reel"><span>🐅</span><span>💎</span><span>🏯</span></div>
+          <div class="slot-reel"><span>🪙</span><span>⭐</span><span>🐉</span></div>
+          <div class="slot-reel"><span>🏯</span><span>🪷</span><span>🎴</span></div>
+          <div class="slot-reel"><span>💎</span><span>🐅</span><span>🪙</span></div>
+        </div>
+      </div>
+      <div class="slot-payline-label">20 PAYLINES · 5 REELS · 3 ROWS</div>
+      <div class="slot-controls">
+        <label class="slot-bet-control">Taruhan demo
+          <select id="slot-bet">
+            <option value="20">20 kredit</option>
+            <option value="40">40 kredit</option>
+            <option value="100" selected>100 kredit</option>
+            <option value="200">200 kredit</option>
+            <option value="500">500 kredit</option>
+            <option value="1000">1.000 kredit</option>
+          </select>
+        </label>
+        <button id="slot-spin" class="slot-spin-button" type="button">SPIN</button>
+        <button id="slot-free-spin" class="slot-free-button" type="button" disabled>FREE SPIN <span id="slot-free-count">0</span></button>
+      </div>
+      <div class="slot-result" id="slot-result" role="status" aria-live="polite">Siap bermain dalam mode demo.</div>
+    </section>
+    <section class="slot-info">
+      <div><strong id="slot-win">0</strong><span>Kredit menang terakhir</span></div>
+      <div><strong id="slot-scatter">0</strong><span>Scatter terakhir</span></div>
+      <div><strong>DEMO</strong><span>Tidak memakai saldo member</span></div>
+    </section>
+    <p class="slot-disclaimer">Permainan ini adalah demonstrasi orisinal. Kredit demo tidak memiliki nilai uang, tidak dapat ditarik, dan tidak memengaruhi wallet atau ledger GASTERUS.</p>
+    <footer class="slot-footer"><a href="/casino.html">Kembali ke Lobby Casino</a> · <a href="/responsible-play.html">Responsible Play</a></footer>
+  </main>
+  <script type="module" src="/js/original-slot.js"></script>
+</body>
+</html>
