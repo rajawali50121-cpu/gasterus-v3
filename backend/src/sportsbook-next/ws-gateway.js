@@ -10,6 +10,7 @@ import {
   combineInternalSportsbookReadiness
 } from "./internal-market-service.js";
 import { SPORTSBOOK_WS_CHANNEL, publishSportsbookEvent } from "./odds-publisher.js";
+import { readInternalSportsbookLiveSnapshot } from "./live-snapshot-service.js";
 
 const WS_PATH = "/ws/sportsbook";
 const HEARTBEAT_MS = 25_000;
@@ -31,7 +32,32 @@ function allowedOrigin(origin) {
   return allowed.has(origin);
 }
 
-function publicSnapshot(snapshot, readiness) {
+function publicLiveEvents(events = []) {
+  return events.map(event => ({
+    id: event.id,
+    competition: event.competition,
+    home: event.home,
+    away: event.away,
+    scheduled: event.scheduled,
+    status: event.status,
+    liveScore: event.liveScore && Number.isFinite(event.liveScore.home) && Number.isFinite(event.liveScore.away)
+      ? { home: event.liveScore.home, away: event.liveScore.away }
+      : null,
+    clock: event.clock,
+    sourceUpdatedAt: event.sourceUpdatedAt,
+    sourceAgeSeconds: event.sourceAgeSeconds,
+    stale: event.stale === true,
+    betstopActive: event.betstopActive === true,
+    timeline: Array.isArray(event.timeline) ? event.timeline.slice(0, 8).map(item => ({
+      eventType: item.eventType,
+      period: item.period,
+      occurredAt: item.occurredAt,
+      description: item.description
+    })) : []
+  }));
+}
+
+function publicSnapshot(snapshot, readiness, liveEvents = []) {
   const events = snapshot.events.map(event => ({
     id: event.id,
     sportId: event.sportId,
@@ -81,6 +107,7 @@ function publicSnapshot(snapshot, readiness) {
     complete: snapshot.complete,
     quotaLimited: snapshot.quotaLimited,
     events,
+    liveEvents: publicLiveEvents(liveEvents),
     counts: snapshot.counts,
     betAcceptanceEnabled: readiness.enabled === true,
     betAcceptanceReasons: readiness.reasons,
@@ -89,12 +116,13 @@ function publicSnapshot(snapshot, readiness) {
 }
 
 async function createSnapshotMessage() {
-  const [snapshot, baseReadiness] = await Promise.all([
+  const [snapshot, baseReadiness, liveSnapshot] = await Promise.all([
     readInternalSportsbookSnapshot(),
-    getInternalSportsbookReadiness({ redis })
+    getInternalSportsbookReadiness({ redis }),
+    readInternalSportsbookLiveSnapshot()
   ]);
   const readiness = combineInternalSportsbookReadiness(baseReadiness, snapshot);
-  const message = await publishSportsbookEvent("SNAPSHOT", publicSnapshot(snapshot, readiness));
+  const message = await publishSportsbookEvent("SNAPSHOT", publicSnapshot(snapshot, readiness, liveSnapshot.events));
   if (!message) throw new Error("Unable to publish synchronized sportsbook snapshot");
   return message;
 }
@@ -117,9 +145,12 @@ export async function attachSportsbookWebSocket(server) {
       if (!message || !MESSAGE_TYPES.has(message.type) || !Number.isSafeInteger(message.seq) ||
         message.seq <= lastBroadcastSeq) return;
       if (message.type === "SNAPSHOT" && message.data && Array.isArray(message.data.events)) {
-        const baseReadiness = await getInternalSportsbookReadiness({ redis });
+        const [baseReadiness, liveSnapshot] = await Promise.all([
+          getInternalSportsbookReadiness({ redis }),
+          readInternalSportsbookLiveSnapshot()
+        ]);
         const readiness = combineInternalSportsbookReadiness(baseReadiness, message.data);
-        message = { ...message, data: publicSnapshot(message.data, readiness) };
+        message = { ...message, data: publicSnapshot(message.data, readiness, liveSnapshot.events) };
       }
       lastBroadcastSeq = message.seq;
       for (const client of wss.clients) send(client, message);
@@ -188,7 +219,16 @@ export async function attachSportsbookWebSocket(server) {
       for (const client of wss.clients) client.close(1011, "Realtime subscriber unavailable");
       return;
     }
-    const ping = await publishSportsbookEvent("PING", null);
+    let liveEvents = [];
+    if (wss.clients.size) {
+      try {
+        const liveSnapshot = await readInternalSportsbookLiveSnapshot();
+        liveEvents = publicLiveEvents(liveSnapshot.events);
+      } catch (error) {
+        logger.warn("Sportsbook live scoreboard snapshot failed", { error: error.message });
+      }
+    }
+    const ping = await publishSportsbookEvent("PING", { liveEvents });
     if (!ping) {
       for (const client of wss.clients) client.close(1011, "Realtime publisher unavailable");
       return;
