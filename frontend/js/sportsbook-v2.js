@@ -1109,9 +1109,9 @@ document.querySelector("#nav-history")?.addEventListener("click",()=>{
 });
 document.querySelector("#match-detail-close")?.addEventListener("click",()=>detailDialog?.close());
 detailDialog?.addEventListener("click",event=>{if(event.target===detailDialog)detailDialog.close();});
+periodFilterSelect?.addEventListener("change",()=>{renderEventList();updateTabCounts();});
 periodFilterSelect?.addEventListener("change",()=>{
   document.querySelectorAll("[data-period-filter]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.periodFilter===periodFilterSelect.value)));
-  renderEventList();updateTabCounts();
 });
 document.querySelectorAll("[data-period-filter]").forEach(button=>button.addEventListener("click",()=>{
   if(periodFilterSelect)periodFilterSelect.value=button.dataset.periodFilter;
