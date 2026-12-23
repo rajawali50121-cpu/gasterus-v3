@@ -102,11 +102,22 @@ export async function attachSportsbookWebSocket(server) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const subscriber = redis.duplicate();
   await subscriber.connect();
+  let publishQueue = Promise.resolve();
+  let lastBroadcastSeq = 0;
   await subscriber.subscribe(SPORTSBOOK_WS_CHANNEL, raw => {
-    let message;
-    try { message = JSON.parse(raw); } catch { return; }
-    if (!message || !MESSAGE_TYPES.has(message.type) || !Number.isSafeInteger(message.seq)) return;
-    for (const client of wss.clients) send(client, message);
+    publishQueue = publishQueue.then(async () => {
+      let message;
+      try { message = JSON.parse(raw); } catch { return; }
+      if (!message || !MESSAGE_TYPES.has(message.type) || !Number.isSafeInteger(message.seq) ||
+        message.seq <= lastBroadcastSeq) return;
+      if (message.type === "SNAPSHOT" && message.data && Array.isArray(message.data.events)) {
+        const baseReadiness = await getInternalSportsbookReadiness({ redis });
+        const readiness = combineInternalSportsbookReadiness(baseReadiness, message.data);
+        message = { ...message, data: publicSnapshot(message.data, readiness) };
+      }
+      lastBroadcastSeq = message.seq;
+      for (const client of wss.clients) send(client, message);
+    }).catch(error => logger.error("Sportsbook WebSocket subscriber failed", { error: error.message }));
   });
 
   const upgradeHandler = async (request, socket, head) => {
