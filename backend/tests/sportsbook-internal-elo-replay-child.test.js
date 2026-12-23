@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { runInternalEloReplayChild } from "../src/sportsbook-next/worker-supervisor.js";
+import { assertStagingDatabaseIdentity } from "../src/sportsbook-next/replay-internal-elo.js";
 
 test("chronological Elo replay remains disabled by default", async () => {
   let spawned = false;
@@ -58,4 +59,30 @@ test("failed chronological Elo replay holds worker startup", async () => {
     }
   });
   await assert.rejects(promise, /INTERNAL_ELO_REPLAY_CHILD_FAILED/);
+});
+
+
+test("staging replay identity accepts only the configured Supabase project", () => {
+  const base = {
+    DATABASE_PROVIDER: "supabase",
+    SPORTSBOOK_INTERNAL_ELO_REPLAY_CONFIRM_STAGING: "true",
+    SPORTSBOOK_INTERNAL_ELO_REPLAY_TARGET: "staging",
+    SUPABASE_PROJECT_REF: "vuyoctyyrnctetkpbvyw"
+  };
+  assert.equal(assertStagingDatabaseIdentity({
+    env: base,
+    databaseUrl: "postgresql://postgres.vuyoctyyrnctetkpbvyw:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+  }).projectRefMatch, true);
+  assert.equal(assertStagingDatabaseIdentity({
+    env: base,
+    databaseUrl: "postgresql://postgres:secret@db.vuyoctyyrnctetkpbvyw.supabase.co:5432/postgres"
+  }).projectRefMatch, true);
+  assert.throws(() => assertStagingDatabaseIdentity({
+    env: base,
+    databaseUrl: "postgresql://postgres.otherprojectref000000:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+  }), /INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_MISMATCH/);
+  assert.throws(() => assertStagingDatabaseIdentity({
+    env: {...base, SUPABASE_PROJECT_REF:"otherprojectref000000"},
+    databaseUrl: "postgresql://postgres.vuyoctyyrnctetkpbvyw:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+  }), /INTERNAL_ELO_REPLAY_STAGING_CONFIRMATION_REQUIRED/);
 });
