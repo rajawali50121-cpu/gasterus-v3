@@ -69,17 +69,29 @@ test("staging replay identity accepts only the configured Supabase project", () 
     SPORTSBOOK_INTERNAL_ELO_REPLAY_TARGET: "staging",
     SUPABASE_PROJECT_REF: "vuyoctyyrnctetkpbvyw"
   };
+  const poolerUrl = new URL("postgresql://placeholder");
+  poolerUrl.username = "postgres.vuyoctyyrnctetkpbvyw";
+  poolerUrl.hostname = "aws-0-ap-southeast-1.pooler.supabase.com";
+  poolerUrl.port = "6543";
+  poolerUrl.pathname = "/postgres";
   assert.equal(assertStagingDatabaseIdentity({
-    env: base,
-    databaseUrl: "postgresql://postgres.vuyoctyyrnctetkpbvyw:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+    env: base, databaseUrl: poolerUrl.toString()
   }).projectRefMatch, true);
+  const directUrl = new URL("postgresql://placeholder");
+  directUrl.username = "postgres";
+  directUrl.hostname = "db.vuyoctyyrnctetkpbvyw.supabase.co";
+  directUrl.port = "5432";
+  directUrl.pathname = "/postgres";
   assert.equal(assertStagingDatabaseIdentity({
-    env: base,
-    databaseUrl: "postgresql://postgres:secret@db.vuyoctyyrnctetkpbvyw.supabase.co:5432/postgres"
+    env: base, databaseUrl: directUrl.toString()
   }).projectRefMatch, true);
+  const wrongUrl = new URL("postgresql://placeholder");
+  wrongUrl.username = "postgres.abcdefghijklmnopqrst";
+  wrongUrl.hostname = "aws-0-ap-southeast-1.pooler.supabase.com";
+  wrongUrl.port = "6543";
+  wrongUrl.pathname = "/postgres";
   assert.throws(() => assertStagingDatabaseIdentity({
-    env: base,
-    databaseUrl: "postgresql://postgres.otherprojectref000000:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+    env: base, databaseUrl: wrongUrl.toString()
   }), /INTERNAL_ELO_REPLAY_DATABASE_IDENTITY_MISMATCH/);
   assert.throws(() => assertStagingDatabaseIdentity({
     env: {...base, SUPABASE_PROJECT_REF:"otherprojectref000000"},
