@@ -21,7 +21,7 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - Free spins: 3/4/5 or more scatters award 8/12/20 demo free spins respectively.
 - Paytable arithmetic uses tenths and integer demo credits; no floating-point money arithmetic.
 
-The current paytable was tuned using an exploratory 300,000-spin Monte Carlo run outside the production runtime. That run observed approximately 96.7% return for the sampled implementation. This is not an exact mathematical RTP proof, a regulatory certification, or a guarantee of future outcomes. A reproducible, independently reviewed simulation and paytable sign-off are required before any real-money consideration.
+The paytable is preliminary. No total RTP claim is approved or verified. A reproducible simulation must include free-spin awards and their payout chains, then undergo independent review and paytable sign-off before any real-money consideration.
 
 ## Remaining game families
 
