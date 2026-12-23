@@ -92,8 +92,11 @@ jobs:
           node --check deploy/predeploy.js
           node --check deploy/launcher.js
           node --check scripts/reset-admin-password.mjs
+          node --check backend/scripts/simulate-original-slot.js
       - name: Run full repository test suite
         run: npm test
+      - name: Run seeded GASTERUS Fortune math simulation
+        run: node backend/scripts/simulate-original-slot.js 50000 20261223
       - name: Run isolated settlement worker shutdown and recovery integration
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
