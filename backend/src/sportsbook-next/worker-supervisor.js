@@ -15,6 +15,27 @@ const defaultSpecs = [
     enabled: String(process.env.SPORTSBOOK_INTERNAL_MODEL_ENABLED || process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" }
 ];
 
+export async function runHistoricalImportChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_HISTORICAL_IMPORT_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const child = spawnProcess(process.execPath, ["backend/src/sportsbook-next/historical-importer.js"], {
+    stdio: "inherit", env
+  });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, complete: true };
+  if (result.code === 2) {
+    log.warn("Soccer v4 historical import reached its one-shot call cap; sportsbook remains fail-closed");
+    return { ran: true, complete: false };
+  }
+  throw new Error("SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED");
+}
+
 export function createWorkerSupervisor({
   spawnProcess = nodeSpawn,
   log = defaultLogger,
@@ -166,6 +187,16 @@ if (isMainModule) {
         defaultLogger.warn("Sportsbook worker runtime diagnostic unavailable");
       }
       await closeDatabase().catch(() => {});
+    }
+    try {
+      const importResult = await runHistoricalImportChild();
+      if (importResult.ran) defaultLogger.info("One-shot Soccer v4 historical import child completed", importResult);
+    } catch (error) {
+      defaultLogger.error("One-shot Soccer v4 historical import failed; worker startup held fail-closed", {
+        code: error?.code || "SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED"
+      });
+      process.exitCode = 1;
+      return;
     }
     supervisor.start();
   };
