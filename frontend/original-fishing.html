@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071525">
+  <title>GASTERUS Fishing — Arcade Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css?v=20261014-svg-ui-r1">
+  <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
+  <link rel="stylesheet" href="/css/original-slot.css?v=20261223-original-slot-r1">
+  <link rel="stylesheet" href="/css/original-fishing.css?v=20261223-fishing-r1">
+</head>
+<body class="original-slot-page">
+  <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
+  <main class="slot-shell">
+    <header class="slot-header">
+      <a href="/casino.html" class="slot-back" aria-label="Kembali ke casino">← Casino</a>
+      <div class="slot-brand">GASTERUS <span>FISHING</span></div>
+      <span class="slot-mode">DEMO ONLY</span>
+    </header>
+    <section class="slot-hero">
+      <p class="slot-eyebrow">ORIGINAL GASTERUS ARCADE</p>
+      <h1>Reef Hunter</h1>
+      <p>Lepaskan tembakan dan tangkap ikan karang, mutiara, naga, atau ikan emas. Hasil ditentukan server.</p>
+    </section>
+    <section class="fishing-machine">
+      <div class="fishing-aquarium" aria-label="Akuarium permainan demo">
+        <span class="fishing-bubble bubble-one"></span>
+        <span class="fishing-bubble bubble-two"></span>
+        <span class="fishing-bubble bubble-three"></span>
+        <div class="fishing-lane"><span>🐠</span><span>🐟</span><span>🐡</span></div>
+        <div class="fishing-lane reverse"><span>🪼</span><span>🐠</span><span>🐟</span></div>
+        <div class="fishing-lane"><span>🐟</span><span>🐡</span><span>🐠</span></div>
+        <div class="fishing-net" id="fishing-net">🎯</div>
+      </div>
+      <div class="fishing-controls">
+        <label class="slot-bet-control">Amunisi demo
+          <select id="fishing-bet">
+            <option value="20">20 kredit</option>
+            <option value="40">40 kredit</option>
+            <option value="100" selected>100 kredit</option>
+            <option value="200">200 kredit</option>
+            <option value="500">500 kredit</option>
+            <option value="1000">1.000 kredit</option>
+          </select>
+        </label>
+        <button id="fishing-shoot" class="slot-spin-button" type="button" disabled>TEMBAK</button>
+      </div>
+      <div class="fishing-result" id="fishing-result" role="status" aria-live="polite">Memeriksa ketersediaan game demo…</div>
+    </section>
+    <section class="slot-info">
+      <div><strong id="fishing-fish">—</strong><span>Ikan terakhir</span></div>
+      <div><strong id="fishing-win">0</strong><span>Kredit payout</span></div>
+      <div><strong id="fishing-multiplier">—</strong><span>Pengali saat tertangkap</span></div>
+    </section>
+    <p class="slot-disclaimer">Demo Fishing orisinal. Kredit demo tidak memiliki nilai uang, tidak dapat ditarik, dan tidak memengaruhi wallet atau ledger GASTERUS.</p>
+    <footer class="slot-footer"><a href="/casino.html">Kembali ke Lobby Casino</a> · <a href="/rules.html">Aturan Bermain</a></footer>
+  </main>
+  <script type="module" src="/js/original-fishing.js?v=20261223-fishing-r1"></script>
+</body>
+</html>
