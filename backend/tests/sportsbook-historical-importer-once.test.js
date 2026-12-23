@@ -14,7 +14,7 @@ test("historical importer remains disabled by default", async () => {
   assert.equal(spawned, false);
 });
 
-test("one-shot importer accepts the bounded 50-call completion state without restarting workers", async () => {
+test("one-shot importer holds worker startup when the 50-call cap leaves seasons incomplete", async () => {
   const child = new EventEmitter();
   const calls = [];
   const promise = runHistoricalImportChild({
@@ -24,13 +24,12 @@ test("one-shot importer accepts the bounded 50-call completion state without res
       queueMicrotask(() => child.emit("exit", 2, null));
       return child;
     },
-    log: { warn() {} }
+    log: { error() {} }
   });
-  const result = await promise;
+  await assert.rejects(promise, /SOCCER_V4_HISTORICAL_IMPORT_INCOMPLETE/);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].args[0], "backend/src/sportsbook-next/historical-importer.js");
   assert.equal(calls[0].stdio, "inherit");
-  assert.deepEqual(result, { ran: true, complete: false });
 });
 
 test("unexpected importer child exit holds worker startup", async () => {
