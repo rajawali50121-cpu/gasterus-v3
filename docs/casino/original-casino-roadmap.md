@@ -33,7 +33,7 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 - Free spins: 4 scatters award 1 free spin; 5 or more award 5. Three scatters pay the scatter award but do not grant free spins. Free spins do not retrigger in this demo build.
 - Paytable arithmetic uses tenths and integer demo credits; no floating-point money arithmetic.
 
-The paytable is preliminary. No total RTP claim is approved or verified. Run the deterministic seeded simulator with `node backend/scripts/simulate-original-slot.js 50000 20261223`; it reports base-game and total return including the non-retriggering free-spin awards. Review results across multiple seeds and sample sizes, then require independent paytable sign-off before any real-money consideration.
+The paytable remains preliminary. CI ran three deterministic samples of 500,000 paid spins each, including free-spin payouts: seed 20261223 = 95.2999%, seed 20261224 = 96.3835%, seed 20261225 = 95.5442%; mean = 95.7425%. Reproduce with `node backend/scripts/simulate-original-slot.js 500000 20261223` (and seeds 20261224/20261225). This is empirical simulation using a deterministic test PRNG, not exact RTP proof, regulatory certification, or approval for real-money operation. Independent paytable sign-off remains required.
 
 ## Third game: Reef Hunter Fishing
 
