@@ -30,8 +30,10 @@ export async function runHistoricalImportChild({
   });
   if (result.code === 0) return { ran: true, complete: true };
   if (result.code === 2) {
-    log.warn("Soccer v4 historical import reached its one-shot call cap; sportsbook remains fail-closed");
-    return { ran: true, complete: false };
+    const error = new Error("SOCCER_V4_HISTORICAL_IMPORT_INCOMPLETE");
+    error.code = error.message;
+    log.error("Soccer v4 historical import incomplete; worker startup held fail-closed");
+    throw error;
   }
   throw new Error("SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED");
 }
