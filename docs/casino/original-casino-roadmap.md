@@ -1,0 +1,44 @@
+# GASTERUS Original Casino — Delivery Plan
+
+## Safety boundary
+
+The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-row slot with 20 paylines. The first release is strictly demo-only:
+- GASTERUS_ORIGINAL_CASINO_ENABLED defaults to false.
+- The endpoint requires the existing member proxy/session and CSRF protections.
+- The browser sends only the demo stake and free-spin request; it never sends symbols or reel stops.
+- Outcomes use Node.js crypto.randomInt on the server.
+- Demo credits are not IDR, have no cash value, and never touch the member wallet, ledger, provider callbacks, or settlement.
+- The initial demo has no persistent balance or persisted game history. Do not present it as a real-money game.
+
+## First game
+
+- Route: POST /api/member/casino/original/slot/spin
+- UI: /original-slot.html
+- Engine: backend/src/casino/original-slot-engine.js
+- Test: backend/tests/original-slot-engine.test.js
+- Stake range: 20–100,000 demo credits, in steps of 20.
+- Symbols: six regular symbols, Wild, Scatter.
+- Free spins: 3/4/5 or more scatters award 8/12/20 demo free spins respectively.
+- Paytable arithmetic uses tenths and integer demo credits; no floating-point money arithmetic.
+
+The current paytable was tuned using an exploratory 300,000-spin Monte Carlo run outside the production runtime. That run observed approximately 96.7% return for the sampled implementation. This is not an exact mathematical RTP proof, a regulatory certification, or a guarantee of future outcomes. A reproducible, independently reviewed simulation and paytable sign-off are required before any real-money consideration.
+
+## Remaining game families
+
+These are roadmap items, not implemented or verified by this first slice:
+1. Fishing arcade.
+2. Crash.
+3. Other arcade / instant games.
+4. Table games.
+5. Live casino through a licensed provider integration.
+
+Each game family needs its own rules specification, independent simulation/tests, risk limits, audit model, and UX. All real-money game flows must reuse the existing GASTERUS wallet/ledger boundary through a separately reviewed atomic integration. Do not create a second wallet.
+
+## Release gates
+
+1. Static syntax and unit tests pass in CI.
+2. Review RNG, paytable, stake validation, free-spin flow, rate limits, authentication and CSRF.
+3. Enable the feature flag only in isolated staging after approval.
+4. Verify browser UX on mobile and desktop; verify error handling and disabled flag behavior.
+5. Keep real-money disabled until wallet integration, regulatory/legal review, provider/certification requirements, and full end-to-end money tests are proven.
+6. No production deployment or merge is authorized by this document.
