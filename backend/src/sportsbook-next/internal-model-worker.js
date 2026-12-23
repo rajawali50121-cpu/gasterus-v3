@@ -327,7 +327,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     :{expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0};
   if(cleanup.suspendedMarkets>0){
     try{
-      const snapshot=await readInternalSportsbookSnapshot();
+      const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
       const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MODEL_CLEANUP"},{redisClient:redis});
       if(!published)logger.warn("Internal model cleanup snapshot publish unavailable");
     }catch(error){logger.warn("Internal model cleanup snapshot refresh failed",{code:error?.code||"SPORTSBOOK_SNAPSHOT_FAILED"});}
