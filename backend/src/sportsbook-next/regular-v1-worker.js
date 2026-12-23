@@ -460,6 +460,8 @@ async function main() {
     maxPagesPerDate:config.maxPagesPerDate,
     providerQuota30Days:config.providerQuotaPer30Days,
     initialProviderUsage30Days:config.initialCallsUsed30Days,
+    initialManagedUsage30Days:config.initialManagedCallsUsed30Days,
+    initialWorkerUsage30Days:config.initialWorkerCallsUsed30Days,
     internalManagedBudget30Days:config.managedBudgetPer30Days,
     safetyHeadroom:config.headroomCallsPer30Days
   });
