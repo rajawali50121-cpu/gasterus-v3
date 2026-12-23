@@ -12,7 +12,8 @@ The first original game is **GASTERUS Fortune**, a server-resolved 5-reel × 3-r
 
 ## First game
 
-- Route: POST /api/member/casino/original/slot/spin
+- Status route: GET /api/member/casino/original/status (member session; feature flag check).
+- Spin route: POST /api/member/casino/original/slot/spin
 - UI: /original-slot.html
 - Engine: backend/src/casino/original-slot-engine.js
 - Test: backend/tests/original-slot-engine.test.js
