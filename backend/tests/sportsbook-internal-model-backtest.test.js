@@ -7,10 +7,16 @@ function row(index,homeScore,awayScore){
     provider_event_id:`sr:sport_event:${100000+index}`,
     scheduled_at:new Date(Date.UTC(2025,0,1,0,index)).toISOString(),
     event_status:"closed",verified:true,home_score:homeScore,away_score:awayScore,
-    provider_payload:{sport_event:{competitors:[
-      {id:"sr:competitor:1",name:"Home FC",qualifier:"home"},
-      {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
-    ]}}
+    provider_payload:{
+      sport_event:{competitors:[
+        {id:"sr:competitor:1",name:"Home FC",qualifier:"home"},
+        {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
+      ]},
+      sport_event_status:{period_scores:[
+        {type:"regular_period",number:1,home_score:Math.floor(homeScore/2),away_score:Math.floor(awayScore/2)},
+        {type:"regular_period",number:2,home_score:homeScore-Math.floor(homeScore/2),away_score:awayScore-Math.floor(awayScore/2)}
+      ]}
+    }
   };
 }
 
@@ -21,11 +27,17 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
   assert.equal(result.sample.trainingRows,28);
   assert.equal(result.sample.oosRows,12);
   assert.ok(result.sample.oosPredictions>0);
-  assert.ok(Number.isFinite(result.metrics.oneXTwo.brier));
-  assert.ok(Number.isFinite(result.metrics.oneXTwo.logLoss));
+  assert.ok(Number.isFinite(result.metrics.fullTimeOneXTwo.brier));
+  assert.ok(Number.isFinite(result.metrics.fullTimeOneXTwo.logLoss));
   assert.ok(Number.isFinite(result.metrics.overUnder25.brier));
-  assert.ok(Number.isFinite(result.metrics.overUnder25.logLoss));
-  assert.ok(Number.isFinite(result.calibration.oneXTwo.ece));
+  assert.ok(Number.isFinite(result.metrics.fullTimeOverUnder25.logLoss));
+  assert.ok(Number.isFinite(result.metrics.halfTimeCurrent45Percent.brier));
+  assert.ok(Number.isFinite(result.metrics.halfTimeIndependent.logLoss));
+  assert.ok(Number.isFinite(result.calibration.fullTimeOneXTwo.ece));
+  assert.ok(Number.isFinite(result.calibration.halfTimeCurrent45Percent.ece));
+  assert.ok(Number.isFinite(result.calibration.halfTimeIndependent.ece));
+  assert.equal(result.sample.halfTimeScoreRows,40);
+  assert.ok(result.sample.halfTimeIndependentPredictions>0);
 });
 
 test("walk-forward backtest sorts by scheduled time then event id",()=>{
