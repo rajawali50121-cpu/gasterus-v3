@@ -65,11 +65,21 @@ The paytable is preliminary. No total RTP claim is approved or verified. Run the
 - Demo payout rules: Player 1:1, Banker 0.95:1, Tie 8:1; Player/Banker bets push on a tie.
 - Demo only; no wallet, ledger, persistent shoe, or cash value. A production shoe needs persistent round/deck state and stronger audit controls.
 
+## Sixth game: European Roulette
+
+- Route: POST /api/member/casino/original/roulette/spin
+- UI: /original-roulette.html
+- Engine: backend/src/casino/original-roulette-engine.js
+- Test: backend/tests/original-roulette-engine.test.js
+- European single-zero wheel, server-generated result, straight/even-money/dozen/column demo bets.
+- Standard gross payouts: straight 36×, even-money 2×, dozen/column 3×. The theoretical return for standard covered bets is 36/37 (approximately 97.2973%).
+- Demo only; no wallet, ledger, or cash value.
+
 ## Remaining game families
 
 These are roadmap items, not implemented or verified by this first slice:
 1. Additional arcade / instant games beyond Plinko and Fishing.
-2. Additional table games beyond Baccarat.
+2. Additional table games beyond Baccarat and Roulette.
 3. Live casino through a licensed provider integration.
 
 Each game family needs its own rules specification, independent simulation/tests, risk limits, audit model, and UX. All real-money game flows must reuse the existing GASTERUS wallet/ledger boundary through a separately reviewed atomic integration. Do not create a second wallet.
