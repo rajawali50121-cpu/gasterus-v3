@@ -7,6 +7,7 @@ import { logger } from "../logger.js";
 import { previewInternalModelReplay, replayInternalModelRatings } from "./internal-model-replay.js";
 
 const MODEL_LOCK_KEY = "sportsbook:internal-model:lock:v4";
+const REPLAY_APPLIED_KEY = "sportsbook:internal-model:elo-replay-applied:v1";
 const LEASE_TTL_MS = 30 * 60 * 1000;
 
 async function main() {
@@ -35,14 +36,34 @@ async function main() {
 
   try {
     const preview = await previewInternalModelReplay();
+    logger.info("Internal Elo replay preview", {
+      sourceRows: preview.sourceRows,
+      matchesProcessed: preview.matchesProcessed,
+      teams: preview.teams,
+      skipped: preview.skipped?.length || 0,
+      firstScheduledAt: preview.firstScheduledAt,
+      lastScheduledAt: preview.lastScheduledAt
+    });
     if (!preview.matchesProcessed || preview.skipped?.length) {
-      throw new Error("INTERNAL_ELO_REPLAY_PREVIEW_INCOMPLETE");
+      const error = new Error("INTERNAL_ELO_REPLAY_PREVIEW_INCOMPLETE");
+      error.code = error.message;
+      error.sourceRows = preview.sourceRows;
+      error.matchesProcessed = preview.matchesProcessed;
+      error.skipped = preview.skipped?.length || 0;
+      throw error;
     }
     if (!apply) {
-      logger.info("Internal Elo replay dry-run completed; no database rows changed", preview);
+      logger.info("Internal Elo replay dry-run completed; no database rows changed");
+      return;
+    }
+    if (await redis.get(REPLAY_APPLIED_KEY)) {
+      logger.info("Internal Elo replay already applied; duplicate execution skipped");
       return;
     }
     const result = await replayInternalModelRatings();
+    await redis.set(REPLAY_APPLIED_KEY, JSON.stringify({
+      ...result, appliedAt: new Date().toISOString()
+    }), { EX: 30 * 24 * 60 * 60 });
     logger.info("Internal Elo ratings rebuilt chronologically; MODEL markets suspended pending republish", result);
   } finally {
     clearInterval(renew);
@@ -57,7 +78,10 @@ const isMainModule = process.argv[1] &&
 if (isMainModule) {
   main().catch(error => {
     logger.error("Internal Elo replay stopped safely", {
-      code: error?.code || error?.message || "INTERNAL_ELO_REPLAY_FAILED"
+      code: error?.code || error?.message || "INTERNAL_ELO_REPLAY_FAILED",
+      sourceRows: error?.sourceRows,
+      matchesProcessed: error?.matchesProcessed,
+      skipped: error?.skipped
     });
     process.exitCode = 1;
   }).finally(async () => {
