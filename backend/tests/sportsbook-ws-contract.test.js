@@ -86,6 +86,8 @@ test("Cloudflare proxy preserves the WebSocket upgrade and frontend uses sequenc
   assert.match(frontend, /socket\.send\("RESYNC"\)/);
   assert.match(frontend, /readyState!==WebSocket\.OPEN/);
   assert.match(frontend, /selectedLegsNeedReview\(\)/);
+  assert.doesNotMatch(frontend, /snapshot\.events\.length===0\|\|/);
+  assert.match(frontend, /FEED TERSINKRON — BELUM ADA ODDS AKTIF/);
   assert.match(frontend, /priceSuspended/);
   assert.match(frontend, /currentOdds===leg\.expectedOdds[\s\S]*leg\.priceChanged=false/);
   assert.match(frontend, /message\.type==="PING".*applyLiveEvents/);
