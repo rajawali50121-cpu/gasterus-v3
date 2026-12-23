@@ -14,7 +14,7 @@ test("WebSocket tickets are short-lived, one-time, and bound to the active membe
   assert.match(ticket, /redis\.eval\(CONSUME_TICKET_SCRIPT/);
   assert.match(ticket, /isMemberSessionBindingActive\(binding\)/);
   assert.match(auth, /session:member:/);
-  assert.match(auth, /active\?\.userId===binding\.userId/);
+  assert.match(auth, /active\.userId===binding\.userId/);
   assert.match(auth, /active\?\.channel==="MEMBER"/);
 });
 
