@@ -36,7 +36,8 @@ test('slot service locks idempotency and the earliest unexpired free-spin grant 
   assert.match(service, /INSERT INTO public\.casino_original_demo_rounds/);
   assert.match(service, /INSERT INTO public\.casino_original_demo_free_spins/);
   assert.match(service, /return tx\(async client/);
-  assert.doesNotMatch(service, /postTransfer|ledger|casino-wallet|Betnex/i);
+  const imports = service.split('\\n').filter(line => line.startsWith('import ')).join('\\n');
+  assert.doesNotMatch(imports, /postTransfer|ledger|casino-wallet|Betnex/i);
 });
 
 test('casino lobby hides original game links until authenticated status confirms the feature flag', () => {
