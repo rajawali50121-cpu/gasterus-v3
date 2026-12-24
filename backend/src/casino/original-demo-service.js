@@ -3,6 +3,15 @@ import { AppError, assert } from '../errors.js';
 
 const RNG_VERSION = 'node:crypto.randomInt/v1';
 
+function safeCount(value) {
+  let count;
+  try { count = BigInt(String(value ?? '0')); }
+  catch { throw new AppError(500, 'Jumlah Free Spin tersimpan tidak valid.', 'ORIGINAL_SLOT_FREE_SPIN_COUNT_INVALID'); }
+  assert(count >= 0n && count <= BigInt(Number.MAX_SAFE_INTEGER), 500,
+    'Jumlah Free Spin melewati batas aman.', 'ORIGINAL_SLOT_FREE_SPIN_COUNT_INVALID');
+  return Number(count);
+}
+
 function validateIdempotencyKey(value) {
   assert(
     typeof value === 'string' &&
@@ -25,14 +34,14 @@ function readStoredResult(row) {
 
 export async function getOriginalDemoSlotStatus(memberId) {
   const result = await query(
-    `SELECT COALESCE(SUM(remaining_spins), 0)::int AS free_spins_remaining
+    `SELECT COALESCE(SUM(remaining_spins), 0)::text AS free_spins_remaining
        FROM public.casino_original_demo_free_spins
       WHERE member_id = $1
         AND remaining_spins > 0
         AND (expires_at IS NULL OR expires_at > now())`,
     [memberId]
   );
-  return { freeSpinsRemaining: Number(result.rows[0]?.free_spins_remaining || 0) };
+  return { freeSpinsRemaining: safeCount(result.rows[0]?.free_spins_remaining) };
 }
 
 /**
@@ -127,8 +136,9 @@ export async function createOriginalDemoSlotRound({
           AND (expires_at IS NULL OR expires_at > now())`,
       [memberId]
     );
-    const freeSpinsRemaining = Number(remaining.rows[0]?.total || 0) +
-      freeSpinsAwarded;
+    const freeSpinsRemaining = safeCount(remaining.rows[0]?.total) + freeSpinsAwarded;
+    assert(Number.isSafeInteger(freeSpinsRemaining), 500,
+      'Jumlah Free Spin melewati batas aman.', 'ORIGINAL_SLOT_FREE_SPIN_COUNT_INVALID');
 
     const response = { ...round, freeSpinsRemaining };
 
@@ -157,7 +167,7 @@ export async function createOriginalDemoSlotRound({
         `INSERT INTO public.casino_original_demo_free_spins (
            member_id, source_round_id, bet_credits, granted_spins, remaining_spins, expires_at
          ) VALUES ($1, $2, $3, $4, $4, NULL)`,
-        [memberId, round.roundId, effectiveBetCredits, round.freeSpinsAwarded]
+        [memberId, round.roundId, effectiveBetCredits, freeSpinsAwarded]
       );
     }
 
@@ -208,6 +218,7 @@ export async function createOriginalDemoRound({
     assert(round?.mode === 'DEMO' &&
       typeof round.roundId === 'string' &&
       round.gameCode === gameCode &&
+      round.currency === 'DEMO_CREDIT' &&
       Number.isSafeInteger(round.betCredits) && round.betCredits >= 0 &&
       Number.isSafeInteger(stakeCredits) && stakeCredits >= 0 &&
       Number.isSafeInteger(payoutCredits) && payoutCredits >= 0,
