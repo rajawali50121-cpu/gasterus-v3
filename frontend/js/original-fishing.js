@@ -1,5 +1,7 @@
 import { api } from './api.js';
 
+let pendingIdempotencyKey = null;
+
 const fishNames = Object.freeze({
   COMMON: 'Ikan Karang 🐠',
   RARE: 'Ikan Mutiara 🐡',
@@ -24,10 +26,11 @@ async function shoot() {
   setBusy(true);
   el('fishing-result').textContent = 'Tembakan dilepaskan…';
   try {
-    const response = await api.post('/api/member/casino/original/fishing/shot', { betCredits });
+    const response = await api.post('/api/member/casino/original/fishing/shot', { betCredits, idempotencyKey: pendingIdempotencyKey ||= crypto.randomUUID() });
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !fishNames[result.fishTier]) {
       throw new Error('Respons Fishing tidak valid.');
+    pendingIdempotencyKey = null;
     }
     el('fishing-fish').textContent = fishNames[result.fishTier];
     el('fishing-win').textContent = Number(result.payoutCredits || 0).toLocaleString('id-ID');
