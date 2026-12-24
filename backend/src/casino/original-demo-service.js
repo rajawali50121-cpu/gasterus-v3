@@ -191,7 +191,7 @@ export async function createOriginalDemoRound({
     );
 
     const prior = await client.query(
-      `SELECT result_payload
+      `SELECT game_code, result_payload
          FROM public.casino_original_demo_rounds
         WHERE member_id = $1 AND idempotency_key = $2`,
       [memberId, idempotencyKey]
