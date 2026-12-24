@@ -14,7 +14,7 @@ CREATE TABLE public.casino_original_demo_rounds (
   mode TEXT NOT NULL DEFAULT 'DEMO',
   currency TEXT NOT NULL DEFAULT 'DEMO_CREDIT' CHECK (currency = 'DEMO_CREDIT'),
   idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 16 AND 128),
-  bet_credits BIGINT NOT NULL CHECK (bet_credits BETWEEN 0 AND 100000),
+  bet_credits BIGINT NOT NULL CHECK (bet_credits BETWEEN 20 AND 100000),
   stake_credits BIGINT NOT NULL CHECK (stake_credits >= 0 AND stake_credits <= bet_credits),
   payout_credits BIGINT NOT NULL CHECK (payout_credits >= 0),
   input_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
