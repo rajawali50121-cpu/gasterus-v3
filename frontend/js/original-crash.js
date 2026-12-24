@@ -1,5 +1,7 @@
 import { api } from './api.js';
 
+let pendingIdempotencyKey = null;
+
 const state = { enabled: false, busy: false };
 const el = id => document.getElementById(id);
 
@@ -25,10 +27,11 @@ async function startRound() {
   setBusy(true);
   el('crash-result').textContent = 'Roket meluncur…';
   try {
-    const response = await api.post('/api/member/casino/original/crash/round', { betCredits, cashoutX100 });
+    const response = await api.post('/api/member/casino/original/crash/round', { betCredits, cashoutX100, idempotencyKey: pendingIdempotencyKey ||= crypto.randomUUID() });
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !Number.isSafeInteger(result.crashX100)) {
       throw new Error('Respons Crash tidak valid.');
+    pendingIdempotencyKey = null;
     }
     const crashMultiplier = (result.crashX100 / 100).toLocaleString('id-ID', { maximumFractionDigits: 2 });
     const targetMultiplier = (result.cashoutX100 / 100).toLocaleString('id-ID', { maximumFractionDigits: 2 });
