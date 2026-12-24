@@ -60,12 +60,16 @@ export async function createOriginalDemoSlotRound({
     );
 
     const prior = await client.query(
-      `SELECT result_payload
+      `SELECT game_code, result_payload
          FROM public.casino_original_demo_rounds
         WHERE member_id = $1 AND idempotency_key = $2`,
       [memberId, idempotencyKey]
     );
-    if (prior.rowCount) return readStoredResult(prior.rows[0]);
+    if (prior.rowCount) {
+      assert(prior.rows[0].game_code === 'GASTERUS_FORTUNE', 409,
+        'Kunci idempotensi sudah digunakan untuk game lain.', 'ORIGINAL_CASINO_IDEMPOTENCY_CONFLICT');
+      return readStoredResult(prior.rows[0]);
+}
 
     const entitlement = await client.query(
       `SELECT id, bet_credits
@@ -192,7 +196,11 @@ export async function createOriginalDemoRound({
         WHERE member_id = $1 AND idempotency_key = $2`,
       [memberId, idempotencyKey]
     );
-    if (prior.rowCount) return readStoredResult(prior.rows[0]);
+    if (prior.rowCount) {
+      assert(prior.rows[0].game_code === gameCode, 409,
+        'Kunci idempotensi sudah digunakan untuk game lain.', 'ORIGINAL_CASINO_IDEMPOTENCY_CONFLICT');
+      return readStoredResult(prior.rows[0]);
+}
 
     const round = createRound();
     const stakeCredits = round?.stakeCredits ?? round?.betCredits;
