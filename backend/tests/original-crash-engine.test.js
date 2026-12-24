@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOriginalCrashRound } from '../src/casino/original-crash-engine.js';
+import { createOriginalCrashDemoRound } from '../src/casino/original-crash-service.js';
 
 test('Crash resolves its point on the server and honors the auto-cashout target', () => {
   const result = createOriginalCrashRound({
@@ -52,4 +53,15 @@ test('Crash discrete auto-cashout distribution has approximately 97% expected re
     const expectedReturnPercent = (cashoutX100 * successfulRolls) / 1000000;
     assert.ok(expectedReturnPercent >= 96.99 && expectedReturnPercent <= 97.01);
   }
+});
+
+
+test('Crash service enforces the 1.01x minimum in basis points', () => {
+  assert.throws(
+    () => createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 100 }),
+    error => error?.code === 'ORIGINAL_CRASH_CASHOUT_INVALID'
+  );
+  const result = createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 105 });
+  assert.equal(result.mode, 'DEMO');
+  assert.equal(result.cashoutX100, 105);
 });
