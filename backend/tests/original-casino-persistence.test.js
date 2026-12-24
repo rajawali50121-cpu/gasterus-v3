@@ -12,13 +12,15 @@ test('demo round schema is mode-locked, idempotent and append-only including tru
   assert.match(sql, /UNIQUE \(member_id, idempotency_key\)/);
   assert.match(sql, /BEFORE UPDATE OR DELETE ON public\.casino_original_demo_rounds/);
   assert.match(sql, /BEFORE TRUNCATE ON public\.casino_original_demo_rounds/);
-  assert.match(sql, /REVOKE UPDATE, DELETE, TRUNCATE ON public\.casino_original_demo_rounds FROM PUBLIC/);
+  assert.match(sql, /REVOKE ALL ON public\.casino_original_demo_rounds, public\.casino_original_demo_free_spins FROM PUBLIC/);
 });
 
 test('free-spin grants constrain remaining balance and only permit one-at-a-time consumption', () => {
   const sql = read('backend/migrations/077_casino_original_demo_persistence.sql');
   assert.match(sql, /CHECK \(remaining_spins >= 0 AND remaining_spins <= granted_spins\)/);
   assert.match(sql, /BEFORE UPDATE OR DELETE ON public\.casino_original_demo_free_spins/);
+  assert.match(sql, /BEFORE INSERT ON public\.casino_original_demo_free_spins/);
+  assert.match(sql, /source_round\.bet_credits <> NEW\.bet_credits/);
   assert.match(sql, /NEW\.remaining_spins <> OLD\.remaining_spins - 1/);
   assert.match(sql, /BEFORE TRUNCATE ON public\.casino_original_demo_free_spins/);
 });
