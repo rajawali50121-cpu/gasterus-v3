@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '..', '..');
+const read = path => readFileSync(resolve(root, path), 'utf8');
+
+test('demo round schema is mode-locked, idempotent and append-only including truncate', () => {
+  const sql = read('backend/migrations/077_casino_original_demo_persistence.sql');
+  assert.match(sql, /CONSTRAINT chk_demo_mode CHECK \(mode = 'DEMO'\)/);
+  assert.match(sql, /UNIQUE \(member_id, idempotency_key\)/);
+  assert.match(sql, /BEFORE UPDATE OR DELETE ON public\.casino_original_demo_rounds/);
+  assert.match(sql, /BEFORE TRUNCATE ON public\.casino_original_demo_rounds/);
+  assert.match(sql, /REVOKE UPDATE, DELETE, TRUNCATE ON public\.casino_original_demo_rounds FROM PUBLIC/);
+});
+
+test('free-spin grants constrain remaining balance and only permit one-at-a-time consumption', () => {
+  const sql = read('backend/migrations/077_casino_original_demo_persistence.sql');
+  assert.match(sql, /CHECK \(remaining_spins >= 0 AND remaining_spins <= granted_spins\)/);
+  assert.match(sql, /BEFORE UPDATE OR DELETE ON public\.casino_original_demo_free_spins/);
+  assert.match(sql, /NEW\.remaining_spins <> OLD\.remaining_spins - 1/);
+  assert.match(sql, /BEFORE TRUNCATE ON public\.casino_original_demo_free_spins/);
+});
+
+test('slot service locks idempotency and the earliest unexpired free-spin grant transactionally', () => {
+  const service = read('backend/src/casino/original-demo-service.js');
+  assert.match(service, /pg_advisory_xact_lock/);
+  assert.match(service, /ORDER BY expires_at ASC NULLS LAST, id ASC[\s\S]*FOR UPDATE/);
+  assert.match(service, /SET remaining_spins = remaining_spins - 1/);
+  assert.match(service, /INSERT INTO public\.casino_original_demo_rounds/);
+  assert.match(service, /INSERT INTO public\.casino_original_demo_free_spins/);
+  assert.match(service, /return tx\(async client/);
+  assert.doesNotMatch(service, /postTransfer|ledger|casino-wallet|Betnex/i);
+});
+
+test('casino lobby hides original game links until authenticated status confirms the feature flag', () => {
+  const html = read('frontend/casino.html');
+  const script = read('frontend/js/casino.js');
+  assert.match(html, /id="original-casino-links" hidden/);
+  assert.match(script, /api\.get\('\/api\/member\/casino\/original\/status'\)/);
+  assert.match(script, /status\?\.originalCasinoEnabled !== true/);
+  assert.match(script, /links\.hidden = true/);
+});
