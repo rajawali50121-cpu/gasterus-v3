@@ -106,9 +106,7 @@ BEFORE TRUNCATE ON public.casino_original_demo_free_spins
 FOR EACH STATEMENT
 EXECUTE FUNCTION public.reject_casino_original_demo_round_mutation();
 
-REVOKE UPDATE, DELETE, TRUNCATE ON public.casino_original_demo_rounds FROM PUBLIC;
-REVOKE DELETE, TRUNCATE ON public.casino_original_demo_free_spins FROM PUBLIC;
-REVOKE TRUNCATE ON public.casino_original_demo_rounds FROM PUBLIC;
+REVOKE ALL ON public.casino_original_demo_rounds, public.casino_original_demo_free_spins FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.reject_casino_original_demo_round_mutation() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.guard_casino_original_demo_free_spin_update() FROM PUBLIC;
 
