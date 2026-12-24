@@ -108,10 +108,12 @@ export async function createOriginalDemoSlotRound({
       'Mesin Slot menghasilkan ronde demo yang tidak valid.',
       'ORIGINAL_SLOT_RESULT_INVALID');
 
-    if (Number(round.freeSpinsAwarded || 0) > 0) {
-      assert(Number.isSafeInteger(round.freeSpinsAwarded), 500,
-        'Jumlah Free Spin hasil ronde tidak valid.', 'ORIGINAL_SLOT_FREE_SPIN_GRANT_INVALID');
-    }
+    const freeSpinsAwarded = round.freeSpinsAwarded ?? 0;
+    assert(Number.isSafeInteger(freeSpinsAwarded) &&
+      freeSpinsAwarded >= 0 && freeSpinsAwarded <= 5,
+      500,
+      'Jumlah Free Spin hasil ronde tidak valid.',
+      'ORIGINAL_SLOT_FREE_SPIN_GRANT_INVALID');
 
     const remaining = await client.query(
       `SELECT COALESCE(SUM(remaining_spins), 0)::int AS total
@@ -122,7 +124,7 @@ export async function createOriginalDemoSlotRound({
       [memberId]
     );
     const freeSpinsRemaining = Number(remaining.rows[0]?.total || 0) +
-      Number(round.freeSpinsAwarded || 0);
+      freeSpinsAwarded;
 
     const response = { ...round, freeSpinsRemaining };
 
