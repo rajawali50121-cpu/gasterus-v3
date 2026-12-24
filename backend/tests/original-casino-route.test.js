@@ -14,7 +14,8 @@ test('original casino feature is OFF by default and its spin route is protected'
   assert.ok(statusStart >= 0, 'original slot status route is not registered');
   const statusRoute = app.slice(statusStart - 220, statusStart + 300);
   assert.match(statusRoute, /memberSession\(req\)/);
-  assert.match(statusRoute, /config\.originalCasinoEnabled/);
+  assert.match(statusRoute, /originalCasinoEnabled:config\.originalCasinoEnabled/);
+  assert.match(statusRoute, /getOriginalDemoSlotStatus\(member\.userId\)/);
   const routeStart = app.indexOf("casino-original-slot-spin");
   assert.ok(routeStart >= 0, 'original slot route is not registered');
   const route = app.slice(routeStart - 320, routeStart + 500);
@@ -34,7 +35,8 @@ test('original slot engine has no wallet, ledger, or provider callback dependenc
 test('browser sends only stake and demo free-spin intent, never reel stops or symbols', () => {
   const browser = read('frontend/js/original-slot.js');
   assert.match(browser, /api\.post\('\/api\/member\/casino\/original\/slot\/spin'/);
-  assert.match(browser, /betCredits,\s*freeSpin/);
+  assert.match(browser, /betCredits,\s*idempotencyKey/);
+  assert.doesNotMatch(browser, /freeSpin\s*[,}]/);
   assert.doesNotMatch(browser, /stopPositions|reelStops|seed|grid:\s*/i);
 });
 
