@@ -7,7 +7,7 @@ export const ORIGINAL_CRASH_CONFIG = Object.freeze({
   minBetCredits: 20,
   maxBetCredits: 100000,
   betStepCredits: 20,
-  minCashoutX100: 110,
+  minCashoutX100: 101,
   maxCashoutX100: 100000,
   cashoutStepX100: 5,
   instantCrashProbabilityBasisPoints: 300
@@ -24,7 +24,7 @@ function assertInputs(betCredits, cashoutX100) {
       cashoutX100 < ORIGINAL_CRASH_CONFIG.minCashoutX100 ||
       cashoutX100 > ORIGINAL_CRASH_CONFIG.maxCashoutX100 ||
       cashoutX100 % ORIGINAL_CRASH_CONFIG.cashoutStepX100 !== 0) {
-    throw new AppError(400, 'Target auto cashout harus 1,10× sampai 1.000× dengan langkah 0,05×.', 'ORIGINAL_CRASH_CASHOUT_INVALID');
+    throw new AppError(400, 'Target auto cashout harus 1,01× sampai 1.000× dengan langkah 0,05×.', 'ORIGINAL_CRASH_CASHOUT_INVALID');
   }
 }
 
