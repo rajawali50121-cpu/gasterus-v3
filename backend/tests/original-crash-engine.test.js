@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createOriginalCrashRound } from '../src/casino/original-crash-engine.js';
 import { assertOriginalCrashCashoutBasisPoints, createOriginalCrashDemoRound } from '../src/casino/original-crash-service.js';
 
@@ -67,4 +68,11 @@ test('Crash engine and service accept exactly 1.01x and reject values below 1.01
   const serviceResult = createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 101 });
   assert.equal(serviceResult.mode, 'DEMO');
   assert.equal(serviceResult.cashoutX100, 101);
+});
+
+test('Crash frontend exposes and validates the 1.01x minimum', () => {
+  const html = readFileSync(new URL('../../frontend/original-crash.html', import.meta.url), 'utf8');
+  const browser = readFileSync(new URL('../../frontend/js/original-crash.js', import.meta.url), 'utf8');
+  assert.match(html, /<option value="101">1,01×<\/option>/);
+  assert.match(browser, /cashoutX100 < 101/);
 });
