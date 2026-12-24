@@ -1,5 +1,7 @@
 import { api } from './api.js';
 
+let pendingIdempotencyKey = null;
+
 const MULTIPLIERS_X100 = [1200, 500, 250, 150, 100, 80, 60, 80, 100, 150, 250, 500, 1200];
 const state = { enabled: false, busy: false };
 const el = id => document.getElementById(id);
@@ -42,10 +44,11 @@ async function dropBall() {
   setBusy(true);
   el('plinko-result').textContent = 'Bola sedang dijatuhkan…';
   try {
-    const response = await api.post('/api/member/casino/original/plinko/drop', { betCredits });
+    const response = await api.post('/api/member/casino/original/plinko/drop', { betCredits, idempotencyKey: pendingIdempotencyKey ||= crypto.randomUUID() });
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !Array.isArray(result.path) || result.path.length !== 12) {
       throw new Error('Respons Plinko tidak valid.');
+    pendingIdempotencyKey = null;
     }
     el('plinko-path').textContent = result.path.join(' · ');
     el('plinko-win').textContent = Number(result.payoutCredits || 0).toLocaleString('id-ID');
