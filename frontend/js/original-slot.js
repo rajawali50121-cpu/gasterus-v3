@@ -3,7 +3,7 @@ import { api } from './api.js';
 const symbols = Object.freeze({
   A: '🐉', B: '🐅', C: '🏯', D: '💎', E: '🪷', F: '🪙', W: '⭐', S: '🎴'
 });
-const state = { enabled: false, freeSpins: 0, freeSpinBetCredits: null, busy: false };
+const state = { enabled: false, freeSpins: 0, busy: false, pendingIdempotencyKey: null };
 const el = id => document.getElementById(id);
 
 function renderGrid(grid) {
@@ -37,25 +37,24 @@ function setBusy(busy) {
 async function spin(freeSpin = false) {
   if (state.busy || (freeSpin && state.freeSpins < 1) || (!freeSpin && state.freeSpins > 0)) return;
   const selectedBet = Number(el('slot-bet')?.value || 100);
-  const betCredits = freeSpin ? state.freeSpinBetCredits : selectedBet;
+  const betCredits = selectedBet;
   setBusy(true);
   el('slot-result').textContent = freeSpin ? 'Free spin berjalan…' : 'Gulungan sedang berputar…';
   try {
+    if (!state.pendingIdempotencyKey) state.pendingIdempotencyKey = crypto.randomUUID();
     const response = await api.post('/api/member/casino/original/slot/spin', {
       betCredits,
-      freeSpin
+      idempotencyKey: state.pendingIdempotencyKey
     });
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !Array.isArray(result.grid)) {
       throw new Error('Respons game tidak valid.');
     }
     renderGrid(result.grid);
-    if (freeSpin) {
-      state.freeSpins = Math.max(0, state.freeSpins - 1);
-      if (state.freeSpins === 0) state.freeSpinBetCredits = null;
-    }
-    if (!freeSpin && Number(result.freeSpinsAwarded || 0) > 0) state.freeSpinBetCredits = betCredits;
-    state.freeSpins += Number(result.freeSpinsAwarded || 0);
+    state.pendingIdempotencyKey = null;
+    state.freeSpins = Number.isSafeInteger(result.freeSpinsRemaining)
+      ? Math.max(0, result.freeSpinsRemaining)
+      : 0;
     el('slot-win').textContent = Number(result.winCredits || 0).toLocaleString('id-ID');
     el('slot-scatter').textContent = String(result.scatterCount || 0);
     const winText = result.winCredits > 0
@@ -81,7 +80,9 @@ async function init() {
   try {
     const response = await api.get('/api/member/casino/original/status');
     const status = response?.data ?? response;
-    state.enabled = status?.enabled === true && status?.mode === 'DEMO';
+    state.enabled = status?.originalCasinoEnabled === true && status?.mode === 'DEMO';
+    state.freeSpins = Number.isSafeInteger(status?.freeSpinsRemaining) ? Math.max(0, status.freeSpinsRemaining) : 0;
+    el('slot-free-count').textContent = String(state.freeSpins);
     el('slot-result').textContent = state.enabled
       ? 'Game demo siap. Kredit demo tidak memiliki nilai uang.'
       : 'GASTERUS Fortune belum diaktifkan pada environment ini.';
