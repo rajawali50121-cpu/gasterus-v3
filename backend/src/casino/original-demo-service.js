@@ -115,8 +115,12 @@ export async function createOriginalDemoSlotRound({
     });
 
     assert(round?.mode === 'DEMO' &&
+      round.currency === 'DEMO_CREDIT' &&
       typeof round.roundId === 'string' &&
-      round.gameCode === 'GASTERUS_FORTUNE',
+      round.gameCode === 'GASTERUS_FORTUNE' &&
+      round.betCredits === effectiveBetCredits &&
+      Number.isSafeInteger(round.stakeCredits) && round.stakeCredits >= 0 &&
+      Number.isSafeInteger(round.winCredits) && round.winCredits >= 0,
       500,
       'Mesin Slot menghasilkan ronde demo yang tidak valid.',
       'ORIGINAL_SLOT_RESULT_INVALID');
