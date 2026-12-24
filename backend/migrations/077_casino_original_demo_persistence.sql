@@ -64,6 +64,11 @@ BEFORE UPDATE OR DELETE ON public.casino_original_demo_rounds
 FOR EACH ROW
 EXECUTE FUNCTION public.reject_casino_original_demo_round_mutation();
 
+CREATE TRIGGER trg_casino_original_demo_rounds_no_truncate
+BEFORE TRUNCATE ON public.casino_original_demo_rounds
+FOR EACH STATEMENT
+EXECUTE FUNCTION public.reject_casino_original_demo_round_mutation();
+
 CREATE OR REPLACE FUNCTION public.guard_casino_original_demo_free_spin_update()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -96,8 +101,14 @@ BEFORE UPDATE OR DELETE ON public.casino_original_demo_free_spins
 FOR EACH ROW
 EXECUTE FUNCTION public.guard_casino_original_demo_free_spin_update();
 
+CREATE TRIGGER trg_casino_original_demo_free_spins_no_truncate
+BEFORE TRUNCATE ON public.casino_original_demo_free_spins
+FOR EACH STATEMENT
+EXECUTE FUNCTION public.reject_casino_original_demo_round_mutation();
+
 REVOKE UPDATE, DELETE, TRUNCATE ON public.casino_original_demo_rounds FROM PUBLIC;
 REVOKE DELETE, TRUNCATE ON public.casino_original_demo_free_spins FROM PUBLIC;
+REVOKE TRUNCATE ON public.casino_original_demo_rounds FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.reject_casino_original_demo_round_mutation() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.guard_casino_original_demo_free_spin_update() FROM PUBLIC;
 
