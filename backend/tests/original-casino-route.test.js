@@ -86,7 +86,7 @@ test('Fishing engine uses cryptographic randomness and has no wallet dependency'
 test('Fishing browser submits only a demo stake and does not generate outcomes', () => {
   const browser = read('frontend/js/original-fishing.js');
   assert.ok(browser.includes("api.post('/api/member/casino/original/fishing/shot'"));
-  assert.match(browser, /betCredits,\\s*idempotencyKey/);
+  assert.match(browser, /betCredits,\s*idempotencyKey/);
   assert.ok(!browser.includes('Math.random'));
 });
 
