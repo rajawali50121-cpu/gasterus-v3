@@ -26,6 +26,9 @@ test('free-spin grants constrain remaining balance and only permit one-at-a-time
 test('slot service locks idempotency and the earliest unexpired free-spin grant transactionally', () => {
   const service = read('backend/src/casino/original-demo-service.js');
   assert.match(service, /pg_advisory_xact_lock/);
+  assert.match(service, /casino-original-demo:/);
+  assert.match(service, /export async function createOriginalDemoRound/);
+  assert.match(service, /prior\.rows\[0\]\.game_code === gameCode/);
   assert.match(service, /ORDER BY expires_at ASC NULLS LAST, id ASC[\s\S]*FOR UPDATE/);
   assert.match(service, /SET remaining_spins = remaining_spins - 1/);
   assert.match(service, /INSERT INTO public\.casino_original_demo_rounds/);
