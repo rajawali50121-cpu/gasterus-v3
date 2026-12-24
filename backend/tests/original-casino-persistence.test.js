@@ -48,3 +48,35 @@ test('casino lobby hides original game links until authenticated status confirms
   assert.match(script, /status\?\.originalCasinoEnabled !== true/);
   assert.match(script, /links\.hidden = true/);
 });
+
+
+test('all six original game routes persist idempotent server-generated demo results', () => {
+  const app = read('backend/src/app.js');
+  const browserFiles = [
+    'frontend/js/original-slot.js',
+    'frontend/js/original-plinko.js',
+    'frontend/js/original-fishing.js',
+    'frontend/js/original-crash.js',
+    'frontend/js/original-baccarat.js',
+    'frontend/js/original-roulette.js'
+  ];
+  for (const path of browserFiles) {
+    const browser = read(path);
+    assert.match(browser, /idempotencyKey/);
+    assert.match(browser, /crypto\.randomUUID\(\)/);
+  }
+  for (const gameCode of [
+    'GASTERUS_FORTUNE',
+    'GASTERUS_PLINKO',
+    'GASTERUS_FISHING',
+    'GASTERUS_CRASH',
+    'GASTERUS_BACCARAT',
+    'GASTERUS_ROULETTE'
+  ]) {
+    if (gameCode === 'GASTERUS_FORTUNE') {
+      assert.match(app, /createOriginalDemoSlotRound/);
+    } else {
+      assert.ok(app.includes(`gameCode:'${gameCode}'`), gameCode + ' route is not persisted');
+    }
+  }
+});
