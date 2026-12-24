@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOriginalCrashRound } from '../src/casino/original-crash-engine.js';
-import { createOriginalCrashDemoRound } from '../src/casino/original-crash-service.js';
+import { assertOriginalCrashCashoutBasisPoints, createOriginalCrashDemoRound } from '../src/casino/original-crash-service.js';
 
 test('Crash resolves its point on the server and honors the auto-cashout target', () => {
   const result = createOriginalCrashRound({
@@ -35,7 +35,7 @@ test('Crash rejects invalid stake, cashout target and RNG values', () => {
     () => createOriginalCrashRound({ betCredits: 21, cashoutX100: 150 }),
     error => error?.code === 'ORIGINAL_CRASH_BET_INVALID'
   );
-  for (const cashoutX100 of [100, 111, 100005, 1.5]) {
+  for (const cashoutX100 of [100, 100005, 1.5]) {
     assert.throws(
       () => createOriginalCrashRound({ betCredits: 200, cashoutX100 }),
       error => error?.code === 'ORIGINAL_CRASH_CASHOUT_INVALID'
@@ -56,12 +56,15 @@ test('Crash discrete auto-cashout distribution has approximately 97% expected re
 });
 
 
-test('Crash service enforces the 1.01x minimum in basis points', () => {
-  assert.throws(
-    () => createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 100 }),
-    error => error?.code === 'ORIGINAL_CRASH_CASHOUT_INVALID'
-  );
-  const result = createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 105 });
-  assert.equal(result.mode, 'DEMO');
-  assert.equal(result.cashoutX100, 105);
+test('Crash engine and service accept exactly 1.01x and reject values below 1.01x', () => {
+  assert.throws(() => assertOriginalCrashCashoutBasisPoints(10099),
+    error => error?.code === 'ORIGINAL_CRASH_CASHOUT_INVALID');
+  assert.doesNotThrow(() => assertOriginalCrashCashoutBasisPoints(10100));
+  assert.throws(() => createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 100 }),
+    error => error?.code === 'ORIGINAL_CRASH_CASHOUT_INVALID');
+  const engineResult = createOriginalCrashRound({ betCredits: 200, cashoutX100: 101, randomIntImpl: () => 500000 });
+  assert.equal(engineResult.cashoutX100, 101);
+  const serviceResult = createOriginalCrashDemoRound({ betCredits: 200, cashoutX100: 101 });
+  assert.equal(serviceResult.mode, 'DEMO');
+  assert.equal(serviceResult.cashoutX100, 101);
 });
