@@ -22,6 +22,7 @@ test('free-spin grants constrain remaining balance and only permit one-at-a-time
   assert.match(sql, /BEFORE INSERT ON public\.casino_original_demo_free_spins/);
   assert.match(sql, /source_round\.bet_credits <> NEW\.bet_credits/);
   assert.match(sql, /NEW\.remaining_spins <> OLD\.remaining_spins - 1/);
+  assert.match(sql, /expires_at TIMESTAMPTZ NOT NULL DEFAULT \(now\(\) \+ interval '7 days'\)/);
   assert.match(sql, /BEFORE TRUNCATE ON public\.casino_original_demo_free_spins/);
 });
 
@@ -32,6 +33,8 @@ test('slot service locks idempotency and the earliest unexpired free-spin grant 
   assert.match(service, /export async function createOriginalDemoRound/);
   assert.match(service, /prior\.rows\[0\]\.game_code === gameCode/);
   assert.match(service, /ORDER BY expires_at ASC NULLS LAST, id ASC[\s\S]*FOR UPDATE/);
+  assert.match(service, /expires_at > now\(\)/);
+  assert.match(service, /now\(\) \+ interval '7 days'/);
   assert.match(service, /SET remaining_spins = remaining_spins - 1/);
   assert.match(service, /INSERT INTO public\.casino_original_demo_rounds/);
   assert.match(service, /INSERT INTO public\.casino_original_demo_free_spins/);
