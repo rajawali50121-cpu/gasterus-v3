@@ -35,7 +35,8 @@ test('original slot engine has no wallet, ledger, or provider callback dependenc
 test('browser sends stake and an idempotency key; the server owns free-spin mode', () => {
   const browser = read('frontend/js/original-slot.js');
   assert.match(browser, /api\.post\('\/api\/member\/casino\/original\/slot\/spin'/);
-  assert.match(browser, /betCredits,\s*idempotencyKey/);
+  assert.match(browser, /requestPayload\.betCredits = betCredits/);
+  assert.match(browser, /idempotencyKey: state\.pendingIdempotencyKey/);
   assert.doesNotMatch(browser, /freeSpin\s*[,}]/);
   assert.doesNotMatch(browser, /stopPositions|reelStops|seed|grid:\s*/i);
 });
