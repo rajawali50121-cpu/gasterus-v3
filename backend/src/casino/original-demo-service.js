@@ -170,7 +170,7 @@ export async function createOriginalDemoSlotRound({
       await client.query(
         `INSERT INTO public.casino_original_demo_free_spins (
            member_id, source_round_id, bet_credits, granted_spins, remaining_spins, expires_at
-         ) VALUES ($1, $2, $3, $4, $4, NULL)`,
+         ) VALUES ($1, $2, $3, $4, $4, now() + interval '7 days')`,
         [memberId, round.roundId, effectiveBetCredits, freeSpinsAwarded]
       );
     }
