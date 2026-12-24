@@ -1,5 +1,7 @@
 import { api } from './api.js';
 
+let pendingIdempotencyKey = null;
+
 const state = { enabled: false, busy: false };
 const el = id => document.getElementById(id);
 
@@ -30,10 +32,11 @@ async function spin() {
   setBusy(true);
   el('roulette-result').textContent = 'Roda sedang berputar…';
   try {
-    const response = await api.post('/api/member/casino/original/roulette/spin', { betCredits, betType, selection });
+    const response = await api.post('/api/member/casino/original/roulette/spin', { betCredits, betType, selection, idempotencyKey: pendingIdempotencyKey ||= crypto.randomUUID() });
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !Number.isInteger(result.number) || result.number < 0 || result.number > 36) {
       throw new Error('Respons Roulette tidak valid.');
+    pendingIdempotencyKey = null;
     }
     const color = String(result.color || '').toLowerCase();
     el('roulette-number-result').textContent = String(result.number);
