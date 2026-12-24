@@ -76,7 +76,7 @@ CREATE OR REPLACE FUNCTION public.validate_casino_original_demo_free_spin_insert
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public
-AS $
+AS $fn$
 DECLARE
   source_round RECORD;
 BEGIN
@@ -97,7 +97,7 @@ BEGIN
 
   RETURN NEW;
 END;
-$;
+$fn$;
 
 CREATE TRIGGER trg_casino_original_demo_free_spins_insert_guard
 BEFORE INSERT ON public.casino_original_demo_free_spins
