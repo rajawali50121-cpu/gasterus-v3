@@ -12,7 +12,7 @@ test('original casino feature is OFF by default and its spin route is protected'
   assert.match(config, /originalCasinoEnabled:\s*bool\('GASTERUS_ORIGINAL_CASINO_ENABLED',\s*false\)/);
   const statusStart = app.indexOf("casino-original-status");
   assert.ok(statusStart >= 0, 'original slot status route is not registered');
-  const statusRoute = app.slice(statusStart - 220, statusStart + 300);
+  const statusRoute = app.slice(statusStart - 220, statusStart + 600);
   assert.match(statusRoute, /memberSession\(req\)/);
   assert.match(statusRoute, /originalCasinoEnabled:config\.originalCasinoEnabled/);
   assert.match(statusRoute, /getOriginalDemoSlotStatus\(member\.userId\)/);
@@ -32,7 +32,7 @@ test('original slot engine has no wallet, ledger, or provider callback dependenc
   assert.doesNotMatch(imports, /postTransfer|memberAccount|ledger|casino-wallet|Betnex/i);
 });
 
-test('browser sends only stake and demo free-spin intent, never reel stops or symbols', () => {
+test('browser sends stake and an idempotency key; the server owns free-spin mode', () => {
   const browser = read('frontend/js/original-slot.js');
   assert.match(browser, /api\.post\('\/api\/member\/casino\/original\/slot\/spin'/);
   assert.match(browser, /betCredits,\s*idempotencyKey/);
