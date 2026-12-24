@@ -1,5 +1,7 @@
 import { api } from './api.js';
 
+let pendingIdempotencyKey = null;
+
 const state = { enabled: false, busy: false };
 const el = id => document.getElementById(id);
 
@@ -38,10 +40,11 @@ async function deal() {
   setBusy(true);
   el('baccarat-result').textContent = 'Kartu sedang dibagikan…';
   try {
-    const response = await api.post('/api/member/casino/original/baccarat/round', { betCredits, betSide });
+    const response = await api.post('/api/member/casino/original/baccarat/round', { betCredits, betSide, idempotencyKey: pendingIdempotencyKey ||= crypto.randomUUID() });
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !Array.isArray(result.playerCards) || !Array.isArray(result.bankerCards)) {
       throw new Error('Respons Baccarat tidak valid.');
+    pendingIdempotencyKey = null;
     }
     renderCards('baccarat-player-cards', result.playerCards);
     renderCards('baccarat-banker-cards', result.bankerCards);
