@@ -1,8 +1,12 @@
 name: Backend and repository checks
 
+concurrency:
+  group: backend-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
-    branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core]
+    branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core, fix/ledger-exact-integer-arithmetic]
     paths:
       - "backend/**"
       - "frontend/**"
@@ -89,11 +93,23 @@ jobs:
         run: |
           find backend/src -type f -name '*.js' -print0 | xargs -0 -n1 node --check
           node --check frontend/js/sportsbook-v2.js
+          node --check frontend/js/original-slot.js
+          node --check frontend/js/original-plinko.js
+          node --check frontend/js/original-fishing.js
+          node --check frontend/js/original-crash.js
+          node --check frontend/js/original-baccarat.js
+          node --check frontend/js/original-roulette.js
           node --check deploy/predeploy.js
           node --check deploy/launcher.js
           node --check scripts/reset-admin-password.mjs
+          node --check backend/scripts/simulate-original-slot.js
       - name: Run full repository test suite
         run: npm test
+      - name: Run seeded GASTERUS Fortune math simulations
+        run: |
+          node backend/scripts/simulate-original-slot.js 500000 20261223
+          node backend/scripts/simulate-original-slot.js 500000 20261224
+          node backend/scripts/simulate-original-slot.js 500000 20261225
       - name: Run isolated settlement worker shutdown and recovery integration
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test

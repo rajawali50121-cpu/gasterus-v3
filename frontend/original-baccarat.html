@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071525">
+  <title>GASTERUS Baccarat — Table Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css?v=20261014-svg-ui-r1">
+  <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
+  <link rel="stylesheet" href="/css/original-slot.css?v=20261223-original-slot-r1">
+  <link rel="stylesheet" href="/css/original-baccarat.css?v=20261223-baccarat-r1">
+</head>
+<body class="original-slot-page">
+  <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
+  <main class="slot-shell">
+    <header class="slot-header">
+      <a href="/casino.html" class="slot-back" aria-label="Kembali ke casino">← Casino</a>
+      <div class="slot-brand">GASTERUS <span>BACCARAT</span></div>
+      <span class="slot-mode">DEMO ONLY</span>
+    </header>
+    <section class="slot-hero">
+      <p class="slot-eyebrow">ORIGINAL GASTERUS TABLE GAME</p>
+      <h1>Royal Baccarat</h1>
+      <p>Pilih Player, Banker, atau Tie. Kartu dikocok dan dibagikan server.</p>
+    </section>
+    <section class="baccarat-machine">
+      <div class="baccarat-table">
+        <div class="baccarat-hand">
+          <div class="baccarat-hand-head"><strong>PLAYER</strong><span id="baccarat-player-total">—</span></div>
+          <div class="baccarat-cards" id="baccarat-player-cards"><span class="baccarat-card-back">G</span><span class="baccarat-card-back">G</span></div>
+        </div>
+        <div class="baccarat-center">VS</div>
+        <div class="baccarat-hand">
+          <div class="baccarat-hand-head"><strong>BANKER</strong><span id="baccarat-banker-total">—</span></div>
+          <div class="baccarat-cards" id="baccarat-banker-cards"><span class="baccarat-card-back">G</span><span class="baccarat-card-back">G</span></div>
+        </div>
+      </div>
+      <div class="baccarat-controls">
+        <label class="slot-bet-control">Taruhan demo
+          <select id="baccarat-bet">
+            <option value="20">20 kredit</option>
+            <option value="40">40 kredit</option>
+            <option value="100" selected>100 kredit</option>
+            <option value="200">200 kredit</option>
+            <option value="500">500 kredit</option>
+            <option value="1000">1.000 kredit</option>
+          </select>
+        </label>
+        <label class="slot-bet-control">Pilih taruhan
+          <select id="baccarat-side">
+            <option value="PLAYER" selected>Player (1:1)</option>
+            <option value="BANKER">Banker (0,95:1)</option>
+            <option value="TIE">Tie (8:1)</option>
+          </select>
+        </label>
+        <button id="baccarat-deal" class="slot-spin-button" type="button" disabled>DEAL CARDS</button>
+      </div>
+      <div class="baccarat-result" id="baccarat-result" role="status" aria-live="polite">Memeriksa ketersediaan game demo…</div>
+    </section>
+    <section class="slot-info">
+      <div><strong id="baccarat-winner">—</strong><span>Pemenang ronde</span></div>
+      <div><strong id="baccarat-payout">0</strong><span>Kredit payout</span></div>
+      <div><strong id="baccarat-net">0</strong><span>Hasil bersih demo</span></div>
+    </section>
+    <p class="slot-disclaimer">Demo Baccarat orisinal. Kredit demo tidak memiliki nilai uang, tidak dapat ditarik, dan tidak memengaruhi wallet atau ledger GASTERUS.</p>
+    <footer class="slot-footer"><a href="/casino.html">Kembali ke Lobby Casino</a> · <a href="/rules.html">Aturan Bermain</a></footer>
+  </main>
+  <script type="module" src="/js/original-baccarat.js?v=20261223-baccarat-r1"></script>
+</body>
+</html>

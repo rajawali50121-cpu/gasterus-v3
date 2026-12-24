@@ -273,4 +273,20 @@ async function init() {
   if (search) search.addEventListener('input', () => { state.q = search.value; renderProviders(); });
 }
 
-document.addEventListener('DOMContentLoaded', init);
+async function initOriginalCasinoLinks() {
+  const links = el('original-casino-links');
+  if (!links) return;
+  links.hidden = true;
+  try {
+    const response = await api.get('/api/member/casino/original/status');
+    const status = response?.data ?? response;
+    links.hidden = status?.originalCasinoEnabled !== true || status?.mode !== 'DEMO';
+  } catch {
+    links.hidden = true;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  void initOriginalCasinoLinks();
+  void init();
+});
