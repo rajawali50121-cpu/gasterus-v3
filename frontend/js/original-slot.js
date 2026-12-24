@@ -42,10 +42,10 @@ async function spin(freeSpin = false) {
   el('slot-result').textContent = freeSpin ? 'Free spin berjalan…' : 'Gulungan sedang berputar…';
   try {
     if (!state.pendingIdempotencyKey) state.pendingIdempotencyKey = crypto.randomUUID();
-    const response = await api.post('/api/member/casino/original/slot/spin', {
-      betCredits,
-      idempotencyKey: state.pendingIdempotencyKey
-    });
+    const requestPayload = { idempotencyKey: state.pendingIdempotencyKey };
+    // A stale Free Spin button must fail closed, not fall back to a paid demo spin.
+    if (!freeSpin) requestPayload.betCredits = betCredits;
+    const response = await api.post('/api/member/casino/original/slot/spin', requestPayload);
     const result = response?.data ?? response;
     if (!result || result.mode !== 'DEMO' || !Array.isArray(result.grid)) {
       throw new Error('Respons game tidak valid.');
