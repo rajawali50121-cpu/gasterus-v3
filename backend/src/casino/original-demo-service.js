@@ -129,7 +129,7 @@ export async function createOriginalDemoSlotRound({
       'ORIGINAL_SLOT_FREE_SPIN_GRANT_INVALID');
 
     const remaining = await client.query(
-      `SELECT COALESCE(SUM(remaining_spins), 0)::int AS total
+      `SELECT COALESCE(SUM(remaining_spins), 0)::text AS total
          FROM public.casino_original_demo_free_spins
         WHERE member_id = $1
           AND remaining_spins > 0
