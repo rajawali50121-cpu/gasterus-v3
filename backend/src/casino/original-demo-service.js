@@ -56,7 +56,7 @@ export async function createOriginalDemoSlotRound({
     // Serialize retries for the same member/key before checking or consuming entitlements.
     await client.query(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-      [`casino-original-slot:${memberId}:${idempotencyKey}`]
+      [`casino-original-demo:${memberId}:${idempotencyKey}`]
     );
 
     const prior = await client.query(
@@ -183,7 +183,7 @@ export async function createOriginalDemoRound({
   return tx(async client => {
     await client.query(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-      [`casino-original-game:${memberId}:${idempotencyKey}`]
+      [`casino-original-demo:${memberId}:${idempotencyKey}`]
     );
 
     const prior = await client.query(
