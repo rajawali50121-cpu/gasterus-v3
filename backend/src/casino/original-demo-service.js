@@ -160,3 +160,73 @@ export async function createOriginalDemoSlotRound({
     return response;
   });
 }
+
+
+/**
+ * Shared persistence path for non-slot demo games. Every result is generated
+ * server-side and committed once per member/idempotency key.
+ */
+export async function createOriginalDemoRound({
+  memberId,
+  idempotencyKey,
+  gameCode,
+  inputPayload,
+  createRound
+}) {
+  assert(typeof memberId === 'string' && memberId.length > 0, 401,
+    'Sesi member tidak valid.', 'MEMBER_SESSION_INVALID');
+  validateIdempotencyKey(idempotencyKey);
+  assert(typeof gameCode === 'string' && gameCode.length > 0 &&
+    typeof createRound === 'function', 500,
+    'Mesin game demo tidak tersedia.', 'ORIGINAL_CASINO_ENGINE_UNAVAILABLE');
+
+  return tx(async client => {
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`casino-original-game:${memberId}:${idempotencyKey}`]
+    );
+
+    const prior = await client.query(
+      `SELECT result_payload
+         FROM public.casino_original_demo_rounds
+        WHERE member_id = $1 AND idempotency_key = $2`,
+      [memberId, idempotencyKey]
+    );
+    if (prior.rowCount) return readStoredResult(prior.rows[0]);
+
+    const round = createRound();
+    const stakeCredits = round?.stakeCredits ?? round?.betCredits;
+    const payoutCredits = round?.payoutCredits ?? round?.winCredits ?? 0;
+    assert(round?.mode === 'DEMO' &&
+      typeof round.roundId === 'string' &&
+      round.gameCode === gameCode &&
+      Number.isSafeInteger(round.betCredits) && round.betCredits >= 0 &&
+      Number.isSafeInteger(stakeCredits) && stakeCredits >= 0 &&
+      Number.isSafeInteger(payoutCredits) && payoutCredits >= 0,
+      500,
+      'Mesin game menghasilkan ronde demo yang tidak valid.',
+      'ORIGINAL_CASINO_RESULT_INVALID');
+
+    const response = { ...round };
+    await client.query(
+      `INSERT INTO public.casino_original_demo_rounds (
+         round_id, member_id, game_code, mode, currency, idempotency_key,
+         bet_credits, stake_credits, payout_credits, input_payload,
+         result_payload, rng_version
+       ) VALUES ($1, $2, $3, 'DEMO', 'DEMO_CREDIT', $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10)`,
+      [
+        round.roundId,
+        memberId,
+        gameCode,
+        idempotencyKey,
+        round.betCredits,
+        stakeCredits,
+        payoutCredits,
+        JSON.stringify(inputPayload ?? {}),
+        JSON.stringify(response),
+        RNG_VERSION
+      ]
+    );
+    return response;
+  });
+}
