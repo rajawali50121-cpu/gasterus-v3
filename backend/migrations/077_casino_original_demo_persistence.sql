@@ -37,7 +37,7 @@ CREATE TABLE public.casino_original_demo_free_spins (
   bet_credits BIGINT NOT NULL CHECK (bet_credits > 0),
   granted_spins INTEGER NOT NULL CHECK (granted_spins BETWEEN 1 AND 5),
   remaining_spins INTEGER NOT NULL,
-  expires_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '7 days'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT chk_remaining_spins
     CHECK (remaining_spins >= 0 AND remaining_spins <= granted_spins),
@@ -45,7 +45,7 @@ CREATE TABLE public.casino_original_demo_free_spins (
 );
 
 COMMENT ON COLUMN public.casino_original_demo_free_spins.expires_at IS
-  'NULL denotes a non-expiring demo free-spin grant until an expiry policy is configured.';
+  'Demo free-spin grants expire seven days after issuance.';
 
 CREATE INDEX idx_casino_original_demo_free_spins_member_active
   ON public.casino_original_demo_free_spins (member_id, expires_at ASC NULLS LAST, id ASC)
