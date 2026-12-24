@@ -24,6 +24,10 @@ async function startRound() {
   if (state.busy || !state.enabled) return;
   const betCredits = Number(el('crash-bet')?.value || 100);
   const cashoutX100 = Number(el('crash-cashout')?.value || 150);
+  if (!Number.isSafeInteger(cashoutX100) || cashoutX100 < 101) {
+    el('crash-result').textContent = 'Target auto cashout minimum adalah 1,01×.';
+    return;
+  }
   setBusy(true);
   el('crash-result').textContent = 'Roket meluncur…';
   try {
