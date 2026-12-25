@@ -777,6 +777,18 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     // accounts -> ticket legs/selections -> exposure. This prevents the
     // exposure <-> SPORTSBOOK_HOLD lock inversion under concurrent settlement.
     const account=await memberAccount(client,session.userId,true);
+    // A concurrent request may have passed the first duplicate lookup before
+    // the winning request committed. The member-account lock serializes those
+    // requests; recheck now, before validating odds that the winner may reprice.
+    const duplicateAfterMemberLock=await client.query(`
+      SELECT id,invoice,stake,total_odds,potential_payout,status,ledger_transaction_id,
+             balance_before,balance_after,metadata
+      FROM sportsbook_v2_tickets
+      WHERE member_id=$1 AND idempotency_key=$2 FOR UPDATE
+    `,[session.userId,idempotencyKey]);
+    if(duplicateAfterMemberLock.rows[0]){
+      return mapDuplicate(duplicateAfterMemberLock.rows[0],fingerprint);
+    }
     await ensureSystemAccounts(client);
     const requiredLedgerCodes = [
       SYSTEM_ACCOUNTS.CLEARING,
