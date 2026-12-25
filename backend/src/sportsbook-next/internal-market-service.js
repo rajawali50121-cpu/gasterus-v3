@@ -437,7 +437,7 @@ function normalizePricingEvidence(value, actorType) {
   const marketCode=String(value.marketCode||"").toUpperCase();
   const periodCode=String(value.periodCode||"").toUpperCase();
   const lineValue=value.lineValue===null?null:Number(value.lineValue);
-  assert(/^sr:sport_event:\\d+$/.test(providerEventId) &&
+  assert(/^sr:sport_event:\d+$/.test(providerEventId) &&
     ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode) &&
     periodCode==="FT" &&
     (lineValue===null || (Number.isFinite(lineValue)&&Math.abs(lineValue)<=4&&
