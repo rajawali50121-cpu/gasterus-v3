@@ -166,7 +166,7 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:15*60*1000});
   if(!locked)return {skipped:"fixture feed lock owned by another worker"};
   client.cycleCalls=0;
-  client.cycleId=new Date(Math.floor(now/60_000)*60_000).toISOString();
+  client.cycleId=new Date(now).toISOString();
   try{
     const currentDate=utcDate(0,now);
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
