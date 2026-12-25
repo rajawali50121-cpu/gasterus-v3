@@ -36,7 +36,7 @@ async function runCycle(config, client) {
   }, LOCK_RENEW_INTERVAL_MS);
   renewLock.unref?.();
   client.cycleCalls = 0;
-  client.cycleId = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString();
+  client.cycleId = new Date().toISOString();
   try {
     const candidateResult = await listResultCandidateDates({
       bufferMinutes: config.resultBufferMinutes,
