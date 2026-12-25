@@ -2,11 +2,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
+import { quotaLedgerPool } from "./db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt } from "./soccer-v4-client.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soccer-v4-fixture-scheduler.js";
-import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown } from "./soccer-v4-quota.js";
+import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
+import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSportEventId } from "./results.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
@@ -158,11 +161,12 @@ async function persistTimelines(rows){
   return {events:rows.length,timelineEvents:saved,duplicates,incidents,betstops};
 }
 
-async function runCycle(config,client,{now=Date.now()}={}){
+async function runCycle(config,client,ledger,{now=Date.now()}={}){
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:15*60*1000});
   if(!locked)return {skipped:"fixture feed lock owned by another worker"};
   client.cycleCalls=0;
+  client.cycleId=new Date(Math.floor(now/60_000)*60_000).toISOString();
   try{
     const currentDate=utcDate(0,now);
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
@@ -184,9 +188,9 @@ async function runCycle(config,client,{now=Date.now()}={}){
         AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
       LIMIT 1
     `);
-    const quotaBeforeSchedule=await getSoccerV4QuotaUsage(redis,config,now);
+    const quotaBeforeSchedule=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
     if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
-       quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
+       quotaBeforeSchedule.bootstrapped&&quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
       const response=await client.getLiveTimelines();
       timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
       await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
@@ -257,6 +261,18 @@ async function main(){
     return;
   }
   await connectRedis();
+  const ledger=createAuthoritativeQuotaLedger({pool:quotaLedgerPool,cache:redis});
+  await ledger.ensureAccount({
+    accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider,
+    providerProduct:"SOCCER_V4",budgetScope:"PROVIDER",
+    quotaLimit:config.maxCallsPer30Days,safetyFloor:config.resultsReserveCallsPer30Days
+  });
+  const quotaHooks=createQuotaLedgerHooks({
+    ledger,
+    budgets:[{accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider}],
+    purposeDefault:"routine",
+    waitForSlot:signal=>waitForSoccerV4RequestSlot(redis,{signal})
+  });
   const client=new SoccerV4Client(config,{
     signal:shutdown.signal,
     beforeRequest:async (signal,request={})=>{
@@ -264,10 +280,9 @@ async function main(){
       if(client.cycleCalls>=config.maxCallsPerCycle){
         const error=new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");error.code=error.message;throw error;
       }
-      await waitForSoccerV4RequestSlot(redis,{signal});
-      signal?.throwIfAborted();
-      await reserveSoccerV4Call(redis,config,Date.now(),{purpose:request.purpose});
+      return quotaHooks.beforeRequest(signal,request);
     },
+    onOutcome:quotaHooks.onOutcome,
     onRateLimit:({retryAfter})=>applySoccerV4RateLimitCooldown(redis,retryAfter),
     onResponse:metadata=>logger.info("Sportradar Soccer v4 fixture/timeline response",metadata)
   });
@@ -280,7 +295,7 @@ async function main(){
   while(!stopping){
     let nextPollMs=pollMs;
     try{
-      const status=await runCycle(config,client);
+      const status=await runCycle(config,client,ledger);
       logger.info("Soccer v4 fixture/timeline cycle",status);
       if(status?.skipped)nextPollMs=30_000;
       else if(status?.complete===false)nextPollMs=60_000;
