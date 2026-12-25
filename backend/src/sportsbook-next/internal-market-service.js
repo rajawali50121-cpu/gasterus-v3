@@ -180,8 +180,8 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
   const { rows } = await query(`
     SELECT e.provider_event_id,e.sport_id,e.competition_id,e.competition_name,
            e.scheduled_at,e.event_status,e.home_name,e.away_name,e.provider_payload,
-           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
-           NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
+           COALESCE((e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+           COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                   WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,
            evidence.pricing_evidence,
@@ -263,8 +263,8 @@ export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
   const { rows } = await query(`
     SELECT e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
            e.home_name,e.away_name,
-           COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
-           NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
+           COALESCE((e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+           COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
            COUNT(m.id)::int AS internal_market_count,
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                   WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active
@@ -542,7 +542,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   const result=await tx(async client=>{
     const event=await client.query(`
       SELECT provider_event_id,sport_id,event_status,scheduled_at,snapshot_at,provider_generated_at,
-             COALESCE((provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+             COALESCE((provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
              EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                     WHERE b.provider_event_id=sportsbook_v2_events.provider_event_id AND b.active=TRUE) AS betstop_active
       FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR SHARE
@@ -863,8 +863,8 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     for(const leg of ordered){
       const result=await client.query(`
         SELECT e.provider_event_id,e.sport_id,e.event_status,e.scheduled_at,e.snapshot_at,e.provider_generated_at,
-               COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
-               NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
+               COALESCE((e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
+               COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
                m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
                m.margin_bps,m.status AS market_status,m.version AS market_version,m.odds_expires_at,
                s.id AS selection_id,s.selection_code,s.line_value AS line_value,
