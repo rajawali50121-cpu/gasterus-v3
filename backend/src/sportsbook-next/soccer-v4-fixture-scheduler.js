@@ -12,7 +12,9 @@ export function selectDueSoccerFixtureDate({
     if(typeof forceDate!=="string"||!candidates.includes(forceDate)){
       throw new TypeError("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
     }
-    return forceDate;
+    const partialDate=candidates.filter(date=>Number(cursors[date]||0)>0)
+      .sort((a,b)=>Number(lastPolls[a]||0)-Number(lastPolls[b]||0)||a.localeCompare(b))[0];
+    return partialDate??forceDate;
   }
   return candidates.filter(date => {
     const cursor = Number(cursors[date] || 0);
