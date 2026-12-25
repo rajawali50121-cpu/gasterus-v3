@@ -457,13 +457,7 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
       }
     });
 
-  } finally {
-    // CI owns a disposable PostgreSQL service; append-only fixtures are left in it.
-    await redis.quit();
-    await pool.end();
-  }
-});
-, async () => {
+    await t.test("14. all Soccer v4 HTTP methods reserve and record outcomes", async () => {
       const accountKey = await makeAccount({ quotaLimit: 20 });
       const hooks = createQuotaLedgerHooks({ ledger, budgets: [{ accountKey }] });
       let fetchCalls = 0;
