@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { query, tx } from "../db.js";
+import { query, tx, quotaLedgerPool } from "../db.js";
 import { AppError, assert } from "../errors.js";
 import {
   ensureSystemAccounts, memberAccount, postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS
@@ -16,7 +16,8 @@ import {
   calculateRequiredSportsbookRiskReserve, assertNoPendingSportsbookEventReview
 } from "./betting-service.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
-import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
+import { SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { redis as apiRedis } from "../redis.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
 import { logger } from "../logger.js";
@@ -31,6 +32,7 @@ const SETTLEMENT_STATUS = "sportsbook:settlement:status:v1";
 const SETTLEMENT_HEARTBEAT = "sportsbook:settlement:heartbeat:v1";
 const MODEL_STATUS = "sportsbook:internal-model:status:v1";
 const MODEL_HEARTBEAT = "sportsbook:internal-model:heartbeat:v1";
+const soccerQuotaLedger = createAuthoritativeQuotaLedger({ pool: quotaLedgerPool });
 const PUBLIC_SPORTSBOOK_COMPETITION_ID = "sr:competition:17";
 const SCALE = 1_000_000n;
 const MAX_LEGS = 10;
@@ -319,7 +321,22 @@ export function normalizeRiskReserveBalance(value) {
 }
 
 export async function getInternalSportsbookReadiness({
-  redis, env = process.env, now = Date.now(), loadRiskReserveBalance = async () => {
+  redis, env = process.env, now = Date.now(),
+  loadSoccerQuotaUsage = async config => {
+    const usage = await soccerQuotaLedger.getUsage({
+      accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider
+    });
+    if (usage.bootstrapped !== true || usage.quotaLimit !== config.maxCallsPer30Days) {
+      throw new Error("SOCCER_V4_AUTHORITATIVE_QUOTA_LEDGER_UNAVAILABLE");
+    }
+    return {
+      used: usage.usedCalls,
+      limit: usage.quotaLimit,
+      remaining: usage.remaining,
+      routineRemaining: usage.routineRemaining
+    };
+  },
+  loadRiskReserveBalance = async () => {
     const result = await query("SELECT current_balance::text AS balance FROM ledger_accounts WHERE account_code=$1",
       [SYSTEM_ACCOUNTS.SPORTSBOOK_RISK_RESERVE]);
     return result.rows[0] ? result.rows[0].balance : null;
@@ -336,9 +353,17 @@ export async function getInternalSportsbookReadiness({
   try {
     soccerConfig = loadSoccerV4Config(env);
     if (!soccerConfig.enabled) reasons.push("SOCCER_RESULTS_WORKER_DISABLED");
-    else if (redis) soccerQuota = await getSoccerV4QuotaUsage(redis, soccerConfig, now);
   } catch {
     reasons.push("SOCCER_RESULTS_CONFIGURATION_INVALID");
+  }
+  if (soccerConfig?.enabled) {
+    try {
+      // PostgreSQL is authoritative. Redis is a disposable 5-minute cache and
+      // must never determine readiness after its TTL expires between hourly polls.
+      soccerQuota = await loadSoccerQuotaUsage(soccerConfig);
+    } catch {
+      reasons.push("SOCCER_RESULTS_QUOTA_UNAVAILABLE");
+    }
   }
   if (!limits.single.configured) reasons.push("SINGLE_BET_LIMITS_NOT_CONFIGURED");
   if (!limits.parlay.configured) reasons.push("PARLAY_BET_LIMITS_NOT_CONFIGURED");
