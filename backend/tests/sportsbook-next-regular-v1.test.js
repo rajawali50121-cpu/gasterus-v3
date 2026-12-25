@@ -352,7 +352,7 @@ test("Regular v1 event markets client uses the documented markets.json endpoint"
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       requestedUrl=String(url);
@@ -379,7 +379,7 @@ test("Regular v1 schedule client uses the official sport/date schedule.json endp
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       requestedUrl=String(url);
@@ -401,7 +401,7 @@ test("Regular v1 does not retry HTTP 429 and applies the shared provider cooldow
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{beforeRequests+=1;},
     onRateLimit:async()=>{cooldowns+=1;},
     fetchImpl:async()=>{
@@ -426,7 +426,7 @@ test("Regular v1 request timeout aborts the provider request without retry", asy
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:5
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async(_url,{signal})=>{
       requests+=1;
@@ -449,7 +449,7 @@ test("Regular v1 in-flight HTTP requests abort immediately when the worker shutd
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:15_000
-  },{
+  },{ requireQuota: false,
     signal:controller.signal,
     beforeRequest:async()=>{},
     fetchImpl:async(_url,{signal})=>{
@@ -606,7 +606,7 @@ test("Regular v1 duplicate pagination diagnostics identify both page positions a
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -636,7 +636,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -655,7 +655,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
   const cappedClient=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async()=>({
       ok:true,status:200,headers:{get:()=>null},
@@ -720,7 +720,7 @@ test("Regular v1 retrieves a 1,142-event daily schedule with 99-item pages insid
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -751,7 +751,7 @@ test("Regular v1 pagination completes exact full-page totals from documented res
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -784,7 +784,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -848,7 +848,7 @@ test("Regular v1 tolerates provider-filtered events when JSON and XML agree and 
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     onWarning:warning=>warnings.push(warning),
     fetchImpl:async url=>{
@@ -907,7 +907,7 @@ test("Regular v1 tolerates a 7 percent same-offset JSON/XML provider filter gap"
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     onWarning:warning=>warnings.push(warning),
     fetchImpl:async url=>{
@@ -966,7 +966,7 @@ test("Regular v1 tolerates a 20 percent same-offset JSON/XML provider filter gap
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     onWarning:warning=>warnings.push(warning),
     fetchImpl:async url=>{
@@ -1015,7 +1015,7 @@ test("Regular v1 rejects a short page before the advertised pagination total", a
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async()=>({
       ok:true,status:200,
@@ -1037,7 +1037,7 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -1077,7 +1077,7 @@ test("Regular v1 preserves validated partial rows when XML pagination headers co
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -1116,7 +1116,7 @@ test("Regular v1 invalid event identity returns safe structural diagnostics", as
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async()=>({
       ok:true,status:200,
