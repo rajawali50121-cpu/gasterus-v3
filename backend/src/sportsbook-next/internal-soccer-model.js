@@ -161,12 +161,12 @@ export function selectMainSoccerMarkets(markets,baselineMarkets){
     for(const marketCode of ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]){
       const candidates=period.filter(market=>market.marketCode===marketCode&&
         Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability));
-      const baselineLines=new Set(baselines
+      const baselineLines=baselines
         .filter(item=>item?.marketCode===marketCode&&item?.periodCode===periodCode&&
           Number.isFinite(Number(item.lineValue)))
-        .map(item=>Number(item.lineValue)));
+        .map(item=>Number(item.lineValue));
       const alignedCandidates=candidates.filter(market=>
-        baselineLines.has(Number(market.lineValue))
+        baselineLines.some(line=>Math.abs(line-Number(market.lineValue))<1e-8)
       );
       // Keep one diagnostic candidate when no exact baseline line exists. The
       // publication worker will count baselineMissing and reject publication.
