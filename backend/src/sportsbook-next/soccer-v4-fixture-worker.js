@@ -18,6 +18,7 @@ const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v2";
 const STATUS_KEY="sportsbook:soccer-v4:fixture-status:v1";
 const HEARTBEAT_KEY="sportsbook:soccer-v4:fixture-heartbeat:v1";
 const LAST_DATE_PREFIX="sportsbook:soccer-v4:fixture-last-success:";
+const FORCE_DATE_PREFIX="sportsbook:soccer-v4:fixture-force-once:";
 const PAGE_CURSOR_PREFIX="sportsbook:soccer-v4:fixture-page-cursor:";
 const LAST_TIMELINE_KEY="sportsbook:soccer-v4:timeline-last-success:v1";
 const shutdown=new AbortController();
@@ -171,6 +172,21 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
     const currentDate=utcDate(0,now);
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
     const candidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
+    const requestedForceDate=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
+    let forceDateClaimed=false;
+    if(requestedForceDate){
+      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate)){
+        throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
+      }
+      forceDateClaimed=Boolean(await redis.set(
+        FORCE_DATE_PREFIX+requestedForceDate,client.cycleId,{NX:true,EX:45*24*60*60}
+      ));
+      if(forceDateClaimed){
+        logger.info("One-time Soccer v4 schedule date claimed",{date:requestedForceDate});
+      }else{
+        logger.info("One-time Soccer v4 schedule date already consumed",{date:requestedForceDate});
+      }
+    }
     const lastPolls={};
     for(const date of candidates)lastPolls[date]=Number(await redis.get(LAST_DATE_PREFIX+date)||0);
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
@@ -199,9 +215,11 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
       const date=selectDueSoccerFixtureDate({
-        candidates,lastPolls,cursors,currentDate,now,currentPollMs,futurePollMs
+        candidates,lastPolls,cursors,currentDate,now,currentPollMs,futurePollMs,
+        forceDate:forceDateClaimed?requestedForceDate:null
       });
       if(!date||client.cycleCalls>=config.maxCallsPerCycle)break;
+      if(forceDateClaimed&&date===requestedForceDate)forceDateClaimed=false;
       const start=cursors[date]||0;
       const response=await client.getDailySchedules(date,{start,limit:200});
       const schedules=response.body.schedules;
