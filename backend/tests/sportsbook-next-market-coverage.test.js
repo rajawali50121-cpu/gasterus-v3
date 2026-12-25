@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterCompleteBettableEvents, hasCompleteBettableMarketSet } from "../src/sportsbook-next/market-coverage.js";
+import { filterCompleteBettableEvents, filterPublicFt1x2Events, hasCompleteBettableMarketSet } from "../src/sportsbook-next/market-coverage.js";
+import { combineInternalSportsbookReadiness } from "../src/sportsbook-next/internal-market-service.js";
 
 const now=Date.parse("2026-12-21T00:00:00.000Z");
 const requirements=[
@@ -113,4 +114,34 @@ test("legacy active HT handicap and totals are not required for complete market 
     }
   );
   assert.equal(hasCompleteBettableMarketSet(event,now),true);
+});
+
+test("public feed can display a complete FT 1X2 while keeping full bet coverage fail-closed",()=>{
+  const event=makeEvent();
+  event.markets=event.markets.filter(market=>market.marketCode==="SOCCER_1X2_3WAY"&&market.periodCode==="FT");
+  const display=filterPublicFt1x2Events([event],{now});
+  assert.equal(display.events.length,1);
+  assert.deepEqual(display.events[0].markets.map(market=>market.marketCode),["SOCCER_1X2_3WAY"]);
+  assert.equal(display.eligibleEvents,1);
+  assert.equal(display.displayEvents,1);
+  assert.equal(display.completeEvents,0);
+  assert.equal(display.incompleteEvents,1);
+  assert.equal(hasCompleteBettableMarketSet(display.events[0],now),false);
+  const readiness=combineInternalSportsbookReadiness({enabled:true,reasons:[]},{
+    events:display.events,
+    counts:{eligibleEvents:display.eligibleEvents,completeEvents:display.completeEvents,incompleteEvents:display.incompleteEvents}
+  },{now});
+  assert.equal(readiness.enabled,false);
+  assert.equal(readiness.hasFreshBettableSelection,false);
+  assert.equal(readiness.marketCoverage.completeEvents,0);
+});
+
+test("public FT 1X2 display still excludes expired, unconfirmed, replaced and betstopped fixtures",()=>{
+  const expired=makeEvent();expired.markets=expired.markets.filter(m=>m.marketCode==="SOCCER_1X2_3WAY");expired.markets[0].oddsExpiresAt=new Date(now-1).toISOString();
+  const unconfirmed=makeEvent();unconfirmed.startTimeConfirmed=false;
+  const replaced=makeEvent();replaced.replacedBy="sr:sport_event:99999";
+  const stopped=makeEvent();stopped.betstopActive=true;
+  const result=filterPublicFt1x2Events([expired,unconfirmed,replaced,stopped],{now});
+  assert.equal(result.events.length,0);
+  assert.equal(result.displayEvents,0);
 });
