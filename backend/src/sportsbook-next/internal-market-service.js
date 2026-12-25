@@ -20,7 +20,7 @@ import { getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
 import { redis as apiRedis } from "../redis.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
 import { logger } from "../logger.js";
-import { filterCompleteBettableEvents, hasCompleteBettableMarketSet } from "./market-coverage.js";
+import { filterCompleteBettableEvents, filterPublicFt1x2Events, hasCompleteBettableMarketSet } from "./market-coverage.js";
 import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
@@ -236,7 +236,9 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
       })
     : rows;
   const parsedEvents = parseMarketRows(visibleRows, now);
-  const coverage = filterCompleteBettableEvents(parsedEvents,{now});
+  const coverage = publicOnly
+    ? filterPublicFt1x2Events(parsedEvents,{now})
+    : filterCompleteBettableEvents(parsedEvents,{now});
   const events = coverage.events;
   return {
     version: 1,
@@ -251,6 +253,8 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
       markets: events.reduce((sum,event)=>sum+event.markets.length,0),
       selections: events.reduce((sum,event)=>sum+event.markets.reduce((n,m)=>n+(m.books[0]?.outcomes.length||0),0),0),
       eligibleEvents: coverage.eligibleEvents,
+      completeEvents: coverage.completeEvents,
+      displayEvents: coverage.displayEvents,
       incompleteEvents: coverage.incompleteEvents
     }
   };
@@ -411,8 +415,12 @@ export async function getInternalSportsbookReadiness({
 
 export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Date.now()} = {}) {
   const events=snapshot?.events||[];
-  const hasCompleteMarketCoverage=events.length>0 &&
-    events.every(event=>hasCompleteBettableMarketSet(event,now));
+  const eligibleEvents=Number(snapshot?.counts?.eligibleEvents??events.length);
+  const completeEvents=Number(snapshot?.counts?.completeEvents??
+    events.filter(event=>hasCompleteBettableMarketSet(event,now)).length);
+  const incompleteEvents=Number(snapshot?.counts?.incompleteEvents??
+    Math.max(0,eligibleEvents-completeEvents));
+  const hasCompleteMarketCoverage=eligibleEvents>0&&completeEvents===eligibleEvents;
   const reasons=[...(readiness?.reasons||[])];
   if(!hasCompleteMarketCoverage)reasons.push("NO_ACTIVE_INTERNAL_ODDS");
   return {
@@ -420,11 +428,7 @@ export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Dat
     enabled:readiness?.enabled===true && hasCompleteMarketCoverage,
     reasons:[...new Set(reasons)],
     hasFreshBettableSelection:hasCompleteMarketCoverage,
-    marketCoverage:{
-      eligibleEvents:Number(snapshot?.counts?.eligibleEvents??events.length),
-      completeEvents:events.length,
-      incompleteEvents:Number(snapshot?.counts?.incompleteEvents??0)
-    }
+    marketCoverage:{eligibleEvents,completeEvents,incompleteEvents}
   };
 }
 
