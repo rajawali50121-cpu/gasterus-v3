@@ -10,14 +10,20 @@ import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../sr
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
 
-test("historical import requires explicit season IDs, a 50-call cap and a 200-call floor", () => {
+test("historical import requires one explicit EPL season, a 10-call cap and a 200-call floor", () => {
   const config = { enabled: true, maxCallsPer30Days: 800 };
   assert.deepEqual(validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:123", "sr:season:456"]
+    config, seasonIds: ["sr:season:140756"]
   }), {
-    seasonIds: ["sr:season:123", "sr:season:456"],
-    maxCalls: 50, minimumRemaining: 200
+    seasonIds: ["sr:season:140756"],
+    maxCalls: 10, minimumRemaining: 200,
+    competitionId: "sr:competition:17",
+    startDate: "2026-12-01",
+    endDateExclusive: "2026-12-27"
   });
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123", "sr:season:456"]
+  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
     config, seasonIds: []
   }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
@@ -25,7 +31,7 @@ test("historical import requires explicit season IDs, a 50-call cap and a 200-ca
     config, seasonIds: ["sr:season:123", "sr:season:123"]
   }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:123"], maxCalls: 51
+    config, seasonIds: ["sr:season:123"], maxCalls: 11
   }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
     config, seasonIds: ["sr:season:123"], minimumRemaining: 199
@@ -33,6 +39,19 @@ test("historical import requires explicit season IDs, a 50-call cap and a 200-ca
   assert.throws(() => validateHistoricalImportPlan({
     config: { ...config, enabled: false }, seasonIds: ["sr:season:123"]
   }), /SOCCER_V4_DISABLED/);
+});
+
+test("historical importer can use Soccer v4 config while recurring Soccer polling remains disabled", () => {
+  const config = loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED:"false",
+    SPORTSBOOK_HISTORICAL_IMPORT_ENABLED:"true",
+    SPORTRADAR_SOCCER_API_KEY:"test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS:"800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE:"291",
+    SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS:"200"
+  });
+  assert.equal(config.enabled,true);
+  assert.equal(config.resultsReserveCallsPer30Days,200);
 });
 
 test("Soccer v4 provider generated_at must be a valid timestamp",()=>{
