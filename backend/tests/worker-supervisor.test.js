@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createDefaultWorkerSpecs, createWorkerSupervisor } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -61,6 +61,45 @@ function makeHarness({ children, graceMs = 20, specs } = {}) {
   });
   return { supervisor, logs, timers, clearedTimers, intervals, clearedIntervals };
 }
+
+test("historical import remains disabled unless explicitly enabled", async () => {
+  let spawned = false;
+  const result = await runHistoricalImportChild({
+    env: {},
+    spawnProcess() { spawned = true; throw new Error("must not spawn"); }
+  });
+  assert.deepEqual(result, { skipped: true });
+  assert.equal(spawned, false);
+});
+
+test("historical import reports complete only after a successful child exit", async () => {
+  const child = new EventEmitter();
+  const promise = runHistoricalImportChild({
+    env: { SPORTSBOOK_HISTORICAL_IMPORT_ENABLED: "true" },
+    spawnProcess(_command, args, options) {
+      assert.deepEqual(args, ["backend/src/sportsbook-next/historical-importer.js"]);
+      assert.equal(options.stdio, "inherit");
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    }
+  });
+  assert.deepEqual(await promise, { ran: true, complete: true });
+});
+
+test("incomplete historical import blocks worker startup", async () => {
+  const child = new EventEmitter();
+  const promise = runHistoricalImportChild({
+    env: { SPORTSBOOK_HISTORICAL_IMPORT_ENABLED: "true" },
+    spawnProcess() {
+      queueMicrotask(() => child.emit("exit", 2, null));
+      return child;
+    },
+    log: { error() {} }
+  });
+  await assert.rejects(promise, error =>
+    error.code === "SOCCER_V4_HISTORICAL_IMPORT_INCOMPLETE"
+  );
+});
 
 test("gracefully drains every child and records close after stdio shutdown", async () => {
   const harness = makeHarness({ children: [new FakeChild(), new FakeChild()] });
