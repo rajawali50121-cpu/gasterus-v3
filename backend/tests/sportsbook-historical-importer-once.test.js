@@ -49,9 +49,13 @@ test("historical import has a Redis one-shot guard, max 10 calls, and a 200-call
   const importer = await readFile(new URL("../src/sportsbook-next/historical-importer.js", import.meta.url), "utf8");
   assert.match(importer, /IMPORT_ATTEMPT_KEY/);
   assert.match(importer, /NX:\s*true,\s*EX:\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
-  assert.match(importer, /SPORTSBOOK_HISTORICAL_MAX_CALLS[\s\S]*1,\s*50/);
+  assert.match(importer, /SPORTSBOOK_HISTORICAL_MAX_CALLS[\s\S]*1,\s*10/);
   assert.match(importer, /SPORTSBOOK_HISTORICAL_MIN_REMAINING[\s\S]*config\.resultsReserveCallsPer30Days/);
   assert.match(importer, /minimumRemaining !== config\.resultsReserveCallsPer30Days/);
+  assert.match(importer, /competitionId !== "sr:competition:17"/);
+  assert.match(importer, /date >= startDate && date < endDateExclusive/);
+  assert.match(importer, /eligibleEventIds/);
+  assert.match(importer, /historical-import-attempt:epl-dec-2026:v1/);
   assert.match(importer, /createQuotaLedgerHooks/);
   assert.match(importer, /\.\.\.quotaHooks/);
   assert.match(importer, /quotaHooks\.beforeRequest/);
@@ -61,8 +65,8 @@ test("historical import has a Redis one-shot guard, max 10 calls, and a 200-call
 
 test("one-shot import duplicate is complete only when every season and verified result was persisted", () => {
   const complete = {
-    complete:true,seasonsRequested:10,seasonsCompleted:10,
-    eventsReceived:1200,verifiedResults:980,calls:22,maxCalls:10,minimumRemaining:200
+    complete:true,seasonsRequested:1,seasonsCompleted:1,
+    eventsReceived:120,verifiedResults:80,calls:4,maxCalls:10,minimumRemaining:200
   };
   assert.equal(isHistoricalImportStatusComplete(complete),true);
   assert.equal(isHistoricalImportStatusComplete({...complete,seasonsCompleted:9}),false);
