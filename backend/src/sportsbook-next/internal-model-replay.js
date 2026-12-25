@@ -104,13 +104,16 @@ export function buildChronologicalEloReplay(rows) {
   };
 }
 
+const INTERNAL_MODEL_COMPETITION_ID = "sr:competition:17";
+
 export const VERIFIED_RESULTS_SQL = `
   SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
          r.event_status,r.home_score,r.away_score,r.verified,
          r.provider_payload AS result_payload
   FROM sportsbook_v2_events e
   JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
-  WHERE r.result_source='sportradar-soccer-v4'
+  WHERE e.competition_id='sr:competition:17'
+    AND r.result_source='sportradar-soccer-v4'
     AND r.verified=TRUE
     AND lower(r.event_status)='closed'
     AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
@@ -136,7 +139,7 @@ export async function previewInternalModelReplay() {
 
 export async function replayInternalModelRatings() {
   return tx(async client => {
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('gasterus_internal_elo_replay_v1'))");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('gasterus_internal_elo_replay_epl_v1'))");
     const source = await client.query(VERIFIED_RESULTS_SQL);
     const replay = buildChronologicalEloReplay(source.rows);
     if (!replay.results.length || replay.skipped.length) {
@@ -148,13 +151,27 @@ export async function replayInternalModelRatings() {
       throw error;
     }
 
+    const teamIds = replay.ratings.map(row => row.teamId);
     await client.query(`
       UPDATE sportsbook_internal_markets
       SET status='SUSPENDED',version=version+1,updated_at=now()
       WHERE odds_origin='MODEL' AND status='ACTIVE'
-    `);
-    await client.query("DELETE FROM sportsbook_internal_model_results");
-    await client.query("DELETE FROM sportsbook_internal_team_ratings");
+        AND provider_event_id IN (
+          SELECT provider_event_id FROM sportsbook_v2_events
+          WHERE competition_id=$1
+        )
+    `, [INTERNAL_MODEL_COMPETITION_ID]);
+    await client.query(`
+      DELETE FROM sportsbook_internal_model_results
+      WHERE provider_event_id IN (
+        SELECT provider_event_id FROM sportsbook_v2_events
+        WHERE competition_id=$1
+      )
+    `, [INTERNAL_MODEL_COMPETITION_ID]);
+    await client.query(
+      "DELETE FROM sportsbook_internal_team_ratings WHERE team_id=ANY($1::text[])",
+      [teamIds]
+    );
 
     await client.query(`
       INSERT INTO sportsbook_internal_team_ratings(
@@ -192,6 +209,7 @@ export async function replayInternalModelRatings() {
     }))) ]);
 
     return {
+      competitionId: INTERNAL_MODEL_COMPETITION_ID,
       sourceRows: source.rowCount,
       matchesProcessed: replay.results.length,
       teams: replay.ratings.length,
