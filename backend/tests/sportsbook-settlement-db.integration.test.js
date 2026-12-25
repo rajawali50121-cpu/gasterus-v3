@@ -28,9 +28,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
   let eventCounter = 0;
   const assertCode = (code) => error => error?.code === code;
 
-  // This isolated fixture explicitly closes its pool in finally; disable the
-  // 30-second idle-client timer so it cannot keep the node:test worker alive.
+  // This isolated fixture explicitly closes its pool in finally; disable idle
+  // expiry and unref idle sockets so they cannot keep the node:test worker alive.
   pool.options.idleTimeoutMillis = 0;
+  pool.options.allowExitOnIdle = true;
 
   try {
     await pool.query(
