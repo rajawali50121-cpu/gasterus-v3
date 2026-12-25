@@ -47,11 +47,12 @@ export function getSoccerNextPageStart({ start, limit, returned, maxResults, res
 }
 
 export class SoccerV4Client {
-  constructor(config, { fetchImpl = fetch, beforeRequest = null, onOutcome = null, onRateLimit = null, onResponse = null, signal = null } = {}) {
+  constructor(config, { fetchImpl = fetch, beforeRequest = null, onOutcome = null, requireQuota = false, onRateLimit = null, onResponse = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.beforeRequest = beforeRequest;
     this.onOutcome = onOutcome;
+    this.requireQuota = requireQuota;
     this.onRateLimit = onRateLimit;
     this.onResponse = onResponse;
     this.signal = signal;
@@ -103,19 +104,22 @@ export class SoccerV4Client {
   }
 
   async requestJson(url, expectedArray, { purpose = "routine" } = {}) {
-    if (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function") {
-      throw providerError("SOCCER_V4_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
-    }
     const requestUrl = new URL(url);
     const idempotencyKey = createQuotaIdempotencyKey(
       "SOCCER_V4",
       this.cycleId || new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString(),
       requestUrl.toString()
     );
-    const reservation = await this.beforeRequest(this.signal, {
-      method: "GET", url: requestUrl.toString(), purpose, idempotencyKey
-    });
-    if (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length < 1) {
+    let reservation = null;
+    if (this.requireQuota && (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function")) {
+      throw providerError("SOCCER_V4_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
+    }
+    if (this.beforeRequest) {
+      reservation = await this.beforeRequest(this.signal, {
+        method: "GET", url: requestUrl.toString(), purpose, idempotencyKey
+      });
+    }
+    if (this.requireQuota && (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length < 1)) {
       throw providerError("SOCCER_V4_QUOTA_RESERVATION_INVALID", "A committed PostgreSQL quota reservation is required");
     }
     this.signal?.throwIfAborted();
@@ -134,10 +138,10 @@ export class SoccerV4Client {
           signal
         });
       } catch (error) {
-        await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
+        if (this.requireQuota) await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
         throw error;
       }
-      await this.onOutcome({
+      if (this.requireQuota) await this.onOutcome({
         reservation,
         status: response.ok ? "COMPLETED" : "HTTP_FAILED",
         httpStatus: response.status
