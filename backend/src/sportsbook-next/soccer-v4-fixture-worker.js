@@ -235,6 +235,7 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
         lastPolls[date]=now;
         await redis.del(PAGE_CURSOR_PREFIX+date);
         await redis.set(LAST_DATE_PREFIX+date,String(now),{EX:45*24*60*60});
+        if(requestedForceDate&&date===requestedForceDate)break;
       }else{
         await redis.set(PAGE_CURSOR_PREFIX+date,String(nextStart),{EX:45*24*60*60});
       }
