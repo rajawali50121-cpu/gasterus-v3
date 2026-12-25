@@ -449,8 +449,6 @@ async function main() {
   }
   const client = new SportradarClient({
     apiKey:config.apiKey,regularBaseUrl:config.regularBaseUrl,
-    maxCallsPer30Days:config.providerQuotaPer30Days,
-    initialCallsUsed30Days:config.initialCallsUsed30Days,
     requestTimeoutMs:config.requestTimeoutMs
   },{
     signal:shutdown.signal,
