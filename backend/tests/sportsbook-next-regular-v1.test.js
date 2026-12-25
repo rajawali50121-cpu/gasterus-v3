@@ -83,6 +83,21 @@ test("Regular v1 Trial config isolates its feed quota and preserves safety headr
   assert.equal(config.pollIntervalMs,72*60*60*1000);
 });
 
+test("Regular v1 one-shot mode is isolated to one UTC date and capped at ten calls", () => {
+  const config = loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_ENABLED:"false",
+    SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true",
+    SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE:"12",
+    SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE:"48"
+  });
+  assert.equal(config.enabled,true);
+  assert.equal(config.oneShot,true);
+  assert.equal(config.daysAhead,0);
+  assert.equal(config.maxPagesPerDate,10);
+  assert.equal(config.maxCallsPerCycle,10);
+});
+
 test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
   assert.throws(() => loadRegularV1Config({
     ...enabledEnv, SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED:"false"
@@ -273,6 +288,25 @@ test("Regular v1 aggregate publication requires all four complete, fresh UTC dat
       caches:caches.map((cache,index)=>index===1?{...cache,fetchedAt:new Date(now-79*60*60*1000).toISOString()}:cache),now
     }),
     /SPORTRADAR_REGULAR_V1_DATE_CACHE_INVALID/
+  );
+});
+
+test("Regular v1 aggregate supports exactly one complete fresh date for one-shot mode", () => {
+  const now=Date.parse("2026-12-26T12:00:00.000Z");
+  const date="2026-12-26";
+  const cache={
+    date,fetchedAt:new Date(now).toISOString(),complete:true,persisted:true,
+    pagination:{complete:true,pages:1},events:[]
+  };
+  const snapshot=buildRegularV1AggregateSnapshot({
+    sportId:"sr:sport:1",daysAhead:0,caches:[cache],now
+  });
+  assert.equal(snapshot.complete,true);
+  assert.deepEqual(snapshot.dates,[date]);
+  assert.deepEqual(snapshot.pendingDates,[]);
+  assert.throws(
+    ()=>buildRegularV1AggregateSnapshot({sportId:"sr:sport:1",daysAhead:0,caches:[],now}),
+    /SPORTRADAR_REGULAR_V1_AGGREGATE_INCOMPLETE/
   );
 });
 
