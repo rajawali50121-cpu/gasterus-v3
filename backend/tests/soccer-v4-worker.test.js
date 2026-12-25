@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
-import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
+import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
@@ -159,10 +159,19 @@ assert.ok(requestedUrl.endsWith("/seasons/sr%3Aseason%3A12345/summaries.json?sta
   await assert.rejects(() => client.getSeasonSummaries("sr:season:12345", { limit: 101 }), /SOCCER_V4_PAGINATION_INVALID/);
 });
 
-test("Soccer v4 quota has a namespace separate from Odds Comparison monthly quota", () => {
-  assert.equal(__soccerQuota.CALLS_KEY, "sportsbook:soccer-v4:quota:calls:v1");
-  assert.equal(__soccerQuota.BASELINE_KEY, "sportsbook:soccer-v4:quota:baseline:v1");
-  assert.doesNotMatch(__soccerQuota.CALLS_KEY, /sportsbook:next:sportradar:quota/);
+test("Soccer v4 quota status reads only the disposable PostgreSQL-derived cache", async () => {
+  const config = { maxCallsPer30Days: 800, initialCallsUsed30Days: 799 };
+  await assert.rejects(
+    getSoccerV4QuotaUsage({ get: async () => null }, config),
+    /SOCCER_V4_QUOTA_CACHE_UNAVAILABLE/
+  );
+  const usage = await getSoccerV4QuotaUsage({
+    get: async key => {
+      assert.equal(key, __soccerQuota.USAGE_CACHE_KEY);
+      return JSON.stringify({ source: "postgresql", usedCalls: 120, quotaLimit: 800 });
+    }
+  }, config);
+  assert.deepEqual(usage, { used: 120, limit: 800, remaining: 680 });
 });
 
 test("Soccer v4 parses Cache-Control max-age and safely ignores absent TTL", () => {
@@ -170,23 +179,6 @@ test("Soccer v4 parses Cache-Control max-age and safely ignores absent TTL", () 
   assert.equal(parseSoccerCacheTtlMs("max-age=60"), 60_000);
   assert.equal(parseSoccerCacheTtlMs(null), null);
 });
-test("Soccer v4 reserves against its own rolling quota keys", async () => {
-  let argsSeen;
-  const redis = { eval: async (_script, args) => { argsSeen = args; return [1, 121, 500]; } };
-  const config = { initialCallsUsed30Days: 120, maxCallsPer30Days: 500, resultsReserveCallsPer30Days: 200 };
-  const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000, { purpose: "critical_live_settlement" });
-  assert.deepEqual(result, { used: 121, limit: 500 });
-  assert.deepEqual(argsSeen.keys, [__soccerQuota.CALLS_KEY, __soccerQuota.BASELINE_KEY]);
-});
-
-test("Soccer v4 monthly quota fails closed when its independent limit is exhausted", async () => {
-  const redis = { eval: async () => [0, 500, 500] };
-  await assert.rejects(
-    reserveSoccerV4Call(redis, { initialCallsUsed30Days: 500, maxCallsPer30Days: 500, resultsReserveCallsPer30Days: 200 }, Date.now(), { purpose: "critical_live_settlement" }),
-    error => error.code === "SOCCER_V4_30_DAY_QUOTA_EXHAUSTED" && error.quotaUsed === 500
-  );
-});
-
 test("Soccer v4 429 stops the request and invokes the shared provider cooldown", async () => {
   const config = loadSoccerV4Config({
     SPORTRADAR_SOCCER_ENABLED: "true",
@@ -638,45 +630,6 @@ test("fixture quota reserve defaults to at least 200 calls while protecting resu
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
   });
   assert.equal(config.resultsReserveCallsPer30Days, 200);
-});
-
-test("schedule quota reservations cannot consume the critical live and settlement reserve", async () => {
-  let captured;
-  const stubRedis = {
-    async eval(script, args) {
-      captured = args;
-      return [1, 11, 800];
-    }
-  };
-  await reserveSoccerV4Call(stubRedis, {
-    maxCallsPer30Days: 800,
-    initialCallsUsed30Days: 10,
-    resultsReserveCallsPer30Days: 200
-  }, 1000, { purpose: "schedule_sync" });
-  assert.equal(captured.arguments[5], "schedule_sync");
-  assert.equal(captured.arguments[6], "200");
-});
-
-test("historical imports preserve a minimum 200-call quota floor and the larger settlement reserve", async () => {
-  let captured;
-  const redis = { eval: async (_script, args) => { captured = args; return [1, 600, 800]; } };
-  const config = {
-    initialCallsUsed30Days: 599,
-    maxCallsPer30Days: 800,
-    resultsReserveCallsPer30Days: 200
-  };
-  const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000, {
-    purpose: "historical_bulk", minimumRemaining: 200
-  });
-  assert.deepEqual(result, { used: 600, limit: 800 });
-  assert.equal(captured.arguments[5], "historical_bulk");
-  assert.equal(captured.arguments[6], "200");
-  await assert.rejects(
-    reserveSoccerV4Call(redis, config, 1_800_000_000_000, {
-      purpose: "historical_bulk", minimumRemaining: 199
-    }),
-    /SOCCER_V4_HISTORICAL_QUOTA_FLOOR_INVALID/
-  );
 });
 
 test("Soccer v4 daily schedules use the documented schedules endpoint and validate dates", async () => {
