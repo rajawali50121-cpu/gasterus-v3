@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, tx } from "../db.js";
+import { quotaLedgerPool, closeDatabase as closeSportsbookDatabase } from "./db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import {
   SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt
 } from "./soccer-v4-client.js";
 import {
-  reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown
+  waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown
 } from "./soccer-v4-quota.js";
+import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
+import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { persistSoccerResultRevisions } from "./results-repository.js";
 import { validateHistoricalImportPlan } from "./historical-import-plan.js";
@@ -191,11 +194,28 @@ async function main() {
   const maxCalls = positiveInteger("SPORTSBOOK_HISTORICAL_MAX_CALLS", process.env.SPORTSBOOK_HISTORICAL_MAX_CALLS ?? 50, 1, 50);
   const minimumRemaining = positiveInteger(
     "SPORTSBOOK_HISTORICAL_MIN_REMAINING",
-    process.env.SPORTSBOOK_HISTORICAL_MIN_REMAINING ?? 200,
-    200, config.maxCallsPer30Days - 1
+    process.env.SPORTSBOOK_HISTORICAL_MIN_REMAINING ?? config.resultsReserveCallsPer30Days,
+    config.resultsReserveCallsPer30Days, config.maxCallsPer30Days - 1
   );
+  if (minimumRemaining !== config.resultsReserveCallsPer30Days) {
+    throw new Error("SPORTSBOOK_HISTORICAL_MIN_REMAINING must match the PostgreSQL authoritative Soccer safety floor");
+  }
 
   await connectRedis();
+  const ledger = createAuthoritativeQuotaLedger({ pool: quotaLedgerPool, cache: redis });
+  await ledger.ensureAccount({
+    accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider,
+    providerProduct: "SOCCER_V4",
+    budgetScope: "PROVIDER",
+    quotaLimit: config.maxCallsPer30Days,
+    safetyFloor: config.resultsReserveCallsPer30Days
+  });
+  const quotaHooks = createQuotaLedgerHooks({
+    ledger,
+    budgets: [{ accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider }],
+    purposeDefault: "historical_bulk",
+    waitForSlot: signal => waitForSoccerV4RequestSlot(redis, { signal })
+  });
   const reportPreviousAttempt = async () => {
     let status = null;
     const rawStatus = await redis.get(IMPORT_STATUS_KEY);
@@ -236,14 +256,13 @@ async function main() {
       return;
     }
     const client = new SoccerV4Client(config, {
+      requireQuota: true,
+      cycleId: new Date().toISOString(),
+      ...quotaHooks,
       beforeRequest: async (signal, request = {}) => {
         signal?.throwIfAborted();
         if (client.cycleCalls >= maxCalls) throw new Error("SOCCER_V4_HISTORICAL_CALL_BUDGET_EXHAUSTED");
-        await waitForSoccerV4RequestSlot(redis, { signal });
-        signal?.throwIfAborted();
-        await reserveSoccerV4Call(redis, config, Date.now(), {
-          purpose: request.purpose, minimumRemaining
-        });
+        return quotaHooks.beforeRequest(signal, request);
       },
       onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
       onResponse: metadata => logger.info("Soccer v4 historical importer response", metadata)
