@@ -45,7 +45,7 @@ test("unexpected importer child exit holds worker startup", async () => {
   await assert.rejects(promise, /SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED/);
 });
 
-test("historical import has a Redis one-shot guard, max 50 calls, and a 200-call reserve floor", async () => {
+test("historical import has a Redis one-shot guard, max 10 calls, and a 200-call reserve floor", async () => {
   const importer = await readFile(new URL("../src/sportsbook-next/historical-importer.js", import.meta.url), "utf8");
   assert.match(importer, /IMPORT_ATTEMPT_KEY/);
   assert.match(importer, /NX:\s*true,\s*EX:\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
