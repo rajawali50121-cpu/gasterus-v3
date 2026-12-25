@@ -299,5 +299,6 @@ if (isMainModule) {
   }).finally(async () => {
     await closeRedis().catch(() => {});
     await closeDatabase().catch(() => {});
+    await closeSportsbookDatabase().catch(() => {});
   });
 }
