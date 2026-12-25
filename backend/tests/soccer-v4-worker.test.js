@@ -214,6 +214,11 @@ test("fixture pagination resumes the same date before selecting a new date", () 
   cursors["2026-12-17"]=0;
   lastPolls["2026-12-17"]=1000;
   assert.equal(selectDueSoccerFixtureDate(input),"2026-12-18");
+  lastPolls["2026-12-18"]=1000;
+  assert.equal(selectDueSoccerFixtureDate({...input,forceDate:"2026-12-19"}),"2026-12-19",
+    "an explicitly claimed one-time force date bypasses the normal future-date interval");
+  assert.throws(()=>selectDueSoccerFixtureDate({...input,forceDate:"2026-12-20"}),
+    /SOCCER_V4_FIXTURE_FORCE_DATE_INVALID/);
   cursors["2026-12-19"]=400;
   assert.deepEqual(listPartialSoccerFixtureDates(candidates,cursors),["2026-12-19"]);
 });
