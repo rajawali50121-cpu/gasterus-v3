@@ -197,7 +197,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
-    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
+    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,(e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE) AS start_time_confirmed "+
     "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' AND e.competition_id=$3 "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
     "AND e.scheduled_at < now()+($1::int * interval '1 hour') "+
@@ -208,7 +208,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "AND e.provider_generated_at > now()-($2::int * interval '1 second') "+
     "AND e.provider_generated_at <= now()+interval '60 seconds' "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
-    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
+    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,(e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
     "ORDER BY e.scheduled_at,e.provider_event_id",
