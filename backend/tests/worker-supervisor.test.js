@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild, runSoccerFixtureOneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -136,6 +136,53 @@ test("Regular v1 one-shot flag never enables the recurring Regular v1 worker", (
     SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true"
   });
   assert.equal(specs.find(item=>item.name==="odds-comparison-regular-v1").enabled,false);
+});
+
+test("Soccer fixture one-shot remains disabled unless explicitly enabled", async () => {
+  let spawned = false;
+  const result = await runSoccerFixtureOneShotChild({
+    env: {},
+    spawnProcess() { spawned = true; throw new Error("must not spawn"); }
+  });
+  assert.deepEqual(result, { skipped: true });
+  assert.equal(spawned, false);
+});
+
+test("Soccer fixture one-shot requires a date and unique run ID", async () => {
+  await assert.rejects(
+    runSoccerFixtureOneShotChild({
+      env: { SPORTRADAR_SOCCER_FIXTURE_ONESHOT_ENABLED: "true" },
+      spawnProcess() { throw new Error("must not spawn"); }
+    }),
+    /SOCCER_V4_FIXTURE_ONE_SHOT_CONFIG_INVALID/
+  );
+});
+
+test("Soccer fixture one-shot runs only the dedicated schedule worker with Soccer enabled in the child", async () => {
+  const child = new EventEmitter();
+  let captured;
+  const promise = runSoccerFixtureOneShotChild({
+    env: {
+      SPORTRADAR_SOCCER_FIXTURE_ONESHOT_ENABLED: "true",
+      SPORTRADAR_SOCCER_ENABLED: "false",
+      SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE: "2026-12-26",
+      SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID: "approved-refresh-20261226"
+    },
+    spawnProcess(_command, args, options) {
+      captured = { args, stdio: options.stdio, enabled: options.env.SPORTRADAR_SOCCER_ENABLED };
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    }
+  });
+  assert.deepEqual(await promise, {
+    ran: true, complete: true, oneShot: true,
+    date: "2026-12-26", runId: "approved-refresh-20261226"
+  });
+  assert.deepEqual(captured.args, [
+    "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", "--one-shot"
+  ]);
+  assert.equal(captured.stdio, "inherit");
+  assert.equal(captured.enabled, "true");
 });
 
 test("gracefully drains every child and records close after stdio shutdown", async () => {
