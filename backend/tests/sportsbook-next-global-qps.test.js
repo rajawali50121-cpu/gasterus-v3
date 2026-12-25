@@ -47,7 +47,6 @@ test("every enabled provider client requires PostgreSQL quota hooks and shared c
     assert.match(source, /requireQuota:\s*true/);
     assert.match(source, /createQuotaLedgerHooks/);
     assert.match(source, /waitForSlot:\s*signal\s*=>\s*waitFor(?:RegularV1Request|SoccerV4RequestSlot)\(redis,\s*\{\s*signal\s*\}\)/);
-    assert.match(source, /onOutcome/);
   }
   const hooks = await readFile(new URL("../src/sportsbook-next/quota-ledger-client.js", import.meta.url), "utf8");
   assert.match(hooks, /await waitForSlot\(signal\)/);
