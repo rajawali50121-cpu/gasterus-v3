@@ -308,7 +308,7 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onOutcome = null, requireQuota = true, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onOutcome = null, requireQuota = true, onResponse = null, onRateLimit = null, onWarning = null, signal = null, cycleId = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
@@ -320,6 +320,7 @@ export class SportradarClient {
     this.onWarning = onWarning;
     this.signal = signal;
     this.calls = [];
+    this.cycleId = cycleId;
   }
 
   async request(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
