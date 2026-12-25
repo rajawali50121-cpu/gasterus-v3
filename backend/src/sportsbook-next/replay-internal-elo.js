@@ -8,7 +8,7 @@ import { config } from "../config.js";
 import { previewInternalModelReplay, replayInternalModelRatings } from "./internal-model-replay.js";
 
 const MODEL_LOCK_KEY = "sportsbook:internal-model:lock:v4";
-const REPLAY_APPLIED_KEY = "sportsbook:internal-model:elo-replay-applied:v1";
+const REPLAY_APPLIED_KEY = "sportsbook:internal-model:elo-replay-applied:epl:v2";
 const LEASE_TTL_MS = 30 * 60 * 1000;
 const STAGING_PROJECT_REF = "vuyoctyyrnctetkpbvyw";
 
@@ -84,7 +84,7 @@ async function main() {
     await redis.set(REPLAY_APPLIED_KEY, JSON.stringify({
       ...result, appliedAt: new Date().toISOString()
     }), { EX: 30 * 24 * 60 * 60 });
-    logger.info("Internal Elo ratings rebuilt chronologically; MODEL markets suspended pending republish", result);
+    logger.info("Premier League Elo ratings rebuilt chronologically; only EPL MODEL markets suspended pending republish", result);
   } finally {
     clearInterval(renew);
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
