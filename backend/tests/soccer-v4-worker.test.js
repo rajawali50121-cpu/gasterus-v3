@@ -220,6 +220,8 @@ test("fixture pagination resumes the same date before selecting a new date", () 
   assert.throws(()=>selectDueSoccerFixtureDate({...input,forceDate:"2026-12-20"}),
     /SOCCER_V4_FIXTURE_FORCE_DATE_INVALID/);
   cursors["2026-12-19"]=400;
+  assert.equal(selectDueSoccerFixtureDate({...input,forceDate:"2026-12-18"}),"2026-12-19",
+    "an existing partial page is resumed before a forced date");
   assert.deepEqual(listPartialSoccerFixtureDates(candidates,cursors),["2026-12-19"]);
 });
 
