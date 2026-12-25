@@ -634,6 +634,60 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(Number(incompleteBalance.rows[0].current_balance),10_000,
       "An incomplete fixture must be rejected before any ledger debit.");
+
+    // A MODEL market without a current provider-baseline audit record must fail closed
+    // both when it is the selected leg and when it is another required FT market.
+    const modelEvidenceEventId=`sr:sport_event:${Date.now()}9006`;
+    eventIds.push(modelEvidenceEventId);
+    const modelEvidenceScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Evidence Home','Evidence Away',now(),now(),$3::jsonb)`,
+      [modelEvidenceEventId,modelEvidenceScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const modelEvidenceMarket=await createInternalSportsbookMarket({actorId:memberId,input:{
+      providerEventId:modelEvidenceEventId,marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",
+      marginBps:500,expirySeconds:300,
+      selections:[
+        {selectionCode:"HOME",fairProbability:0.5},
+        {selectionCode:"DRAW",fairProbability:0.25},
+        {selectionCode:"AWAY",fairProbability:0.25}
+      ]
+    }});
+    await publishRequiredCoverage(modelEvidenceEventId);
+    const modelCoverageMarket=await pool.query(
+      "SELECT id FROM sportsbook_internal_markets WHERE provider_event_id=$1 AND market_code='SOCCER_ASIAN_HANDICAP_2WAY'",
+      [modelEvidenceEventId]
+    );
+    assert.equal(modelCoverageMarket.rowCount,1);
+    await pool.query("UPDATE sportsbook_internal_markets SET odds_origin='MODEL' WHERE id=$1",[modelCoverageMarket.rows[0].id]);
+    const modelEvidenceHome=modelEvidenceMarket.selections.find(item=>item.key==="HOME");
+    const modelEvidenceInput={
+      stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:model-evidence-coverage`,
+      legs:[{
+        providerEventId:modelEvidenceEventId,internalMarketId:modelEvidenceMarket.marketId,
+        internalSelectionId:modelEvidenceHome.internalSelectionId,expectedOdds:modelEvidenceHome.oddsDecimal
+      }]
+    };
+    await assert.rejects(
+      createInternalSportsbookTicket(stalePriceSession,modelEvidenceInput,{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("SPORTSBOOK_FIXTURE_MARKET_COVERAGE_INCOMPLETE")
+    );
+    await pool.query("UPDATE sportsbook_internal_markets SET odds_origin='MODEL' WHERE id=$1",[modelEvidenceMarket.marketId]);
+    await assert.rejects(
+      createInternalSportsbookTicket(stalePriceSession,{
+        ...modelEvidenceInput,idempotencyKey:`sportsbook-internal:${suffix}:model-evidence-selected`
+      },{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("INTERNAL_PRICING_EVIDENCE_INVALID")
+    );
+    const modelEvidenceBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[stalePriceMemberId]
+    );
+    assert.equal(Number(modelEvidenceBalance.rows[0].current_balance),10_000,
+      "Missing model baseline evidence must reject before any ledger debit.");
+
     await assert.rejects(
       createInternalSportsbookTicket(stalePriceSession,{
         ...internalInput,idempotencyKey:`sportsbook-internal:${suffix}:stale-price`
