@@ -285,6 +285,9 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.doesNotMatch(worker,/homeCrossCompetitionHistory\|\|ratings\.awayCrossCompetitionHistory/);
   assert.match(worker,/Elo ratings are rebuilt from verified EPL results only/);
   assert.match(worker,/provider_payload->'sport_event'->>'start_time_confirmed'/);
+  const marketService = await read("../src/sportsbook-next/internal-market-service.js");
+  assert.match(marketService,/provider_payload->'sport_event'->>'start_time_confirmed'/);
+  assert.match(marketService,/provider_payload->'sport_event'->>'replaced_by'/);
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
