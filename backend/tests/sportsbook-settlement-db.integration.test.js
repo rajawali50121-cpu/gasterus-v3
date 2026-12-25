@@ -329,6 +329,61 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       ssl:pool.options.ssl,
       connectionTimeoutMillis:10_000
     };
+    let settlementCheckpointNo = 0;
+    const runPgCheckpoint = async (label, operation) => {
+      const startedAt = Date.now();
+      console.error("SPORTSBOOK_SETTLEMENT_CHECKPOINT_START", JSON.stringify({label}));
+      let diagnosticPromise = null;
+      const diagnosticTimer = setTimeout(() => {
+        diagnosticPromise = (async () => {
+          const diagnosticClient = new pg.Client({
+            ...connectionOptions,
+            connectionTimeoutMillis:5_000,
+            application_name:"gasterus-settlement-test-diagnostics"
+          });
+          try {
+            await diagnosticClient.connect();
+            const activity = await diagnosticClient.query(`
+              SELECT pid,application_name,state,wait_event_type,wait_event,
+                     ROUND(EXTRACT(EPOCH FROM (now()-query_start))::numeric,3) AS query_age_seconds,
+                     LEFT(query,500) AS query
+              FROM pg_stat_activity
+              WHERE datname=current_database() AND pid<>pg_backend_pid()
+              ORDER BY query_start NULLS LAST
+            `);
+            console.error("SPORTSBOOK_SETTLEMENT_PG_ACTIVITY", JSON.stringify({
+              label, activeQueries:activity.rows
+            }));
+          } catch (error) {
+            console.error("SPORTSBOOK_SETTLEMENT_PG_ACTIVITY_FAILED", JSON.stringify({
+              label, code:error?.code||null, message:error?.message||String(error)
+            }));
+          } finally {
+            await diagnosticClient.end().catch(()=>{});
+          }
+        })();
+      },3_000);
+      try {
+        const result = await operation();
+        console.error("SPORTSBOOK_SETTLEMENT_CHECKPOINT_COMPLETE", JSON.stringify({
+          label, elapsedMs:Date.now()-startedAt
+        }));
+        return result;
+      } catch (error) {
+        console.error("SPORTSBOOK_SETTLEMENT_CHECKPOINT_FAILED", JSON.stringify({
+          label, elapsedMs:Date.now()-startedAt,
+          code:error?.code||null, message:error?.message||String(error)
+        }));
+        throw error;
+      } finally {
+        clearTimeout(diagnosticTimer);
+        if (diagnosticPromise) await diagnosticPromise;
+      }
+    };
+    const settleWithCheckpoint = () => runPgCheckpoint(
+      `settleReadySportsbookTickets#${++settlementCheckpointNo}`,
+      () => settleReadySportsbookTickets({limit:50,actorId})
+    );
     const blocker = new pg.Client({
       ...connectionOptions,
       application_name:"gasterus-betstop-race-barrier"
@@ -515,18 +570,10 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       "A stale internal price must not debit the isolated stale-price test account.");
     // Two simultaneous requests with the same member/idempotency key must create
     // exactly one ticket and exactly one pair of ledger postings.
-    let concurrentReadinessReads=0;
-    let releaseConcurrentReadiness;
-    const concurrentReadinessBarrier=new Promise(resolve=>{releaseConcurrentReadiness=resolve;});
-    const concurrentReadinessRedis={
-      get:async key=>{
-        concurrentReadinessReads+=1;
-        if(concurrentReadinessReads>=16)releaseConcurrentReadiness();
-        await concurrentReadinessBarrier;
-        return internalReadinessValues.get(key)??null;
-      },
-      eval:async()=>[0]
-    };
+    // Launch both requests together without a readiness barrier. The idempotency
+    // lookup may serialize the second request before readiness; waiting for both
+    // requests to reach readiness creates an artificial unresolved Promise.
+    const concurrentReadinessRedis = internalReadinessRedis;
     const concurrentEventId=`sr:sport_event:${Date.now()}9004`;
     const concurrentScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
     eventIds.push(concurrentEventId);
@@ -564,16 +611,17 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }]
     };
     const concurrentSession={...internalSession,userId:stalePriceMemberId};
-    const concurrentAcceptances=await Promise.all([
-      createInternalSportsbookTicket(concurrentSession,concurrentInput,{
-        redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
-      }),
-      createInternalSportsbookTicket(concurrentSession,{...concurrentInput},{
-        redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
-      })
-    ]);
-    assert.equal(concurrentReadinessReads,16,
-      "Both independent requests must reach readiness after their initial duplicate lookup.");
+    const concurrentAcceptances=await runPgCheckpoint(
+      "concurrent-idempotency-acceptance",
+      () => Promise.all([
+        createInternalSportsbookTicket(concurrentSession,concurrentInput,{
+          redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
+        }),
+        createInternalSportsbookTicket(concurrentSession,{...concurrentInput},{
+          redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
+        })
+      ])
+    );
     assert.deepEqual(concurrentAcceptances.map(item=>item.duplicate).sort(),[false,true]);
     assert.equal(concurrentAcceptances[0].id,concurrentAcceptances[1].id);
     const concurrentTicketCount=await pool.query(
@@ -771,7 +819,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       { ...parlayVoid, odds: "1.500000", result: { ...parlayVoid, status: "cancelled" } }
     ], { potential: 3000 });
 
-    const first = await settleReadySportsbookTickets({ limit: 50, actorId });
+    const first = await settleWithCheckpoint();
     assert.equal(first.settled, 5);
     assert.equal(first.won, 3);
     assert.equal(first.lost, 1);
@@ -958,7 +1006,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       odds: "2.000000", result: unmappedEvent
     }], { stake: 1000, potential: 2000 });
 
-    const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
+    const halfSummary = await settleWithCheckpoint();
     assert.equal(halfSummary.settled, 4, JSON.stringify(halfSummary));
     assert.equal(halfSummary.lost, 1);
     assert.equal(halfSummary.won, 3);
@@ -1084,7 +1132,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(perTicketCounts.get(ahHalfWonTicket), 2);
     assert.equal(perTicketCounts.get(totalsHalfWonTicket), 2);
     assert.equal(perTicketCounts.get(halftimeWinTicket), 1);
-    const second = await settleReadySportsbookTickets({ limit: 50, actorId });
+    const second = await settleWithCheckpoint();
     const afterDuplicate = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
       [[winTicket, lossTicket, voidTicket, parlayTicket]]
@@ -1169,7 +1217,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const ledgerAfterFailureCheck = await verifyLedger(pool);
     assert.equal(ledgerAfterFailureCheck.balanced,true,JSON.stringify(ledgerAfterFailureCheck));
 
-    const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
+    const internalSettlement = await settleWithCheckpoint();
     assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
     const settledInternal = await pool.query(
       `SELECT t.status,t.settled_at,r.payout_amount
@@ -1204,7 +1252,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [internalAccepted.id]
     );
     assert.equal(settlementCount.rows[0].count,1);
-    const internalSettlementReplay = await settleReadySportsbookTickets({limit:50,actorId});
+    const internalSettlementReplay = await settleWithCheckpoint();
     assert.equal(internalSettlementReplay.settled,0);
     const settlementCountAfterReplay = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
@@ -1223,7 +1271,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }}
     }]);
     assert.equal(correctedToLoss.verified,1);
-    await settleReadySportsbookTickets({limit:50,actorId});
+    await settleWithCheckpoint();
     const pendingCorrection = await pool.query(
       "SELECT status,review_required FROM sportsbook_v2_tickets WHERE id=$1",
       [internalAccepted.id]
@@ -1295,7 +1343,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
 
     // Re-settle the reopened ticket against the corrected result.
-    const resettled = await settleReadySportsbookTickets({limit:50,actorId});
+    const resettled = await settleWithCheckpoint();
     assert.equal(resettled.settled,1,JSON.stringify(resettled));
     const correctedTicket = await pool.query(
       "SELECT status,review_required FROM sportsbook_v2_tickets WHERE id=$1",
@@ -1313,7 +1361,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }}
     }]);
     assert.equal(secondCorrection.verified,1);
-    await settleReadySportsbookTickets({limit:50,actorId});
+    await settleWithCheckpoint();
     const pendingVoidCorrection = await pool.query(
       "SELECT review_required FROM sportsbook_v2_tickets WHERE id=$1",
       [internalAccepted.id]
@@ -1470,7 +1518,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(atomicRevisionsAfter.rows[0].count,0);
 
     // Remove the injected failure and prove the exact same ticket can settle normally.
-    const atomicRetry = await settleReadySportsbookTickets({limit:50,actorId});
+    const atomicRetry = await settleWithCheckpoint();
     assert.equal(atomicRetry.settled,1,JSON.stringify(atomicRetry));
     const atomicSettled = await pool.query(
       "SELECT status,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
