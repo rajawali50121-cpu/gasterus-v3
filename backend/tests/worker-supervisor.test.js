@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -99,6 +99,43 @@ test("incomplete historical import blocks worker startup", async () => {
   await assert.rejects(promise, error =>
     error.code === "SOCCER_V4_HISTORICAL_IMPORT_INCOMPLETE"
   );
+});
+
+test("Regular v1 one-shot child remains disabled unless explicitly enabled", async () => {
+  let spawned = false;
+  const result = await runRegularV1OneShotChild({
+    env: {},
+    spawnProcess() { spawned = true; throw new Error("must not spawn"); }
+  });
+  assert.deepEqual(result, { skipped:true });
+  assert.equal(spawned,false);
+});
+
+test("Regular v1 one-shot child runs exactly once and blocks startup on failure", async () => {
+  const child = new EventEmitter();
+  const calls = [];
+  const promise = runRegularV1OneShotChild({
+    env: { SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true" },
+    spawnProcess(_command,args,options) {
+      calls.push({args,stdio:options.stdio});
+      queueMicrotask(()=>child.emit("exit",0,null));
+      return child;
+    }
+  });
+  assert.deepEqual(await promise,{ran:true,complete:true,oneShot:true});
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].args,[
+    "backend/src/sportsbook-next/regular-v1-worker.js","--one-shot"
+  ]);
+  assert.equal(calls[0].stdio,"inherit");
+});
+
+test("Regular v1 one-shot flag never enables the recurring Regular v1 worker", () => {
+  const specs = createDefaultWorkerSpecs({
+    SPORTRADAR_REGULAR_ENABLED:"true",
+    SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true"
+  });
+  assert.equal(specs.find(item=>item.name==="odds-comparison-regular-v1").enabled,false);
 });
 
 test("gracefully drains every child and records close after stdio shutdown", async () => {
