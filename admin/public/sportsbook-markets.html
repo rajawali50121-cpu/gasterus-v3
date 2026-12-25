@@ -86,6 +86,11 @@ function renderMarkets(){
  $('betstopList').innerHTML=stops.map(x=>'<article class="fixture"><strong>'+esc(x.home+' vs '+x.away)+'</strong><small>'+esc(date(x.scheduledAt))+'</small><button class="button danger" data-clear-stop="'+esc(x.providerEventId)+'">REVIEW & CLEAR BETSTOP</button></article>').join('')||'<div class="empty">Tidak ada betstop aktif pada fixture prematch.</div>';
 }
 function renderMonitoring(data){
+ if(!data || typeof data!=='object'){
+  $('monitorSummary').innerHTML='<div class="empty">Monitoring tidak tersedia. Gagal mengambil data exposure dan liability; jangan anggap nilainya nol.</div>';
+  $('ticketRows').innerHTML='<tr><td colspan="7">Data tiket tidak tersedia karena permintaan monitoring gagal.</td></tr>';
+  return;
+ }
  const summary=data?.summary||{},liability=data?.marketLiability||{};
  const money=value=>{try{return 'Rp '+BigInt(value||0).toLocaleString('id-ID');}catch{return 'Rp —';}};
  $('monitorSummary').innerHTML=[
