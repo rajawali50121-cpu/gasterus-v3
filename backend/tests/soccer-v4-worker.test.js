@@ -115,7 +115,7 @@ test("Soccer v4 client calls only the Soccer summaries endpoint with x-api-key",
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
   });
   let requested = "";
-  const client = new SoccerV4Client(config, { requireQuota: false,
+  const client = new SoccerV4Client(config, { requireQuota: false, requireQuota: false,
     fetchImpl: async (url, options) => {
       requested = String(url);
       assert.equal(options.headers["x-api-key"], "secret-test");
@@ -188,7 +188,7 @@ test("Soccer v4 429 stops the request and invokes the shared provider cooldown",
     SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0"
   });
   let cooldown;
-  const client = new SoccerV4Client(config, {
+  const client = new SoccerV4Client(config, { requireQuota: false,
     onRateLimit: async value => { cooldown = value; },
     fetchImpl: async () => ({
       ok: false, status: 429,
