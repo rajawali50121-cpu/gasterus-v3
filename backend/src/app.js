@@ -178,16 +178,16 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/monitoring$/,async({req,res,url})=>{
       COALESCE(SUM(stake) FILTER(WHERE status='OPEN'),0)::text AS open_stake,
       COALESCE(SUM(GREATEST(potential_payout-stake,0)) FILTER(WHERE status='OPEN'),0)::text AS open_potential_profit
       FROM sportsbook_v2_tickets`),
-    query(`SELECT COUNT(*)::int AS active_markets,
+    query(`SELECT COUNT(*) FILTER(WHERE status='ACTIVE')::int AS active_markets,
       COALESCE(SUM(max_liability),0)::text AS total_market_liability,
       COALESCE(MAX(max_liability),0)::text AS peak_market_liability
       FROM (
-        SELECT m.id,COALESCE(MAX(x.gross_liability),0)::numeric AS max_liability
+        SELECT m.id,m.status,COALESCE(MAX(x.gross_liability),0)::numeric AS max_liability
         FROM sportsbook_internal_markets m
         LEFT JOIN sportsbook_internal_exposure x ON x.market_id=m.id
-        WHERE m.status='ACTIVE'
-        GROUP BY m.id
-      ) exposure_summary`),
+        GROUP BY m.id,m.status
+      ) exposure_summary
+      WHERE status='ACTIVE' OR max_liability>0`),
     query(`SELECT t.id,t.invoice,u.username,t.stake::text AS stake,
       t.total_odds::text AS total_odds,t.potential_payout::text AS potential_payout,
       t.status,t.accepted_at,t.settled_at,
