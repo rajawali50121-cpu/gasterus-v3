@@ -454,6 +454,7 @@ async function main() {
     requestTimeoutMs:config.requestTimeoutMs
   },{
     signal:shutdown.signal,
+    requireQuota:true,
     ...createQuotaLedgerHooks({
       ledger,
       budgets: [
