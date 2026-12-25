@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { createClient } from "redis";
 import { createAuthoritativeQuotaLedger } from "../src/sportsbook-next/authoritative-quota-ledger.js";
+import { createQuotaLedgerHooks } from "../src/sportsbook-next/quota-ledger-client.js";
+import { SoccerV4Client } from "../src/sportsbook-next/soccer-v4-client.js";
+import { SportradarClient } from "../src/sportsbook-next/sportradar-client.js";
 
 const enabled = process.env.SPORTRADAR_QUOTA_LEDGER_DB_INTEGRATION === "true" &&
   Boolean(process.env.DATABASE_URL) && Boolean(process.env.REDIS_URL);
@@ -26,7 +29,7 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
     cache: { set: (...args) => redis.set(...args) }
   });
   const accountKeys = [];
-  const makeAccount = async ({ quotaLimit = 100, safetyFloor = 0, bootstrapped = true, baselineCalls = 0 } = {}) => {
+  const makeAccount = async ({ quotaLimit = 100, safetyFloor = 0, bootstrapped = true, baselineCalls = 0, providerProduct = "SOCCER_V4", budgetScope = "PROVIDER" } = {}) => {
     const accountKey = "ci:" + randomUUID();
     accountKeys.push(accountKey);
     await pool.query(
@@ -194,6 +197,140 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
       );
       assert.equal(count.rows[0].rows, 1);
     });
+    await t.test("9. Soccer v4 worker HTTP boundary blocks requests without bootstrap", async () => {
+      const accountKey = await makeAccount({ quotaLimit: 10, bootstrapped: false });
+      const hooks = createQuotaLedgerHooks({ ledger, budgets: [{ accountKey }] });
+      let fetchCalls = 0;
+      const client = new SoccerV4Client({
+        baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+        apiKey: "synthetic-test-key", requestTimeoutMs: 1000
+      }, {
+        ...hooks, requireQuota: true, cycleId: "ci-cycle-missing-bootstrap",
+        fetchImpl: async () => { fetchCalls += 1; throw new Error("unexpected provider fetch"); }
+      });
+      await assert.rejects(
+        client.getDailySchedules("2026-12-25"),
+        error => error.code === "SPORTRADAR_QUOTA_BOOTSTRAP_REQUIRED"
+      );
+      assert.equal(fetchCalls, 0);
+    });
+
+    await t.test("10. Soccer v4 worker HTTP boundary blocks requests at quota exhaustion", async () => {
+      const accountKey = await makeAccount({ quotaLimit: 1, baselineCalls: 1 });
+      const hooks = createQuotaLedgerHooks({ ledger, budgets: [{ accountKey }] });
+      let fetchCalls = 0;
+      const client = new SoccerV4Client({
+        baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+        apiKey: "synthetic-test-key", requestTimeoutMs: 1000
+      }, {
+        ...hooks, requireQuota: true, cycleId: "ci-cycle-quota-exhausted",
+        fetchImpl: async () => { fetchCalls += 1; throw new Error("unexpected provider fetch"); }
+      });
+      await assert.rejects(
+        client.getDailySchedules("2026-12-25"),
+        error => error.code === "SPORTRADAR_QUOTA_EXHAUSTED"
+      );
+      assert.equal(fetchCalls, 0);
+    });
+
+    await t.test("11. Regular v1 worker reserves provider, managed, and worker budgets before HTTP", async () => {
+      const budgets = [];
+      for (const budgetScope of ["PROVIDER", "MANAGED", "WORKER"]) {
+        budgets.push({
+          accountKey: await makeAccount({
+            quotaLimit: 20, providerProduct: "REGULAR_V1", budgetScope
+          })
+        });
+      }
+      const hooks = createQuotaLedgerHooks({ ledger, budgets });
+      let fetchCalls = 0;
+      const client = new SportradarClient({
+        apiKey: "synthetic-test-key", regularBaseUrl: "https://api.sportradar.com/oddscomparison-rowt1/en/eu",
+        requestTimeoutMs: 1000
+      }, {
+        ...hooks, requireQuota: true, cycleId: "ci-regular-cycle",
+        fetchImpl: async () => {
+          fetchCalls += 1;
+          return new Response(JSON.stringify({ sport_events: [] }), {
+            status: 200, headers: { "content-type": "application/json" }
+          });
+        }
+      });
+      const result = await client.request("https://api.sportradar.com/oddscomparison-rowt1/en/eu",
+        "sports/sr:sport:1/2026-12-25/schedule", { start: 0, limit: 99 });
+      assert.deepEqual(result.body.sport_events, []);
+      assert.equal(fetchCalls, 1);
+      for (const budget of budgets) {
+        const row = await pool.query(
+          "SELECT status,http_status FROM public.sportradar_quota_reservations WHERE account_key=$1",
+          [budget.accountKey]
+        );
+        assert.equal(row.rowCount, 1);
+        assert.equal(row.rows[0].status, "COMPLETED");
+        assert.equal(row.rows[0].http_status, 200);
+      }
+    });
+
+    await t.test("12. HTTP failure remains charged and deterministic retry cannot send twice", async () => {
+      const accountKey = await makeAccount({ quotaLimit: 10 });
+      const hooks = createQuotaLedgerHooks({ ledger, budgets: [{ accountKey }] });
+      let fetchCalls = 0;
+      const client = new SoccerV4Client({
+        baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+        apiKey: "synthetic-test-key", requestTimeoutMs: 1000
+      }, {
+        ...hooks, requireQuota: true, cycleId: "ci-stable-retry-cycle",
+        fetchImpl: async () => {
+          fetchCalls += 1;
+          return new Response("unavailable", { status: 503 });
+        }
+      });
+      await assert.rejects(client.getDailySchedules("2026-12-25"),
+        error => error.code === "SOCCER_V4_HTTP_503");
+      await assert.rejects(client.getDailySchedules("2026-12-25"),
+        error => error.code === "SPORTRADAR_QUOTA_DUPLICATE_REQUEST");
+      assert.equal(fetchCalls, 1);
+      const row = await pool.query(
+        "SELECT status,http_status,calls_reserved FROM public.sportradar_quota_reservations WHERE account_key=$1",
+        [accountKey]
+      );
+      assert.equal(row.rowCount, 1);
+      assert.equal(row.rows[0].status, "HTTP_FAILED");
+      assert.equal(row.rows[0].http_status, 503);
+      assert.equal(Number(row.rows[0].calls_reserved), 1);
+    });
+
+    await t.test("13. unavailable PostgreSQL blocks Regular v1 before any HTTP request", async () => {
+      const unavailablePool = new pg.Pool({
+        connectionString: "postgres://postgres:postgres@127.0.0.1:1/gasterus_unavailable",
+        max: 2, connectionTimeoutMillis: 250
+      });
+      let fetchCalls = 0;
+      try {
+        const unavailableLedger = createAuthoritativeQuotaLedger({ pool: unavailablePool });
+        const budgets = [
+          { accountKey: "ci:regular-provider-unavailable" },
+          { accountKey: "ci:regular-managed-unavailable" },
+          { accountKey: "ci:regular-worker-unavailable" }
+        ];
+        const hooks = createQuotaLedgerHooks({ ledger: unavailableLedger, budgets });
+        const client = new SportradarClient({
+          apiKey: "synthetic-test-key", regularBaseUrl: "https://example.invalid",
+          requestTimeoutMs: 1000
+        }, {
+          ...hooks, requireQuota: true, cycleId: "ci-db-unavailable",
+          fetchImpl: async () => { fetchCalls += 1; throw new Error("unexpected provider fetch"); }
+        });
+        await assert.rejects(
+          client.request("https://example.invalid", "probe"),
+          error => error.code === "SPORTRADAR_QUOTA_DATABASE_UNAVAILABLE"
+        );
+        assert.equal(fetchCalls, 0);
+      } finally {
+        await unavailablePool.end();
+      }
+    });
+
   } finally {
     // CI owns a disposable PostgreSQL service; append-only fixtures are left in it.
     await redis.quit();
