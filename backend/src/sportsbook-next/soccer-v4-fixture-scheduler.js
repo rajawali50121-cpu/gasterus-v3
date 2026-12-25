@@ -1,5 +1,5 @@
 export function selectDueSoccerFixtureDate({
-  candidates, lastPolls, cursors, currentDate, now, currentPollMs, futurePollMs
+  candidates, lastPolls, cursors, currentDate, now, currentPollMs, futurePollMs, forceDate = null
 }) {
   if (!Array.isArray(candidates) || !lastPolls || typeof lastPolls !== "object" ||
       !cursors || typeof cursors !== "object" ||
@@ -7,6 +7,12 @@ export function selectDueSoccerFixtureDate({
       !Number.isFinite(currentPollMs) || currentPollMs < 1 ||
       !Number.isFinite(futurePollMs) || futurePollMs < 1) {
     throw new TypeError("SOCCER_V4_FIXTURE_SCHEDULER_INPUT_INVALID");
+  }
+  if(forceDate!==null){
+    if(typeof forceDate!=="string"||!candidates.includes(forceDate)){
+      throw new TypeError("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
+    }
+    return forceDate;
   }
   return candidates.filter(date => {
     const cursor = Number(cursors[date] || 0);
