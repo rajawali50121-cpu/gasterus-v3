@@ -768,8 +768,11 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
     `,[session.userId,idempotencyKey]);
     if(duplicate.rows[0])return mapDuplicate(duplicate.rows[0],fingerprint);
 
-    await assertNoPendingSportsbookEventReview(client,eventIds);
-    // Acquire ledger rows before any market/selection/exposure locks.
+    // Acquire ledger rows before event/market/selection/exposure locks.
+    // The transactional result-review guard runs only after the event rows are
+    // locked FOR UPDATE below; taking FOR SHARE first would let two concurrent
+    // acceptances deadlock while upgrading shared event locks after locking the
+    // same member ledger account.
     // Settlement follows the same order: member account -> sportsbook system
     // accounts -> ticket legs/selections -> exposure. This prevents the
     // exposure <-> SPORTSBOOK_HOLD lock inversion under concurrent settlement.
@@ -799,6 +802,9 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       );
       assert(eventLock.rowCount===1,409,"Pertandingan tidak ditemukan.","INTERNAL_EVENT_NOT_FOUND");
     }
+    // Recheck under the event write lock so result ingestion/review cannot race
+    // acceptance, while preserving the global account -> event lock order.
+    await assertNoPendingSportsbookEventReview(client,eventIds);
     const resolved=[];
     const ordered=[...legs].sort((a,b)=>
       a.internalMarketId.localeCompare(b.internalMarketId)||a.internalSelectionId.localeCompare(b.internalSelectionId));
