@@ -323,7 +323,7 @@ export class SportradarClient {
   }
 
   async request(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
-    const url = new URL(`${baseUrl}/${String(path).replace(/^\\/+/, "")}.json`);
+    const url = new URL(`${baseUrl}/${String(path).replace(/^\/+/, "")}.json`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     const idempotencyKey = createQuotaIdempotencyKey(
       "REGULAR_V1",
@@ -437,7 +437,7 @@ export class SportradarClient {
   }
 
   async requestXmlProbe(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
-    const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\\/+/, "") + ".xml");
+    const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
     const idempotencyKey = createQuotaIdempotencyKey(
       "REGULAR_V1",
