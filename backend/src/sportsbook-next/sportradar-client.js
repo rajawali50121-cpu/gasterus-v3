@@ -308,12 +308,13 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onOutcome = null, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onOutcome = null, requireQuota = false, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
     this.beforeRequest = beforeRequest;
     this.onOutcome = onOutcome;
+    this.requireQuota = requireQuota;
     this.onResponse = onResponse;
     this.onRateLimit = onRateLimit;
     this.onWarning = onWarning;
@@ -324,18 +325,21 @@ export class SportradarClient {
   async request(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
     const url = new URL(`${baseUrl}/${String(path).replace(/^\\/+/, "")}.json`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    if (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function") {
-      throw providerError("SPORTRADAR_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
-    }
     const idempotencyKey = createQuotaIdempotencyKey(
       "REGULAR_V1",
       this.cycleId || new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString(),
       url.toString()
     );
-    const reservation = await this.beforeRequest(this.signal, {
-      method: "GET", url: url.toString(), purpose, idempotencyKey
-    });
-    if (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length !== 3) {
+    let reservation = null;
+    if (this.requireQuota && (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function")) {
+      throw providerError("SPORTRADAR_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
+    }
+    if (this.beforeRequest) {
+      reservation = await this.beforeRequest(this.signal, {
+        method: "GET", url: url.toString(), purpose, idempotencyKey
+      });
+    }
+    if (this.requireQuota && (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length !== 3)) {
       throw providerError("SPORTRADAR_QUOTA_RESERVATION_INVALID", "Three committed PostgreSQL quota reservations are required");
     }
     this.signal?.throwIfAborted();
@@ -354,10 +358,10 @@ export class SportradarClient {
           signal: requestSignal
         });
       } catch (error) {
-        await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
+        if (this.requireQuota) await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
         throw error;
       }
-      await this.onOutcome({ reservation, status: response.ok ? "COMPLETED" : "HTTP_FAILED", httpStatus: response.status });
+      if (this.requireQuota) await this.onOutcome({ reservation, status: response.ok ? "COMPLETED" : "HTTP_FAILED", httpStatus: response.status });
       const body = await response.json().catch(() => null);
       const topLevelKeys = body && typeof body === "object" && !Array.isArray(body)
         ? Object.keys(body).sort()
