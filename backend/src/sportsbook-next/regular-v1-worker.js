@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectRedis, redis, closeRedis } from "./redis.js";
-import { closeDatabase, query, quotaLedgerPool } from "./db.js";
+import { closeDatabase as closeSportsbookDatabase, quotaLedgerPool } from "./db.js";
+import { query, closeDatabase as closeCoreDatabase } from "../db.js";
 import { logger } from "../logger.js";
 import { SportradarClient, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
@@ -664,6 +665,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     process.exitCode=1;
   }).finally(async()=>{
     await closeRedis().catch(()=>{});
-    await closeDatabase().catch(()=>{});
+    await Promise.all([closeSportsbookDatabase(),closeCoreDatabase()]).catch(()=>{});
   });
 }
