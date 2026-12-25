@@ -120,7 +120,7 @@ test("owner market desk is reachable through protected owner routes", async () =
   assert.match(desk, /internal-markets/);
   assert.match(desk, /fairProbability/);
   assert.match(desk, /marginBps/);
-  assert.match(app, /COUNT\\(\\*\\) FILTER\\(WHERE status='ACTIVE'\\)::int AS active_markets/);
+  assert.ok(app.includes("COUNT(*) FILTER(WHERE status='ACTIVE')::int AS active_markets"));
   assert.match(app, /WHERE status='ACTIVE' OR max_liability>0/);
   assert.match(desk, /Monitoring tidak tersedia/);
   assert.match(desk, /Data tiket tidak tersedia/);
