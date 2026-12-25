@@ -87,6 +87,91 @@ export function createAuthoritativeQuotaLedger({ pool = null, transaction = null
     throw new TypeError("SPORTRADAR_QUOTA_DATABASE_DEPENDENCY_REQUIRED");
   }
 
+  async function ensureAccount({ accountKey, providerProduct, budgetScope, quotaLimit, safetyFloor = 0 }) {
+    if (typeof accountKey !== "string" || accountKey.length < 3 ||
+        !["SOCCER_V4", "REGULAR_V1"].includes(providerProduct) ||
+        !["PROVIDER", "MANAGED", "WORKER"].includes(budgetScope) ||
+        !Number.isSafeInteger(quotaLimit) || quotaLimit < 1 ||
+        !Number.isSafeInteger(safetyFloor) || safetyFloor < 0 || safetyFloor > quotaLimit) {
+      throw new TypeError("SPORTRADAR_QUOTA_ACCOUNT_CONFIG_INVALID");
+    }
+    try {
+      return await withTransaction({ pool, transaction }, async client => {
+        await client.query(
+          `INSERT INTO public.sportradar_quota_accounts
+             (account_key,provider_product,budget_scope,quota_limit,safety_floor,is_bootstrapped)
+           VALUES ($1,$2,$3,$4,$5,FALSE)
+           ON CONFLICT (account_key) DO NOTHING`,
+          [accountKey, providerProduct, budgetScope, quotaLimit, safetyFloor]
+        );
+        const result = await client.query(
+          `SELECT account_key,provider_product,budget_scope,quota_limit,safety_floor,is_bootstrapped
+           FROM public.sportradar_quota_accounts WHERE account_key=$1 FOR UPDATE`,
+          [accountKey]
+        );
+        if (!result.rowCount) throw quotaError("SPORTRADAR_QUOTA_ACCOUNT_NOT_FOUND");
+        const row = result.rows[0];
+        if (row.provider_product !== providerProduct || row.budget_scope !== budgetScope ||
+            Number(row.quota_limit) !== quotaLimit || Number(row.safety_floor) !== safetyFloor) {
+          throw quotaError("SPORTRADAR_QUOTA_ACCOUNT_CONFIG_MISMATCH", { accountKey });
+        }
+        return {
+          accountKey, providerProduct, budgetScope, quotaLimit, safetyFloor,
+          isBootstrapped: row.is_bootstrapped === true
+        };
+      });
+    } catch (error) {
+      throw normalizeDatabaseError(error);
+    }
+  }
+
+  async function getUsage({ accountKey }) {
+    if (typeof accountKey !== "string" || accountKey.length < 3) {
+      throw new TypeError("SPORTRADAR_QUOTA_ACCOUNT_KEY_INVALID");
+    }
+    try {
+      return await withTransaction({ pool, transaction }, async client => {
+        const result = await client.query(
+          `SELECT a.account_key,a.quota_limit,a.safety_floor,a.is_bootstrapped,
+                  b.baseline_calls,b.captured_at,
+                  COALESCE(SUM(r.calls_reserved),0)::bigint AS reserved_calls,
+                  CASE WHEN b.captured_at + interval '30 days' > now()
+                       THEN b.baseline_calls ELSE 0 END AS active_baseline
+           FROM public.sportradar_quota_accounts a
+           LEFT JOIN public.sportradar_quota_bootstraps b ON b.account_key=a.account_key
+           LEFT JOIN public.sportradar_quota_reservations r
+             ON r.account_key=a.account_key
+            AND r.created_at >= GREATEST(COALESCE(b.captured_at,now()),now()-interval '30 days')
+           WHERE a.account_key=$1
+           GROUP BY a.account_key,a.quota_limit,a.safety_floor,a.is_bootstrapped,
+                    b.baseline_calls,b.captured_at`,
+          [accountKey]
+        );
+        if (!result.rowCount) throw quotaError("SPORTRADAR_QUOTA_ACCOUNT_NOT_FOUND", { accountKey });
+        const row = result.rows[0];
+        const quotaLimit = Number(row.quota_limit);
+        const safetyFloor = Number(row.safety_floor);
+        if (row.is_bootstrapped !== true || row.baseline_calls === null) {
+          return { accountKey, bootstrapped: false, usedCalls: null, remaining: null, quotaLimit, safetyFloor };
+        }
+        const baseline = Number(row.active_baseline);
+        const usedCalls = baseline + Number(row.reserved_calls);
+        if (![quotaLimit,safetyFloor,baseline,usedCalls].every(Number.isSafeInteger) ||
+            quotaLimit < 1 || safetyFloor < 0 || usedCalls < 0) {
+          throw quotaError("SPORTRADAR_QUOTA_USAGE_INVALID", { accountKey });
+        }
+        return {
+          accountKey, bootstrapped: true, usedCalls,
+          remaining: Math.max(0,quotaLimit-usedCalls),
+          routineRemaining: Math.max(0,quotaLimit-safetyFloor-usedCalls),
+          quotaLimit, safetyFloor
+        };
+      });
+    } catch (error) {
+      throw normalizeDatabaseError(error);
+    }
+  }
+
   async function bootstrapAccount({
     accountKey, baselineCalls, capturedAt = new Date(), evidenceNote, createdBy
   }) {
@@ -245,7 +330,7 @@ export function createAuthoritativeQuotaLedger({ pool = null, transaction = null
   async function markOutcome({ reservationIds, status, httpStatus = null }) {
     if (!Array.isArray(reservationIds) || reservationIds.length < 1 ||
         reservationIds.some(id => typeof id !== "string") ||
-        !["SUCCEEDED", "FAILED"].includes(status) ||
+        !["COMPLETED", "HTTP_FAILED"].includes(status) ||
         (httpStatus !== null && (!Number.isSafeInteger(httpStatus) || httpStatus < 100 || httpStatus > 599))) {
       throw new TypeError("SPORTRADAR_QUOTA_OUTCOME_INPUT_INVALID");
     }
@@ -268,7 +353,7 @@ export function createAuthoritativeQuotaLedger({ pool = null, transaction = null
     }
   }
 
-  return Object.freeze({ bootstrapAccount, reserve, markOutcome });
+  return Object.freeze({ ensureAccount, getUsage, bootstrapAccount, reserve, markOutcome });
 }
 
 export const AUTHORITATIVE_QUOTA_WINDOW_MS = WINDOW_MS;
