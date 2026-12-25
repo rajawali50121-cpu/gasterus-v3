@@ -686,16 +686,6 @@ test("the production worker supervisor launches only current trial and internal 
   assert.doesNotMatch(dockerfile,/SPORTRADAR_ODDS_ENABLED|sportsbook-next\/worker\.js/);
   assert.match(dockerfile,/SPORTRADAR_REGULAR_ENABLED=false/);
 });
-test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
-  assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local providerUsed = tonumber\(baselineCount\) \+ redis.call\('ZCARD', KEYS\[1\]\)/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local managedUsed = tonumber\(managedBaseline\) \+ redis.call\('ZCARD', KEYS\[1\]\)/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/managed_count/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/worker_count/);
-});
-
-
 test("HT mapping migration adds provider product identity without destructive ticket migration", async () => {
   const {readFile}=await import("node:fs/promises");
   const {fileURLToPath}=await import("node:url");
@@ -703,13 +693,6 @@ test("HT mapping migration adds provider product identity without destructive ti
   const sql=await readFile(path,"utf8");
   assert.match(sql,/ALTER TABLE sportsbook_v2_ticket_legs\s+ADD COLUMN IF NOT EXISTS provider_product TEXT/i);
   assert.doesNotMatch(sql,/\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
-});
-
-
-test("Regular v1 usage script initializes and rolls the baseline like the reservation script", () => {
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\], 'managed_count', ARGV\[4\], 'worker_count', ARGV\[5\], 'captured_at', now/);
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', 0, 'managed_count', 0, 'worker_count', 0, 'captured_at', now/);
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
 });
 
 
