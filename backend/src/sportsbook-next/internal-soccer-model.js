@@ -150,8 +150,9 @@ export function calculateSoccerFairMarkets({
   };
 }
 
-export function selectMainSoccerMarkets(markets){
+export function selectMainSoccerMarkets(markets,baselineMarkets){
   const rows=Array.isArray(markets)?markets:[];
+  const baselines=Array.isArray(baselineMarkets)?baselineMarkets:[];
   const selected=[];
   for(const periodCode of ["FT","HT"]){
     const period=rows.filter(market=>market?.periodCode===periodCode);
@@ -160,13 +161,23 @@ export function selectMainSoccerMarkets(markets){
     for(const marketCode of ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]){
       const candidates=period.filter(market=>market.marketCode===marketCode&&
         Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability));
-      candidates.sort((a,b)=>{
+      const baselineLines=new Set(baselines
+        .filter(item=>item?.marketCode===marketCode&&item?.periodCode===periodCode&&
+          Number.isFinite(Number(item.lineValue)))
+        .map(item=>Number(item.lineValue)));
+      const alignedCandidates=candidates.filter(market=>
+        baselineLines.has(Number(market.lineValue))
+      );
+      // Keep one diagnostic candidate when no exact baseline line exists. The
+      // publication worker will count baselineMissing and reject publication.
+      const rankedCandidates=alignedCandidates.length?alignedCandidates:candidates;
+      rankedCandidates.sort((a,b)=>{
         const probabilityDelta=Math.abs(a.selections[0].fairProbability-0.5)-
           Math.abs(b.selections[0].fairProbability-0.5);
         return Math.abs(probabilityDelta)>1e-12?probabilityDelta:
           Math.abs(Number(a.lineValue))-Math.abs(Number(b.lineValue));
       });
-      if(candidates[0])selected.push(candidates[0]);
+      if(rankedCandidates[0])selected.push(rankedCandidates[0]);
     }
   }
   return selected;
