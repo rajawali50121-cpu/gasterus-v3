@@ -226,7 +226,7 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
     const finalCursors={};
     for(const date of candidates)finalCursors[date]=Number(await redis.get(PAGE_CURSOR_PREFIX+date)||0);
     const partialDates=listPartialSoccerFixtureDates(candidates,finalCursors);
-    const quota=await getSoccerV4QuotaUsage(redis,config,now);
+    const quota=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
     const status={
       healthy:true,
       complete:partialDates.length===0,
@@ -235,7 +235,7 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
       completedAt:new Date(now).toISOString(),
       datesFetched:fetched,events:received,eventsInserted:inserted,eventsUpdated:updated,
       timeline,liveTimelinePollMinutes:timelinePollMinutes,
-      calls:client.cycleCalls,quotaRemaining:quota.remaining
+      calls:client.cycleCalls,quotaRemaining:quota.bootstrapped?quota.remaining:null
     };
     await redis.set(STATUS_KEY,JSON.stringify(status),{EX:48*60*60});
     await redis.set(HEARTBEAT_KEY,status.completedAt,{EX:26*60*60});
