@@ -31,6 +31,7 @@ const SETTLEMENT_STATUS = "sportsbook:settlement:status:v1";
 const SETTLEMENT_HEARTBEAT = "sportsbook:settlement:heartbeat:v1";
 const MODEL_STATUS = "sportsbook:internal-model:status:v1";
 const MODEL_HEARTBEAT = "sportsbook:internal-model:heartbeat:v1";
+const PUBLIC_SPORTSBOOK_COMPETITION_ID = "sr:competition:17";
 const SCALE = 1_000_000n;
 const MAX_LEGS = 10;
 const MARKET = Object.freeze({
@@ -203,6 +204,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
       LIMIT 1
     ) evidence ON TRUE
     WHERE e.sport_id='sr:sport:1'
+      AND e.competition_id=$2
       AND e.scheduled_at > now()+interval '5 minutes'
       AND e.snapshot_at IS NOT NULL
       AND e.snapshot_at > now()-($1::int * interval '1 second')
@@ -215,7 +217,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
       AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
              s.selection_code
-  `,[fixtureMaxAgeSeconds]);
+  `,[fixtureMaxAgeSeconds,PUBLIC_SPORTSBOOK_COMPETITION_ID]);
   const visibleRows = publicOnly
     ? rows.filter(row => {
         if(!marketPublicationEnabled)return false;
