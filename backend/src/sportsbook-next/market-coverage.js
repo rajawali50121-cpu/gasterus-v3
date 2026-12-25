@@ -46,19 +46,10 @@ function hasCompleteFt1x2DisplayMarket(event, now) {
 export function filterPublicFt1x2Events(events, {now = Date.now()} = {}) {
   const eligible = (events || []).filter(event => isPrematchDisplayEligible(event, now));
   const complete = eligible.filter(event => hasCompleteBettableMarketSet(event, now));
-  const display = eligible
-    .filter(event => hasCompleteFt1x2DisplayMarket(event, now))
-    .map(event => ({
-      ...event,
-      // Public display is deliberately FT 1X2 only until all FT markets are calibrated.
-      // Readiness still uses hasCompleteBettableMarketSet and remains fail-closed.
-      markets: (event.markets || []).filter(market =>
-        market.marketCode === "SOCCER_1X2_3WAY" && market.periodCode === "FT" &&
-        market.isActive === true && Date.parse(String(market.oddsExpiresAt || "")) > now &&
-        validMarketLine(market, "none") &&
-        hasRequiredOutcomes(market, ["home","draw","away"])
-      )
-    }));
+  // Display an event once its FT 1X2 market is complete. Keep other active,
+  // publication-gated markets on that event; full coverage remains a separate
+  // requirement for betting readiness.
+  const display = eligible.filter(event => hasCompleteFt1x2DisplayMarket(event, now));
   return {
     events: display,
     eligibleEvents: eligible.length,
