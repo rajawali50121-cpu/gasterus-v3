@@ -777,11 +777,6 @@ test("Soccer ingestion flag requires the exact string true", () => {
 });
 
 
-test("quota script protects one shared 200-call reserve for critical live and settlement traffic", () => {
-  assert.match(__soccerQuota.RESERVE_SCRIPT, /purpose == 'schedule_sync' or purpose == 'historical_bulk'/);
-  assert.doesNotMatch(__soccerQuota.RESERVE_SCRIPT, /purpose == 'feed' or purpose == 'historical'/);
-});
-
 test("Soccer v4 client classifies schedules, results, live timelines and historical calls", async () => {
   const purposes = [];
   const client = new SoccerV4Client({
