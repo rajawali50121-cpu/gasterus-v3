@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectRedis, redis, closeRedis } from "./redis.js";
-import { closeDatabase } from "./db.js";
+import { closeDatabase, quotaLedgerPool } from "./db.js";
 import { logger } from "../logger.js";
 import { SportradarClient, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
@@ -13,9 +13,10 @@ import {
 } from "./regular-v1-normalize.js";
 import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "./regular-v1-repository.js";
 import {
-  reserveRegularV1Call, getRegularV1QuotaUsage,
-  waitForRegularV1Request, applyRegularV1RateLimitCooldown
+  getRegularV1QuotaUsage, waitForRegularV1Request, applyRegularV1RateLimitCooldown
 } from "./regular-v1-quota.js";
+import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
+import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 
 const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v5";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
@@ -313,11 +314,12 @@ async function runRegularMarketProbe(config, client) {
   }
 }
 
-async function runCycle(config, client) {
+async function runCycle(config, client, ledger) {
   const token = randomUUID();
   const lock = await redis.set(LOCK_KEY,token,{NX:true,PX:30*60*1000});
   if (!lock) return { skipped:"another Regular v1 worker owns the polling lock" };
   client.calls = [];
+  client.cycleId = new Date(Math.floor(Date.now() / config.pollIntervalMs) * config.pollIntervalMs).toISOString();
   try {
     const now = Date.now();
     const candidates = [];
@@ -380,7 +382,7 @@ async function runCycle(config, client) {
     for (const date of snapshot.dates) {
       await resetRegularV1FailureState(redis,date,Date.now());
     }
-    const quota = await getRegularV1QuotaUsage(redis,config);
+    const quota = await getRegularV1QuotaUsage(ledger);
     const completedAt = new Date().toISOString();
     const status = {
       healthy:snapshot.complete===true&&blockedDates.length===0&&failedDates.length===0,
@@ -411,6 +413,24 @@ async function main() {
     return;
   }
   await connectRedis();
+  const ledger = createAuthoritativeQuotaLedger({ pool: quotaLedgerPool, cache: redis });
+  await Promise.all([
+    ledger.ensureAccount({
+      accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.regularV1Provider,
+      providerProduct: "REGULAR_V1", budgetScope: "PROVIDER",
+      quotaLimit: config.providerQuotaPer30Days, safetyFloor: 0
+    }),
+    ledger.ensureAccount({
+      accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.regularV1Managed,
+      providerProduct: "REGULAR_V1", budgetScope: "MANAGED",
+      quotaLimit: config.managedBudgetPer30Days, safetyFloor: config.headroomCallsPer30Days
+    }),
+    ledger.ensureAccount({
+      accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.regularV1Worker,
+      providerProduct: "REGULAR_V1", budgetScope: "WORKER",
+      quotaLimit: config.workerCallsLimitPer30Days, safetyFloor: 0
+    })
+  ]);
   if (String(process.env.SPORTRADAR_REGULAR_CLEAR_FAILURE_BACKOFF_ON_START || "").toLowerCase() === "true") {
     const resetMarker = "sportsbook:regular-v1:failure-reset-once:v3";
     const claimed = await redis.set(resetMarker, new Date().toISOString(), { NX: true, EX: 30 * 24 * 60 * 60 });
@@ -434,12 +454,16 @@ async function main() {
     requestTimeoutMs:config.requestTimeoutMs
   },{
     signal:shutdown.signal,
-    beforeRequest:async signal=>{
-      signal?.throwIfAborted();
-      await waitForRegularV1Request(redis,{signal});
-      signal?.throwIfAborted();
-      await reserveRegularV1Call(redis,config,Date.now());
-    },
+    ...createQuotaLedgerHooks({
+      ledger,
+      budgets: [
+        { accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.regularV1Provider },
+        { accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.regularV1Managed },
+        { accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.regularV1Worker }
+      ],
+      purposeDefault: "routine",
+      waitForSlot: signal => waitForRegularV1Request(redis,{signal})
+    }),
     onRateLimit:({retryAfter})=>applyRegularV1RateLimitCooldown(redis,retryAfter),
     onWarning:details=>logger.warn(details.code,details),
     onResponse:details=>logger.info("Sportradar Regular v1 response",{
@@ -469,7 +493,7 @@ async function main() {
   while (!stopping) {
     let nextPollDelayMs = config.pollIntervalMs;
     try {
-      const result = await runCycle(config,client);
+      const result = await runCycle(config,client,ledger);
       logger.info("Sportradar Regular v1 markets sync cycle finished",result);
       if (Number.isFinite(result.nextEligibleAt)) {
         nextPollDelayMs = Math.min(
@@ -482,7 +506,7 @@ async function main() {
       nextPollDelayMs = Number.isFinite(nextEligibleAt)
         ? Math.min(config.pollIntervalMs,Math.max(1000,nextEligibleAt-Date.now()))
         : Math.min(config.pollIntervalMs,HOUR_MS);
-      const quota = await getRegularV1QuotaUsage(redis,config).catch(()=>null);
+      const quota = await getRegularV1QuotaUsage(ledger).catch(()=>null);
       const status = {
         healthy:false,attemptedAt:new Date().toISOString(),
         nextEligibleAt,
