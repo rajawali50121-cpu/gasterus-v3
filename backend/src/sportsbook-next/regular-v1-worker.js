@@ -566,7 +566,7 @@ async function main() {
 
   if (config.oneShot) {
     const oneShotDate = String(process.env.SPORTSBOOK_REGULAR_V1_ONESHOT_DATE || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(oneShotDate) || oneShotDate !== utcDate(0)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(oneShotDate) || ![utcDate(0),utcDate(1)].includes(oneShotDate)) {
       throw new Error("REGULAR_V1_ONE_SHOT_DATE_MUST_BE_CURRENT_UTC_DATE");
     }
     const claimed = await redis.set(ONE_SHOT_PREFIX + oneShotDate, new Date().toISOString(), {
