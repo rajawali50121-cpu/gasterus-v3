@@ -162,7 +162,7 @@ async function persistTimelines(rows){
   return {events:rows.length,timelineEvents:saved,duplicates,incidents,betstops};
 }
 
-async function runCycle(config,client,ledger,{now=Date.now()}={}){
+async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}={}){
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:15*60*1000});
   if(!locked)return {skipped:"fixture feed lock owned by another worker"};
@@ -171,10 +171,14 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
   try{
     const currentDate=utcDate(0,now);
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
-    const candidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
     const requestedForceDate=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
-    if(requestedForceDate&&(!/^\d{4}-\d{2}-\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate))){
+    const forceRunId=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID||"").trim();
+    const candidates=scheduleOnly&&requestedForceDate?[requestedForceDate]:Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
+    if(requestedForceDate&&(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate))){
       throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
+    }
+    if(scheduleOnly&&(!/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(forceRunId))){
+      throw new Error("SOCCER_V4_FIXTURE_FORCE_RUN_ID_INVALID");
     }
     let forceDateClaimed=false;
     const lastPolls={};
@@ -185,30 +189,35 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
     // Live timeline has first claim on the cycle budget and may consume the
     // protected critical reserve. Schedule sync is lower priority by design.
     const timelinePollMinutes=envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440);
-    const previousTimeline=Number(await redis.get(LAST_TIMELINE_KEY)||0);
     let timeline=null;
-    const hasLiveEvents=await query(`
-      SELECT 1 FROM sportsbook_v2_events
-      WHERE sport_id='sr:sport:1'
-        AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
-        AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
-      LIMIT 1
-    `);
-    const quotaBeforeSchedule=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
-    if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
-       quotaBeforeSchedule.bootstrapped&&quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
-      const response=await client.getLiveTimelines();
-      timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
-      await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
+    if(!scheduleOnly){
+      const previousTimeline=Number(await redis.get(LAST_TIMELINE_KEY)||0);
+      const hasLiveEvents=await query(`
+        SELECT 1 FROM sportsbook_v2_events
+        WHERE sport_id='sr:sport:1'
+          AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
+          AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
+        LIMIT 1
+      `);
+      const quotaBeforeSchedule=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
+      if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
+         quotaBeforeSchedule.bootstrapped&&quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
+        const response=await client.getLiveTimelines();
+        timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
+        await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
+      }
     }
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
       if(client.cycleCalls>=config.maxCallsPerCycle)break;
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
       const hasPartialCursor=candidates.some(value=>cursors[value]>0);
-      if(requestedForceDate&&!forceDateClaimed&&!hasPartialCursor){
+      if(requestedForceDate&&!forceDateClaimed&&(!hasPartialCursor||Boolean(forceRunId))){
+        const forceMarkerKey=forceRunId
+          ? FORCE_DATE_PREFIX+requestedForceDate+":"+forceRunId
+          : FORCE_DATE_PREFIX+requestedForceDate;
         const claim=await redis.set(
-          FORCE_DATE_PREFIX+requestedForceDate,client.cycleId,{NX:true,EX:45*24*60*60}
+          forceMarkerKey,client.cycleId,{NX:true,EX:45*24*60*60}
         );
         forceDateClaimed=Boolean(claim);
         if(forceDateClaimed)logger.info("One-time Soccer v4 schedule date claimed",{date:requestedForceDate});
@@ -312,6 +321,28 @@ async function main(){
     timelineMinutes:envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440),
     callsPerCycle:config.maxCallsPerCycle
   });
+  if(process.argv.includes("--one-shot")){
+    const date=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
+    const runId=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID||"").trim();
+    const marker=FORCE_DATE_PREFIX+date+":"+runId;
+    const previous=parseJson(await redis.get(STATUS_KEY));
+    if(await redis.get(marker)){
+      if(previous?.complete===true&&previous?.datesFetched===1&&Number(previous?.calls)<=2){
+        logger.info("Soccer v4 one-shot schedule refresh already completed",{date,runId,calls:previous.calls});
+        return;
+      }
+      logger.error("Soccer v4 one-shot run ID was already consumed without a complete schedule refresh",{date,runId});
+      process.exitCode=2;
+      return;
+    }
+    const status=await runCycle(config,client,ledger,{scheduleOnly:true});
+    logger.info("Soccer v4 one-shot Daily Schedules refresh completed",status);
+    if(status.datesFetched!==1||status.complete!==true||status.calls>2){
+      logger.error("Soccer v4 one-shot Daily Schedules refresh did not complete within its two-call budget",{date,runId,calls:status.calls,datesFetched:status.datesFetched,complete:status.complete});
+      process.exitCode=2;
+    }
+    return;
+  }
   while(!stopping){
     let nextPollMs=pollMs;
     try{
