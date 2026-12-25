@@ -36,7 +36,7 @@ CREATE TABLE public.sportradar_quota_reservations (
     'critical_live_settlement','routine','bulk','schedule_sync','historical_bulk'
   )),
   calls_reserved BIGINT NOT NULL CHECK (calls_reserved > 0),
-  status TEXT NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','SUCCEEDED','FAILED')),
+  status TEXT NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','COMPLETED','HTTP_FAILED')),
   http_status INTEGER CHECK (http_status BETWEEN 100 AND 599),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
