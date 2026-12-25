@@ -526,14 +526,40 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       },
       eval:async()=>[0]
     };
+    const concurrentEventId=`sr:sport_event:${Date.now()}9004`;
+    const concurrentScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    eventIds.push(concurrentEventId);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Concurrent Home','Concurrent Away',now(),now(),$3::jsonb)`,
+      [concurrentEventId,concurrentScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const concurrentMarket=await createInternalSportsbookMarket({
+      actorId:memberId,
+      input:{
+        providerEventId:concurrentEventId,
+        marketCode:"SOCCER_1X2_3WAY",
+        periodCode:"FT",
+        marginBps:500,
+        expirySeconds:300,
+        selections:[
+          {selectionCode:"HOME",fairProbability:0.5},
+          {selectionCode:"DRAW",fairProbability:0.25},
+          {selectionCode:"AWAY",fairProbability:0.25}
+        ]
+      }
+    });
+    const concurrentHome=concurrentMarket.selections.find(item=>item.key==="HOME");
     const concurrentInput={
       ...internalInput,
       idempotencyKey:`sportsbook-internal:${suffix}:concurrent-click`,
       legs:[{
-        providerEventId:internalEventId,
-        internalMarketId:repricedMarket.marketId,
-        internalSelectionId:repricedHome.internalSelectionId,
-        expectedOdds:repricedHome.oddsDecimal
+        providerEventId:concurrentEventId,
+        internalMarketId:concurrentMarket.marketId,
+        internalSelectionId:concurrentHome.internalSelectionId,
+        expectedOdds:concurrentHome.oddsDecimal
       }]
     };
     const concurrentSession={...internalSession,userId:stalePriceMemberId};
@@ -578,21 +604,21 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     });
     const currentExpiredSelection=await pool.query(
       "SELECT odds_decimal::text AS odds_decimal FROM sportsbook_internal_selections WHERE id=$1 AND market_id=$2",
-      [repricedHome.internalSelectionId,repricedMarket.marketId]
+      [concurrentHome.internalSelectionId,concurrentMarket.marketId]
     );
     assert.equal(currentExpiredSelection.rowCount,1);
     await pool.query(
       "UPDATE sportsbook_internal_markets SET odds_expires_at=now()-interval '1 second' WHERE id=$1",
-      [repricedMarket.marketId]
+      [concurrentMarket.marketId]
     );
     await assert.rejects(
       createInternalSportsbookTicket(concurrentSession,{
         ...concurrentInput,
         idempotencyKey:`sportsbook-internal:${suffix}:expired-price`,
         legs:[{
-          providerEventId:internalEventId,
-          internalMarketId:repricedMarket.marketId,
-          internalSelectionId:repricedHome.internalSelectionId,
+          providerEventId:concurrentEventId,
+          internalMarketId:concurrentMarket.marketId,
+          internalSelectionId:concurrentHome.internalSelectionId,
           expectedOdds:currentExpiredSelection.rows[0].odds_decimal
         }]
       },{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}),
