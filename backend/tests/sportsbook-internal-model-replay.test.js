@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildChronologicalEloReplay, parseInternalModelTeamPair
+  buildChronologicalEloReplay, parseInternalModelTeamPair, VERIFIED_RESULTS_SQL
 } from "../src/sportsbook-next/internal-model-replay.js";
 
 function match({ id, date, homeId, awayId, homeScore, awayScore, status = "closed", verified = true }) {
@@ -30,6 +30,10 @@ function match({ id, date, homeId, awayId, homeScore, awayScore, status = "close
     }
   };
 }
+
+test("database replay source is hard-scoped to Premier League", () => {
+  assert.match(VERIFIED_RESULTS_SQL, /e\\.competition_id='sr:competition:17'/);
+});
 
 test("chronological Elo replay sorts matches before applying ratings", () => {
   const rows = [
