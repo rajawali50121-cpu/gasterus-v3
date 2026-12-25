@@ -173,8 +173,9 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
     const requestedForceDate=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
     const forceRunId=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID||"").trim();
-    const candidates=scheduleOnly&&requestedForceDate?[requestedForceDate]:Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
-    if(requestedForceDate&&(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate))){
+    const normalCandidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
+    const candidates=scheduleOnly&&requestedForceDate?[requestedForceDate]:normalCandidates;
+    if(requestedForceDate&&(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedForceDate)||!normalCandidates.includes(requestedForceDate))){
       throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
     }
     if(scheduleOnly&&(!/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(forceRunId))){
@@ -261,6 +262,8 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
       paginationComplete:partialDates.length===0,
       partialDates,
       completedAt:new Date(now).toISOString(),
+      forcedDate:scheduleOnly?requestedForceDate:null,
+      forceRunId:scheduleOnly?forceRunId:null,
       datesFetched:fetched,events:received,eventsInserted:inserted,eventsUpdated:updated,
       timeline,liveTimelinePollMinutes:timelinePollMinutes,
       calls:client.cycleCalls,quotaRemaining:quota.bootstrapped?quota.remaining:null
@@ -327,7 +330,7 @@ async function main(){
     const marker=FORCE_DATE_PREFIX+date+":"+runId;
     const previous=parseJson(await redis.get(STATUS_KEY));
     if(await redis.get(marker)){
-      if(previous?.complete===true&&previous?.datesFetched===1&&Number(previous?.calls)<=2){
+      if(previous?.complete===true&&previous?.datesFetched===1&&previous?.forcedDate===date&&previous?.forceRunId===runId&&Number(previous?.calls)<=2){
         logger.info("Soccer v4 one-shot schedule refresh already completed",{date,runId,calls:previous.calls});
         return;
       }
