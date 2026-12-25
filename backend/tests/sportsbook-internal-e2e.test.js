@@ -282,7 +282,8 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.match(worker,/const INTERNAL_MODEL_COMPETITION_ID="sr:competition:17"/);
   assert.match(worker,/AND e\.competition_id=\$2/);
   assert.match(worker,/WHERE processed_event\.competition_id=\$3/);
-  assert.match(worker,/homeCrossCompetitionHistory\|\|ratings\.awayCrossCompetitionHistory/);
+  assert.doesNotMatch(worker,/homeCrossCompetitionHistory\|\|ratings\.awayCrossCompetitionHistory/);
+  assert.match(worker,/Elo ratings are rebuilt from verified EPL results only/);
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
