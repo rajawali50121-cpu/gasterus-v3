@@ -31,6 +31,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 72 * HOUR_MS;
 const MAX_DATE_CACHE_AGE_MS = 78 * HOUR_MS;
 const FAILURE_STATE_PREFIX = "sportsbook:regular-v1:failure-state:v10:";
+const ONE_SHOT_PREFIX = "sportsbook:regular-v1:one-shot-attempt:v1:";
 const shutdown = new AbortController();
 let stopping = false;
 
@@ -314,7 +315,7 @@ async function runRegularMarketProbe(config, client) {
   }
 }
 
-async function runCycle(config, client, ledger) {
+async function runCycle(config, client, ledger, { oneShot = false } = {}) {
   const token = randomUUID();
   const lock = await redis.set(LOCK_KEY,token,{NX:true,PX:30*60*1000});
   if (!lock) return { skipped:"another Regular v1 worker owns the polling lock" };
@@ -348,7 +349,7 @@ async function runCycle(config, client, ledger) {
         if (!cacheReady) blockedDates.push({date,nextEligibleAt:failureState.nextEligibleAt});
         continue;
       }
-      if (!cacheReady || await shouldRefreshRegularV1Date(
+      if (oneShot || !cacheReady || await shouldRefreshRegularV1Date(
         day,now,lastSuccess,lastAttempt,config.pollIntervalMs,date,redis
       )) {
         candidates.push({date,day});
@@ -376,7 +377,7 @@ async function runCycle(config, client, ledger) {
       }
     }
     const snapshot = await buildAggregateSnapshot(config,now);
-    const marketProbe = await runRegularMarketProbe(config,client);
+    const marketProbe = oneShot ? { enabled:false, skipped:"one_shot_targeted_refresh" } : await runRegularMarketProbe(config,client);
     // Reset failures only after the date's PostgreSQL transaction and Redis date
     // cache have succeeded, and the aggregate HT snapshot has been published.
     for (const date of snapshot.dates) {
@@ -386,7 +387,7 @@ async function runCycle(config, client, ledger) {
     const completedAt = new Date().toISOString();
     const status = {
       healthy:snapshot.complete===true&&blockedDates.length===0&&failedDates.length===0,
-      complete:snapshot.complete,completedAt,
+      complete:snapshot.complete,oneShot,oneShotDate:oneShot?utcDate(0,now):null,completedAt,
       nextEligibleAt:await getNextRegularV1RetryAt(config,Date.now()),
       calls:client.calls.length,processedDates:results,
       pendingDates:snapshot.pendingDates,blockedDates,failedDates,eventCount:snapshot.events.length,
@@ -431,7 +432,7 @@ async function main() {
       quotaLimit: config.workerCallsLimitPer30Days, safetyFloor: 0
     })
   ]);
-  if (String(process.env.SPORTRADAR_REGULAR_CLEAR_FAILURE_BACKOFF_ON_START || "").toLowerCase() === "true") {
+  if (!config.oneShot && String(process.env.SPORTRADAR_REGULAR_CLEAR_FAILURE_BACKOFF_ON_START || "").toLowerCase() === "true") {
     const resetMarker = "sportsbook:regular-v1:failure-reset-once:v3";
     const claimed = await redis.set(resetMarker, new Date().toISOString(), { NX: true, EX: 30 * 24 * 60 * 60 });
     if (claimed) {
@@ -488,6 +489,38 @@ async function main() {
     internalManagedBudget30Days:config.managedBudgetPer30Days,
     safetyHeadroom:config.headroomCallsPer30Days
   });
+
+  if (config.oneShot) {
+    const oneShotDate = String(process.env.SPORTSBOOK_REGULAR_V1_ONESHOT_DATE || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(oneShotDate) || oneShotDate !== utcDate(0)) {
+      throw new Error("REGULAR_V1_ONE_SHOT_DATE_MUST_BE_CURRENT_UTC_DATE");
+    }
+    const claimed = await redis.set(ONE_SHOT_PREFIX + oneShotDate, new Date().toISOString(), {
+      NX:true, EX:30*24*60*60
+    });
+    if (!claimed) {
+      const raw = await redis.get(STATUS_KEY);
+      let prior = null;
+      try { prior = raw ? JSON.parse(raw) : null; } catch { prior = null; }
+      if (prior?.oneShot === true && prior?.oneShotDate === oneShotDate && prior?.complete === true) {
+        logger.info("Regular v1 one-shot date already completed; duplicate run skipped", {
+          date:oneShotDate,calls:prior.calls,eventCount:prior.eventCount,marketCount:prior.marketCount
+        });
+        return;
+      }
+      throw new Error("REGULAR_V1_ONE_SHOT_ALREADY_ATTEMPTED_INCOMPLETE");
+    }
+    const result = await runCycle(config,client,ledger,{oneShot:true});
+    if (result.complete !== true || result.healthy !== true ||
+        result.processedDates?.length !== 1 || result.processedDates[0]?.date !== oneShotDate) {
+      throw new Error("REGULAR_V1_ONE_SHOT_SNAPSHOT_INCOMPLETE");
+    }
+    logger.info("Sportradar Regular v1 one-shot date refresh completed", {
+      date:oneShotDate,calls:result.calls,eventCount:result.eventCount,
+      marketCount:result.marketCount,quota:result.quota
+    });
+    return;
+  }
 
   while (!stopping) {
     let nextPollDelayMs = config.pollIntervalMs;
