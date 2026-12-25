@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectRedis, redis, closeRedis } from "./redis.js";
-import { closeDatabase, quotaLedgerPool } from "./db.js";
+import { closeDatabase, query, quotaLedgerPool } from "./db.js";
 import { logger } from "../logger.js";
 import { SportradarClient, summarizeRegularV1MarketProbe, summarizeRegularV1DailyScheduleMarketCoverage } from "./sportradar-client.js";
 import { loadRegularV1Config } from "./regular-v1-config.js";
 import {
   buildRegularV1AggregateSnapshot,
-  normalizeRegularV1DailySchedule
+  normalizeRegularV1DailySchedule,
+  normalizeRegularV1SportEventMarkets
 } from "./regular-v1-normalize.js";
 import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "./regular-v1-repository.js";
 import {
@@ -17,6 +18,7 @@ import {
 } from "./regular-v1-quota.js";
 import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
+import { loadRegularV1Baseline } from "./baseline-pricing.js";
 
 const LOCK_KEY = "sportsbook:regular-v1:poll-lock:v5";
 const STATUS_KEY = "sportsbook:regular-v1:status:v1";
@@ -315,6 +317,77 @@ async function runRegularMarketProbe(config, client) {
   }
 }
 
+async function runEplRegularV1OneShot(config, client, ledger, date) {
+  const fixtures = await query(`
+    SELECT provider_event_id
+    FROM sportsbook_v2_events
+    WHERE competition_id='sr:competition:17'
+      AND scheduled_at >= ($1::date::timestamp AT TIME ZONE 'UTC')
+      AND scheduled_at < (($1::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
+      AND scheduled_at > now()+interval '5 minutes'
+      AND lower(event_status) IN ('not_started','scheduled')
+      AND COALESCE((provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE
+    ORDER BY scheduled_at,provider_event_id
+  `, [date]);
+  if (fixtures.rowCount !== 7) {
+    const error = new Error("REGULAR_V1_EPL_ONESHOT_EXPECTED_SEVEN_FIXTURES");
+    error.code = error.message;
+    error.fixtureCount = fixtures.rowCount;
+    throw error;
+  }
+
+  const eventIds = fixtures.rows.map(row => String(row.provider_event_id));
+  const events = [];
+  client.calls = [];
+  for (const eventId of eventIds) {
+    if (client.calls.length >= config.maxCallsPerCycle) {
+      throw new Error("REGULAR_V1_EPL_ONESHOT_CALL_CAP_EXCEEDED");
+    }
+    const response = await client.getRegularSportEventMarkets(eventId);
+    const fetchedAt = new Date().toISOString();
+    const event = normalizeRegularV1SportEventMarkets(response.body,fetchedAt);
+    if (event.id !== eventId || event.scheduled.slice(0,10) !== date) {
+      throw new Error("REGULAR_V1_EPL_ONESHOT_EVENT_IDENTITY_MISMATCH");
+    }
+    events.push(event);
+  }
+
+  const persisted = await persistRegularV1PartialSnapshot(events,new Date().toISOString());
+  const baselineByEvent = await loadRegularV1Baseline(eventIds);
+  const baselineRows = eventIds.map(eventId => ({
+    eventId,
+    baseline: (baselineByEvent.get(eventId) || []).find(item =>
+      item.marketCode === "SOCCER_1X2_3WAY" && item.periodCode === "FT" && item.lineValue === null
+    ) || null
+  }));
+  const completeBaselineCount = baselineRows.filter(item => item.baseline !== null).length;
+  const sourceTimes = baselineRows.map(item => Date.parse(item.baseline?.sourceUpdatedAt || ""))
+    .filter(Number.isFinite);
+  const quota = await getRegularV1QuotaUsage(ledger);
+  const status = {
+    healthy: completeBaselineCount === 7 && events.length === 7,
+    complete: completeBaselineCount === 7 && events.length === 7,
+    oneShot:true,oneShotDate:date,competitionId:"sr:competition:17",
+    calls:client.calls.length,fixtureCount:events.length,
+    baselineFixtures:completeBaselineCount,
+    oldestBaselineUpdatedAt:sourceTimes.length ? new Date(Math.min(...sourceTimes)).toISOString() : null,
+    newestBaselineUpdatedAt:sourceTimes.length ? new Date(Math.max(...sourceTimes)).toISOString() : null,
+    persisted,quota,completedAt:new Date().toISOString()
+  };
+  await redis.set(STATUS_KEY,JSON.stringify(status),{EX:CACHE_TTL_SECONDS});
+  await redis.set(HEARTBEAT_KEY,status.completedAt,{
+    EX:Math.ceil(Math.max(config.pollIntervalMs*3,3*60*60*1000)/1000)
+  });
+  if (!status.complete) {
+    const error = new Error("REGULAR_V1_EPL_ONESHOT_BASELINE_INCOMPLETE");
+    error.code = error.message;
+    error.fixtureCount = events.length;
+    error.baselineFixtures = completeBaselineCount;
+    throw error;
+  }
+  return status;
+}
+
 async function runCycle(config, client, ledger, { oneShot = false } = {}) {
   const token = randomUUID();
   const lock = await redis.set(LOCK_KEY,token,{NX:true,PX:30*60*1000});
@@ -510,14 +583,14 @@ async function main() {
       }
       throw new Error("REGULAR_V1_ONE_SHOT_ALREADY_ATTEMPTED_INCOMPLETE");
     }
-    const result = await runCycle(config,client,ledger,{oneShot:true});
-    if (result.complete !== true || result.healthy !== true ||
-        result.processedDates?.length !== 1 || result.processedDates[0]?.date !== oneShotDate) {
+    const result = await runEplRegularV1OneShot(config,client,ledger,oneShotDate);
+    if (result.complete !== true || result.healthy !== true || result.fixtureCount !== 7 ||
+        result.baselineFixtures !== 7 || result.calls > 10) {
       throw new Error("REGULAR_V1_ONE_SHOT_SNAPSHOT_INCOMPLETE");
     }
-    logger.info("Sportradar Regular v1 one-shot date refresh completed", {
-      date:oneShotDate,calls:result.calls,eventCount:result.eventCount,
-      marketCount:result.marketCount,quota:result.quota
+    logger.info("Sportradar Regular v1 EPL one-shot baseline refresh completed", {
+      date:oneShotDate,calls:result.calls,fixtureCount:result.fixtureCount,
+      baselineFixtures:result.baselineFixtures,quota:result.quota
     });
     return;
   }
