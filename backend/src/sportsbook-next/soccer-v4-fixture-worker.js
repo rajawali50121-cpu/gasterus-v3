@@ -275,6 +275,7 @@ async function main(){
   });
   const client=new SoccerV4Client(config,{
     signal:shutdown.signal,
+    requireQuota:true,
     beforeRequest:async (signal,request={})=>{
       signal?.throwIfAborted();
       if(client.cycleCalls>=config.maxCallsPerCycle){
