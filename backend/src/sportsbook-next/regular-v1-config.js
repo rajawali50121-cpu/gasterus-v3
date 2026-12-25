@@ -11,7 +11,8 @@ function positiveInteger(name, value, fallback) {
 }
 
 export function loadRegularV1Config(env = process.env) {
-  const enabled = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true";
+  const oneShot = String(env.SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED || "").toLowerCase() === "true";
+  const enabled = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" || oneShot;
   if (!enabled) return Object.freeze({ enabled: false });
 
   const apiKey = String(env.SPORTRADAR_API_KEY || "").trim();
@@ -57,19 +58,31 @@ export function loadRegularV1Config(env = process.env) {
   if (pollMinutes !== 4320) {
     throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 4320 for the approved rolling-quota-safe full-schedule refresh");
   }
-  const daysAhead = Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
-  if (daysAhead !== 3) {
-    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must be 3");
+  const daysAhead = oneShot ? 0 : Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
+  if ((!oneShot && daysAhead !== 3) || (oneShot && daysAhead !== 0)) {
+    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must match the approved mode");
   }
   const requestedPageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 99);
   if (requestedPageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
   // Regular v1 Trial returned one fewer JSON event than X-Result at limit=100.
   // Use the documented 99-item page size to keep the response count contract exact.
   const pageSize = Math.min(requestedPageSize, 99);
-  const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 12);
-  if (maxPagesPerDate > 12) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 12");
-  const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
-  if (maxCallsPerCycle > 48) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 48");
+  const requestedMaxPagesPerDate = positiveInteger(
+    "SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE",
+    env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE,
+    oneShot ? 10 : 12
+  );
+  if (requestedMaxPagesPerDate > 12) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 12");
+  const maxPagesPerDate = oneShot ? Math.min(requestedMaxPagesPerDate, 10) : requestedMaxPagesPerDate;
+  const requestedMaxCallsPerCycle = positiveInteger(
+    "SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE",
+    env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE,
+    maxPagesPerDate * (daysAhead + 1)
+  );
+  const maxCallsPerCycle = oneShot ? Math.min(requestedMaxCallsPerCycle, 10) : requestedMaxCallsPerCycle;
+  if (maxCallsPerCycle > (oneShot ? 10 : 48)) {
+    throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE exceeds the approved mode cap");
+  }
   if (maxCallsPerCycle < maxPagesPerDate * (daysAhead + 1)) {
     throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
   }
@@ -103,7 +116,7 @@ export function loadRegularV1Config(env = process.env) {
   const accessCode = accessLevel === "trial" ? "t" : "p";
 
   return Object.freeze({
-    enabled: true, apiKey, accessLevel, packageType, oddsFormat, language,
+    enabled: true, oneShot, apiKey, accessLevel, packageType, oddsFormat, language,
     sportId: "sr:sport:1",
     marketProbeEventId: probeEventId || null,
     regularBaseUrl: "https://api.sportradar.com/oddscomparison-" + packageType + accessCode + "1/" + language + "/" + oddsFormat,
