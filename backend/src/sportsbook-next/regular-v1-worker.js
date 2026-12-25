@@ -327,7 +327,7 @@ async function runEplRegularV1OneShot(config, client, ledger, date) {
       AND scheduled_at < (($1::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
       AND scheduled_at > now()+interval '5 minutes'
       AND lower(event_status) IN ('not_started','scheduled')
-      AND COALESCE((provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE
+      AND COALESCE((provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE)=TRUE
     ORDER BY scheduled_at,provider_event_id
   `, [date]);
   if (fixtures.rowCount !== 7) {
