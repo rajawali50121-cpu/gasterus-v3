@@ -94,7 +94,7 @@ export async function runSoccerFixtureOneShotChild({
   }
   const date = String(env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE || "").trim();
   const runId = String(env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID || "").trim();
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(runId)) {
     throw new Error("SOCCER_V4_FIXTURE_ONE_SHOT_CONFIG_INVALID");
   }
