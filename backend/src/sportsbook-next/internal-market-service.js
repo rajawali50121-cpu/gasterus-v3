@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { query, tx, quotaLedgerPool } from "../db.js";
+import { query, tx } from "../db.js";
+import { quotaLedgerPool } from "./db.js";
 import { AppError, assert } from "../errors.js";
 import {
   ensureSystemAccounts, memberAccount, postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS
