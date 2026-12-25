@@ -31,10 +31,10 @@ test("historical import requires one explicit EPL season, a 10-call cap and a 20
     config, seasonIds: ["sr:season:123", "sr:season:123"]
   }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:123"], maxCalls: 11
+    config, seasonIds: ["sr:season:140756"], maxCalls: 11
   }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:123"], minimumRemaining: 199
+    config, seasonIds: ["sr:season:140756"], minimumRemaining: 199
   }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
     config: { ...config, enabled: false }, seasonIds: ["sr:season:123"]
