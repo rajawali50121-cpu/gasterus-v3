@@ -156,13 +156,19 @@ export async function replayInternalModelRatings() {
       [...new Set(fixtureTeams.rows.map(row => row.team_id))],
       replay.ratings
     );
-    if (!replay.results.length || replay.skipped.length || !history.fixtureTeams ||
-        history.teamsBelowMinimum.length > 0) {
+    if (!replay.results.length || replay.skipped.length) {
       const error = new Error("INTERNAL_ELO_REPLAY_INPUT_INCOMPLETE");
       error.code = error.message;
       error.sourceRows = source.rowCount;
       error.matchesProcessed = replay.results.length;
       error.skipped = replay.skipped.length;
+      throw error;
+    }
+    if (!history.fixtureTeams || history.teamsBelowMinimum.length > 0) {
+      const error = new Error("INTERNAL_EPL_ELO_MINIMUM_HISTORY_UNMET");
+      error.code = error.message;
+      error.sourceRows = source.rowCount;
+      error.matchesProcessed = replay.results.length;
       error.teamsBelowMinimum = history.teamsBelowMinimum.length;
       error.minimumMatchesPlayed = history.minimumMatchesPlayed;
       throw error;
