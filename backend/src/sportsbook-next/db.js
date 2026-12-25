@@ -28,7 +28,7 @@ export const quotaLedgerPool = new pg.Pool({
 const reportPoolError = message => error => process.stderr.write(JSON.stringify({
   ts: new Date().toISOString(), level: "error",
   message, code: error?.code || "PG_POOL_ERROR"
-})+"\\n"));
+})+"\\n");
 pool.on("error", reportPoolError("Sportsbook v2 PostgreSQL pool error"));
 quotaLedgerPool.on("error", reportPoolError("Sportradar quota ledger PostgreSQL pool error"));
 
