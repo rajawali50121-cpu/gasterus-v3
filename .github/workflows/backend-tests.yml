@@ -106,11 +106,11 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           WORKER_SHUTDOWN_DB_INTEGRATION: "true"
         run: node --test backend/tests/worker-shutdown.integration.test.js
-      - name: Run Regular v1 Redis quota Lua integration
+      - name: Run Sportradar Redis QPS coordination integration
         env:
           REDIS_URL: redis://localhost:6379/0
         run: node --test backend/tests/sportsbook-next-regular-v1-redis.integration.test.js
-      - name: Run Soccer v4 critical reserve Redis Lua integration
+      - name: Run Soccer v4 PostgreSQL-derived quota cache integration
         env:
           REDIS_URL: redis://localhost:6379/0
         run: node --test backend/tests/soccer-v4-quota-redis.integration.test.js
