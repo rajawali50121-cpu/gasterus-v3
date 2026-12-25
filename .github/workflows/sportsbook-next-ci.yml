@@ -1,6 +1,9 @@
 name: Sportradar sportsbook tests
 
 on:
+  push:
+    branches:
+      - "fix/ledger-exact-integer-arithmetic"
   pull_request:
     paths:
       - "backend/src/sportsbook-next/**"
