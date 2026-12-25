@@ -7,7 +7,8 @@ function positiveInteger(name, value) {
 }
 
 export function loadSoccerV4Config(env = process.env) {
-  const enabled = env.SPORTRADAR_SOCCER_ENABLED === "true";
+  const enabled = env.SPORTRADAR_SOCCER_ENABLED === "true" ||
+    String(env.SPORTSBOOK_HISTORICAL_IMPORT_ENABLED || "").toLowerCase() === "true";
   const pollMinutes = positiveInteger("SPORTRADAR_SOCCER_POLL_MINUTES", env.SPORTRADAR_SOCCER_POLL_MINUTES ?? 60);
   if (pollMinutes !== 60) throw new Error("Soccer v4 Daily Summaries polling must be exactly 60 minutes to match the official non-live update recommendation and trial budget");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_SOCCER_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_SOCCER_MAX_CALLS_PER_CYCLE ?? 2);
