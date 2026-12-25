@@ -175,7 +175,7 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
     const requestedForceDate=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
     let forceDateClaimed=false;
     if(requestedForceDate){
-      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate)){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate)){
         throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
       }
       forceDateClaimed=Boolean(await redis.set(
