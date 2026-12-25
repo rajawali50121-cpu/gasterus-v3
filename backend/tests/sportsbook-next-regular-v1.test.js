@@ -9,7 +9,7 @@ import {
   normalizeRegularV1DailySchedule,
   normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
-import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
+import { getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import {
   shouldRefreshRegularV1Date,
@@ -466,32 +466,18 @@ test("Regular v1 in-flight HTTP requests abort immediately when the worker shutd
   await assert.rejects(request,error=>error.name==="AbortError");
 });
 
-test("Regular v1 quota reservations use isolated provider and worker keys with safety headroom", async () => {
-  const config=loadRegularV1Config(enabledEnv);
-  let args=null;
-  const redis={eval:async(_script,values)=>{args=values;return [4,560,440,480];}};
-  await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.parse("2026-12-11T00:00:00Z")),
-    error=>error.code==="REGULAR_V1_30_DAY_QUOTA_EXHAUSTED" &&
-      error.quotaScope==="worker_internal_30_days" &&
-      error.quotaUsed===480 && error.quotaLimit===480
-  );
-  assert.deepEqual(args.keys,[__regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,__regularV1Quota.WORKER_KEY]);
-  assert.deepEqual(args.arguments.slice(3,6),["1000","800","480"]);
-  assert.deepEqual(args.arguments.slice(7,9),["0","0"]);
-});
-
-test("Regular v1 quota reports provider usage separately from its 800-call internal managed budget", async () => {
-  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"200", SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"10", SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE:"5" });
-  const redis={eval:async(script,values)=>{
-    assert.equal(script,__regularV1Quota.USAGE_SCRIPT);
-    assert.equal(values.keys[0],__regularV1Quota.ALL_KEY);
-    return [220,30,20];
-  }};
-  const usage=await getRegularV1QuotaUsage(redis,config,Date.parse("2026-12-11T00:00:00Z"));
+test("Regular v1 quota status reads authoritative PostgreSQL usage for all three budgets", async () => {
+  const values = {
+    "sportradar:regular-v1:provider": { bootstrapped:true,usedCalls:220,remaining:780,quotaLimit:1000 },
+    "sportradar:regular-v1:managed": { bootstrapped:true,usedCalls:30,routineRemaining:610,quotaLimit:800 },
+    "sportradar:regular-v1:worker": { bootstrapped:true,usedCalls:20,routineRemaining:460,quotaLimit:480 }
+  };
+  const ledger = { getUsage: async ({accountKey}) => values[accountKey] };
+  const usage = await getRegularV1QuotaUsage(ledger);
   assert.deepEqual(usage,{
+    bootstrapped:true,
     used:220,remaining:780,limit:1000,
-    managedUsed:30,managedRemaining:770,managedLimit:800,
+    managedUsed:30,managedRemaining:610,managedLimit:800,
     workerUsed:20,workerRemaining:460,workerLimit:480
   });
 });
@@ -1166,33 +1152,6 @@ test("Regular v1 worker exits without provider or database access when disabled"
   });
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/worker disabled; no provider requests or database writes will be made/);
-});
-
-
-test("Regular v1 worker 480-call cap is enforced while preserving unused provider headroom", async () => {
-  const config=loadRegularV1Config(enabledEnv);
-  const sets=new Map();
-  const redis={
-    async eval(_script,{keys,arguments:args}) {
-      const [now,cutoff,baseline,providerLimit,managedLimit,workerLimit,requestId]=args;
-      const all=sets.get(keys[0])||new Set();
-      const worker=sets.get(keys[2])||new Set();
-      const providerUsed=Number(baseline)+all.size;
-      if(providerUsed>=Number(providerLimit))return [0,providerUsed,all.size,worker.size];
-      if(all.size>=Number(managedLimit))return [3,providerUsed,all.size,worker.size];
-      if(worker.size>=Number(workerLimit))return [4,providerUsed,all.size,worker.size];
-      all.add(requestId);worker.add(requestId);sets.set(keys[0],all);sets.set(keys[2],worker);
-      return [1,providerUsed+1,all.size,worker.size];
-    }
-  };
-  for(let i=0;i<480;i+=1)await reserveRegularV1Call(redis,config,Date.UTC(2026,11,12)+i);
-  await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.UTC(2026,11,13)),
-    error=>error.quotaScope==="worker_internal_30_days"&&error.quotaUsed===480&&error.quotaLimit===480
-  );
-  assert.equal(sets.get(__regularV1Quota.WORKER_KEY).size,480);
-  assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,480);
-  assert.equal(config.headroomCallsPer30Days,320);
 });
 
 
