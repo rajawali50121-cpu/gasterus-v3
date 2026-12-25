@@ -66,6 +66,26 @@ export async function runInternalEloReplayChild({
   throw new Error("INTERNAL_ELO_REPLAY_CHILD_FAILED");
 }
 
+export async function runRegularV1OneShotChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const child = spawnProcess(process.execPath, [
+    "backend/src/sportsbook-next/regular-v1-worker.js", "--one-shot"
+  ], { stdio: "inherit", env });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, complete: true, oneShot: true };
+  log.error("Regular v1 one-shot refresh failed; worker startup held fail-closed", {
+    code: "REGULAR_V1_ONE_SHOT_CHILD_FAILED"
+  });
+  throw new Error("REGULAR_V1_ONE_SHOT_CHILD_FAILED");
+}
+
 export async function runInternalModelBacktestChild({
   spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
 } = {}) {
@@ -245,6 +265,8 @@ if (isMainModule) {
       if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
       const backtestResult = await runInternalModelBacktestChild();
       if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
+      const regularOneShotResult = await runRegularV1OneShotChild();
+      if (regularOneShotResult.ran) defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
     } catch (error) {
       defaultLogger.error("One-shot sportsbook data preparation failed; worker startup held fail-closed", {
         code: error?.code || "SPORTSBOOK_DATA_PREPARATION_FAILED"
