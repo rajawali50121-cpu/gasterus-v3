@@ -279,6 +279,10 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 test("internal model generates six candidates but publishes only calibrated FT/HT markets and rotates bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
+  assert.match(worker,/const INTERNAL_MODEL_COMPETITION_ID="sr:competition:17"/);
+  assert.match(worker,/AND e\.competition_id=\$2/);
+  assert.match(worker,/AND processed_event\.competition_id=\$3/);
+  assert.match(worker,/homeCrossCompetitionHistory\|\|ratings\.awayCrossCompetitionHistory/);
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
@@ -375,6 +379,12 @@ test("market publication flag is enforced at model service, public API, and WebS
   assert.match(service, /SPORTSBOOK_MARKET_PUBLICATION_ENABLED/);
   assert.match(service, /evaluateMarketPublicationGate/);
   assert.match(service, /publicOnly = false/);
+  const publicSnapshotQuery=service.slice(
+    service.indexOf("export async function readInternalSportsbookSnapshot"),
+    service.indexOf("export async function listInternalSportsbookFixtures")
+  );
+  assert.match(publicSnapshotQuery,/PUBLIC_SPORTSBOOK_COMPETITION_ID/);
+  assert.match(publicSnapshotQuery,/AND e\.competition_id=\$2/);
   assert.match(service, /if\(row\.market_odds_origin!=="MODEL"\)return true;/);
   assert.match(service, /providerBaselineEvidence:row\.pricing_evidence/);
   assert.match(service, /expectedMarket:\{/);
