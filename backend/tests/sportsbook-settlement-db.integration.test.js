@@ -1582,6 +1582,15 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     }
   } finally {
     // The CI database is disposable. Keep its append-only audit and ledger evidence intact.
+    const poolStateBeforeClose = {
+      totalCount:pool.totalCount,idleCount:pool.idleCount,waitingCount:pool.waitingCount
+    };
+    console.error("SPORTSBOOK_SETTLEMENT_POOL_CLOSE_START",JSON.stringify(poolStateBeforeClose));
+    const poolCloseStartedAt = Date.now();
     await closeDatabase();
+    console.error("SPORTSBOOK_SETTLEMENT_POOL_CLOSE_COMPLETE",JSON.stringify({
+      elapsedMs:Date.now()-poolCloseStartedAt,
+      activeResources:process.getActiveResourcesInfo()
+    }));
   }
 });
