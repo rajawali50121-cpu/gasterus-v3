@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
-import { quotaLedgerPool } from "./db.js";
+import { quotaLedgerPool, closeDatabase as closeSportsbookDatabase } from "./db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt } from "./soccer-v4-client.js";
@@ -311,4 +311,4 @@ process.once("SIGINT",()=>{stopping=true;shutdown.abort();});
 main().catch(error=>{
   logger.error("Soccer v4 fixture/timeline worker failed to start",{code:error?.code||"SOCCER_V4_FIXTURE_WORKER_START_FAILED"});
   process.exitCode=1;
-}).finally(async()=>{await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});});
+}).finally(async()=>{await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});await closeSportsbookDatabase().catch(()=>{});});
