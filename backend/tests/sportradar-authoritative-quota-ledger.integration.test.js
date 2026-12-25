@@ -530,6 +530,71 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
       }
     });
 
+    await t.test("16. Regular v1 HTTP boundary blocks all requests until all three budgets are bootstrapped", async () => {
+      const budgets = [];
+      for (const budgetScope of ["PROVIDER", "MANAGED", "WORKER"]) {
+        budgets.push({
+          accountKey: await makeAccount({
+            quotaLimit: 20, bootstrapped: false,
+            providerProduct: "REGULAR_V1", budgetScope
+          })
+        });
+      }
+      const hooks = createQuotaLedgerHooks({ ledger, budgets });
+      let fetchCalls = 0;
+      const client = new SportradarClient({
+        apiKey: "synthetic-test-key", requestTimeoutMs: 1000
+      }, {
+        ...hooks, requireQuota: true, cycleId: "ci-regular-missing-bootstrap",
+        fetchImpl: async () => { fetchCalls += 1; throw new Error("unexpected provider fetch"); }
+      });
+      await assert.rejects(
+        client.request("https://example.invalid", "sports/sr:sport:1/2026-12-25/schedule"),
+        error => error.code === "SPORTRADAR_QUOTA_BOOTSTRAP_REQUIRED"
+      );
+      assert.equal(fetchCalls, 0);
+      for (const budget of budgets) {
+        const row = await pool.query(
+          "SELECT count(*)::integer AS rows FROM public.sportradar_quota_reservations WHERE account_key=$1",
+          [budget.accountKey]
+        );
+        assert.equal(row.rows[0].rows, 0);
+      }
+    });
+
+    await t.test("17. Regular v1 managed safety floor rejects atomically before HTTP", async () => {
+      const budgets = [];
+      budgets.push({ accountKey: await makeAccount({
+        quotaLimit: 10, providerProduct: "REGULAR_V1", budgetScope: "PROVIDER"
+      }) });
+      budgets.push({ accountKey: await makeAccount({
+        quotaLimit: 2, safetyFloor: 2, providerProduct: "REGULAR_V1", budgetScope: "MANAGED"
+      }) });
+      budgets.push({ accountKey: await makeAccount({
+        quotaLimit: 10, providerProduct: "REGULAR_V1", budgetScope: "WORKER"
+      }) });
+      const hooks = createQuotaLedgerHooks({ ledger, budgets });
+      let fetchCalls = 0;
+      const client = new SportradarClient({
+        apiKey: "synthetic-test-key", requestTimeoutMs: 1000
+      }, {
+        ...hooks, requireQuota: true, cycleId: "ci-regular-managed-floor",
+        fetchImpl: async () => { fetchCalls += 1; throw new Error("unexpected provider fetch"); }
+      });
+      await assert.rejects(
+        client.request("https://example.invalid", "sports/sr:sport:1/2026-12-25/schedule"),
+        error => error.code === "SPORTRADAR_QUOTA_SAFETY_FLOOR"
+      );
+      assert.equal(fetchCalls, 0);
+      for (const budget of budgets) {
+        const row = await pool.query(
+          "SELECT count(*)::integer AS rows FROM public.sportradar_quota_reservations WHERE account_key=$1",
+          [budget.accountKey]
+        );
+        assert.equal(row.rows[0].rows, 0);
+      }
+    });
+
   } finally {
     // CI owns a disposable PostgreSQL service; append-only fixtures are left in it.
     await redis.quit();
