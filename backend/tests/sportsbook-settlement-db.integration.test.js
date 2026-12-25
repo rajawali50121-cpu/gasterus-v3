@@ -6,6 +6,7 @@ import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket,
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { assertNoPendingSportsbookEventReview } from "../src/sportsbook-next/betting-service.js";
+import { createAuthoritativeQuotaLedger } from "../src/sportsbook-next/authoritative-quota-ledger.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 import {
   createInternalSportsbookMarket, createInternalSportsbookTicket,
@@ -240,6 +241,22 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR:"10000",
       SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR:"21000"
     };
+    // Readiness now reads the authoritative PostgreSQL quota ledger; seed
+    // the isolated CI account instead of relying on a disposable Redis cache.
+    const soccerQuotaAccountKey = "sportradar:soccer-v4:provider";
+    const soccerQuotaLedger = createAuthoritativeQuotaLedger({ pool });
+    await soccerQuotaLedger.ensureAccount({
+      accountKey:soccerQuotaAccountKey,providerProduct:"SOCCER_V4",
+      budgetScope:"PROVIDER",quotaLimit:800,safetyFloor:200
+    });
+    const soccerQuotaUsage = await soccerQuotaLedger.getUsage({accountKey:soccerQuotaAccountKey});
+    if (!soccerQuotaUsage.bootstrapped) {
+      await soccerQuotaLedger.bootstrapAccount({
+        accountKey:soccerQuotaAccountKey,baselineCalls:0,capturedAt:new Date(),
+        evidenceNote:"Isolated PostgreSQL sportsbook settlement integration bootstrap",
+        createdBy:"github-actions-ci"
+      });
+    }
     const internalNow = new Date().toISOString();
     const internalReadinessValues = new Map([
       ["sportradar:quota-ledger:sportradar:soccer-v4:provider:usage",JSON.stringify({source:"postgresql",usedCalls:0,quotaLimit:800,cachedAt:internalNow})],
