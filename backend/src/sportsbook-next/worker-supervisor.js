@@ -11,7 +11,7 @@ const isExplicitlyEnabled = (env, name) => env?.[name] === "true";
 
 export function createDefaultWorkerSpecs(env = process.env) {
   return [
-    { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_REGULAR_ENABLED") },
+    { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_REGULAR_ENABLED") && !isExplicitlyEnabled(env, "SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED") },
     { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_SOCCER_ENABLED") },
     { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_SOCCER_ENABLED") },
     { name: "sportsbook-settlement", path: "backend/src/sportsbook-next/settlement-worker.js", enabled: isExplicitlyEnabled(env, "SPORTSBOOK_SETTLEMENT_ENABLED") },
