@@ -310,7 +310,9 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes("evaluateMarketPublicationGate"));
   assert.ok(worker.includes("providerBaselineEvidence:pricingEvidence"));
   assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
-  assert.ok(worker.includes("if(!publicationGate.allowed){skipped++;baselineRejected++;continue;}"));
+  assert.ok(worker.includes("if(!publicationGate.allowed){"));
+  assert.ok(worker.includes('reason:"BASELINE_MISSING"'));
+  assert.ok(worker.includes("logMarketBaselineDecision"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($1::int * interval '1 hour')"));
   const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
