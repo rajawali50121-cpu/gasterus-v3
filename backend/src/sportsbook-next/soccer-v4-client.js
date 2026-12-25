@@ -47,7 +47,7 @@ export function getSoccerNextPageStart({ start, limit, returned, maxResults, res
 }
 
 export class SoccerV4Client {
-  constructor(config, { fetchImpl = fetch, beforeRequest = null, onOutcome = null, requireQuota = false, onRateLimit = null, onResponse = null, signal = null } = {}) {
+  constructor(config, { fetchImpl = fetch, beforeRequest = null, onOutcome = null, requireQuota = true, onRateLimit = null, onResponse = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.beforeRequest = beforeRequest;
