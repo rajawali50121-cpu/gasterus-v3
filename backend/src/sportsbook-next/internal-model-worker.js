@@ -245,10 +245,8 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const pair=parseInternalModelTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
-    if(ratings.homeCrossCompetitionHistory||ratings.awayCrossCompetitionHistory){
-      skipped++;
-      continue;
-    }
+    // Elo ratings are rebuilt from verified EPL results only. Other-competition
+    // result rows remain stored but must not contaminate or veto EPL pricing.
     const model=calculateSoccerFairMarkets(ratings);
     const mainMarkets=selectMainSoccerMarkets(model.markets);
     if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
