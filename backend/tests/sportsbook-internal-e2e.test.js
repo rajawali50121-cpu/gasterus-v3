@@ -291,7 +291,7 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
-  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets)"));
+  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets,baselines)"));
   assert.ok(worker.includes("for(const market of mainMarkets)"));
   assert.ok(worker.includes('pricingSource:"gasterus-elo-poisson-internal"'));
   assert.ok(worker.includes('regularV1Role:"benchmark-only"'));
