@@ -173,20 +173,10 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
     const candidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
     const requestedForceDate=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
-    let forceDateClaimed=false;
-    if(requestedForceDate){
-      if(!/^\d{4}-\d{2}-\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate)){
-        throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
-      }
-      forceDateClaimed=Boolean(await redis.set(
-        FORCE_DATE_PREFIX+requestedForceDate,client.cycleId,{NX:true,EX:45*24*60*60}
-      ));
-      if(forceDateClaimed){
-        logger.info("One-time Soccer v4 schedule date claimed",{date:requestedForceDate});
-      }else{
-        logger.info("One-time Soccer v4 schedule date already consumed",{date:requestedForceDate});
-      }
+    if(requestedForceDate&&(!/^\d{4}-\d{2}-\d{2}$/.test(requestedForceDate)||!candidates.includes(requestedForceDate))){
+      throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
     }
+    let forceDateClaimed=false;
     const lastPolls={};
     for(const date of candidates)lastPolls[date]=Number(await redis.get(LAST_DATE_PREFIX+date)||0);
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
@@ -212,13 +202,23 @@ async function runCycle(config,client,ledger,{now=Date.now()}={}){
       await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
     }
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
+      if(client.cycleCalls>=config.maxCallsPerCycle)break;
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
+      const hasPartialCursor=candidates.some(value=>cursors[value]>0);
+      if(requestedForceDate&&!forceDateClaimed&&!hasPartialCursor){
+        const claim=await redis.set(
+          FORCE_DATE_PREFIX+requestedForceDate,client.cycleId,{NX:true,EX:45*24*60*60}
+        );
+        forceDateClaimed=Boolean(claim);
+        if(forceDateClaimed)logger.info("One-time Soccer v4 schedule date claimed",{date:requestedForceDate});
+        else logger.info("One-time Soccer v4 schedule date already consumed",{date:requestedForceDate});
+      }
       const date=selectDueSoccerFixtureDate({
         candidates,lastPolls,cursors,currentDate,now,currentPollMs,futurePollMs,
         forceDate:forceDateClaimed?requestedForceDate:null
       });
-      if(!date||client.cycleCalls>=config.maxCallsPerCycle)break;
+      if(!date)break;
       if(forceDateClaimed&&date===requestedForceDate)forceDateClaimed=false;
       const start=cursors[date]||0;
       const response=await client.getDailySchedules(date,{start,limit:200});
