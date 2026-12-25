@@ -512,6 +512,103 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(Number(stalePriceBalance.rows[0].current_balance),10_000,
       "A stale internal price must not debit the isolated stale-price test account.");
+    // Two simultaneous requests with the same member/idempotency key must create
+    // exactly one ticket and exactly one pair of ledger postings.
+    let concurrentReadinessReads=0;
+    let releaseConcurrentReadiness;
+    const concurrentReadinessBarrier=new Promise(resolve=>{releaseConcurrentReadiness=resolve;});
+    const concurrentReadinessRedis={
+      get:async key=>{
+        concurrentReadinessReads+=1;
+        if(concurrentReadinessReads>=16)releaseConcurrentReadiness();
+        await concurrentReadinessBarrier;
+        return internalReadinessValues.get(key)??null;
+      },
+      eval:async()=>[0]
+    };
+    const concurrentInput={
+      ...internalInput,
+      idempotencyKey:`sportsbook-internal:${suffix}:concurrent-click`,
+      legs:[{
+        providerEventId:internalEventId,
+        internalMarketId:repricedMarket.marketId,
+        internalSelectionId:repricedHome.internalSelectionId,
+        expectedOdds:repricedHome.oddsDecimal
+      }]
+    };
+    const concurrentSession={...internalSession,userId:stalePriceMemberId};
+    const concurrentAcceptances=await Promise.all([
+      createInternalSportsbookTicket(concurrentSession,concurrentInput,{
+        redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
+      }),
+      createInternalSportsbookTicket(concurrentSession,{...concurrentInput},{
+        redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
+      })
+    ]);
+    assert.equal(concurrentReadinessReads,16,
+      "Both independent requests must reach readiness after their initial duplicate lookup.");
+    assert.deepEqual(concurrentAcceptances.map(item=>item.duplicate).sort(),[false,true]);
+    assert.equal(concurrentAcceptances[0].id,concurrentAcceptances[1].id);
+    const concurrentTicketCount=await pool.query(
+      "SELECT COUNT(*)::int AS count FROM sportsbook_v2_tickets WHERE member_id=$1 AND idempotency_key=$2",
+      [stalePriceMemberId,concurrentInput.idempotencyKey]
+    );
+    assert.equal(concurrentTicketCount.rows[0].count,1);
+    const concurrentLedgerCount=await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET' AND reference_id=$1",
+      [concurrentAcceptances[0].id]
+    );
+    assert.equal(concurrentLedgerCount.rows[0].count,2);
+    const concurrentBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [stalePriceMemberId]
+    );
+    assert.equal(Number(concurrentBalance.rows[0].current_balance),0);
+    const concurrentLedger=await verifyLedger(pool);
+    assert.equal(concurrentLedger.balanced,true,JSON.stringify(concurrentLedger));
+
+    // An unchanged price is still unbettable after its explicit odds expiry.
+    await tx(async client=>{
+      await postTransfer(client,{
+        memberId:stalePriceMemberId,systemCode:sourceCode,memberDelta:10_000,
+        type:"TEST_INTERNAL_SPORTSBOOK_EXPIRED_PRICE_FUNDING",
+        referenceType:"SPORTSBOOK_TEST_FUNDING",referenceId:suffix,
+        idempotencyKey:`sportsbook-test:${suffix}:expired-price-fund`,actorId
+      });
+    });
+    const currentExpiredSelection=await pool.query(
+      "SELECT odds_decimal::text AS odds_decimal FROM sportsbook_internal_selections WHERE id=$1 AND market_id=$2",
+      [repricedHome.internalSelectionId,repricedMarket.marketId]
+    );
+    assert.equal(currentExpiredSelection.rowCount,1);
+    await pool.query(
+      "UPDATE sportsbook_internal_markets SET odds_expires_at=now()-interval '1 second' WHERE id=$1",
+      [repricedMarket.marketId]
+    );
+    await assert.rejects(
+      createInternalSportsbookTicket(concurrentSession,{
+        ...concurrentInput,
+        idempotencyKey:`sportsbook-internal:${suffix}:expired-price`,
+        legs:[{
+          providerEventId:internalEventId,
+          internalMarketId:repricedMarket.marketId,
+          internalSelectionId:repricedHome.internalSelectionId,
+          expectedOdds:currentExpiredSelection.rows[0].odds_decimal
+        }]
+      },{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}),
+      assertCode("INTERNAL_ODDS_EXPIRED")
+    );
+    const expiredPriceBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [stalePriceMemberId]
+    );
+    assert.equal(Number(expiredPriceBalance.rows[0].current_balance),10_000);
+    const expiredPriceTicketCount=await pool.query(
+      "SELECT COUNT(*)::int AS count FROM sportsbook_v2_tickets WHERE member_id=$1 AND idempotency_key=$2",
+      [stalePriceMemberId,`sportsbook-internal:${suffix}:expired-price`]
+    );
+    assert.equal(expiredPriceTicketCount.rows[0].count,0);
+
     const finalInternalLedger = await verifyLedger(pool);
     assert.equal(finalInternalLedger.balanced,true,JSON.stringify(finalInternalLedger));
 
