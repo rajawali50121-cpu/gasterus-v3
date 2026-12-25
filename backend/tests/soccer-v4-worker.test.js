@@ -115,7 +115,7 @@ test("Soccer v4 client calls only the Soccer summaries endpoint with x-api-key",
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
   });
   let requested = "";
-  const client = new SoccerV4Client(config, {
+  const client = new SoccerV4Client(config, { requireQuota: false,
     fetchImpl: async (url, options) => {
       requested = String(url);
       assert.equal(options.headers["x-api-key"], "secret-test");
@@ -140,7 +140,7 @@ test("Soccer v4 Season Summaries uses the documented season endpoint and 100-ite
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     beforeRequest: async () => { beforeRequestCount += 1; },
     fetchImpl: async (url, init) => {
       requestedUrl = String(url);
@@ -408,7 +408,7 @@ test("Soccer postponed event with replaced_by becomes an automatic full-leg void
   const normalized = normalizeSoccerResult({
     sport_event: { id: "sr:match:7001", replaced_by: { id: "sr:sport_event:8001" } },
     sport_event_status: { status: "postponed" }
-  }, { generatedAt: "2026-11-26T12:00:00Z", receivedAt: "2026-11-27T12:00:00Z" });
+  }, { requireQuota: false, generatedAt: "2026-11-26T12:00:00Z", receivedAt: "2026-11-27T12:00:00Z" });
   assert.equal(normalized.eventId, "sr:sport_event:7001");
   assert.equal(normalized.replacedBy, "sr:sport_event:8001");
   assert.equal(normalized.validationRequired, false);
@@ -639,7 +639,7 @@ test("Soccer v4 daily schedules use the documented schedules endpoint and valida
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     beforeRequest: async () => { beforeRequestCount += 1; },
     fetchImpl: async (url, init) => {
       requestedUrl = String(url);
@@ -663,7 +663,7 @@ test("Soccer v4 in-flight HTTP requests abort immediately when the worker shutdo
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 15_000
-  }, {
+  }, { requireQuota: false,
     signal: controller.signal,
     fetchImpl: async (_url, { signal }) => {
       requestStarted = true;
@@ -685,7 +685,7 @@ test("Soccer v4 Live Timelines returns the complete live match timeline snapshot
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     fetchImpl: async url => {
       requestedUrl = String(url);
       return new Response(JSON.stringify({ sport_event_timelines: [{
@@ -708,7 +708,7 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     fetchImpl: async url => {
       requestedUrl = String(url);
       return new Response(JSON.stringify({ sport_event_timeline_deltas: [] }), {
@@ -783,7 +783,7 @@ test("Soccer v4 client classifies schedules, results, live timelines and histori
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     beforeRequest: async (_signal, request) => { purposes.push(request.purpose); },
     fetchImpl: async url => {
       const path = String(url);
