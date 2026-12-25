@@ -2,6 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateMarketPublicationGate } from "../src/sportsbook-next/market-publication-gate.js";
 
+const now = Date.parse("2026-12-26T12:00:00.000Z");
+const evidence = {
+  source: "ODDS_COMPARISON_REGULAR_V1",
+  providerEventId: "sr:sport_event:12345",
+  marketCode: "SOCCER_1X2_3WAY",
+  periodCode: "FT",
+  lineValue: null,
+  sourceUpdatedAt: new Date(now - 60_000).toISOString(),
+  validUntil: new Date(now + 60 * 60_000).toISOString(),
+  providerMarketKeys: ["regular-v1:2|3way"],
+  bookCount: 3,
+  modelBlendBps: 0,
+  maxProbabilityDelta: 0.04
+};
+const expectedMarket = {
+  providerEventId: "sr:sport_event:12345",
+  marketCode: "SOCCER_1X2_3WAY",
+  periodCode: "FT",
+  lineValue: null
+};
+
 test("market publication remains closed when its independent flag is absent", () => {
   assert.deepEqual(evaluateMarketPublicationGate({}), {
     allowed: false,
@@ -9,44 +30,71 @@ test("market publication remains closed when its independent flag is absent", ()
   });
   assert.equal(evaluateMarketPublicationGate({
     publicationEnabled: false,
-    providerBaselineValidated: true,
-    oosCalibrationPassed: true
+    providerBaselineEvidence: evidence,
+    expectedMarket
   }).allowed, false);
 });
 
-test("market publication flag alone cannot bypass missing pricing evidence", () => {
+test("publication flag alone cannot bypass missing pricing evidence", () => {
   assert.deepEqual(evaluateMarketPublicationGate({
-    publicationEnabled: true
+    publicationEnabled: true,
+    now
   }), {
     allowed: false,
     reason: "VALIDATED_PRICING_EVIDENCE_UNAVAILABLE"
   });
 });
 
-test("validated provider baseline is an eligible evidence route only with publication enabled", () => {
+test("complete fresh multi-book baseline with bounded model delta opens one matching market", () => {
   assert.deepEqual(evaluateMarketPublicationGate({
     publicationEnabled: true,
-    providerBaselineValidated: true
+    providerBaselineEvidence: evidence,
+    expectedMarket,
+    now
   }), {
     allowed: true,
-    evidence: "PROVIDER_BASELINE"
+    evidence: "PROVIDER_BASELINE",
+    bookCount: 3,
+    maxProbabilityDelta: 0.04
   });
 });
 
-test("approved OOS calibration is an eligible evidence route only with publication enabled", () => {
-  assert.deepEqual(evaluateMarketPublicationGate({
-    publicationEnabled: true,
-    oosCalibrationPassed: true
-  }), {
-    allowed: true,
-    evidence: "OOS_CALIBRATION"
-  });
+test("stale, future, incomplete, single-book, blended, or divergent evidence fails closed", () => {
+  const invalid = [
+    {...evidence, sourceUpdatedAt: new Date(now - 79 * 60 * 60_000).toISOString()},
+    {...evidence, sourceUpdatedAt: new Date(now + 61_000).toISOString()},
+    {...evidence, validUntil: new Date(now + 20_000).toISOString()},
+    {...evidence, bookCount: 1},
+    {...evidence, modelBlendBps: 100},
+    {...evidence, maxProbabilityDelta: 0.10001},
+    {...evidence, providerMarketKeys: []},
+    {...evidence, providerEventId: "sr:competitor:123"}
+  ];
+  for (const providerBaselineEvidence of invalid) {
+    assert.equal(evaluateMarketPublicationGate({
+      publicationEnabled: true, providerBaselineEvidence, expectedMarket, now
+    }).allowed, false);
+  }
 });
 
-test("truthy non-boolean values cannot open publication", () => {
+test("evidence cannot be replayed for a different fixture, market, period, or line", () => {
+  for (const mismatch of [
+    {providerEventId:"sr:sport_event:99999"},
+    {marketCode:"SOCCER_TOTALS_2WAY"},
+    {periodCode:"HT"},
+    {lineValue:2.5}
+  ]) {
+    assert.equal(evaluateMarketPublicationGate({
+      publicationEnabled:true,
+      providerBaselineEvidence:evidence,
+      expectedMarket:{...expectedMarket,...mismatch},
+      now
+    }).allowed,false);
+  }
+});
+
+test("truthy non-boolean publication values cannot open publication", () => {
   assert.equal(evaluateMarketPublicationGate({
-    publicationEnabled: "true",
-    providerBaselineValidated: "true",
-    oosCalibrationPassed: 1
-  }).allowed, false);
+    publicationEnabled:"true", providerBaselineEvidence:evidence, expectedMarket, now
+  }).allowed,false);
 });
