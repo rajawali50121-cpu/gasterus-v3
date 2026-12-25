@@ -77,6 +77,10 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.ok(riskGuardPosition > 0 && riskGuardPosition < ticketInsertPosition && riskGuardPosition < ledgerDebitPosition,
     "aggregate risk guards must run before ticket insertion and ledger debit");
   assert.match(service, /getInternalSportsbookReadiness\(\{redis,env\}\)/);
+  assert.match(service, /createAuthoritativeQuotaLedger\(\{ pool: quotaLedgerPool \}\)/);
+  assert.match(service, /loadSoccerQuotaUsage = async config/);
+  assert.match(service, /SOCCER_RESULTS_QUOTA_UNAVAILABLE/);
+  assert.doesNotMatch(service, /getSoccerV4QuotaUsage\(redis, soccerConfig/);
   assert.match(service, /must not extend the owner's original odds expiry/);
   assert.match(service, /Serialize incident suspension against ticket acceptance/);
   assert.match(service, /SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=\$1 FOR UPDATE/);
