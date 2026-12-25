@@ -60,16 +60,23 @@ async function main() {
       sourceRows: preview.sourceRows,
       matchesProcessed: preview.matchesProcessed,
       teams: preview.teams,
+      fixtureTeams: preview.fixtureTeams,
+      minimumMatchesPlayed: preview.minimumMatchesPlayed,
+      teamsBelowMinimum: preview.teamsBelowMinimum?.length || 0,
       skipped: preview.skipped?.length || 0,
       firstScheduledAt: preview.firstScheduledAt,
       lastScheduledAt: preview.lastScheduledAt
     });
-    if (!preview.matchesProcessed || preview.skipped?.length) {
-      const error = new Error("INTERNAL_ELO_REPLAY_PREVIEW_INCOMPLETE");
+    if (!preview.matchesProcessed || preview.skipped?.length || preview.teamsBelowMinimum?.length) {
+      const error = new Error(preview.teamsBelowMinimum?.length
+        ? "INTERNAL_EPL_ELO_MINIMUM_HISTORY_UNMET"
+        : "INTERNAL_ELO_REPLAY_PREVIEW_INCOMPLETE");
       error.code = error.message;
       error.sourceRows = preview.sourceRows;
       error.matchesProcessed = preview.matchesProcessed;
       error.skipped = preview.skipped?.length || 0;
+      error.teamsBelowMinimum = preview.teamsBelowMinimum?.length || 0;
+      error.minimumMatchesPlayed = preview.minimumMatchesPlayed;
       throw error;
     }
     if (!apply) {
@@ -101,7 +108,9 @@ if (isMainModule) {
       code: error?.code || error?.message || "INTERNAL_ELO_REPLAY_FAILED",
       sourceRows: error?.sourceRows,
       matchesProcessed: error?.matchesProcessed,
-      skipped: error?.skipped
+      skipped: error?.skipped,
+      teamsBelowMinimum: error?.teamsBelowMinimum,
+      minimumMatchesPlayed: error?.minimumMatchesPlayed
     });
     process.exitCode = 1;
   }).finally(async () => {
