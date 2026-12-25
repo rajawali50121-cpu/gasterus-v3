@@ -175,7 +175,7 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
     const forceRunId=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID||"").trim();
     const normalCandidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
     const candidates=scheduleOnly&&requestedForceDate?[requestedForceDate]:normalCandidates;
-    if(requestedForceDate&&(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedForceDate)||!normalCandidates.includes(requestedForceDate))){
+    if(requestedForceDate&&(!/^\d{4}-\d{2}-\d{2}$/.test(requestedForceDate)||!normalCandidates.includes(requestedForceDate))){
       throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
     }
     if(scheduleOnly&&(!/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(forceRunId))){
