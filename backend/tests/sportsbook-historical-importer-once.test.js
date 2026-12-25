@@ -15,7 +15,7 @@ test("historical importer remains disabled by default", async () => {
   assert.equal(spawned, false);
 });
 
-test("one-shot importer holds worker startup when the 50-call cap leaves seasons incomplete", async () => {
+test("one-shot importer holds worker startup when the 10-call cap leaves the EPL season incomplete", async () => {
   const child = new EventEmitter();
   const calls = [];
   const promise = runHistoricalImportChild({
@@ -62,7 +62,7 @@ test("historical import has a Redis one-shot guard, max 50 calls, and a 200-call
 test("one-shot import duplicate is complete only when every season and verified result was persisted", () => {
   const complete = {
     complete:true,seasonsRequested:10,seasonsCompleted:10,
-    eventsReceived:1200,verifiedResults:980,calls:22,maxCalls:50,minimumRemaining:200
+    eventsReceived:1200,verifiedResults:980,calls:22,maxCalls:10,minimumRemaining:200
   };
   assert.equal(isHistoricalImportStatusComplete(complete),true);
   assert.equal(isHistoricalImportStatusComplete({...complete,seasonsCompleted:9}),false);
