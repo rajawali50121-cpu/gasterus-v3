@@ -901,6 +901,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
                COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
                m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
                m.margin_bps,m.status AS market_status,m.version AS market_version,m.odds_expires_at,
+               m.odds_origin AS market_odds_origin,evidence.pricing_evidence,
                s.id AS selection_id,s.selection_code,s.line_value AS line_value,
                s.odds_decimal::text AS odds_decimal,s.status AS selection_status,s.version AS selection_version,
                EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
@@ -908,6 +909,14 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         FROM sportsbook_v2_events e
         JOIN sportsbook_internal_markets m ON m.provider_event_id=e.provider_event_id
         JOIN sportsbook_internal_selections s ON s.market_id=m.id
+        LEFT JOIN LATERAL (
+          SELECT a.after_state->'pricingEvidence' AS pricing_evidence
+          FROM sportsbook_internal_odds_audit a
+          WHERE a.market_id=m.id AND a.action='MODEL_PRICED'
+            AND a.after_state->'pricingEvidence' IS NOT NULL
+          ORDER BY a.created_at DESC,a.id DESC
+          LIMIT 1
+        ) evidence ON TRUE
         WHERE e.provider_event_id=$1 AND m.id=$2 AND s.id=$3
         FOR UPDATE OF m,s
       `,[leg.providerEventId,leg.internalMarketId,leg.internalSelectionId]);
@@ -926,6 +935,21 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         eventStatus:row.event_status,betstopActive:row.betstop_active,
         oddsStatus:row.selection_status,oddsExpiresAt:row.odds_expires_at
       });
+      if(row.market_odds_origin==="MODEL"){
+        const pricingGate=evaluateMarketPublicationGate({
+          publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
+          providerBaselineEvidence:row.pricing_evidence,
+          expectedMarket:{
+            providerEventId:row.provider_event_id,marketCode:row.market_code,
+            periodCode:row.period_code,
+            lineValue:row.market_line_value===null?null:Number(row.market_line_value)
+          },
+          now:Date.now()
+        });
+        assert(pricingGate.allowed,409,
+          "Harga model tidak memiliki bukti baseline yang masih valid.",
+          "INTERNAL_PRICING_EVIDENCE_INVALID",{reason:pricingGate.reason});
+      }
       assert(row.start_time_confirmed===true&&!row.replaced_by,409,
         "Jadwal belum dikonfirmasi atau event telah diganti oleh feed Soccer v4.","SPORTSBOOK_SCHEDULE_UNCONFIRMED");
       const actual=decimalOddsToMicros(row.odds_decimal);
@@ -947,10 +971,19 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       assert(eventRow,409,"Data pertandingan tiket tidak tersedia.","INTERNAL_EVENT_NOT_FOUND");
       const coverageResult=await client.query(`
         SELECT m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
-               m.status AS market_status,m.odds_expires_at,
+               m.status AS market_status,m.odds_expires_at,m.odds_origin AS market_odds_origin,
+               evidence.pricing_evidence,
                s.selection_code,s.odds_decimal::text AS odds_decimal,s.status AS selection_status
         FROM sportsbook_internal_markets m
         JOIN sportsbook_internal_selections s ON s.market_id=m.id
+        LEFT JOIN LATERAL (
+          SELECT a.after_state->'pricingEvidence' AS pricing_evidence
+          FROM sportsbook_internal_odds_audit a
+          WHERE a.market_id=m.id AND a.action='MODEL_PRICED'
+            AND a.after_state->'pricingEvidence' IS NOT NULL
+          ORDER BY a.created_at DESC,a.id DESC
+          LIMIT 1
+        ) evidence ON TRUE
         WHERE m.provider_event_id=$1 AND m.period_code='FT'
           AND m.market_code=ANY($2::text[])
         ORDER BY m.market_code,m.line_value,s.selection_code
@@ -960,10 +993,23 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       for(const row of coverageResult.rows){
         let market=marketMap.get(row.market_id);
         if(!market){
+          const pricingGate=row.market_odds_origin==="MODEL"
+            ? evaluateMarketPublicationGate({
+                publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
+                providerBaselineEvidence:row.pricing_evidence,
+                expectedMarket:{
+                  providerEventId:eventId,marketCode:row.market_code,
+                  periodCode:row.period_code,
+                  lineValue:row.market_line_value===null?null:Number(row.market_line_value)
+                },
+                now:Date.now()
+              })
+            : {allowed:true};
           market={
             marketCode:row.market_code,periodCode:row.period_code,
             lineValue:row.market_line_value===null?null:String(row.market_line_value),
-            isActive:row.market_status==="ACTIVE",oddsExpiresAt:row.odds_expires_at,
+            isActive:row.market_status==="ACTIVE"&&pricingGate.allowed,
+            oddsExpiresAt:row.odds_expires_at,
             books:[{id:"GASTERUS",outcomes:[]}]
           };
           marketMap.set(row.market_id,market);
