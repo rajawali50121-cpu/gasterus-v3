@@ -176,8 +176,6 @@ function parseMarketRows(rows, now) {
 export async function readInternalSportsbookSnapshot({ now = Date.now(), publicOnly = false } = {}) {
   const fixtureMaxAgeSeconds=getInternalFixtureMaxAgeSeconds();
   const marketPublicationEnabled=process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED === "true";
-  // No trusted provider-baseline or approved OOS validator is connected yet.
-  const modelPublicationEvidenceValidated=false;
   const { rows } = await query(`
     SELECT e.provider_event_id,e.sport_id,e.competition_id,e.competition_name,
            e.scheduled_at,e.event_status,e.home_name,e.away_name,e.provider_payload,
@@ -185,6 +183,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
            NULLIF(e.provider_payload->>'replacedBy','') AS replaced_by,
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                   WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,
+           evidence.pricing_evidence,
            m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
            m.status AS market_status,m.odds_expires_at,m.odds_origin AS market_odds_origin,
            CASE m.market_code WHEN 'SOCCER_1X2_3WAY' THEN '1x2'
@@ -195,6 +194,14 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
     FROM sportsbook_v2_events e
     JOIN sportsbook_internal_markets m ON m.provider_event_id=e.provider_event_id
     LEFT JOIN sportsbook_internal_selections s ON s.market_id=m.id
+    LEFT JOIN LATERAL (
+      SELECT a.after_state->'pricingEvidence' AS pricing_evidence
+      FROM sportsbook_internal_odds_audit a
+      WHERE a.market_id=m.id AND a.action='MODEL_PRICED'
+        AND a.after_state->'pricingEvidence' IS NOT NULL
+      ORDER BY a.created_at DESC,a.id DESC
+      LIMIT 1
+    ) evidence ON TRUE
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
       AND e.snapshot_at IS NOT NULL
@@ -210,8 +217,21 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
              s.selection_code
   `,[fixtureMaxAgeSeconds]);
   const visibleRows = publicOnly
-    ? rows.filter(row => marketPublicationEnabled &&
-        (row.market_odds_origin !== "MODEL" || modelPublicationEvidenceValidated))
+    ? rows.filter(row => {
+        if(!marketPublicationEnabled)return false;
+        if(row.market_odds_origin!=="MODEL")return true;
+        return evaluateMarketPublicationGate({
+          publicationEnabled:true,
+          providerBaselineEvidence:row.pricing_evidence,
+          expectedMarket:{
+            providerEventId:row.provider_event_id,
+            marketCode:row.market_code,
+            periodCode:row.period_code,
+            lineValue:row.market_line_value===null?null:Number(row.market_line_value)
+          },
+          now
+        }).allowed;
+      })
     : rows;
   const parsedEvents = parseMarketRows(visibleRows, now);
   const coverage = filterCompleteBettableEvents(parsedEvents,{now});
@@ -413,6 +433,19 @@ function normalizePricingEvidence(value, actorType) {
   const source=String(value.source||"");
   assert(["ODDS_COMPARISON_REGULAR_V1"].includes(source),
     400,"Sumber baseline odds tidak dikenal.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
+  const providerEventId=String(value.providerEventId||"");
+  const marketCode=String(value.marketCode||"").toUpperCase();
+  const periodCode=String(value.periodCode||"").toUpperCase();
+  const lineValue=value.lineValue===null?null:Number(value.lineValue);
+  assert(/^sr:sport_event:\\d+$/.test(providerEventId) &&
+    ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode) &&
+    periodCode==="FT" &&
+    (lineValue===null || (Number.isFinite(lineValue)&&Math.abs(lineValue)<=4&&
+      Math.abs(lineValue*4-Math.round(lineValue*4))<1e-8)),
+    400,"Identitas fixture/market bukti pricing tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
+  const maxProbabilityDelta=Number(value.maxProbabilityDelta);
+  assert(Number.isFinite(maxProbabilityDelta)&&maxProbabilityDelta>=0&&maxProbabilityDelta<=0.10,
+    409,"Perbedaan model terhadap baseline melebihi ambang.","INTERNAL_PRICING_EVIDENCE_DIVERGENCE");
   const timestamp=Date.parse(String(value.sourceUpdatedAt||""));
   const validUntil=Date.parse(String(value.validUntil||""));
   assert(Number.isFinite(timestamp) && timestamp<=Date.now()+60_000,
@@ -433,9 +466,9 @@ function normalizePricingEvidence(value, actorType) {
     source,
     sourceUpdatedAt:new Date(timestamp).toISOString(),
     validUntil:new Date(validUntil).toISOString(),
+    providerEventId,marketCode,periodCode,lineValue,
     providerMarketKeys:[...new Set(providerMarketKeys)],
-    bookCount,
-    modelBlendBps
+    bookCount,modelBlendBps,maxProbabilityDelta
   };
 }
 function validateMarketInput(input) {
@@ -473,16 +506,6 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   assert(["OWNER","RISK_ENGINE"].includes(actorType),400,
     "Tipe aktor pricing tidak valid.","INTERNAL_MARKET_ACTOR_INVALID");
   const oddsOrigin=String(input?.oddsOrigin||"OWNER").toUpperCase();
-  if(oddsOrigin==="MODEL"){
-    const publicationGate=evaluateMarketPublicationGate({
-      publicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-      providerBaselineValidated:false,
-      oosCalibrationPassed:false
-    });
-    assert(publicationGate.allowed,503,
-      "Publikasi odds model ditolak karena flag atau bukti pricing tervalidasi belum tersedia.",
-      publicationGate.reason);
-  }
   assert(["OWNER","MODEL"].includes(oddsOrigin),400,
     "Sumber pricing tidak valid.","INTERNAL_MARKET_ORIGIN_INVALID");
   const providerEventId=String(input?.providerEventId||"");
@@ -490,6 +513,20 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
     "ID pertandingan Sportradar tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const normalized=validateMarketInput(input);
   const pricingEvidence=normalizePricingEvidence(input?.pricingEvidence,actorType);
+  if(oddsOrigin==="MODEL"){
+    const publicationGate=evaluateMarketPublicationGate({
+      publicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
+      providerBaselineEvidence:pricingEvidence,
+      expectedMarket:{
+        providerEventId,marketCode:normalized.marketCode,
+        periodCode:normalized.periodCode,
+        lineValue:normalized.lineValue===null?null:Number(normalized.lineValue)
+      }
+    });
+    assert(publicationGate.allowed,503,
+      "Publikasi odds model ditolak karena flag atau bukti pricing tervalidasi belum tersedia.",
+      publicationGate.reason);
+  }
   const expirySeconds=Number(input.expirySeconds??300);
   assert(Number.isSafeInteger(expirySeconds)&&expirySeconds>=30&&expirySeconds<=900,400,
     "Masa berlaku odds harus 30–900 detik.","INTERNAL_ODDS_EXPIRY_INVALID");
