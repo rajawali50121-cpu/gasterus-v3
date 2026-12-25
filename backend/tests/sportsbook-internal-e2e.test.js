@@ -301,6 +301,10 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes('regularV1Role:"benchmark-only"'));
   assert.ok(worker.includes("const baselineByEvent=await loadRegularV1Baseline(fixtureBatch.map(row=>row.provider_event_id))"));
   assert.ok(worker.includes("const pricingEvidence={"));
+  assert.match(worker, /logMarketBaselineDecision/);
+  assert.match(worker, /Internal model market baseline decision/);
+  assert.match(worker, /maxProbabilityDeltaLimit:0\.10/);
+  assert.match(worker, /reason:"BASELINE_MISSING"/);
   assert.ok(worker.includes("source:baseline.source"));
   assert.ok(worker.includes("modelBlendBps:0"));
   assert.ok(worker.includes("evaluateMarketPublicationGate"));

@@ -37,6 +37,16 @@ const safeInt=(name,fallback,min,max)=>{
   if(!Number.isSafeInteger(number)||number<min||number>max)throw new Error("INTERNAL_MODEL_CONFIG_INVALID");
   return number;
 };
+function logMarketBaselineDecision(event,market,decision,details={}){
+  logger.info("Internal model market baseline decision",{
+    eventId:event?.provider_event_id||null,
+    marketCode:market?.marketCode||null,
+    periodCode:market?.periodCode||null,
+    lineValue:market?.lineValue??null,
+    decision,
+    ...details
+  });
+}
 async function ensureRating(client,team){
   await client.query(`
     INSERT INTO sportsbook_internal_team_ratings(team_id,team_name)
@@ -256,24 +266,42 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       // it is never a source of member probabilities or odds.
       const mappingKey=market.marketCode+":"+market.periodCode;
       if(!isInternalMarketSettlementEnabled(market.marketCode,enabledSettlementMarketCodes)){
-        skipped++;mappingMissing++;continue;
+        skipped++;mappingMissing++;
+        logMarketBaselineDecision(event,market,"REJECTED",{reason:"SETTLEMENT_MARKET_DISABLED"});
+        continue;
       }
       // Provider mapping observations remain diagnostic/benchmark evidence;
       // they do not gate the independent GASTERUS settlement contract.
-      if(!verifiedMappingKeys.has(mappingKey))mappingMissing++;
+      if(!verifiedMappingKeys.has(mappingKey)){
+        mappingMissing++;
+        logMarketBaselineDecision(event,market,"DIAGNOSTIC",{reason:"PROVIDER_MAPPING_NOT_VERIFIED"});
+      }
       // Regular v1 is a benchmark only. Member probabilities and prices are
       // generated exclusively by the internal Elo/Poisson model.
       const publishable=shouldPublishInternalSoccerMarket({
         periodCode:market.periodCode,marketCode:market.marketCode,
         hasBaseline:false,homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
       });
-      if(!publishable){skipped++;continue;}
+      if(!publishable){
+        skipped++;
+        logMarketBaselineDecision(event,market,"REJECTED",{
+          reason:"MODEL_CALIBRATION_NOT_MET",
+          homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
+        });
+        continue;
+      }
       const baseline=baselines.find(item=>
         item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
         (item.lineValue===null?market.lineValue===null:
           Number.isFinite(Number(market.lineValue))&&Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8)
       );
-      if(!baseline){skipped++;baselineMissing++;continue;}
+      if(!baseline){
+        skipped++;baselineMissing++;
+        logMarketBaselineDecision(event,market,"REJECTED",{
+          reason:"BASELINE_MISSING",availableBaselineMarkets:baselines.length
+        });
+        continue;
+      }
       const baselineBySelection=new Map(baseline.selections.map(item=>[
         String(item.selectionCode).toUpperCase(),Number(item.fairProbability)
       ]));
@@ -283,7 +311,13 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       const selectionCodes=[...modelBySelection.keys()];
       if(selectionCodes.length!==baselineBySelection.size||
          selectionCodes.some(code=>!baselineBySelection.has(code))){
-        skipped++;baselineRejected++;continue;
+        skipped++;baselineRejected++;
+        logMarketBaselineDecision(event,market,"REJECTED",{
+          reason:"BASELINE_SELECTION_MISMATCH",
+          modelSelectionCodes:selectionCodes,
+          baselineSelectionCodes:[...baselineBySelection.keys()]
+        });
+        continue;
       }
       const maxProbabilityDelta=Math.max(...selectionCodes.map(code=>
         Math.abs(modelBySelection.get(code)-baselineBySelection.get(code))
@@ -311,8 +345,24 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
           lineValue:market.lineValue===null?null:Number(market.lineValue)
         }
       });
-      if(!publicationGate.allowed){skipped++;baselineRejected++;continue;}
+      if(!publicationGate.allowed){
+        skipped++;baselineRejected++;
+        logMarketBaselineDecision(event,market,"REJECTED",{
+          reason:publicationGate.reason,
+          bookCount:baseline.bookCount,
+          maxProbabilityDelta,
+          maxProbabilityDeltaLimit:0.10,
+          sourceUpdatedAt:baseline.sourceUpdatedAt,
+          validUntil:baseline.validUntil
+        });
+        continue;
+      }
       baselineValidated++;
+      logMarketBaselineDecision(event,market,"VALIDATED",{
+        source:baseline.source,bookCount:baseline.bookCount,
+        maxProbabilityDelta,maxProbabilityDeltaLimit:0.10,
+        sourceUpdatedAt:baseline.sourceUpdatedAt,validUntil:baseline.validUntil
+      });
       marketTasks.push({eventId:event.provider_event_id,market:{...market,pricingEvidence}});
     }
   }
@@ -374,10 +424,20 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       });
       continue;
     }
-    if(outcome.published.skipped){skipped++;continue;}
+    if(outcome.published.skipped){
+      skipped++;
+      logMarketBaselineDecision({provider_event_id:eventId},market,"SKIPPED",{
+        reason:outcome.published.reason||"MARKET_PUBLISH_SKIPPED"
+      });
+      continue;
+    }
     markets++;
     selections+=outcome.published.selections?.length||0;
     publishedEvents.add(eventId);
+    logMarketBaselineDecision({provider_event_id:eventId},market,"PUBLISHED",{
+      marketId:outcome.published.marketId||null,
+      selectionCount:outcome.published.selections?.length||0
+    });
   }
 
   const fixtureIds=fixtureBatch.map(row=>row.provider_event_id);

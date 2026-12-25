@@ -198,6 +198,25 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
+    const publishRequiredCoverage = async providerEventId => {
+      await createInternalSportsbookMarket({actorId:memberId,input:{
+        providerEventId,marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",
+        lineValue:"-0.25",marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"HOME_HANDICAP",fairProbability:0.52},
+          {selectionCode:"AWAY_HANDICAP",fairProbability:0.48}
+        ]
+      }});
+      await createInternalSportsbookMarket({actorId:memberId,input:{
+        providerEventId,marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",
+        lineValue:"2.5",marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"OVER",fairProbability:0.5},
+          {selectionCode:"UNDER",fairProbability:0.5}
+        ]
+      }});
+    };
+    await publishRequiredCoverage(internalEventId);
     assert.equal(internalMarket.selections.length,3);
     assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
     const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
@@ -322,6 +341,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
+    await publishRequiredCoverage(betstopRaceEventId);
     const betstopRaceHome = betstopRaceMarket.selections.find(item=>item.key==="HOME");
     await tx(async client=>{
       await postTransfer(client,{
@@ -579,6 +599,41 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       });
     });
     const stalePriceSession = {...internalSession,userId:stalePriceMemberId};
+    const incompleteEventId=`sr:sport_event:${Date.now()}9005`;
+    eventIds.push(incompleteEventId);
+    const incompleteScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Incomplete Home','Incomplete Away',now(),now(),$3::jsonb)`,
+      [incompleteEventId,incompleteScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const incompleteMarket=await createInternalSportsbookMarket({actorId:memberId,input:{
+      providerEventId:incompleteEventId,marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",
+      marginBps:500,expirySeconds:300,
+      selections:[
+        {selectionCode:"HOME",fairProbability:0.5},
+        {selectionCode:"DRAW",fairProbability:0.25},
+        {selectionCode:"AWAY",fairProbability:0.25}
+      ]
+    }});
+    const incompleteHome=incompleteMarket.selections.find(item=>item.key==="HOME");
+    await assert.rejects(
+      createInternalSportsbookTicket(stalePriceSession,{
+        stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:incomplete-fixture`,
+        legs:[{
+          providerEventId:incompleteEventId,internalMarketId:incompleteMarket.marketId,
+          internalSelectionId:incompleteHome.internalSelectionId,expectedOdds:incompleteHome.oddsDecimal
+        }]
+      },{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("SPORTSBOOK_FIXTURE_MARKET_COVERAGE_INCOMPLETE")
+    );
+    const incompleteBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[stalePriceMemberId]
+    );
+    assert.equal(Number(incompleteBalance.rows[0].current_balance),10_000,
+      "An incomplete fixture must be rejected before any ledger debit.");
     await assert.rejects(
       createInternalSportsbookTicket(stalePriceSession,{
         ...internalInput,idempotencyKey:`sportsbook-internal:${suffix}:stale-price`
@@ -621,6 +676,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
+    await publishRequiredCoverage(concurrentEventId);
     const concurrentHome=concurrentMarket.selections.find(item=>item.key==="HOME");
     const concurrentInput={
       ...internalInput,

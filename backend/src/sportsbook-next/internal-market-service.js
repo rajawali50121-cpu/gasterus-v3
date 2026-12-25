@@ -446,7 +446,11 @@ export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Dat
     events.filter(event=>hasCompleteBettableMarketSet(event,now)).length);
   const incompleteEvents=Number(snapshot?.counts?.incompleteEvents??
     Math.max(0,eligibleEvents-completeEvents));
-  const hasCompleteMarketCoverage=eligibleEvents>0&&completeEvents===eligibleEvents;
+  const validCoverageCounts=Number.isSafeInteger(eligibleEvents)&&eligibleEvents>=0&&
+    Number.isSafeInteger(completeEvents)&&completeEvents>=0&&completeEvents<=eligibleEvents&&
+    Number.isSafeInteger(incompleteEvents)&&incompleteEvents>=0&&
+    eligibleEvents===completeEvents+incompleteEvents;
+  const hasCompleteMarketCoverage=validCoverageCounts&&eligibleEvents>0&&completeEvents>=1;
   const reasons=[...(readiness?.reasons||[])];
   if(!hasCompleteMarketCoverage)reasons.push("NO_ACTIVE_INTERNAL_ODDS");
   return {
@@ -930,6 +934,58 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       resolved.push({...leg,row});
       locked.set(row.market_id,true);
     }
+    // Every ticket leg must belong to a fixture with a complete, currently bettable FT market set.
+    // Lock all relevant market/selection rows in deterministic order so concurrent
+    // suspension, expiry, or repricing cannot invalidate coverage between check and debit.
+    const coverageOutcomeTypes={
+      HOME:"home",DRAW:"draw",AWAY:"away",
+      HOME_HANDICAP:"home_handicap",AWAY_HANDICAP:"away_handicap",
+      OVER:"over",UNDER:"under"
+    };
+    for(const eventId of lockedEventIds){
+      const eventRow=resolved.find(item=>item.row.provider_event_id===eventId)?.row;
+      assert(eventRow,409,"Data pertandingan tiket tidak tersedia.","INTERNAL_EVENT_NOT_FOUND");
+      const coverageResult=await client.query(`
+        SELECT m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
+               m.status AS market_status,m.odds_expires_at,
+               s.selection_code,s.odds_decimal::text AS odds_decimal,s.status AS selection_status
+        FROM sportsbook_internal_markets m
+        JOIN sportsbook_internal_selections s ON s.market_id=m.id
+        WHERE m.provider_event_id=$1 AND m.period_code='FT'
+          AND m.market_code=ANY($2::text[])
+        ORDER BY m.market_code,m.line_value,s.selection_code
+        FOR UPDATE OF m,s
+      `,[eventId,Object.keys(MARKET)]);
+      const marketMap=new Map();
+      for(const row of coverageResult.rows){
+        let market=marketMap.get(row.market_id);
+        if(!market){
+          market={
+            marketCode:row.market_code,periodCode:row.period_code,
+            lineValue:row.market_line_value===null?null:String(row.market_line_value),
+            isActive:row.market_status==="ACTIVE",oddsExpiresAt:row.odds_expires_at,
+            books:[{id:"GASTERUS",outcomes:[]}]
+          };
+          marketMap.set(row.market_id,market);
+        }
+        const type=coverageOutcomeTypes[row.selection_code];
+        if(type)market.books[0].outcomes.push({
+          type,bettable:row.selection_status==="ACTIVE",
+          oddsDecimal:Number(row.odds_decimal)
+        });
+      }
+      const fixtureCoverage={
+        status:eventRow.event_status,scheduled:eventRow.scheduled_at,
+        startTimeConfirmed:eventRow.start_time_confirmed===true,
+        replacedBy:eventRow.replaced_by||null,
+        betstopActive:eventRow.betstop_active===true,
+        markets:[...marketMap.values()]
+      };
+      assert(hasCompleteBettableMarketSet(fixtureCoverage,Date.now()),409,
+        "Pertandingan belum memiliki seluruh market FT yang lengkap dan aktif.",
+        "SPORTSBOOK_FIXTURE_MARKET_COVERAGE_INCOMPLETE",{providerEventId:eventId});
+    }
+
     const amounts=calculateSportsbookBetAmounts(stake,resolved.map(item=>item.row.odds_decimal),limits.maxPayoutIdr,limits.label);
     const riskLimits = readSportsbookRiskGuardLimits(env);
     assert(riskLimits.configured,503,

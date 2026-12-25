@@ -80,6 +80,25 @@ export function hasCompleteBettableMarketSet(event, now = Date.now()) {
   );
 }
 
+export function applyFixtureScopedBettable(events, {globalReady = false, now = Date.now()} = {}) {
+  return (events || []).map(event => {
+    const fixtureReady = globalReady === true && hasCompleteBettableMarketSet(event, now);
+    return {
+      ...event,
+      markets: (event.markets || []).map(market => ({
+        ...market,
+        books: (market.books || []).map(book => ({
+          ...book,
+          outcomes: (book.outcomes || []).map(outcome => ({
+            ...outcome,
+            bettable: fixtureReady && outcome.bettable === true
+          }))
+        }))
+      }))
+    };
+  });
+}
+
 export function filterCompleteBettableEvents(events, {now = Date.now()} = {}) {
   const eligible = (events || []).filter(event => {
     if (!event || event.startTimeConfirmed !== true || event.betstopActive === true || event.replacedBy) return false;

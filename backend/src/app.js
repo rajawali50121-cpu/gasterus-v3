@@ -35,6 +35,7 @@ import {
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
   createInternalSportsbookTicket, clearInternalBetstop
 } from './sportsbook-next/internal-market-service.js';
+import { applyFixtureScopedBettable } from './sportsbook-next/market-coverage.js';
 import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 
@@ -91,19 +92,7 @@ async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } =
   const readiness = combineInternalSportsbookReadiness(baseReadiness, snapshot);
   const safeSnapshot = snapshot ? {
     ...snapshot,
-    events: snapshot.events.map(event => ({
-      ...event,
-      markets: event.markets.map(market => ({
-        ...market,
-        books: market.books.map(book => ({
-          ...book,
-          outcomes: book.outcomes.map(outcome => ({
-            ...outcome,
-            bettable: outcome.bettable === true && readiness.enabled === true
-          }))
-        }))
-      }))
-    }))
+    events: applyFixtureScopedBettable(snapshot.events,{globalReady:readiness.enabled})
   } : null;
   return { snapshot:safeSnapshot, snapshotError:snapshotResult.error || null, readiness };
 }
