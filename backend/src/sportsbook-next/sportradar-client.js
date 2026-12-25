@@ -1,3 +1,5 @@
+import { createQuotaIdempotencyKey } from "./quota-ledger-client.js";
+
 function providerError(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -306,11 +308,12 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onOutcome = null, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
     this.beforeRequest = beforeRequest;
+    this.onOutcome = onOutcome;
     this.onResponse = onResponse;
     this.onRateLimit = onRateLimit;
     this.onWarning = onWarning;
@@ -318,23 +321,23 @@ export class SportradarClient {
     this.calls = [];
   }
 
-  get callsUsed30Days() {
-    const cutoff = this.now() - 30 * 24 * 60 * 60 * 1000;
-    this.calls = this.calls.filter(at => at >= cutoff);
-    return this.config.initialCallsUsed30Days + this.calls.length;
-  }
-
-  async request(baseUrl, path, query = {}) {
-    // In production, beforeRequest reserves quota atomically in Redis across all workers.
-    // The local counter is only a fallback for standalone client use without that hook.
-    if (!this.beforeRequest && this.callsUsed30Days >= this.config.maxCallsPer30Days) {
-      throw providerError("SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", {
-        quotaScope: "30_days", quotaUsed: this.callsUsed30Days, quotaLimit: this.config.maxCallsPer30Days
-      });
-    }
-    const url = new URL(`${baseUrl}/${String(path).replace(/^\/+/, "")}.json`);
+  async request(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
+    const url = new URL(`${baseUrl}/${String(path).replace(/^\\/+/, "")}.json`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    if (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function") {
+      throw providerError("SPORTRADAR_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
+    }
+    const idempotencyKey = createQuotaIdempotencyKey(
+      "REGULAR_V1",
+      this.cycleId || new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString(),
+      url.toString()
+    );
+    const reservation = await this.beforeRequest(this.signal, {
+      method: "GET", url: url.toString(), purpose, idempotencyKey
+    });
+    if (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length !== 3) {
+      throw providerError("SPORTRADAR_QUOTA_RESERVATION_INVALID", "Three committed PostgreSQL quota reservations are required");
+    }
     this.signal?.throwIfAborted();
     const timeoutController = new AbortController();
     const timeout = setTimeout(() => timeoutController.abort(), this.config.requestTimeoutMs);
@@ -343,11 +346,18 @@ export class SportradarClient {
       : timeoutController.signal;
     this.calls.push(this.now());
     try {
-      const response = await this.fetch(url, {
-        method: "GET",
-        headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
-        signal: requestSignal
-      });
+      let response;
+      try {
+        response = await this.fetch(url, {
+          method: "GET",
+          headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
+          signal: requestSignal
+        });
+      } catch (error) {
+        await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
+        throw error;
+      }
+      await this.onOutcome({ reservation, status: response.ok ? "COMPLETED" : "HTTP_FAILED", httpStatus: response.status });
       const body = await response.json().catch(() => null);
       const topLevelKeys = body && typeof body === "object" && !Array.isArray(body)
         ? Object.keys(body).sort()
@@ -422,15 +432,23 @@ export class SportradarClient {
     return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(providerEventId)}/markets`);
   }
 
-  async requestXmlProbe(baseUrl, path, query = {}) {
-    if (!this.beforeRequest && this.callsUsed30Days >= this.config.maxCallsPer30Days) {
-      throw providerError("SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", {
-        quotaScope:"30_days",quotaUsed:this.callsUsed30Days,quotaLimit:this.config.maxCallsPer30Days
-      });
-    }
-    const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
+  async requestXmlProbe(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
+    const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
-    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    if (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function") {
+      throw providerError("SPORTRADAR_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
+    }
+    const idempotencyKey = createQuotaIdempotencyKey(
+      "REGULAR_V1",
+      this.cycleId || new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString(),
+      url.toString()
+    );
+    const reservation = await this.beforeRequest(this.signal, {
+      method: "GET", url: url.toString(), purpose, idempotencyKey
+    });
+    if (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length !== 3) {
+      throw providerError("SPORTRADAR_QUOTA_RESERVATION_INVALID", "Three committed PostgreSQL quota reservations are required");
+    }
     this.signal?.throwIfAborted();
     const timeoutController = new AbortController();
     const timeout = setTimeout(() => timeoutController.abort(),this.config.requestTimeoutMs);
@@ -439,11 +457,18 @@ export class SportradarClient {
       : timeoutController.signal;
     this.calls.push(this.now());
     try {
-      const response = await this.fetch(url,{
-        method:"GET",
-        headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
-        signal:requestSignal
-      });
+      let response;
+      try {
+        response = await this.fetch(url,{
+          method:"GET",
+          headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
+          signal:requestSignal
+        });
+      } catch (error) {
+        await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
+        throw error;
+      }
+      await this.onOutcome({ reservation, status: response.ok ? "COMPLETED" : "HTTP_FAILED", httpStatus: response.status });
       const body = await response.text().catch(()=>null);
       const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\s/>])[^>]*>/gi)].map(match => match[0]) : [];
       const ids = tags.map(tag => tag.match(/\bid=["\x27]([^"\x27]+)["\x27]/i)?.[1] ?? null);
