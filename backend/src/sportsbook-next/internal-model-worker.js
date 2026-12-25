@@ -18,6 +18,7 @@ import { loadRegularV1Baseline } from "./baseline-pricing.js";
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
+const INTERNAL_MODEL_COMPETITION_ID="sr:competition:17";
 const LOCK_TTL_MS=4*60*1000;
 const shutdown=new AbortController();
 let stopping=false;
@@ -51,6 +52,7 @@ async function processVerifiedResults(limit=200){
     LEFT JOIN sportsbook_internal_model_results processed
       ON processed.provider_event_id=e.provider_event_id
     WHERE processed.provider_event_id IS NULL
+      AND e.competition_id=$2
       AND r.result_source='sportradar-soccer-v4'
       AND r.verified=TRUE AND lower(r.event_status)='closed'
       AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
@@ -60,7 +62,7 @@ async function processVerifiedResults(limit=200){
       AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
     ORDER BY e.scheduled_at ASC,e.provider_event_id ASC
     LIMIT $1
-  `,[limit]);
+  `,[limit,INTERNAL_MODEL_COMPETITION_ID]);
   let processed=0,skipped=0;
   for(const row of candidates.rows){
     if(stopping)break;
@@ -68,8 +70,8 @@ async function processVerifiedResults(limit=200){
     if(!pair){skipped++;continue;}
     const result=await tx(async client=>{
       const eventLock=await client.query(
-        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR UPDATE",
-        [row.provider_event_id]
+        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 AND competition_id=$2 FOR UPDATE",
+        [row.provider_event_id,INTERNAL_MODEL_COMPETITION_ID]
       );
       if(!eventLock.rowCount)return false;
       const exists=await client.query(
@@ -82,11 +84,12 @@ async function processVerifiedResults(limit=200){
         FROM sportsbook_internal_model_results processed
         JOIN sportsbook_v2_events processed_event
           ON processed_event.provider_event_id=processed.provider_event_id
-        WHERE (processed.home_team_id=ANY($3::text[]) OR processed.away_team_id=ANY($3::text[]))
+        WHERE processed_event.competition_id=$3
+          AND (processed.home_team_id=ANY($4::text[]) OR processed.away_team_id=ANY($4::text[]))
           AND (processed_event.scheduled_at,processed_event.provider_event_id) >
               ($1::timestamptz,$2::text)
         LIMIT 1
-      `,[row.scheduled_at,row.provider_event_id,[pair.home.id,pair.away.id]]);
+      `,[row.scheduled_at,row.provider_event_id,INTERNAL_MODEL_COMPETITION_ID,[pair.home.id,pair.away.id]]);
       if(outOfOrder.rowCount){
         skipped++;
         logger.warn("Internal model result arrived behind an already processed team match; replay required",{
@@ -142,14 +145,26 @@ async function loadRatings(home,away){
     await ensureRating(client,away);
   });
   const result=await query(`
-    SELECT team_id,elo_rating::text,matches_played,goals_for,goals_against
-    FROM sportsbook_internal_team_ratings WHERE team_id=ANY($1::text[])
-  `,[[home.id,away.id]]);
+    SELECT rating.team_id,rating.elo_rating::text,rating.goals_for,rating.goals_against,
+           COUNT(model_result.provider_event_id) FILTER (
+             WHERE model_event.competition_id=$2
+           )::int AS competition_matches,
+           COALESCE(BOOL_OR(model_event.competition_id<>$2),FALSE) AS has_cross_competition_history
+    FROM sportsbook_internal_team_ratings rating
+    LEFT JOIN sportsbook_internal_model_results model_result
+      ON model_result.home_team_id=rating.team_id OR model_result.away_team_id=rating.team_id
+    LEFT JOIN sportsbook_v2_events model_event
+      ON model_event.provider_event_id=model_result.provider_event_id
+    WHERE rating.team_id=ANY($1::text[])
+    GROUP BY rating.team_id,rating.elo_rating,rating.goals_for,rating.goals_against
+  `,[[home.id,away.id],INTERNAL_MODEL_COMPETITION_ID]);
   const map=new Map(result.rows.map(row=>[row.team_id,row]));
   const h=map.get(home.id),a=map.get(away.id);
   return {
     homeRating:Number(h.elo_rating),awayRating:Number(a.elo_rating),
-    homeMatches:Number(h.matches_played),awayMatches:Number(a.matches_played),
+    homeMatches:Number(h.competition_matches),awayMatches:Number(a.competition_matches),
+    homeCrossCompetitionHistory:h.has_cross_competition_history===true,
+    awayCrossCompetitionHistory:a.has_cross_competition_history===true,
     homeGoalsFor:Number(h.goals_for),homeGoalsAgainst:Number(h.goals_against),
     awayGoalsFor:Number(a.goals_for),awayGoalsAgainst:Number(a.goals_against)
   };
@@ -183,7 +198,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
     "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
-    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
+    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' AND e.competition_id=$3 "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
     "AND e.scheduled_at < now()+($1::int * interval '1 hour') "+
     "AND e.snapshot_at IS NOT NULL "+
@@ -197,7 +212,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
     "ORDER BY e.scheduled_at,e.provider_event_id",
-    [lookaheadHours,fixtureMaxAgeSeconds]
+    [lookaheadHours,fixtureMaxAgeSeconds,INTERNAL_MODEL_COMPETITION_ID]
   );
   const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
@@ -230,6 +245,10 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     const pair=parseInternalModelTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
+    if(ratings.homeCrossCompetitionHistory||ratings.awayCrossCompetitionHistory){
+      skipped++;
+      continue;
+    }
     const model=calculateSoccerFairMarkets(ratings);
     const mainMarkets=selectMainSoccerMarkets(model.markets);
     if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
