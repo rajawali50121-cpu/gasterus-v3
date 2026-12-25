@@ -86,6 +86,33 @@ export async function runRegularV1OneShotChild({
   throw new Error("REGULAR_V1_ONE_SHOT_CHILD_FAILED");
 }
 
+export async function runSoccerFixtureOneShotChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTRADAR_SOCCER_FIXTURE_ONESHOT_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const date = String(env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE || "").trim();
+  const runId = String(env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID || "").trim();
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(runId)) {
+    throw new Error("SOCCER_V4_FIXTURE_ONE_SHOT_CONFIG_INVALID");
+  }
+  const childEnv = { ...env, SPORTRADAR_SOCCER_ENABLED: "true" };
+  const child = spawnProcess(process.execPath, [
+    "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", "--one-shot"
+  ], { stdio: "inherit", env: childEnv });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, complete: true, oneShot: true, date, runId };
+  log.error("Soccer v4 one-shot Daily Schedules refresh failed; worker startup held fail-closed", {
+    code: "SOCCER_V4_FIXTURE_ONE_SHOT_FAILED", date, runId
+  });
+  throw new Error("SOCCER_V4_FIXTURE_ONE_SHOT_FAILED");
+}
+
 export async function runInternalModelBacktestChild({
   spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
 } = {}) {
@@ -267,6 +294,8 @@ if (isMainModule) {
       if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
       const regularOneShotResult = await runRegularV1OneShotChild();
       if (regularOneShotResult.ran) defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
+      const soccerFixtureOneShotResult = await runSoccerFixtureOneShotChild();
+      if (soccerFixtureOneShotResult.ran) defaultLogger.info("Soccer v4 one-shot Daily Schedules refresh child completed", soccerFixtureOneShotResult);
     } catch (error) {
       defaultLogger.error("One-shot sportsbook data preparation failed; worker startup held fail-closed", {
         code: error?.code || "SPORTSBOOK_DATA_PREPARATION_FAILED"
