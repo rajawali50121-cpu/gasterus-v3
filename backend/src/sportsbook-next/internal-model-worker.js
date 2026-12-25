@@ -248,7 +248,8 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     // Elo ratings are rebuilt from verified EPL results only. Other-competition
     // result rows remain stored but must not contaminate or veto EPL pricing.
     const model=calculateSoccerFairMarkets(ratings);
-    const mainMarkets=selectMainSoccerMarkets(model.markets);
+    const baselines=baselineByEvent.get(event.provider_event_id)||[];
+    const mainMarkets=selectMainSoccerMarkets(model.markets,baselines);
     if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
     for(const market of mainMarkets){
       // A provider mapping proves only market identity/settlement semantics;
@@ -267,7 +268,6 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
         hasBaseline:false,homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
       });
       if(!publishable){skipped++;continue;}
-      const baselines=baselineByEvent.get(event.provider_event_id)||[];
       const baseline=baselines.find(item=>
         item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
         (item.lineValue===null?market.lineValue===null:
