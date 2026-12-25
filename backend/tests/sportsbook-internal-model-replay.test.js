@@ -32,7 +32,7 @@ function match({ id, date, homeId, awayId, homeScore, awayScore, status = "close
 }
 
 test("database replay source is hard-scoped to Premier League", () => {
-  assert.match(VERIFIED_RESULTS_SQL, /e\\.competition_id='sr:competition:17'/);
+  assert.match(VERIFIED_RESULTS_SQL, /e\.competition_id='sr:competition:17'/);
 });
 
 test("chronological Elo replay sorts matches before applying ratings", () => {
