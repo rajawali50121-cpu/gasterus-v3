@@ -34,7 +34,7 @@ function approvedSeasonIds(raw) {
   if (!values.length || values.length !== 1 ||
       values.some(value => !/^sr:season:\d+$/.test(value)) ||
       new Set(values).size !== values.length) {
-    throw new Error("SPORTSBOOK_HISTORICAL_SEASON_IDS must contain 1-250 unique approved sr:season IDs");
+    throw new Error("SPORTSBOOK_HISTORICAL_SEASON_IDS must contain exactly one approved sr:season ID");
   }
   return values;
 }
@@ -46,7 +46,7 @@ export function isHistoricalImportStatusComplete(status) {
     Number.isSafeInteger(status.eventsReceived) && status.eventsReceived > 0 &&
     Number.isSafeInteger(status.verifiedResults) && status.verifiedResults > 0 &&
     Number.isSafeInteger(status.calls) && status.calls >= 0 &&
-    Number.isSafeInteger(status.maxCalls) && status.maxCalls <= 10 &&
+    Number.isSafeInteger(status.maxCalls) && status.maxCalls <= 10 && status.calls <= status.maxCalls &&
     Number.isSafeInteger(status.minimumRemaining) && status.minimumRemaining >= 200;
 }
 
@@ -195,7 +195,7 @@ export async function runHistoricalSoccerImport({
   return {
     calls, maxCalls, minimumRemaining, competitionId, startDate, endDateExclusive, seasonsRequested: seasonIds.length,
     seasonsCompleted, eventsReceived, eventsPersisted, revisionsInserted,
-    verifiedResults, complete: seasonsCompleted === seasonIds.length,
+    verifiedResults, complete: seasonsCompleted === seasonIds.length && eventsReceived > 0 && verifiedResults > 0 && calls <= maxCalls,
     seasonResults, completedAt: new Date(now).toISOString()
   };
 }
@@ -296,7 +296,7 @@ async function main() {
       });
       await redis.set(IMPORT_STATUS_KEY, JSON.stringify(status), { EX: 30 * 24 * 60 * 60 });
       logger.info("Soccer v4 historical import finished", status);
-      if (!status.complete) process.exitCode = 2;
+      if (!isHistoricalImportStatusComplete(status)) process.exitCode = 2;
     } catch (error) {
       await redis.set(IMPORT_STATUS_KEY, JSON.stringify({
         complete: false, failed: true,
