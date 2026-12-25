@@ -35,8 +35,8 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
     await pool.query(
       `INSERT INTO public.sportradar_quota_accounts
          (account_key,provider_product,budget_scope,quota_limit,safety_floor,is_bootstrapped)
-       VALUES ($1,'SOCCER_V4','PROVIDER',$2,$3,FALSE)`,
-      [accountKey, quotaLimit, safetyFloor]
+       VALUES ($1,$2,$3,$4,$5,FALSE)`,
+      [accountKey, providerProduct, budgetScope, quotaLimit, safetyFloor]
     );
     if (bootstrapped) {
       await ledger.bootstrapAccount({
