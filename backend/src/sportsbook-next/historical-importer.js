@@ -17,9 +17,9 @@ import { persistSoccerResultRevisions } from "./results-repository.js";
 import { validateHistoricalImportPlan } from "./historical-import-plan.js";
 
 const IMPORT_LOCK_KEY = "sportsbook:soccer-v4:historical-import-lock:v1";
-const IMPORT_STATUS_KEY = "sportsbook:soccer-v4:historical-import-status:v1";
-const IMPORT_ATTEMPT_KEY = "sportsbook:soccer-v4:historical-import-attempt:v1";
-const CURSOR_PREFIX = "sportsbook:soccer-v4:historical-import-cursor:v1:";
+const IMPORT_STATUS_KEY = "sportsbook:soccer-v4:historical-import-status:epl-dec-2026:v1";
+const IMPORT_ATTEMPT_KEY = "sportsbook:soccer-v4:historical-import-attempt:epl-dec-2026:v1";
+const CURSOR_PREFIX = "sportsbook:soccer-v4:historical-import-cursor:epl-dec-2026:v1:";
 
 function positiveInteger(name, value, min, max) {
   const parsed = Number(value);
@@ -31,7 +31,7 @@ function positiveInteger(name, value, min, max) {
 
 function approvedSeasonIds(raw) {
   const values = String(raw || "").split(",").map(value => value.trim()).filter(Boolean);
-  if (!values.length || values.length > 250 ||
+  if (!values.length || values.length !== 1 ||
       values.some(value => !/^sr:season:\d+$/.test(value)) ||
       new Set(values).size !== values.length) {
     throw new Error("SPORTSBOOK_HISTORICAL_SEASON_IDS must contain 1-250 unique approved sr:season IDs");
@@ -46,7 +46,7 @@ export function isHistoricalImportStatusComplete(status) {
     Number.isSafeInteger(status.eventsReceived) && status.eventsReceived > 0 &&
     Number.isSafeInteger(status.verifiedResults) && status.verifiedResults > 0 &&
     Number.isSafeInteger(status.calls) && status.calls >= 0 &&
-    Number.isSafeInteger(status.maxCalls) && status.maxCalls <= 50 &&
+    Number.isSafeInteger(status.maxCalls) && status.maxCalls <= 10 &&
     Number.isSafeInteger(status.minimumRemaining) && status.minimumRemaining >= 200;
 }
 
@@ -64,7 +64,7 @@ function historicalEventParts(item, providerGeneratedAt) {
   return {
     eventId,
     sportId: context?.sport?.id || "sr:sport:1",
-    competitionId: context?.competition?.id || null,
+    competitionId: context?.competition?.id || context?.season?.competition_id || null,
     competitionName: context?.competition?.name || context?.category?.name || "Kompetisi belum tersedia",
     scheduledAt: new Date(scheduledAt).toISOString(),
     eventStatus: String(status.status || "unknown").toLowerCase(),
@@ -119,14 +119,20 @@ export async function runHistoricalSoccerImport({
   client,
   redisClient,
   seasonIds,
-  maxCalls = 50,
+  maxCalls = 10,
   minimumRemaining = 200,
+  competitionId = "sr:competition:17",
+  startDate = "2026-12-01",
+  endDateExclusive = "2026-12-27",
   now = Date.now()
 }) {
   const plan = validateHistoricalImportPlan({ config, seasonIds, maxCalls, minimumRemaining });
   seasonIds = plan.seasonIds;
   maxCalls = plan.maxCalls;
   minimumRemaining = plan.minimumRemaining;
+  competitionId = plan.competitionId;
+  startDate = plan.startDate;
+  endDateExclusive = plan.endDateExclusive;
 
   let calls = 0, eventsReceived = 0, eventsPersisted = 0;
   let revisionsInserted = 0, verifiedResults = 0, seasonsCompleted = 0;
@@ -142,10 +148,19 @@ export async function runHistoricalSoccerImport({
       calls += 1;
       const generatedAt = parseSoccerGeneratedAt(response.body.generated_at);
       const summaries = response.body.summaries;
-      const eventPersist = await persistHistoricalEvents(summaries, generatedAt);
+      const eligibleSummaries = summaries.filter(item => {
+        const parts = historicalEventParts(item, generatedAt);
+        if (!parts || parts.competitionId !== competitionId) return false;
+        const date = parts.scheduledAt.slice(0, 10);
+        return date >= startDate && date < endDateExclusive;
+      });
+      const eligibleEventIds = new Set(eligibleSummaries
+        .map(item => historicalEventParts(item, generatedAt)?.eventId)
+        .filter(Boolean));
+      const eventPersist = await persistHistoricalEvents(eligibleSummaries, generatedAt);
       const normalized = normalizeSoccerResults(response.body, new Date().toISOString())
         .map(result => ({ ...result, eventId: normalizeSportEventId(result.eventId) }))
-        .filter(result => result.eventId !== null);
+        .filter(result => result.eventId !== null && eligibleEventIds.has(result.eventId));
       const resultPersist = await persistSoccerResultRevisions(normalized);
       const nextStart = getSoccerNextPageStart({
         start, limit: 100,
@@ -178,7 +193,7 @@ export async function runHistoricalSoccerImport({
   }
 
   return {
-    calls, maxCalls, minimumRemaining, seasonsRequested: seasonIds.length,
+    calls, maxCalls, minimumRemaining, competitionId, startDate, endDateExclusive, seasonsRequested: seasonIds.length,
     seasonsCompleted, eventsReceived, eventsPersisted, revisionsInserted,
     verifiedResults, complete: seasonsCompleted === seasonIds.length,
     seasonResults, completedAt: new Date(now).toISOString()
@@ -191,7 +206,14 @@ async function main() {
   }
   const config = loadSoccerV4Config();
   const seasonIds = approvedSeasonIds(process.env.SPORTSBOOK_HISTORICAL_SEASON_IDS);
-  const maxCalls = positiveInteger("SPORTSBOOK_HISTORICAL_MAX_CALLS", process.env.SPORTSBOOK_HISTORICAL_MAX_CALLS ?? 50, 1, 50);
+  const maxCalls = positiveInteger("SPORTSBOOK_HISTORICAL_MAX_CALLS", process.env.SPORTSBOOK_HISTORICAL_MAX_CALLS ?? 10, 1, 10);
+  const competitionId = String(process.env.SPORTSBOOK_HISTORICAL_COMPETITION_ID || "sr:competition:17").trim();
+  const startDate = String(process.env.SPORTSBOOK_HISTORICAL_START_DATE || "2026-12-01").trim();
+  const endDateExclusive = String(process.env.SPORTSBOOK_HISTORICAL_END_DATE_EXCLUSIVE || "2026-12-27").trim();
+  if (competitionId !== "sr:competition:17" || !/^2026-12-\d{2}$/.test(startDate) ||
+      !/^2026-12-\d{2}$/.test(endDateExclusive) || startDate >= endDateExclusive) {
+    throw new Error("SPORTSBOOK_HISTORICAL_EPL_DECEMBER_SCOPE_INVALID");
+  }
   const minimumRemaining = positiveInteger(
     "SPORTSBOOK_HISTORICAL_MIN_REMAINING",
     process.env.SPORTSBOOK_HISTORICAL_MIN_REMAINING ?? config.resultsReserveCallsPer30Days,
@@ -269,7 +291,8 @@ async function main() {
     });
     try {
       const status = await runHistoricalSoccerImport({
-        config, client, redisClient: redis, seasonIds, maxCalls, minimumRemaining
+        config, client, redisClient: redis, seasonIds, maxCalls, minimumRemaining,
+        competitionId, startDate, endDateExclusive
       });
       await redis.set(IMPORT_STATUS_KEY, JSON.stringify(status), { EX: 30 * 24 * 60 * 60 });
       logger.info("Soccer v4 historical import finished", status);
