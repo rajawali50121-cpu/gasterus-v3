@@ -50,7 +50,11 @@ test("historical import has a Redis one-shot guard, max 50 calls, and a 200-call
   assert.match(importer, /IMPORT_ATTEMPT_KEY/);
   assert.match(importer, /NX:\s*true,\s*EX:\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
   assert.match(importer, /SPORTSBOOK_HISTORICAL_MAX_CALLS[\s\S]*1,\s*50/);
-  assert.match(importer, /SPORTSBOOK_HISTORICAL_MIN_REMAINING[\s\S]*200/);
+  assert.match(importer, /SPORTSBOOK_HISTORICAL_MIN_REMAINING[\s\S]*config\.resultsReserveCallsPer30Days/);
+  assert.match(importer, /minimumRemaining !== config\.resultsReserveCallsPer30Days/);
+  assert.match(importer, /createQuotaLedgerHooks/);
+  assert.match(importer, /onOutcome/);
+  assert.doesNotMatch(importer, /reserveSoccerV4Call/);
 });
 
 
