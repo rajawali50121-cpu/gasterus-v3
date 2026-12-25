@@ -237,6 +237,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     };
     const internalNow = new Date().toISOString();
     const internalReadinessValues = new Map([
+      ["sportradar:quota-ledger:sportradar:soccer-v4:provider:usage",JSON.stringify({source:"postgresql",usedCalls:0,quotaLimit:800,cachedAt:internalNow})],
       ["sportsbook:soccer-v4:status:v1",JSON.stringify({cycleComplete:true})],
       ["sportsbook:soccer-v4:worker-heartbeat:v1",internalNow],
       ["sportsbook:soccer-v4:fixture-status:v1",JSON.stringify({healthy:true,complete:true,events:1,incidents:0})],
