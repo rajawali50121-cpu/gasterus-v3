@@ -204,7 +204,7 @@ async function main() {
   if (String(process.env.SPORTSBOOK_HISTORICAL_IMPORT_ENABLED || "").toLowerCase() !== "true") {
     throw new Error("Historical import is disabled; set SPORTSBOOK_HISTORICAL_IMPORT_ENABLED=true for an approved run");
   }
-  const config = loadSoccerV4Config();
+  const config = loadSoccerV4Config(process.env, { allowHistoricalImport: true });
   const seasonIds = approvedSeasonIds(process.env.SPORTSBOOK_HISTORICAL_SEASON_IDS);
   const maxCalls = positiveInteger("SPORTSBOOK_HISTORICAL_MAX_CALLS", process.env.SPORTSBOOK_HISTORICAL_MAX_CALLS ?? 10, 1, 10);
   const competitionId = String(process.env.SPORTSBOOK_HISTORICAL_COMPETITION_ID || "sr:competition:17").trim();

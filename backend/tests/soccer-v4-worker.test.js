@@ -41,15 +41,17 @@ test("historical import requires one explicit EPL season, a 10-call cap and a 20
   }), /SOCCER_V4_DISABLED/);
 });
 
-test("historical importer can use Soccer v4 config while recurring Soccer polling remains disabled", () => {
-  const config = loadSoccerV4Config({
+test("historical import flag never enables recurring Soccer v4 workers", () => {
+  const env = {
     SPORTRADAR_SOCCER_ENABLED:"false",
     SPORTSBOOK_HISTORICAL_IMPORT_ENABLED:"true",
     SPORTRADAR_SOCCER_API_KEY:"test-key",
     SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS:"800",
     SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE:"291",
     SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS:"200"
-  });
+  };
+  assert.equal(loadSoccerV4Config(env).enabled,false);
+  const config = loadSoccerV4Config(env, { allowHistoricalImport: true });
   assert.equal(config.enabled,true);
   assert.equal(config.resultsReserveCallsPer30Days,200);
 });
