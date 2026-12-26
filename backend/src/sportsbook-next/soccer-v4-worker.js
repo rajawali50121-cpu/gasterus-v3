@@ -10,6 +10,7 @@ import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js"
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { listResultCandidateDates, persistSoccerResultRevisions, selectOldestDueSoccerResultDate } from "./results-repository.js";
+import { createRedisLease } from "./worker-lease.js";
 
 const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v3";
 const LOCK_TTL_MS = 5 * 60 * 1000;
@@ -29,15 +30,11 @@ async function runCycle(config, client) {
   const token = randomUUID();
   const lock = await redis.set(LOCK_KEY, token, { NX: true, PX: LOCK_TTL_MS });
   if (!lock) return { skipped: "another Soccer v4 worker owns the poll lock" };
-  const renewLock = setInterval(() => {
-    redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end", {
-      keys: [LOCK_KEY], arguments: [token, String(LOCK_TTL_MS)]
-    }).catch(() => {});
-  }, LOCK_RENEW_INTERVAL_MS);
-  renewLock.unref?.();
+  const lease=await createRedisLease({redis,key:LOCK_KEY,token,ttlMs:LOCK_TTL_MS,renewIntervalMs:LOCK_RENEW_INTERVAL_MS,onLost:()=>{stopping=true;shutdownController.abort();}});
   client.cycleCalls = 0;
   client.cycleId = new Date().toISOString();
   try {
+    lease.assertOwned();
     const candidateResult = await listResultCandidateDates({
       bufferMinutes: config.resultBufferMinutes,
       maxLookbackDays: config.maxLookbackDays,
@@ -51,18 +48,21 @@ async function runCycle(config, client) {
     const currentUtcDate = new Date().toISOString().slice(0, 10), cycleResults = [];
     let receivedTotal = 0, projectedTotal = 0, insertedTotal = 0, duplicateTotal = 0, verifiedTotal = 0;
     for (let requestIndex = 0; requestIndex < config.maxCallsPerCycle; requestIndex += 1) {
+      lease.assertOwned();
       const date = selectOldestDueSoccerResultDate(candidateResult.dates, lastPolls, Date.now(),
         config.pollIntervalMs, cursors,
         candidateDate => candidateDate === currentUtcDate ? config.pollIntervalMs : DAY_MS, currentUtcDate);
       if (!date) break;
       const start = cursors[date] || 0, limit = 200;
       const response = await client.getDailySummaries(date, { start, limit });
+      lease.assertOwned();
       const receivedAt = new Date().toISOString();
       const results = normalizeSoccerResults(response.body, receivedAt)
         .map(result => ({ ...result, eventId: normalizeSportEventId(result.eventId) })).filter(result => result.eventId !== null);
       const nextStart = getSoccerNextPageStart({ start, limit,
         returned: response.metadata.pageResultCount ?? response.body.summaries.length,
         maxResults: response.metadata.maxResults, resultCountHeader: response.metadata.resultCountHeader });
+      lease.assertOwned();
       const persisted = await persistSoccerResultRevisions(results);
       if (nextStart === 0) {
         await redis.del(PAGE_CURSOR_PREFIX + date);
@@ -82,6 +82,7 @@ async function runCycle(config, client) {
         cacheTtlMs: response.metadata.cacheTtlMs, etag: response.metadata.etag, lastModified: response.metadata.lastModified });
       if (nextStart !== 0) break;
     }
+    lease.assertOwned();
     const completedAt = new Date().toISOString();
     const status = { attemptedAt: completedAt, cycleComplete: true, dates: cycleResults.length,
       date: cycleResults[0]?.date || null, candidates: candidateResult.candidateCount,
@@ -103,7 +104,7 @@ async function runCycle(config, client) {
     }), { EX: 30 * 24 * 60 * 60 }).catch(() => {});
     throw error;
   } finally {
-    clearInterval(renewLock);
+    await lease.stop();
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
       keys: [LOCK_KEY], arguments: [token]
     });

@@ -14,6 +14,7 @@ import { suspendStaleModelMarkets } from "./market-cleanup.js";
 import { parseInternalModelTeamPair } from "./internal-model-replay.js";
 import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
 import { loadRegularV1Baseline } from "./baseline-pricing.js";
+import { createRedisLease } from "./worker-lease.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
@@ -26,7 +27,8 @@ let latestCycleStatus=null;
 let cycleInProgress=false;
 let heartbeatTimer=null;
 let heartbeatWriteInFlight=false;
-let leaseTimer=null;
+let activeLease=null;
+function assertModelLease(){activeLease?.assertOwned();}
 
 const parseJson=value=>{
   if(value&&typeof value==="object")return value;
@@ -54,6 +56,7 @@ async function ensureRating(client,team){
   `,[team.id,team.name]);
 }
 async function processVerifiedResults(limit=200){
+  assertModelLease();
   const candidates=await query(`
     SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
            r.event_status,r.home_score,r.away_score
@@ -75,10 +78,13 @@ async function processVerifiedResults(limit=200){
   `,[limit,INTERNAL_MODEL_COMPETITION_ID]);
   let processed=0,skipped=0;
   for(const row of candidates.rows){
+    assertModelLease();
     if(stopping)break;
     const pair=parseInternalModelTeamPair(row);
     if(!pair){skipped++;continue;}
+    assertModelLease();
     const result=await tx(async client=>{
+      assertModelLease();
       const eventLock=await client.query(
         "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 AND competition_id=$2 FOR UPDATE",
         [row.provider_event_id,INTERNAL_MODEL_COMPETITION_ID]
@@ -107,6 +113,7 @@ async function processVerifiedResults(limit=200){
         });
         return false;
       }
+      assertModelLease();
       await ensureRating(client,pair.home);
       await ensureRating(client,pair.away);
       const ratingRows=await client.query(`
@@ -135,6 +142,7 @@ async function processVerifiedResults(limit=200){
             goals_for=goals_for+$3,goals_against=goals_against+$4,updated_at=now()
         WHERE team_id=$1
       `,[pair.away.id,elo.awayRating,awayScore,homeScore]);
+      assertModelLease();
       await client.query(`
         INSERT INTO sportsbook_internal_model_results(
           provider_event_id,home_team_id,away_team_id,home_score,away_score,
@@ -183,6 +191,7 @@ async function loadRatings(home,away){
 const FIXTURE_BATCH_CURSOR_KEY="sportsbook:internal-model:fixture-batch:v1";
 
 async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
+  assertModelLease();
   const marketPublicationEnabled=process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true";
   if(!marketPublicationEnabled){
     return {
@@ -251,6 +260,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   let baselineMissing=0,baselineRejected=0,baselineValidated=0;
   const marketTasks=[];
   for(const event of fixtureBatch){
+    assertModelLease();
     if(stopping)break;
     const pair=parseInternalModelTeamPair(event);
     if(!pair){skipped++;continue;}
@@ -371,8 +381,10 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   // Keep model publication bounded to the actual database pool budget.
   const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2);
   const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
+    assertModelLease();
     if(stopping)return {eventId,market,published:{skipped:true}};
     try{
+      assertModelLease();
       const published=await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
         redisClient:redis,
@@ -478,16 +490,6 @@ async function refreshHeartbeat(){
   }
 }
 
-function startLeaseRenewal(token){
-  if(leaseTimer)clearInterval(leaseTimer);
-  leaseTimer=setInterval(()=>{
-    void redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end",{
-      keys:[LOCK_KEY],arguments:[token,String(LOCK_TTL_MS)]
-    }).catch(error=>logger.warn("Internal model lease renewal failed",{code:error?.code||"INTERNAL_MODEL_LEASE_RENEWAL_FAILED"}));
-  },60_000);
-  leaseTimer.unref?.();
-}
-
 async function runCycle(){
   if(stopping)return {skipped:"shutdown"};
   const token=randomUUID();
@@ -501,8 +503,9 @@ async function runCycle(){
     return {skipped:"another internal model worker owns the lease",leaseTtlMs};
   }
   cycleInProgress=true;
-  startLeaseRenewal(token);
   try{
+    activeLease=await createRedisLease({redis,key:LOCK_KEY,token,ttlMs:LOCK_TTL_MS,renewIntervalMs:60_000,onLost:error=>{logger.error("Internal model lease lost; stopping cycle fail-closed",{code:error?.code||"WORKER_LEASE_LOST"});stopping=true;shutdown.abort();}});
+    assertModelLease();
     const resultsBatchLimit=safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000);
     const resultSync=await processVerifiedResults(resultsBatchLimit);
     if(stopping)return {skipped:"shutdown",resultSync};
@@ -518,6 +521,7 @@ async function runCycle(){
       await refreshHeartbeat();
       return status;
     }
+    assertModelLease();
     const published=await publishMarkets({
       limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
@@ -534,7 +538,8 @@ async function runCycle(){
     await refreshHeartbeat();
     return status;
   }finally{
-    if(leaseTimer){clearInterval(leaseTimer);leaseTimer=null;}
+    await activeLease?.stop();
+    activeLease=null;
     cycleInProgress=false;
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",{
       keys:[LOCK_KEY],arguments:[token]
