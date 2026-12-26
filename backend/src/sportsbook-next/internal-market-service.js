@@ -1294,7 +1294,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
   return result;
 }
 
-export async function recordInternalBetstop({eventId,incidentType,reason,sourceEventKey}) {
+export async function recordInternalBetstop({eventId,incidentType,reason,sourceEventKey,redisClient=apiRedis}) {
   const stop=createAutoBetstop({eventId,incidentType,reason});
   assert(typeof sourceEventKey==="string"&&sourceEventKey.trim().length>=8&&sourceEventKey.length<=256,
     400,"Kunci insiden tidak valid.","INTERNAL_BETSTOP_SOURCE_KEY_INVALID");
@@ -1322,7 +1322,7 @@ export async function recordInternalBetstop({eventId,incidentType,reason,sourceE
     `,[eventId]);
     return {eventId,active:true,incidentType,sourceEventKey};
   });
-  const published=await publishSportsbookEvent("MARKET_STATUS",{eventId,betstopActive:true,requiresReprice:false,marketStatus:"SUSPENDED"});
+  const published=await publishSportsbookEvent("MARKET_STATUS",{eventId,betstopActive:true,requiresReprice:false,marketStatus:"SUSPENDED"},{redisClient});
   if(!published)logger.warn("Sportsbook betstop publish unavailable",{eventId});
   return result;
 }

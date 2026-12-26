@@ -117,7 +117,8 @@ async function persistTimelines(rows){
       await recordInternalBetstop({
         eventId:row.eventId,incidentType:dangerousSituation.incidentType,
         reason:dangerousSituation.reason,
-        sourceEventKey:"sr-situation:"+row.eventId+":"+updatedAt
+        sourceEventKey:"sr-situation:"+row.eventId+":"+updatedAt,
+        redisClient:redis
       });
       betstops++;
     }
@@ -161,7 +162,8 @@ async function persistTimelines(rows){
         incidents++;
         await recordInternalBetstop({
           eventId:row.eventId,incidentType:incident.incidentType,reason:incident.reason,
-          sourceEventKey:"sr-timeline:"+row.eventId+":"+timelineId
+          sourceEventKey:"sr-timeline:"+row.eventId+":"+timelineId,
+          redisClient:redis
         });
         betstops++;
       }
