@@ -43,6 +43,21 @@ export async function session(request,channel) {
   const value=JSON.parse(raw); value.token=token;
   return value;
 }
+export function memberSessionBinding(memberSession) {
+  assert(memberSession?.channel==="MEMBER"&&typeof memberSession.userId==="string"&&typeof memberSession.token==="string",
+    401,"Sesi member tidak valid.","AUTH_REQUIRED");
+  return {userId:memberSession.userId,tokenHash:hmac(memberSession.token)};
+}
+export async function isMemberSessionBindingActive(binding) {
+  if(!binding||typeof binding.userId!=="string"||typeof binding.tokenHash!=="string"||
+    !/^[a-f0-9]{64}$/.test(binding.tokenHash))return false;
+  const raw=await redis.get("session:member:"+binding.tokenHash);
+  if(!raw)return false;
+  try{
+    const active=JSON.parse(raw);
+    return active?.channel==="MEMBER"&&active.userId===binding.userId;
+  }catch{return false;}
+}
 export function sessionCookie(channel,token,ttl) { return cookie(cookieNames[channel],token,ttl,config.cookieSecure); }
 export function clearSessionCookie(channel) { return cookie(cookieNames[channel],'',0,config.cookieSecure); }
 export function requireCsrf(request,s) { assert(request.headers['x-csrf-token']===s.csrf,403,'Token keamanan tidak valid.','CSRF_INVALID'); }

@@ -1,13 +1,65 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
-import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart } from "../src/sportsbook-next/soccer-v4-client.js";
+import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
-import { __soccerQuota, reserveSoccerV4Call, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
+import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
+import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
+
+test("historical import requires one explicit EPL season, a 10-call cap and a 200-call floor", () => {
+  const config = { enabled: true, maxCallsPer30Days: 800 };
+  assert.deepEqual(validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:140756"]
+  }), {
+    seasonIds: ["sr:season:140756"],
+    maxCalls: 10, minimumRemaining: 200,
+    competitionId: "sr:competition:17",
+    startDate: "2026-12-01",
+    endDateExclusive: "2026-12-27"
+  });
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123", "sr:season:456"]
+  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: []
+  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:123", "sr:season:123"]
+  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:140756"], maxCalls: 11
+  }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config, seasonIds: ["sr:season:140756"], minimumRemaining: 199
+  }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
+  assert.throws(() => validateHistoricalImportPlan({
+    config: { ...config, enabled: false }, seasonIds: ["sr:season:123"]
+  }), /SOCCER_V4_DISABLED/);
+});
+
+test("historical importer can use Soccer v4 config while recurring Soccer polling remains disabled", () => {
+  const config = loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED:"false",
+    SPORTSBOOK_HISTORICAL_IMPORT_ENABLED:"true",
+    SPORTRADAR_SOCCER_API_KEY:"test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS:"800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE:"291",
+    SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS:"200"
+  });
+  assert.equal(config.enabled,true);
+  assert.equal(config.resultsReserveCallsPer30Days,200);
+});
+
+test("Soccer v4 provider generated_at must be a valid timestamp",()=>{
+  assert.equal(parseSoccerGeneratedAt("2026-12-22T04:30:00Z"),"2026-12-22T04:30:00.000Z");
+  assert.throws(()=>parseSoccerGeneratedAt(null),/SOCCER_V4_GENERATED_AT_MISSING/);
+  assert.throws(()=>parseSoccerGeneratedAt("not-a-timestamp"),/SOCCER_V4_GENERATED_AT_INVALID/);
+  assert.throws(()=>parseSoccerGeneratedAt("2026-12-22"),/SOCCER_V4_GENERATED_AT_INVALID/);
+});
 
 test("Soccer v4 is disabled by default and does not require a key or quota", () => {
   const config = loadSoccerV4Config({});
@@ -42,6 +94,7 @@ test("enabled Soccer v4 requires an explicit independent quota and usage baselin
   });
   assert.equal(config.maxCallsPer30Days, 800);
   assert.equal(config.initialCallsUsed30Days, 0);
+  assert.equal(config.resultsReserveCallsPer30Days, 200);
   assert.equal(config.baseUrl, "https://api.sportradar.com/soccer/trial/v4/en");
   const baselineUsage = loadSoccerV4Config({
     SPORTRADAR_SOCCER_ENABLED: "true",
@@ -59,6 +112,13 @@ test("enabled Soccer v4 requires an explicit independent quota and usage baselin
     SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
     SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0"
   }), /requires confirmed Soccer product usage/);
+  assert.throws(() => loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED: "true",
+    SPORTRADAR_SOCCER_API_KEY: "test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
+    SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS: "199"
+  }), /quota budget is insufficient/);
   assert.throws(() => loadSoccerV4Config({ SPORTRADAR_SOCCER_POLL_MINUTES: "30" }), /exactly 60 minutes/);
   assert.throws(() => loadSoccerV4Config({ SPORTRADAR_SOCCER_POLL_MINUTES: "90" }), /exactly 60 minutes/);
   assert.throws(() => loadSoccerV4Config({ SPORTRADAR_SOCCER_MAX_CALLS_PER_CYCLE: "3" }), /one or two requests per hourly cycle/);
@@ -74,7 +134,7 @@ test("Soccer v4 client calls only the Soccer summaries endpoint with x-api-key",
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
   });
   let requested = "";
-  const client = new SoccerV4Client(config, {
+  const client = new SoccerV4Client(config, { requireQuota: false, requireQuota: false,
     fetchImpl: async (url, options) => {
       requested = String(url);
       assert.equal(options.headers["x-api-key"], "secret-test");
@@ -92,10 +152,45 @@ test("Soccer v4 client calls only the Soccer summaries endpoint with x-api-key",
   assert.doesNotMatch(requested, /oddscomparison/);
 });
 
-test("Soccer v4 quota has a namespace separate from Odds Comparison monthly quota", () => {
-  assert.equal(__soccerQuota.CALLS_KEY, "sportsbook:soccer-v4:quota:calls:v1");
-  assert.equal(__soccerQuota.BASELINE_KEY, "sportsbook:soccer-v4:quota:baseline:v1");
-  assert.doesNotMatch(__soccerQuota.CALLS_KEY, /sportsbook:next:sportradar:quota/);
+test("Soccer v4 Season Summaries uses the documented season endpoint and 100-item pagination", async () => {
+  let requestedUrl = "";
+  let beforeRequestCount = 0;
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, { requireQuota: false,
+    beforeRequest: async () => { beforeRequestCount += 1; },
+    fetchImpl: async (url, init) => {
+      requestedUrl = String(url);
+      assert.equal(init.headers["x-api-key"], "test-key");
+      return new Response(JSON.stringify({ generated_at: "2026-12-15T00:00:00Z", summaries: Array.from({ length: 100 }, (_, index) => ({ id: index })) }), {
+        status: 200, headers: { "content-type": "application/json", "x-max-results": "381", "x-result": "100" }
+      });
+    }
+  });
+  const result = await client.getSeasonSummaries("sr:season:12345", { start: 100, limit: 100 });
+assert.ok(requestedUrl.endsWith("/seasons/sr%3Aseason%3A12345/summaries.json?start=100&limit=100"));
+  assert.equal(result.metadata.maxResults, 381);
+  assert.equal(result.metadata.pageResultCount, 100);
+  assert.equal(beforeRequestCount, 1);
+  await assert.rejects(() => client.getSeasonSummaries("season:12345"), /SOCCER_V4_SEASON_ID_INVALID/);
+  await assert.rejects(() => client.getSeasonSummaries("sr:season:12345", { limit: 101 }), /SOCCER_V4_PAGINATION_INVALID/);
+});
+
+test("Soccer v4 quota status reads only the disposable PostgreSQL-derived cache", async () => {
+  const config = { maxCallsPer30Days: 800, initialCallsUsed30Days: 799 };
+  await assert.rejects(
+    getSoccerV4QuotaUsage({ get: async () => null }, config),
+    /SOCCER_V4_QUOTA_CACHE_UNAVAILABLE/
+  );
+  const usage = await getSoccerV4QuotaUsage({
+    get: async key => {
+      assert.equal(key, __soccerQuota.USAGE_CACHE_KEY);
+      return JSON.stringify({ source: "postgresql", usedCalls: 120, quotaLimit: 800 });
+    }
+  }, config);
+  assert.deepEqual(usage, { used: 120, limit: 800, remaining: 680 });
 });
 
 test("Soccer v4 parses Cache-Control max-age and safely ignores absent TTL", () => {
@@ -103,23 +198,6 @@ test("Soccer v4 parses Cache-Control max-age and safely ignores absent TTL", () 
   assert.equal(parseSoccerCacheTtlMs("max-age=60"), 60_000);
   assert.equal(parseSoccerCacheTtlMs(null), null);
 });
-test("Soccer v4 reserves against its own rolling quota keys", async () => {
-  let argsSeen;
-  const redis = { eval: async (_script, args) => { argsSeen = args; return [1, 121, 500]; } };
-  const config = { initialCallsUsed30Days: 120, maxCallsPer30Days: 500 };
-  const result = await reserveSoccerV4Call(redis, config, 1_800_000_000_000);
-  assert.deepEqual(result, { used: 121, limit: 500 });
-  assert.deepEqual(argsSeen.keys, [__soccerQuota.CALLS_KEY, __soccerQuota.BASELINE_KEY]);
-});
-
-test("Soccer v4 monthly quota fails closed when its independent limit is exhausted", async () => {
-  const redis = { eval: async () => [0, 500, 500] };
-  await assert.rejects(
-    reserveSoccerV4Call(redis, { initialCallsUsed30Days: 500, maxCallsPer30Days: 500 }),
-    error => error.code === "SOCCER_V4_30_DAY_QUOTA_EXHAUSTED" && error.quotaUsed === 500
-  );
-});
-
 test("Soccer v4 429 stops the request and invokes the shared provider cooldown", async () => {
   const config = loadSoccerV4Config({
     SPORTRADAR_SOCCER_ENABLED: "true",
@@ -129,7 +207,7 @@ test("Soccer v4 429 stops the request and invokes the shared provider cooldown",
     SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0"
   });
   let cooldown;
-  const client = new SoccerV4Client(config, {
+  const client = new SoccerV4Client(config, { requireQuota: false,
     onRateLimit: async value => { cooldown = value; },
     fetchImpl: async () => ({
       ok: false, status: 429,
@@ -155,7 +233,14 @@ test("fixture pagination resumes the same date before selecting a new date", () 
   cursors["2026-12-17"]=0;
   lastPolls["2026-12-17"]=1000;
   assert.equal(selectDueSoccerFixtureDate(input),"2026-12-18");
+  lastPolls["2026-12-18"]=1000;
+  assert.equal(selectDueSoccerFixtureDate({...input,forceDate:"2026-12-19"}),"2026-12-19",
+    "an explicitly claimed one-time force date bypasses the normal future-date interval");
+  assert.throws(()=>selectDueSoccerFixtureDate({...input,forceDate:"2026-12-20"}),
+    /SOCCER_V4_FIXTURE_FORCE_DATE_INVALID/);
   cursors["2026-12-19"]=400;
+  assert.equal(selectDueSoccerFixtureDate({...input,forceDate:"2026-12-18"}),"2026-12-19",
+    "an existing partial page is resumed before a forced date");
   assert.deepEqual(listPartialSoccerFixtureDates(candidates,cursors),["2026-12-19"]);
 });
 
@@ -349,7 +434,7 @@ test("Soccer postponed event with replaced_by becomes an automatic full-leg void
   const normalized = normalizeSoccerResult({
     sport_event: { id: "sr:match:7001", replaced_by: { id: "sr:sport_event:8001" } },
     sport_event_status: { status: "postponed" }
-  }, { generatedAt: "2026-11-26T12:00:00Z", receivedAt: "2026-11-27T12:00:00Z" });
+  }, { requireQuota: false, generatedAt: "2026-11-26T12:00:00Z", receivedAt: "2026-11-27T12:00:00Z" });
   assert.equal(normalized.eventId, "sr:sport_event:7001");
   assert.equal(normalized.replacedBy, "sr:sport_event:8001");
   assert.equal(normalized.validationRequired, false);
@@ -562,7 +647,7 @@ test("Soccer v4 rejects a polling cadence that exceeds remaining rolling quota",
 });
 
 
-test("fixture quota reserve defaults to 20 percent while protecting result monitoring", () => {
+test("fixture quota reserve defaults to at least 200 calls while protecting result monitoring", () => {
   const config = loadSoccerV4Config({
     SPORTRADAR_SOCCER_ENABLED: "true",
     SPORTRADAR_SOCCER_API_KEY: "test-key",
@@ -570,24 +655,7 @@ test("fixture quota reserve defaults to 20 percent while protecting result monit
     SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
     SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
   });
-  assert.equal(config.resultsReserveCallsPer30Days, 160);
-});
-
-test("fixture quota reservations cannot consume the result settlement reserve", async () => {
-  let captured;
-  const stubRedis = {
-    async eval(script, args) {
-      captured = args;
-      return [1, 11, 800];
-    }
-  };
-  await reserveSoccerV4Call(stubRedis, {
-    maxCallsPer30Days: 800,
-    initialCallsUsed30Days: 10,
-    resultsReserveCallsPer30Days: 160
-  }, 1000, { purpose: "feed" });
-  assert.equal(captured.arguments[5], "feed");
-  assert.equal(captured.arguments[6], "160");
+  assert.equal(config.resultsReserveCallsPer30Days, 200);
 });
 
 test("Soccer v4 daily schedules use the documented schedules endpoint and validate dates", async () => {
@@ -597,12 +665,12 @@ test("Soccer v4 daily schedules use the documented schedules endpoint and valida
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     beforeRequest: async () => { beforeRequestCount += 1; },
     fetchImpl: async (url, init) => {
       requestedUrl = String(url);
       assert.equal(init.headers["x-api-key"], "test-key");
-      return new Response(JSON.stringify({ schedules: [] }), {
+      return new Response(JSON.stringify({ generated_at: "2026-12-15T00:00:00Z", schedules: [] }), {
         status: 200, headers: { "content-type": "application/json", "cache-control": "max-age=1" }
       });
     }
@@ -621,7 +689,7 @@ test("Soccer v4 in-flight HTTP requests abort immediately when the worker shutdo
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 15_000
-  }, {
+  }, { requireQuota: false,
     signal: controller.signal,
     fetchImpl: async (_url, { signal }) => {
       requestStarted = true;
@@ -643,7 +711,7 @@ test("Soccer v4 Live Timelines returns the complete live match timeline snapshot
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     fetchImpl: async url => {
       requestedUrl = String(url);
       return new Response(JSON.stringify({ sport_event_timelines: [{
@@ -666,7 +734,7 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
     baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
     apiKey: "test-key",
     requestTimeoutMs: 1000
-  }, {
+  }, { requireQuota: false,
     fetchImpl: async url => {
       requestedUrl = String(url);
       return new Response(JSON.stringify({ sport_event_timeline_deltas: [] }), {
@@ -718,4 +786,57 @@ test("main FT/HT lines follow Poisson probabilities instead of fixed 2.5 and -0.
 test("an established side still contributes Elo signal against a cold-start opponent",()=>{
   const model=calculateSoccerFairMarkets({homeRating:1700,awayRating:1500,homeMatches:12,awayMatches:0});
   assert.ok(model.expectedHomeGoals>1.45);
+});
+
+
+test("Soccer ingestion flag requires the exact string true", () => {
+  for (const value of [undefined, "", "false", "TRUE", "True", "1"]) {
+    assert.equal(loadSoccerV4Config({ SPORTRADAR_SOCCER_ENABLED: value }).enabled, false);
+  }
+  assert.equal(loadSoccerV4Config({
+    SPORTRADAR_SOCCER_ENABLED: "true",
+    SPORTRADAR_SOCCER_API_KEY: "test-key",
+    SPORTRADAR_SOCCER_MAX_CALLS_PER_30_DAYS: "800",
+    SPORTRADAR_SOCCER_INITIAL_30_DAY_USAGE: "0",
+    SPORTRADAR_SOCCER_QUOTA_BASELINE_CONFIRMED: "true"
+  }).enabled, true);
+});
+
+
+test("Soccer v4 client classifies schedules, results, live timelines and historical calls", async () => {
+  const purposes = [];
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key",
+    requestTimeoutMs: 1000
+  }, { requireQuota: false,
+    beforeRequest: async (_signal, request) => { purposes.push(request.purpose); },
+    fetchImpl: async url => {
+      const path = String(url);
+      const body = path.endsWith("timelines_delta.json")
+        ? { sport_event_timeline_deltas: [] }
+        : path.includes("/schedules/live/")
+          ? { sport_event_timelines: [] }
+          : path.includes("/seasons/")
+          ? { summaries: [] }
+          : path.endsWith("/schedules.json?start=0&limit=200")
+            ? { schedules: [] }
+            : { summaries: [] };
+      return new Response(JSON.stringify(body), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  await client.getDailySchedules("2026-12-15");
+  await client.getDailySummaries("2026-12-15");
+  await client.getLiveTimelines();
+  await client.getLiveTimelinesDelta();
+  await client.getSeasonSummaries("sr:season:12345");
+  assert.deepEqual(purposes, [
+    "schedule_sync",
+    "critical_live_settlement",
+    "critical_live_settlement",
+    "critical_live_settlement",
+    "historical_bulk"
+  ]);
 });

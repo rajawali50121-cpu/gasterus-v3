@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 const HOST = String(process.env.HOST || '0.0.0.0');
 const PORT = Number(process.env.PORT || 8080);
 const MEMBER_PORT = Number(process.env.MEMBER_INTERNAL_PORT || 8082);
+const CORE_PORT = Number(process.env.CORE_INTERNAL_PORT || 8083);
 const ADMIN_PORT = Number(process.env.ADMIN_INTERNAL_PORT || 8081);
 const MEMBER_HOST = normalizeHost(process.env.MEMBER_PUBLIC_HOST || '');
 const ADMIN_HOST = normalizeHost(process.env.ADMIN_PUBLIC_HOST || '');
@@ -187,6 +188,65 @@ const server = createServer(async (req,res) => {
   }
   if (/^\/api\/owner(?:\/|$)/i.test(url.pathname)) return text(res,404,'Not found');
   return proxy(req,res,MEMBER_PORT,`${url.pathname}${url.search}`);
+});
+
+ // The sportsbook WebSocket is hosted by Core, not the member static server.
+ // Forward only this exact upgrade path; Core validates Origin and the one-time ticket.
+server.on('upgrade', (req, socket, head) => {
+  let url;
+  try { url = new URL(req.url || '/', 'http://gateway.internal'); }
+  catch { socket.destroy(); return; }
+  if (url.pathname !== '/ws/sportsbook') { socket.destroy(); return; }
+
+  const headers = {
+    ...req.headers,
+    host: `127.0.0.1:${CORE_PORT}`,
+    connection: 'Upgrade',
+    upgrade: 'websocket',
+    'x-forwarded-for': clientAddress(req),
+    'x-forwarded-proto': String(req.headers['x-forwarded-proto'] || (IS_PRODUCTION ? 'https' : 'http')).split(',')[0].trim()
+  };
+  const upstream = httpRequest({
+    hostname: '127.0.0.1',
+    port: CORE_PORT,
+    method: 'GET',
+    path: `${url.pathname}${url.search}`,
+    headers,
+    timeout: 10000
+  });
+
+  upstream.on('upgrade', (response, upstreamSocket, upstreamHead) => {
+    const responseHeaders = Object.entries(response.headers)
+      .filter(([name]) => !['connection', 'upgrade'].includes(name.toLowerCase()))
+      .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    socket.write(`HTTP/1.1 ${response.statusCode || 101} ${response.statusMessage || 'Switching Protocols'}\r\n`);
+    socket.write('Connection: Upgrade\r\nUpgrade: websocket\r\n');
+    if (response.headers['sec-websocket-accept']) socket.write(`Sec-WebSocket-Accept: ${response.headers['sec-websocket-accept']}\r\n`);
+    if (response.headers['sec-websocket-protocol']) socket.write(`Sec-WebSocket-Protocol: ${response.headers['sec-websocket-protocol']}\r\n`);
+    for (const line of responseHeaders) {
+      if (!/^connection:|^upgrade:|^sec-websocket-accept:|^sec-websocket-protocol:/i.test(line)) socket.write(`${line}\r\n`);
+    }
+    socket.write('\r\n');
+    if (upstreamHead?.length) socket.write(upstreamHead);
+    if (head?.length) upstreamSocket.write(head);
+    upstreamSocket.pipe(socket);
+    socket.pipe(upstreamSocket);
+    upstreamSocket.on('error', () => socket.destroy());
+    socket.on('error', () => upstreamSocket.destroy());
+    socket.on('close', () => upstreamSocket.destroy());
+  });
+
+  upstream.on('response', response => {
+    const lines = Object.entries(response.headers)
+      .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    socket.write(`HTTP/1.1 ${response.statusCode || 502} ${response.statusMessage || 'Upstream Rejected'}\r\n${lines.join('\r\n')}\r\n\r\n`);
+    response.pipe(socket);
+  });
+  upstream.on('timeout', () => upstream.destroy(new Error('WebSocket upstream timeout')));
+  upstream.on('error', () => { if (!socket.destroyed) socket.destroy(); });
+  socket.on('error', () => upstream.destroy());
+  socket.on('close', () => upstream.destroy());
+  upstream.end();
 });
 server.keepAliveTimeout=65000; server.headersTimeout=66000; server.requestTimeout=30000; server.maxHeadersCount=100;
 server.listen(PORT,HOST,()=>console.log(JSON.stringify({service:'gasterus-app-gateway',status:'ready',host:HOST,port:PORT,adminMode:PATH_MODE?'path':'host',adminPathPrefix:PATH_MODE?ADMIN_PATH_PREFIX:null,loginRateLimit:{failedAttempts:ADMIN_LOGIN_LIMIT,windowSeconds:ADMIN_LOGIN_WINDOW_MS/1000}})));

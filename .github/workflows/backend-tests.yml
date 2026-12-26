@@ -15,7 +15,7 @@ on:
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [master, railway-migration-fix-039]
+    branches: [master, railway-migration-fix-039, fix/ledger-exact-integer-arithmetic]
     paths:
       - "backend/**"
       - "frontend/**"
@@ -80,6 +80,12 @@ jobs:
           npm run db:migrate --prefix backend
           npm run db:migrate --prefix backend
           node backend/migrations/verify-sportsbook-v2-go-live.js
+      - name: Run PostgreSQL authoritative Sportradar quota ledger concurrency integration
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/gasterus_test
+          REDIS_URL: redis://localhost:6379/0
+          SPORTRADAR_QUOTA_LEDGER_DB_INTEGRATION: "true"
+        run: node --test backend/tests/sportradar-authoritative-quota-ledger.integration.test.js
       - name: Build isolated sportsbook worker images
         run: |
           docker build --pull -f deploy/Dockerfile.sportsbook-v2-worker -t gasterus-sportsbook-v2-worker:ci .
@@ -100,10 +106,14 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           WORKER_SHUTDOWN_DB_INTEGRATION: "true"
         run: node --test backend/tests/worker-shutdown.integration.test.js
-      - name: Run Regular v1 Redis quota Lua integration
+      - name: Run Sportradar Redis QPS coordination integration
         env:
           REDIS_URL: redis://localhost:6379/0
         run: node --test backend/tests/sportsbook-next-regular-v1-redis.integration.test.js
+      - name: Run Soccer v4 PostgreSQL-derived quota cache integration
+        env:
+          REDIS_URL: redis://localhost:6379/0
+        run: node --test backend/tests/soccer-v4-quota-redis.integration.test.js
       - name: Run PostgreSQL sportsbook settlement integration
         if: always()
         env:

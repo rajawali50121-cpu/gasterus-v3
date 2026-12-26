@@ -13,5 +13,9 @@ RUN node --check backend/src/sportsbook-next/worker-supervisor.js \
  && node --check backend/src/sportsbook-next/internal-soccer-model.js \
  && node --check backend/src/sportsbook-next/baseline-pricing.js \
  && node --check backend/src/sportsbook-next/internal-model-worker.js \
+ && node --check backend/src/sportsbook-next/internal-model-replay.js \
+ && node --check backend/src/sportsbook-next/historical-import-plan.js \
+ && node --check backend/src/sportsbook-next/historical-importer.js \
+ && node --check backend/src/sportsbook-next/replay-internal-elo.js \
  && node --check backend/src/sportsbook-next/settlement-worker.js
 CMD ["node", "backend/src/sportsbook-next/worker-supervisor.js"]

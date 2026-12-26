@@ -7,7 +7,8 @@ function positiveInteger(name, value) {
 }
 
 export function loadSoccerV4Config(env = process.env) {
-  const enabled = String(env.SPORTRADAR_SOCCER_ENABLED || "false").toLowerCase() === "true";
+  const enabled = env.SPORTRADAR_SOCCER_ENABLED === "true" ||
+    String(env.SPORTSBOOK_HISTORICAL_IMPORT_ENABLED || "").toLowerCase() === "true";
   const pollMinutes = positiveInteger("SPORTRADAR_SOCCER_POLL_MINUTES", env.SPORTRADAR_SOCCER_POLL_MINUTES ?? 60);
   if (pollMinutes !== 60) throw new Error("Soccer v4 Daily Summaries polling must be exactly 60 minutes to match the official non-live update recommendation and trial budget");
   const maxCallsPerCycle = positiveInteger("SPORTRADAR_SOCCER_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_SOCCER_MAX_CALLS_PER_CYCLE ?? 2);
@@ -51,15 +52,16 @@ export function loadSoccerV4Config(env = process.env) {
   // hourly match-day polls, configured pending-result lookback, and correction watch.
   // Runtime quota reservation remains authoritative for every actual provider request.
   const minimumCallsForOneTicketDate = 24 + maxLookbackDays + correctionWatchDays;
+  const minimumQuotaReserve = Math.max(minimumCallsForOneTicketDate, 200);
   const defaultResultsReserve = Math.max(
-    minimumCallsForOneTicketDate,
+    minimumQuotaReserve,
     Math.floor(maxCallsPer30Days * 0.20)
   );
   const resultsReserveCallsPer30Days = positiveInteger(
     "SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS",
     env.SPORTRADAR_SOCCER_RESULTS_RESERVED_CALLS_PER_30_DAYS ?? defaultResultsReserve
   );
-  if (resultsReserveCallsPer30Days < minimumCallsForOneTicketDate ||
+  if (resultsReserveCallsPer30Days < minimumQuotaReserve ||
       resultsReserveCallsPer30Days >= maxCallsPer30Days ||
       maxCallsPer30Days - initialCallsUsed30Days < resultsReserveCallsPer30Days) {
     throw new Error("Soccer quota budget is insufficient: reserve at least one ticket-date result cycle and fit within remaining provider quota");

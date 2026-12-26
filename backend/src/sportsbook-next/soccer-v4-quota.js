@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { waitForSportradarRequestSlot, applySportradarRateLimitCooldown } from "./quota.js";
 
-const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const USAGE_CACHE_KEY = "sportradar:quota-ledger:sportradar:soccer-v4:provider:usage";
 
 export function nextSoccerPollDelayMs(result, pollIntervalMs) {
   if (result?.pagination?.complete === false) return 0;
@@ -9,73 +8,22 @@ export function nextSoccerPollDelayMs(result, pollIntervalMs) {
     ? Math.max(pollIntervalMs, result.cacheTtlMs)
     : pollIntervalMs;
 }
-const CALLS_KEY = "sportsbook:soccer-v4:quota:calls:v1";
-const BASELINE_KEY = "sportsbook:soccer-v4:quota:baseline:v1";
-const RESERVE_SCRIPT = [
-"local now = tonumber(ARGV[2])",
-"local cutoff = tonumber(ARGV[1])",
-"redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)",
-"local baselineCount = redis.call('HGET', KEYS[2], 'count')",
-"local baselineAt = redis.call('HGET', KEYS[2], 'captured_at')",
-"if not baselineCount then",
-"  redis.call('HSET', KEYS[2], 'count', ARGV[3], 'captured_at', now)",
-"  baselineCount = ARGV[3]",
-"elseif tonumber(baselineAt) < cutoff then",
-"  redis.call('HSET', KEYS[2], 'count', 0, 'captured_at', now)",
-"  baselineCount = 0",
-"end",
-"local used = tonumber(baselineCount) + redis.call('ZCARD', KEYS[1])",
-"local limit = tonumber(ARGV[4])",
-"local purpose = ARGV[6]",
-"local reserved = tonumber(ARGV[7])",
-"if used >= limit then return {0, used, limit} end",
-"if purpose == 'feed' and used >= limit - reserved then return {0, used, limit} end",
-"redis.call('ZADD', KEYS[1], now, ARGV[5])",
-"redis.call('EXPIRE', KEYS[1], 2678400)",
-"return {1, used + 1, limit}"
-].join("\n");
 
-const USAGE_SCRIPT = [
-"local now = tonumber(ARGV[1])",
-"local cutoff = now - tonumber(ARGV[2])",
-"local baselineCount = tonumber(redis.call('HGET', KEYS[2], 'count') or ARGV[3])",
-"local baselineAt = tonumber(redis.call('HGET', KEYS[2], 'captured_at') or now)",
-"if baselineAt < cutoff then baselineCount = 0 end",
-"local rolling = redis.call('ZCOUNT', KEYS[1], cutoff, '+inf')",
-"return {baselineCount + rolling}"
-].join("\n");
-
-export async function getSoccerV4QuotaUsage(redis, config, now = Date.now()) {
-  const result = await redis.eval(USAGE_SCRIPT, {
-    keys: [CALLS_KEY, BASELINE_KEY],
-    arguments: [String(now), String(WINDOW_MS), String(config.initialCallsUsed30Days)]
-  });
-  if (!Array.isArray(result) || result.length < 1) {
-    throw new Error("SOCCER_V4_QUOTA_USAGE_UNAVAILABLE");
+// Redis is a disposable PostgreSQL-derived cache. An empty cache is unavailable,
+// never a reason to seed or reset usage from environment variables.
+export async function getSoccerV4QuotaUsage(redis, config) {
+  const raw = await redis.get(USAGE_CACHE_KEY);
+  if (!raw) throw new Error("SOCCER_V4_QUOTA_CACHE_UNAVAILABLE");
+  let cached;
+  try { cached = JSON.parse(raw); } catch { throw new Error("SOCCER_V4_QUOTA_CACHE_INVALID"); }
+  const used = Number(cached?.usedCalls);
+  const limit = Number(cached?.quotaLimit);
+  if (cached?.source !== "postgresql" || !Number.isSafeInteger(used) ||
+      !Number.isSafeInteger(limit) || used < 0 || limit < 1 ||
+      limit !== config.maxCallsPer30Days) {
+    throw new Error("SOCCER_V4_QUOTA_CACHE_INVALID");
   }
-  const used = Number(result[0]);
-  if (!Number.isSafeInteger(used) || used < 0) throw new Error("SOCCER_V4_QUOTA_USAGE_INVALID");
-  return {
-    used,
-    limit: config.maxCallsPer30Days,
-    remaining: Math.max(0, config.maxCallsPer30Days - used)
-  };
-}
-
-export async function reserveSoccerV4Call(redis, config, now = Date.now(), { purpose = "results" } = {}) {
-  if (!["results", "feed"].includes(purpose)) throw new TypeError("SOCCER_V4_QUOTA_PURPOSE_INVALID");
-  const result = await redis.eval(RESERVE_SCRIPT, {
-    keys: [CALLS_KEY, BASELINE_KEY],
-    arguments: [String(now - WINDOW_MS), String(now), String(config.initialCallsUsed30Days), String(config.maxCallsPer30Days), randomUUID(), purpose, String(config.resultsReserveCallsPer30Days)]
-  });
-  const [allowed, used, limit] = Array.isArray(result) ? result.map(Number) : [0, config.initialCallsUsed30Days, config.maxCallsPer30Days];
-  if (allowed === 1) return { used, limit };
-  const error = new Error("SOCCER_V4_30_DAY_QUOTA_EXHAUSTED");
-  error.code = error.message;
-  error.quotaScope = "30_days";
-  error.quotaUsed = used;
-  error.quotaLimit = limit;
-  throw error;
+  return { used, limit, remaining: Math.max(0, limit - used) };
 }
 
 export async function waitForSoccerV4RequestSlot(redis, options) {
@@ -100,4 +48,4 @@ export function selectSoccerV4DueDate(dates, lastPolls, now = Date.now(), todayU
     .sort((a, b) => a.dueAt - b.dueAt || a.priority - b.priority || a.date.localeCompare(b.date))[0]?.date ?? null;
 }
 
-export const __soccerQuota = { CALLS_KEY, BASELINE_KEY, RESERVE_SCRIPT, USAGE_SCRIPT, WINDOW_MS };
+export const __soccerQuota = { USAGE_CACHE_KEY };

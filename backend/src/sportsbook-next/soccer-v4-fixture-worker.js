@@ -2,11 +2,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
+import { quotaLedgerPool, closeDatabase as closeSportsbookDatabase } from "./db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
-import { SoccerV4Client, getSoccerNextPageStart } from "./soccer-v4-client.js";
+import { SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt } from "./soccer-v4-client.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soccer-v4-fixture-scheduler.js";
-import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, getSoccerV4QuotaUsage } from "./soccer-v4-quota.js";
+import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown } from "./soccer-v4-quota.js";
+import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
+import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSportEventId } from "./results.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
@@ -15,6 +18,7 @@ const LOCK_KEY="sportsbook:soccer-v4:fixture-feed-lock:v2";
 const STATUS_KEY="sportsbook:soccer-v4:fixture-status:v1";
 const HEARTBEAT_KEY="sportsbook:soccer-v4:fixture-heartbeat:v1";
 const LAST_DATE_PREFIX="sportsbook:soccer-v4:fixture-last-success:";
+const FORCE_DATE_PREFIX="sportsbook:soccer-v4:fixture-force-once:";
 const PAGE_CURSOR_PREFIX="sportsbook:soccer-v4:fixture-page-cursor:";
 const LAST_TIMELINE_KEY="sportsbook:soccer-v4:timeline-last-success:v1";
 const shutdown=new AbortController();
@@ -59,7 +63,7 @@ function eventParts(item){
     }
   };
 }
-async function persistFixtures(items){
+async function persistFixtures(items,providerGeneratedAt){
   const normalized=items.map(eventParts).filter(Boolean);
   return tx(async client=>{
     let inserted=0,updated=0;
@@ -67,8 +71,8 @@ async function persistFixtures(items){
       const result=await client.query(`
         INSERT INTO sportsbook_v2_events(
           provider_event_id,sport_id,competition_id,competition_name,scheduled_at,
-          event_status,home_name,away_name,snapshot_at,provider_payload
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),$9::jsonb)
+          event_status,home_name,away_name,snapshot_at,provider_generated_at,provider_payload
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),$9::timestamptz,$10::jsonb)
         ON CONFLICT(provider_event_id) DO UPDATE SET
           sport_id=EXCLUDED.sport_id,
           competition_id=EXCLUDED.competition_id,
@@ -80,10 +84,12 @@ async function persistFixtures(items){
             ELSE EXCLUDED.event_status
           END,
           home_name=EXCLUDED.home_name,away_name=EXCLUDED.away_name,
-          snapshot_at=now(),provider_payload=EXCLUDED.provider_payload
+          snapshot_at=now(),provider_generated_at=EXCLUDED.provider_generated_at,
+          provider_payload=EXCLUDED.provider_payload
         RETURNING (xmax=0) AS inserted
       `,[event.eventId,event.sportId,event.competitionId,event.competitionName,
-        event.scheduledAt,event.eventStatus,event.homeName,event.awayName,JSON.stringify(event.payload)]);
+        event.scheduledAt,event.eventStatus,event.homeName,event.awayName,
+        providerGeneratedAt,JSON.stringify(event.payload)]);
       if(result.rows[0]?.inserted)inserted++;else updated++;
     }
     return {received:items.length,normalized:normalized.length,inserted,updated};
@@ -156,31 +162,79 @@ async function persistTimelines(rows){
   return {events:rows.length,timelineEvents:saved,duplicates,incidents,betstops};
 }
 
-async function runCycle(config,client,{now=Date.now()}={}){
+async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}={}){
   const token=randomUUID();
   const locked=await redis.set(LOCK_KEY,token,{NX:true,PX:15*60*1000});
   if(!locked)return {skipped:"fixture feed lock owned by another worker"};
   client.cycleCalls=0;
+  client.cycleId=new Date(now).toISOString();
   try{
     const currentDate=utcDate(0,now);
     const futureDays=envInteger("SPORTRADAR_SOCCER_FIXTURE_DAYS_AHEAD",3,1,7);
-    const candidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
+    const requestedForceDate=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
+    const forceRunId=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID||"").trim();
+    const normalCandidates=Array.from({length:futureDays+1},(_,index)=>utcDate(index,now));
+    const candidates=scheduleOnly&&requestedForceDate?[requestedForceDate]:normalCandidates;
+    if(requestedForceDate&&(!/^\d{4}-\d{2}-\d{2}$/.test(requestedForceDate)||!normalCandidates.includes(requestedForceDate))){
+      throw new Error("SOCCER_V4_FIXTURE_FORCE_DATE_INVALID");
+    }
+    if(scheduleOnly&&(!/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(forceRunId))){
+      throw new Error("SOCCER_V4_FIXTURE_FORCE_RUN_ID_INVALID");
+    }
+    let forceDateClaimed=false;
     const lastPolls={};
     for(const date of candidates)lastPolls[date]=Number(await redis.get(LAST_DATE_PREFIX+date)||0);
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
     const futurePollMs=24*60*60*1000;
     let fetched=0,received=0,inserted=0,updated=0;
+    // Live timeline has first claim on the cycle budget and may consume the
+    // protected critical reserve. Schedule sync is lower priority by design.
+    const timelinePollMinutes=envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440);
+    let timeline=null;
+    if(!scheduleOnly){
+      const previousTimeline=Number(await redis.get(LAST_TIMELINE_KEY)||0);
+      const hasLiveEvents=await query(`
+        SELECT 1 FROM sportsbook_v2_events
+        WHERE sport_id='sr:sport:1'
+          AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
+          AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
+        LIMIT 1
+      `);
+      const quotaBeforeSchedule=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
+      if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
+         quotaBeforeSchedule.bootstrapped&&quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
+        const response=await client.getLiveTimelines();
+        timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
+        await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
+      }
+    }
     for(let index=0;index<Math.min(2,config.maxCallsPerCycle);index++){
+      if(client.cycleCalls>=config.maxCallsPerCycle)break;
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
+      const hasPartialCursor=candidates.some(value=>cursors[value]>0);
+      if(requestedForceDate&&!forceDateClaimed&&(!hasPartialCursor||Boolean(forceRunId))){
+        const forceMarkerKey=forceRunId
+          ? FORCE_DATE_PREFIX+requestedForceDate+":"+forceRunId
+          : FORCE_DATE_PREFIX+requestedForceDate;
+        const claim=await redis.set(
+          forceMarkerKey,client.cycleId,{NX:true,EX:45*24*60*60}
+        );
+        forceDateClaimed=Boolean(claim);
+        if(forceDateClaimed)logger.info("One-time Soccer v4 schedule date claimed",{date:requestedForceDate});
+        else logger.info("One-time Soccer v4 schedule date already consumed",{date:requestedForceDate});
+      }
       const date=selectDueSoccerFixtureDate({
-        candidates,lastPolls,cursors,currentDate,now,currentPollMs,futurePollMs
+        candidates,lastPolls,cursors,currentDate,now,currentPollMs,futurePollMs,
+        forceDate:forceDateClaimed?requestedForceDate:null
       });
-      if(!date||client.cycleCalls>=config.maxCallsPerCycle)break;
+      if(!date)break;
+      if(forceDateClaimed&&date===requestedForceDate)forceDateClaimed=false;
       const start=cursors[date]||0;
       const response=await client.getDailySchedules(date,{start,limit:200});
       const schedules=response.body.schedules;
-      const persisted=await persistFixtures(schedules);
+      const providerGeneratedAt=parseSoccerGeneratedAt(response.body.generated_at);
+      const persisted=await persistFixtures(schedules,providerGeneratedAt);
       received+=persisted.received;inserted+=persisted.inserted;updated+=persisted.updated;
       const nextStart=getSoccerNextPageStart({
         start,limit:200,returned:response.metadata.pageResultCount??schedules.length,
@@ -191,42 +245,28 @@ async function runCycle(config,client,{now=Date.now()}={}){
         lastPolls[date]=now;
         await redis.del(PAGE_CURSOR_PREFIX+date);
         await redis.set(LAST_DATE_PREFIX+date,String(now),{EX:45*24*60*60});
+        if(requestedForceDate&&date===requestedForceDate)break;
       }else{
         await redis.set(PAGE_CURSOR_PREFIX+date,String(nextStart),{EX:45*24*60*60});
       }
       await redis.set(HEARTBEAT_KEY,new Date(now).toISOString(),{EX:26*60*60});
     }
 
-    const timelinePollMinutes=envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440);
-    const previousTimeline=Number(await redis.get(LAST_TIMELINE_KEY)||0);
-    let timeline=null;
-    const hasLiveEvents=await query(`
-      SELECT 1 FROM sportsbook_v2_events
-      WHERE sport_id='sr:sport:1'
-        AND lower(event_status) NOT IN ('ended','closed','cancelled','abandoned','postponed')
-        AND scheduled_at BETWEEN now()-interval '4 hours' AND now()+interval '10 minutes'
-      LIMIT 1
-    `);
     const finalCursors={};
     for(const date of candidates)finalCursors[date]=Number(await redis.get(PAGE_CURSOR_PREFIX+date)||0);
     const partialDates=listPartialSoccerFixtureDates(candidates,finalCursors);
-    const quota=await getSoccerV4QuotaUsage(redis,config,now);
-    const keepForResults=Math.max(30,Math.floor(config.maxCallsPer30Days*0.25));
-    if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
-       quota.remaining>keepForResults&&client.cycleCalls<config.maxCallsPerCycle){
-      const response=await client.getLiveTimelines();
-      timeline=await persistTimelines(normalizeSoccerV4TimelineItems(response.body));
-      await redis.set(LAST_TIMELINE_KEY,String(now),{EX:45*24*60*60});
-    }
+    const quota=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
     const status={
       healthy:true,
       complete:partialDates.length===0,
       paginationComplete:partialDates.length===0,
       partialDates,
       completedAt:new Date(now).toISOString(),
+      forcedDate:scheduleOnly?requestedForceDate:null,
+      forceRunId:scheduleOnly?forceRunId:null,
       datesFetched:fetched,events:received,eventsInserted:inserted,eventsUpdated:updated,
       timeline,liveTimelinePollMinutes:timelinePollMinutes,
-      calls:client.cycleCalls,quotaRemaining:quota.remaining
+      calls:client.cycleCalls,quotaRemaining:quota.bootstrapped?quota.remaining:null
     };
     await redis.set(STATUS_KEY,JSON.stringify(status),{EX:48*60*60});
     await redis.set(HEARTBEAT_KEY,status.completedAt,{EX:26*60*60});
@@ -252,17 +292,29 @@ async function main(){
     return;
   }
   await connectRedis();
+  const ledger=createAuthoritativeQuotaLedger({pool:quotaLedgerPool,cache:redis});
+  await ledger.ensureAccount({
+    accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider,
+    providerProduct:"SOCCER_V4",budgetScope:"PROVIDER",
+    quotaLimit:config.maxCallsPer30Days,safetyFloor:config.resultsReserveCallsPer30Days
+  });
+  const quotaHooks=createQuotaLedgerHooks({
+    ledger,
+    budgets:[{accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider}],
+    purposeDefault:"routine",
+    waitForSlot:signal=>waitForSoccerV4RequestSlot(redis,{signal})
+  });
   const client=new SoccerV4Client(config,{
     signal:shutdown.signal,
-    beforeRequest:async signal=>{
+    requireQuota:true,
+    beforeRequest:async (signal,request={})=>{
       signal?.throwIfAborted();
       if(client.cycleCalls>=config.maxCallsPerCycle){
         const error=new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");error.code=error.message;throw error;
       }
-      await waitForSoccerV4RequestSlot(redis,{signal});
-      signal?.throwIfAborted();
-      await reserveSoccerV4Call(redis,config,Date.now(),{purpose:"feed"});
+      return quotaHooks.beforeRequest(signal,request);
     },
+    onOutcome:quotaHooks.onOutcome,
     onRateLimit:({retryAfter})=>applySoccerV4RateLimitCooldown(redis,retryAfter),
     onResponse:metadata=>logger.info("Sportradar Soccer v4 fixture/timeline response",metadata)
   });
@@ -272,10 +324,32 @@ async function main(){
     timelineMinutes:envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440),
     callsPerCycle:config.maxCallsPerCycle
   });
+  if(process.argv.includes("--one-shot")){
+    const date=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE||"").trim();
+    const runId=String(process.env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID||"").trim();
+    const marker=FORCE_DATE_PREFIX+date+":"+runId;
+    const previous=parseJson(await redis.get(STATUS_KEY));
+    if(await redis.get(marker)){
+      if(previous?.complete===true&&previous?.datesFetched===1&&previous?.forcedDate===date&&previous?.forceRunId===runId&&Number(previous?.calls)<=2){
+        logger.info("Soccer v4 one-shot schedule refresh already completed",{date,runId,calls:previous.calls});
+        return;
+      }
+      logger.error("Soccer v4 one-shot run ID was already consumed without a complete schedule refresh",{date,runId});
+      process.exitCode=2;
+      return;
+    }
+    const status=await runCycle(config,client,ledger,{scheduleOnly:true});
+    logger.info("Soccer v4 one-shot Daily Schedules refresh completed",status);
+    if(status.datesFetched!==1||status.complete!==true||status.calls>2){
+      logger.error("Soccer v4 one-shot Daily Schedules refresh did not complete within its two-call budget",{date,runId,calls:status.calls,datesFetched:status.datesFetched,complete:status.complete});
+      process.exitCode=2;
+    }
+    return;
+  }
   while(!stopping){
     let nextPollMs=pollMs;
     try{
-      const status=await runCycle(config,client);
+      const status=await runCycle(config,client,ledger);
       logger.info("Soccer v4 fixture/timeline cycle",status);
       if(status?.skipped)nextPollMs=30_000;
       else if(status?.complete===false)nextPollMs=60_000;
@@ -290,4 +364,4 @@ process.once("SIGINT",()=>{stopping=true;shutdown.abort();});
 main().catch(error=>{
   logger.error("Soccer v4 fixture/timeline worker failed to start",{code:error?.code||"SOCCER_V4_FIXTURE_WORKER_START_FAILED"});
   process.exitCode=1;
-}).finally(async()=>{await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});});
+}).finally(async()=>{await closeRedis().catch(()=>{});await closeDatabase().catch(()=>{});await closeSportsbookDatabase().catch(()=>{});});

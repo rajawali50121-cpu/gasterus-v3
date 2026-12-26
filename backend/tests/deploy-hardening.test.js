@@ -50,6 +50,24 @@ test('migration runner records each migration in the same transaction',()=>{
   assert.match(s,/pg_advisory_lock/);
 });
 
+test('all Supabase PostgreSQL pools require the trusted CA and reject unauthenticated TLS',()=>{
+  const ssl=read('backend/src/postgres-ssl.js');
+  const apiDb=read('backend/src/db.js');
+  const workerDb=read('backend/src/sportsbook-next/db.js');
+  const wait=read('backend/migrations/wait-dependencies.js');
+  const verify=read('backend/migrations/verify-sportsbook-v2-go-live.js');
+  const fixtureWorker=read('backend/src/sportsbook-next/soccer-v4-fixture-worker.js');
+  for(const source of [apiDb,workerDb,wait,verify]){
+    assert.match(source,/getSupabasePgSslOptions/);
+  }
+  assert.match(ssl,/DATABASE_SSL_CA_CERT_BASE64_REQUIRED/);
+  assert.match(ssl,/rejectUnauthorized:true/);
+  assert.match(verify,/075_regular_v1_ft_mapping_verification\.sql/);
+  assert.match(fixtureWorker,/parseSoccerGeneratedAt\(response\.body\.generated_at\)/);
+  assert.match(fixtureWorker,/import \{ SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt \}/);
+  assert.match(fixtureWorker,/provider_generated_at=EXCLUDED\.provider_generated_at/);
+});
+
 test('Railway launcher does not unconditionally seed on every restart',()=>{
   const s=read('deploy/launcher.js');
   assert.match(s,/const onRailway=/);
@@ -123,11 +141,12 @@ test('production deployment uses explicit runtime configuration and pinned Node 
 });
 
 
-test('predeploy refuses to start the API without all three aggregate sportsbook risk caps',()=>{
+test('predeploy refuses to start the API without all four aggregate sportsbook risk caps',()=>{
   const pre=read('deploy/predeploy.js');
   assert.match(pre,/readSportsbookRiskGuardLimits\(process\.env\)/);
   assert.match(pre,/SPORTSBOOK_MAX_STAKE/);
   assert.match(pre,/SPORTSBOOK_MAX_MEMBER_EXPOSURE/);
   assert.match(pre,/SPORTSBOOK_MAX_MARKET_LIABILITY/);
+  assert.match(pre,/SPORTSBOOK_MAX_EVENT_LIABILITY/);
   assert.match(pre,/riskCapsConfigured:true/);
 });

@@ -5,8 +5,36 @@ import { fileURLToPath } from "node:url";
 import {
   evaluateSoccerMarketLeg, calculateTicketPayout
 } from "../src/sportsbook-next/settlement-rules.js";
+import {
+  normalizeRiskReserveBalance, isCurrentInternalMarketForMovementGuard
+} from "../src/sportsbook-next/internal-market-service.js";
 
 const read = async relative => readFile(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+
+test("odds movement guard only applies to an active, unexpired market", () => {
+  const now = Date.parse("2026-12-23T12:00:00.000Z");
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"ACTIVE",odds_expires_at:new Date(now+120_000).toISOString()
+  },now),true);
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"SUSPENDED",odds_expires_at:new Date(now+120_000).toISOString()
+  },now),false);
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"ACTIVE",odds_expires_at:new Date(now-1).toISOString()
+  },now),false);
+  assert.equal(isCurrentInternalMarketForMovementGuard({
+    status:"ACTIVE",odds_expires_at:"invalid"
+  },now),false);
+});
+
+test("risk reserve balance is read exactly and rejected when outside the safe integer contract", () => {
+  assert.equal(normalizeRiskReserveBalance("150000000"), 150000000);
+  assert.equal(normalizeRiskReserveBalance(150000000), 150000000);
+  assert.equal(normalizeRiskReserveBalance(String(Number.MAX_SAFE_INTEGER)), Number.MAX_SAFE_INTEGER);
+  assert.equal(normalizeRiskReserveBalance(String(BigInt(Number.MAX_SAFE_INTEGER) + 1n)), null);
+  assert.equal(normalizeRiskReserveBalance("150000000.5"), null);
+  assert.equal(normalizeRiskReserveBalance(null), null);
+});
 
 test("member feed, eligibility and ticket placement use only GASTERUS-owned markets", async () => {
   const app = await read("../src/app.js");
@@ -26,6 +54,22 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(service, /SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MEMBER_EXPOSURE_EXCEEDED/);
   assert.match(oddsEngine, /SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED/);
+  assert.match(oddsEngine, /SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED/);
+  assert.match(service, /SPORTSBOOK_EVENT_LIABILITY_UNAVAILABLE/);
+  assert.match(service, /function assertFreshFixtureForPricing/);
+  const publicSnapshot=service.slice(service.indexOf("export async function readInternalSportsbookSnapshot"));
+  const fixtureList=service.slice(service.indexOf("export async function listInternalSportsbookFixtures"));
+  assert.match(publicSnapshot,/e\.provider_generated_at IS NOT NULL/);
+  assert.match(publicSnapshot,/e\.snapshot_at IS NOT NULL/);
+  assert.match(fixtureList,/e\.provider_generated_at IS NOT NULL/);
+  assert.match(fixtureList,/e\.snapshot_at IS NOT NULL/);
+  assert.match(service, /snapshot_at,provider_generated_at/);
+  assert.ok((service.match(/assertFreshFixtureForPricing\(/g)||[]).length>=3,
+    "fixture freshness must be checked at market creation and ticket acceptance");
+  assert.match(oddsEngine, /INTERNAL_FIXTURE_STALE/);
+  assert.match(service, /lockedEventIds=\[\.\.\.new Set\(legs\.map\(leg=>leg\.providerEventId\)\)\]\.sort\(\)/);
+  assert.match(service, /MAX\(COALESCE\(exposure\.gross_liability,0\)::bigint\)/);
+  assert.match(service, /assertSportsbookEventLiability/);
   const ticketAcceptance = service.slice(service.indexOf("export async function createInternalSportsbookTicket"));
   const riskGuardPosition = ticketAcceptance.indexOf("assertSportsbookRiskExposure");
   const ticketInsertPosition = ticketAcceptance.indexOf("INSERT INTO sportsbook_v2_tickets");
@@ -33,6 +77,10 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.ok(riskGuardPosition > 0 && riskGuardPosition < ticketInsertPosition && riskGuardPosition < ledgerDebitPosition,
     "aggregate risk guards must run before ticket insertion and ledger debit");
   assert.match(service, /getInternalSportsbookReadiness\(\{redis,env\}\)/);
+  assert.match(service, /createAuthoritativeQuotaLedger\(\{ pool: quotaLedgerPool \}\)/);
+  assert.match(service, /loadSoccerQuotaUsage = async config/);
+  assert.match(service, /SOCCER_RESULTS_QUOTA_UNAVAILABLE/);
+  assert.doesNotMatch(service, /getSoccerV4QuotaUsage\(redis, soccerConfig/);
   assert.match(service, /must not extend the owner's original odds expiry/);
   assert.match(service, /Serialize incident suspension against ticket acceptance/);
   assert.match(service, /SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=\$1 FOR UPDATE/);
@@ -76,6 +124,10 @@ test("owner market desk is reachable through protected owner routes", async () =
   assert.match(desk, /internal-markets/);
   assert.match(desk, /fairProbability/);
   assert.match(desk, /marginBps/);
+  assert.ok(app.includes("COUNT(*) FILTER(WHERE status='ACTIVE')::int AS active_markets"));
+  assert.match(app, /WHERE status='ACTIVE' OR max_liability>0/);
+  assert.match(desk, /Monitoring tidak tersedia/);
+  assert.match(desk, /Data tiket tidak tersedia/);
   assert.match(consolePage, /sportsbook-markets\.html/);
 });
 
@@ -213,11 +265,12 @@ test("internal model skips only finite AH/OU lines rejected by the explicit odds
 
 test("public live scoreboard exposes last-known Soccer v4 score and timeline without enabling live betting", async () => {
   const app = await read("../src/app.js");
+  const liveSnapshot = await read("../src/sportsbook-next/live-snapshot-service.js");
   const frontend = await read("../../frontend/js/sportsbook-v2.js");
   assert.match(app, /sportsbook.*v2.*live/);
-  assert.match(app, /sportsbook_soccer_v4_timeline_events/);
-  assert.match(app, /bettable:false/);
-  assert.match(app, /sourceAgeSeconds===null\|\|sourceAgeSeconds>10_800/);
+  assert.match(liveSnapshot, /sportsbook_soccer_v4_timeline_events/);
+  assert.match(liveSnapshot, /bettable:\s*false/);
+  assert.match(liveSnapshot, /sourceAgeSeconds\s*===\s*null\s*\|\|\s*sourceAgeSeconds\s*>\s*10_800/);
   assert.match(frontend, /fetchLiveSportsbookSnapshot/);
   assert.match(frontend, /SPORTSBOOK_API_BASE/);
   assert.match(frontend, /public\/sportsbook\/v2\/live/);
@@ -227,20 +280,39 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal pricing publishes six Poisson-selected FT/HT main market combinations and rotates bounded fixture batches", async () => {
+test("internal model generates six candidates but publishes only calibrated FT/HT markets and rotates bounded fixture batches", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
+  assert.match(worker,/const INTERNAL_MODEL_COMPETITION_ID="sr:competition:17"/);
+  assert.match(worker,/AND e\.competition_id=\$2/);
+  assert.match(worker,/WHERE processed_event\.competition_id=\$3/);
+  assert.doesNotMatch(worker,/homeCrossCompetitionHistory\|\|ratings\.awayCrossCompetitionHistory/);
+  assert.match(worker,/Elo ratings are rebuilt from verified EPL results only/);
+  assert.match(worker,/provider_payload->'sport_event'->>'start_time_confirmed'/);
+  const marketService = await read("../src/sportsbook-next/internal-market-service.js");
+  assert.match(marketService,/provider_payload->'sport_event'->>'start_time_confirmed'/);
+  assert.match(marketService,/provider_payload->'sport_event'->>'replaced_by'/);
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
-  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets)"));
-  assert.ok(worker.includes("const baselineForMarket=market=>eventBaselines.find(item=>"));
-  assert.ok(worker.includes("item.marketCode===market.marketCode&&item.periodCode===market.periodCode"));
-  assert.ok(worker.includes("Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8"));
+  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets,baselines)"));
   assert.ok(worker.includes("for(const market of mainMarkets)"));
+  assert.ok(worker.includes('pricingSource:"gasterus-elo-poisson-internal"'));
+  assert.ok(worker.includes('regularV1Role:"benchmark-only"'));
+  assert.ok(worker.includes("const baselineByEvent=await loadRegularV1Baseline(fixtureBatch.map(row=>row.provider_event_id))"));
+  assert.ok(worker.includes("const pricingEvidence={"));
+  assert.match(worker, /logMarketBaselineDecision/);
+  assert.match(worker, /Internal model market baseline decision/);
+  assert.match(worker, /maxProbabilityDeltaLimit:0\.10/);
+  assert.match(worker, /reason:"BASELINE_MISSING"/);
   assert.ok(worker.includes("source:baseline.source"));
-  assert.ok(worker.includes("providerMarketKeys:baseline.providerMarketKeys"));
+  assert.ok(worker.includes("modelBlendBps:0"));
+  assert.ok(worker.includes("evaluateMarketPublicationGate"));
+  assert.ok(worker.includes("providerBaselineEvidence:pricingEvidence"));
   assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
+  assert.ok(worker.includes("if(!publicationGate.allowed){"));
+  assert.ok(worker.includes('reason:"BASELINE_MISSING"'));
+  assert.ok(worker.includes("logMarketBaselineDecision"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($1::int * interval '1 hour')"));
   const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
@@ -255,9 +327,20 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_ODDS_EXPIRY_SECONDS",900,30,900'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100'));
   assert.ok(worker.includes('SPORTSBOOK_INTERNAL_MODEL_LOOKAHEAD_HOURS",12,1,72'));
+  assert.ok(worker.includes('SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS",900,60,86400'));
+  assert.ok(worker.includes("e.snapshot_at IS NOT NULL"));
+  assert.ok(worker.includes("e.snapshot_at > now()-($2::int * interval '1 second')"));
+  assert.ok(worker.includes("e.provider_generated_at IS NOT NULL"));
+  assert.ok(worker.includes("e.provider_generated_at > now()-($2::int * interval '1 second')"));
+  assert.ok(worker.includes("activate_observed_regular_v1_ft_mappings"));
+  assert.ok(worker.includes("verifiedMappingKeys.has(mappingKey)"));
+  assert.ok(worker.includes("mappingMissing"));
   assert.ok(worker.includes("fixtureBatchTruncated"));
-  assert.ok(worker.includes("status='SUSPENDED'"));
-  assert.ok(worker.includes("status='CLOSED'"));
+  assert.ok(worker.includes("shouldPublishInternalSoccerMarket"));
+  assert.ok(worker.includes("suspendStaleModelMarkets"));
+  const cleanup = await read("../src/sportsbook-next/market-cleanup.js");
+  assert.match(cleanup,/status='SUSPENDED'/);
+  assert.match(cleanup,/status='CLOSED'/);
   const model = await import("../src/sportsbook-next/internal-soccer-model.js");
   const markets = model.selectMainSoccerMarkets(model.calculateSoccerFairMarkets({}).markets);
   assert.equal(markets.length, 6);
@@ -267,4 +350,63 @@ test("internal pricing publishes six Poisson-selected FT/HT main market combinat
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_TOTALS_2WAY"));
     assert.ok(markets.some(m => m.periodCode === period && m.marketCode === "SOCCER_ASIAN_HANDICAP_2WAY"));
   }
+  assert.equal(markets.filter(m => model.shouldPublishInternalSoccerMarket({
+    periodCode:m.periodCode,marketCode:m.marketCode,homeMatches:0,awayMatches:0
+  })).length,0);
+  assert.equal(model.shouldPublishInternalSoccerMarket({
+    periodCode:"HT",marketCode:"SOCCER_1X2_3WAY",homeMatches:20,awayMatches:20
+  }),false);
+  assert.equal(model.shouldPublishInternalSoccerMarket({
+    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",homeMatches:3,awayMatches:3
+  }),true);
+  assert.equal(model.shouldPublishInternalSoccerMarket({
+    periodCode:"FT",marketCode:"SOCCER_1X2_3WAY",homeMatches:2,awayMatches:10
+  }),false);
+});
+
+test("OWNER sportsbook monitoring exposes ticket and exact liability summaries", async () => {
+  const app = await read("../src/app.js");
+  const admin = await read("../../admin/public/sportsbook-markets.html");
+  assert.match(app, /sportsbook.*v2.*monitoring/);
+  assert.match(app, /ownerSession\(req,'bets:read'\)/);
+  assert.match(app, /sportsbook_internal_exposure/);
+  assert.match(app, /sportsbook_v2_tickets/);
+  assert.match(admin, /monitorSummary/);
+  assert.match(admin, /ticketRows/);
+  assert.match(admin, /BigInt\(value\|\|0\)/);
+});
+
+test("internal model does not publish from partially replayed or invalid verified-result batches", async () => {
+  const worker = await read("../src/sportsbook-next/internal-model-worker.js");
+  assert.match(worker, /ORDER BY e\.scheduled_at ASC,e\.provider_event_id ASC/);
+  assert.match(worker, /if\(resultSync\.candidates>=resultsBatchLimit\|\|resultSync\.skipped>0\)/);
+  assert.match(worker, /verified result backlog or invalid model input/);
+  assert.match(worker, /if\(!Number\.isSafeInteger\(homeScore\)\|\|!Number\.isSafeInteger\(awayScore\)\|\|homeScore<0\|\|awayScore<0\)\{skipped\+\+;return false;\}/);
+});
+
+
+test("market publication flag is enforced at model service, public API, and WebSocket snapshot boundaries", async () => {
+  const service = await read("../src/sportsbook-next/internal-market-service.js");
+  const app = await read("../src/app.js");
+  const websocket = await read("../src/sportsbook-next/ws-gateway.js");
+  const modelWorker = await read("../src/sportsbook-next/internal-model-worker.js");
+
+  assert.match(service, /SPORTSBOOK_MARKET_PUBLICATION_ENABLED/);
+  assert.match(service, /evaluateMarketPublicationGate/);
+  assert.match(service, /publicOnly = false/);
+  const publicSnapshotQuery=service.slice(
+    service.indexOf("export async function readInternalSportsbookSnapshot"),
+    service.indexOf("export async function listInternalSportsbookFixtures")
+  );
+  assert.match(publicSnapshotQuery,/PUBLIC_SPORTSBOOK_COMPETITION_ID/);
+  assert.match(publicSnapshotQuery,/AND e\.competition_id=\$2/);
+  assert.match(service, /if\(row\.market_odds_origin!=="MODEL"\)return true;/);
+  assert.match(service, /providerBaselineEvidence:row\.pricing_evidence/);
+  assert.match(service, /expectedMarket:\{/);
+  assert.match(service, /evaluateMarketPublicationGate\(\{/);
+  assert.match(service, /\}\)\.allowed;/);
+  assert.match(service, /reasons\.push\("MARKET_PUBLICATION_DISABLED"\)/);
+  assert.match(app, /readInternalSportsbookSnapshot\(\{publicOnly:true\}\)/);
+  assert.match(websocket, /readInternalSportsbookSnapshot\(\{publicOnly:true\}\)/);
+  assert.match(modelWorker, /SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true"/);
 });

@@ -19,6 +19,7 @@ const lottery=await read("../migrations/004_lottery_enterprise.sql");
 const backoffice=await read("../migrations/005_enterprise_backoffice.sql");
 const operations=await read("../migrations/006_enterprise_operations.sql");
 const money=await read("../migrations/007_money_integrity.sql");
+const ledgerAppendOnly=await read("../migrations/074_ledger_append_only_truncate_guard.sql");
 const betting=await read("../src/sportsbook-next/betting-service.js");
 const internal=await read("../src/sportsbook-next/internal-market-service.js");
 const model=await read("../src/sportsbook-next/internal-model-worker.js");
@@ -70,6 +71,17 @@ test("lottery, backoffice, operations and money-integrity schemas remain present
   for(const token of ["member_compliance_profiles","responsible_play_profiles","security_events","risk_alerts","support_cases","reconciliation_runs"])assert.ok(operations.includes(token),token);
   for(const token of ["money_transaction_events","ledger_transactions_no_update","ledger_entries_no_update","WALLET_REVERSAL"])assert.ok(money.includes(token),token);
 });
+test("ledger append-only controls also reject TRUNCATE and revoke destructive grants",()=>{
+  for(const token of [
+    "ledger_entries_no_truncate",
+    "ledger_transactions_no_truncate",
+    "BEFORE TRUNCATE",
+    "prevent_ledger_mutation",
+    "REVOKE UPDATE, DELETE, TRUNCATE",
+    "service_role"
+  ])assert.ok(ledgerAppendOnly.includes(token),token);
+});
+
 test("active betting helpers do not call provider APIs or require provider odds readiness",()=>{
   assert.ok(betting.includes("assertNoPendingSportsbookEventReview"));
   assert.ok(betting.includes("listMemberSportsbookTickets"));

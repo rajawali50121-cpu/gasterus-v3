@@ -28,11 +28,14 @@ import { requestMemberPasswordReset, resetMemberPasswordByToken } from './passwo
 import { casinoProviders, casinoGames, casinoPassthrough, casinoRapidApiStatus, diagnoseCasinoUpstream, launchCasinoGame } from './casino-rapidapi.js';
 import { processBetnexCallback, recordBetnexCallbackLog } from './casino-wallet.js';
 import { listMemberSportsbookTickets } from './sportsbook-next/betting-service.js';
+import { issueSportsbookWsTicket } from './sportsbook-next/ws-ticket.js';
+import { readInternalSportsbookLiveSnapshot } from './sportsbook-next/live-snapshot-service.js';
 import {
   readInternalSportsbookSnapshot, getInternalSportsbookReadiness, listInternalSportsbookFixtures,
   combineInternalSportsbookReadiness, createInternalSportsbookMarket,
   createInternalSportsbookTicket, clearInternalBetstop
 } from './sportsbook-next/internal-market-service.js';
+import { applyFixtureScopedBettable } from './sportsbook-next/market-coverage.js';
 import { listSportsbookResultCorrectionReviews, acknowledgeSportsbookResultCorrection, reverseSportsbookSettlement, ownerVoidRefundPostponedSportsbookTicket } from './sportsbook-next/settlement-service.js';
 import { isSupabaseMemberHistoryReadsEnabled, listSupabaseMemberHistory, startSupabaseMemberHistorySyncWorker } from './supabase-member-history.js';
 
@@ -79,7 +82,7 @@ async function getCachedSportsbookReadinessWithSnapshot(){
 }
 async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } = {}) {
   const [snapshotResult, baseReadiness] = await Promise.all([
-    readInternalSportsbookSnapshot()
+    readInternalSportsbookSnapshot({publicOnly:true})
       .then(snapshot => ({ snapshot }))
       .catch(error => ({ error })),
     getInternalSportsbookReadiness({ redis })
@@ -89,19 +92,7 @@ async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } =
   const readiness = combineInternalSportsbookReadiness(baseReadiness, snapshot);
   const safeSnapshot = snapshot ? {
     ...snapshot,
-    events: snapshot.events.map(event => ({
-      ...event,
-      markets: event.markets.map(market => ({
-        ...market,
-        books: market.books.map(book => ({
-          ...book,
-          outcomes: book.outcomes.map(outcome => ({
-            ...outcome,
-            bettable: outcome.bettable === true && readiness.enabled === true
-          }))
-        }))
-      }))
-    }))
+    events: applyFixtureScopedBettable(snapshot.events,{globalReady:readiness.enabled})
   } : null;
   return { snapshot:safeSnapshot, snapshotError:snapshotResult.error || null, readiness };
 }
@@ -115,6 +106,14 @@ add('GET',new RegExp('^/api/health/toto-markets/detail$'),totoMarketsDetail);
 add('GET',new RegExp('^/api/health/simple$'),simpleHealth);
 add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await redis.get(config.workerHeartbeatKey);healthy=isWorkerHeartbeatFresh(raw,{staleAfterSeconds:Math.max(config.workerHeartbeatMaxAgeSeconds*2,120)});}catch{healthy=false;}ok(res,{status:healthy?'ok':'degraded'},healthy?200:503);});
 
+add('POST',/^\/api\/sportsbook\/ws-ticket$/,async({req,res})=>{
+  await body(req);
+  const member=await session(req,'MEMBER');
+  requireCsrf(req,member);
+  await rateLimit(req,'sportsbook-ws-ticket',10,60);
+  ok(res,await issueSportsbookWsTicket(member),201);
+});
+
 add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-feed',60,60);
   const {snapshot,readiness}=await getCachedSportsbookReadinessWithSnapshot();
@@ -122,47 +121,7 @@ add('GET',/^\/api\/public\/sportsbook\/v2\/events$/,async({req,res})=>{
 });
 add('GET',/^\/api\/public\/sportsbook\/v2\/live$/,async({req,res})=>{
   await rateLimit(req,'sportsbook-v2-public-live',60,60);
-  const {rows}=await query(
-    "SELECT e.provider_event_id AS id,e.competition_name AS competition,"+
-    "e.home_name AS home,e.away_name AS away,e.scheduled_at AS scheduled,"+
-    "e.event_status AS status,e.provider_payload->'liveStatus'->>'homeScore' AS home_score,"+
-    "e.provider_payload->'liveStatus'->>'awayScore' AS away_score,"+
-    "e.provider_payload->'liveStatus'->>'clock' AS clock,"+
-    "e.provider_payload->'liveStatus'->>'generatedAt' AS source_updated_at,"+
-    "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
-    "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
-    "COALESCE((SELECT json_agg(json_build_object('eventType',t.event_type,'period',t.period,"+
-    "'occurredAt',t.occurred_at,'description',t.description) ORDER BY t.occurred_at DESC) "+
-    "FROM (SELECT event_type,payload->>'period' AS period,occurred_at,description "+
-    "FROM sportsbook_soccer_v4_timeline_events "+
-    "WHERE provider_event_id=e.provider_event_id "+
-    "ORDER BY occurred_at DESC NULLS LAST LIMIT 8) t),'[]'::json) AS timeline "+
-    "FROM sportsbook_v2_events e "+
-    "WHERE e.sport_id='sr:sport:1' "+
-    "AND lower(e.event_status) IN ('started','live','inprogress','in_progress','1st_period','2nd_period','halftime','paused') "+
-    "AND e.scheduled_at>=now()-interval '6 hours' AND e.scheduled_at<=now()+interval '1 hour' "+
-    "AND e.provider_payload ? 'liveStatus' "+
-    "ORDER BY e.scheduled_at DESC LIMIT 100"
-  );
-  const now=Date.now();
-  const events=rows.map(row=>{
-    const sourceTimestamp=Date.parse(String(row.source_updated_at||""));
-    const sourceUpdatedAt=Number.isFinite(sourceTimestamp)?new Date(sourceTimestamp).toISOString():null;
-    const sourceAgeSeconds=Number.isFinite(sourceTimestamp)?Math.max(0,Math.floor((now-sourceTimestamp)/1000)):null;
-    const homeScore=row.home_score==null||row.home_score===""?NaN:Number(row.home_score);
-    const awayScore=row.away_score==null||row.away_score===""?NaN:Number(row.away_score);
-    return {
-      id:row.id,competition:row.competition,home:row.home,away:row.away,
-      scheduled:row.scheduled,status:String(row.status||"started").toLowerCase(),
-      liveScore:Number.isFinite(homeScore)&&Number.isFinite(awayScore)?{home:homeScore,away:awayScore}:null,
-      clock:row.clock||null,sourceUpdatedAt,sourceAgeSeconds,
-      stale:sourceAgeSeconds===null||sourceAgeSeconds>10_800,
-      betstopActive:row.betstop_active===true,
-      timeline:Array.isArray(row.timeline)?row.timeline:[]
-    };
-  });
-  ok(res,{fetchedAt:new Date(now).toISOString(),events,bettable:false,
-    freshnessPolicy:"STALE_AFTER_180_MINUTES"});
+  ok(res,await readInternalSportsbookLiveSnapshot());
 });
 add('GET',/^\/api\/member\/sportsbook\/v2\/events$/,async({req,res})=>{
   await memberSession(req);
@@ -198,6 +157,46 @@ add('GET',/^\/api\/owner\/sportsbook\/v2\/fixtures$/,async({req,res,url})=>{
 add('GET',/^\/api\/owner\/sportsbook\/v2\/events$/,async({req,res})=>{
   await ownerSession(req);
   ok(res,await readInternalSportsbookSnapshot());
+});
+add('GET',/^\/api\/owner\/sportsbook\/v2\/monitoring$/,async({req,res,url})=>{
+  await ownerSession(req,'bets:read');
+  const limit=asInt(url.searchParams.get('limit'),50,1,100);
+  const [summary,marketLiability,tickets]=await Promise.all([
+    query(`SELECT COUNT(*)::int AS total_tickets,
+      COUNT(*) FILTER(WHERE status='OPEN')::int AS open_tickets,
+      COALESCE(SUM(stake) FILTER(WHERE status='OPEN'),0)::text AS open_stake,
+      COALESCE(SUM(GREATEST(potential_payout-stake,0)) FILTER(WHERE status='OPEN'),0)::text AS open_potential_profit
+      FROM sportsbook_v2_tickets`),
+    query(`SELECT COUNT(*) FILTER(WHERE status='ACTIVE')::int AS active_markets,
+      COALESCE(SUM(max_liability),0)::text AS total_market_liability,
+      COALESCE(MAX(max_liability),0)::text AS peak_market_liability
+      FROM (
+        SELECT m.id,m.status,COALESCE(MAX(x.gross_liability),0)::numeric AS max_liability
+        FROM sportsbook_internal_markets m
+        LEFT JOIN sportsbook_internal_exposure x ON x.market_id=m.id
+        GROUP BY m.id,m.status
+      ) exposure_summary
+      WHERE status='ACTIVE' OR max_liability>0`),
+    query(`SELECT t.id,t.invoice,u.username,t.stake::text AS stake,
+      t.total_odds::text AS total_odds,t.potential_payout::text AS potential_payout,
+      t.status,t.accepted_at,t.settled_at,
+      COALESCE(jsonb_agg(jsonb_build_object(
+        'event',concat_ws(' vs ',e.home_name,e.away_name),
+        'market',m.market_code,'periodCode',m.period_code,
+        'lineValue',m.line_value::text,'selection',s.selection_code,
+        'acceptedOdds',l.accepted_odds::text
+      ) ORDER BY l.leg_no) FILTER(WHERE l.id IS NOT NULL),'[]'::jsonb) AS legs
+      FROM sportsbook_v2_tickets t
+      JOIN users u ON u.id=t.member_id
+      LEFT JOIN sportsbook_v2_ticket_legs l ON l.ticket_id=t.id
+      LEFT JOIN sportsbook_v2_events e ON e.provider_event_id=l.provider_event_id
+      LEFT JOIN sportsbook_internal_markets m ON m.id=l.internal_market_id
+      LEFT JOIN sportsbook_internal_selections s ON s.id=l.internal_selection_id
+      GROUP BY t.id,u.username
+      ORDER BY t.accepted_at DESC
+      LIMIT $1`,[limit])
+  ]);
+  ok(res,{summary:summary.rows[0]||{},marketLiability:marketLiability.rows[0]||{},tickets:tickets.rows});
 });
 add('POST',/^\/api\/owner\/sportsbook\/v2\/internal-markets$/,async({req,res})=>{
   const owner=await ownerSession(req,'markets:write');

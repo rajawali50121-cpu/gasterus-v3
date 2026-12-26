@@ -3,16 +3,135 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger as defaultLogger } from "../logger.js";
 import { probeDatabaseRuntime, closeDatabase } from "../db.js";
+import { emitSportsbookRuntimeDiagnostic } from "./runtime-diagnostics.js";
 
 const DEFAULT_GRACE_MS = 12_000;
-const defaultSpecs = [
-  { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: String(process.env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" },
-  { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
-  { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: String(process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" },
-  { name: "sportsbook-settlement", path: "backend/src/sportsbook-next/settlement-worker.js", enabled: String(process.env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() === "true" },
-  { name: "sportsbook-internal-model", path: "backend/src/sportsbook-next/internal-model-worker.js",
-    enabled: String(process.env.SPORTSBOOK_INTERNAL_MODEL_ENABLED || process.env.SPORTRADAR_SOCCER_ENABLED || "").toLowerCase() === "true" }
-];
+
+const isExplicitlyEnabled = (env, name) => env?.[name] === "true";
+
+export function createDefaultWorkerSpecs(env = process.env) {
+  return [
+    { name: "odds-comparison-regular-v1", path: "backend/src/sportsbook-next/regular-v1-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_REGULAR_ENABLED") && !isExplicitlyEnabled(env, "SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED") },
+    { name: "soccer-v4-results", path: "backend/src/sportsbook-next/soccer-v4-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_SOCCER_ENABLED") },
+    { name: "soccer-v4-fixtures-timeline", path: "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", enabled: isExplicitlyEnabled(env, "SPORTRADAR_SOCCER_ENABLED") },
+    { name: "sportsbook-settlement", path: "backend/src/sportsbook-next/settlement-worker.js", enabled: isExplicitlyEnabled(env, "SPORTSBOOK_SETTLEMENT_ENABLED") },
+    { name: "sportsbook-internal-model", path: "backend/src/sportsbook-next/internal-model-worker.js",
+      enabled: isExplicitlyEnabled(env, "SPORTSBOOK_INTERNAL_MODEL_ENABLED") }
+  ];
+}
+
+const defaultSpecs = createDefaultWorkerSpecs();
+
+export async function runHistoricalImportChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_HISTORICAL_IMPORT_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const child = spawnProcess(process.execPath, ["backend/src/sportsbook-next/historical-importer.js"], {
+    stdio: "inherit", env
+  });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, complete: true };
+  if (result.code === 2) {
+    const error = new Error("SOCCER_V4_HISTORICAL_IMPORT_INCOMPLETE");
+    error.code = error.message;
+    log.error("Soccer v4 historical import incomplete; worker startup held fail-closed");
+    throw error;
+  }
+  throw new Error("SOCCER_V4_HISTORICAL_IMPORT_CHILD_FAILED");
+}
+
+export async function runInternalEloReplayChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_INTERNAL_ELO_REPLAY_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const apply = String(env.SPORTSBOOK_INTERNAL_ELO_REPLAY_APPLY || "").toLowerCase() === "true";
+  const args = ["backend/src/sportsbook-next/replay-internal-elo.js"];
+  if (apply) args.push("--apply");
+  const child = spawnProcess(process.execPath, args, { stdio: "inherit", env });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, apply };
+  log.error("Chronological internal Elo replay child failed; worker startup held fail-closed", {
+    code: "INTERNAL_ELO_REPLAY_CHILD_FAILED"
+  });
+  throw new Error("INTERNAL_ELO_REPLAY_CHILD_FAILED");
+}
+
+export async function runRegularV1OneShotChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const child = spawnProcess(process.execPath, [
+    "backend/src/sportsbook-next/regular-v1-worker.js", "--one-shot"
+  ], { stdio: "inherit", env });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, complete: true, oneShot: true };
+  log.error("Regular v1 one-shot refresh failed; worker startup held fail-closed", {
+    code: "REGULAR_V1_ONE_SHOT_CHILD_FAILED"
+  });
+  throw new Error("REGULAR_V1_ONE_SHOT_CHILD_FAILED");
+}
+
+export async function runSoccerFixtureOneShotChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTRADAR_SOCCER_FIXTURE_ONESHOT_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const date = String(env.SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE || "").trim();
+  const runId = String(env.SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/.test(runId)) {
+    throw new Error("SOCCER_V4_FIXTURE_ONE_SHOT_CONFIG_INVALID");
+  }
+  const childEnv = { ...env, SPORTRADAR_SOCCER_ENABLED: "true" };
+  const child = spawnProcess(process.execPath, [
+    "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", "--one-shot"
+  ], { stdio: "inherit", env: childEnv });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, complete: true, oneShot: true, date, runId };
+  log.error("Soccer v4 one-shot Daily Schedules refresh failed; worker startup held fail-closed", {
+    code: "SOCCER_V4_FIXTURE_ONE_SHOT_FAILED", date, runId
+  });
+  throw new Error("SOCCER_V4_FIXTURE_ONE_SHOT_FAILED");
+}
+
+export async function runInternalModelBacktestChild({
+  spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
+} = {}) {
+  if (String(env.SPORTSBOOK_INTERNAL_MODEL_BACKTEST_ENABLED || "").toLowerCase() !== "true") {
+    return { skipped: true };
+  }
+  const child = spawnProcess(process.execPath, [
+    "backend/src/sportsbook-next/backtest-internal-soccer-model.js"
+  ], { stdio: "inherit", env });
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  if (result.code === 0) return { ran: true, readOnly: true };
+  log.error("Internal Soccer model backtest failed; worker startup held fail-closed", {
+    code: "INTERNAL_MODEL_BACKTEST_CHILD_FAILED"
+  });
+  throw new Error("INTERNAL_MODEL_BACKTEST_CHILD_FAILED");
+}
 
 export function createWorkerSupervisor({
   spawnProcess = nodeSpawn,
@@ -159,7 +278,30 @@ if (isMainModule) {
         code: error?.code || "WORKER_DATABASE_PROBE_FAILED"
       });
     } finally {
+      try {
+        await emitSportsbookRuntimeDiagnostic({ runtimeRole: "worker" });
+      } catch {
+        defaultLogger.warn("Sportsbook worker runtime diagnostic unavailable");
+      }
       await closeDatabase().catch(() => {});
+    }
+    try {
+      const importResult = await runHistoricalImportChild();
+      if (importResult.ran) defaultLogger.info("One-shot Soccer v4 historical import child completed", importResult);
+      const replayResult = await runInternalEloReplayChild();
+      if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
+      const backtestResult = await runInternalModelBacktestChild();
+      if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
+      const regularOneShotResult = await runRegularV1OneShotChild();
+      if (regularOneShotResult.ran) defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
+      const soccerFixtureOneShotResult = await runSoccerFixtureOneShotChild();
+      if (soccerFixtureOneShotResult.ran) defaultLogger.info("Soccer v4 one-shot Daily Schedules refresh child completed", soccerFixtureOneShotResult);
+    } catch (error) {
+      defaultLogger.error("One-shot sportsbook data preparation failed; worker startup held fail-closed", {
+        code: error?.code || "SPORTSBOOK_DATA_PREPARATION_FAILED"
+      });
+      process.exitCode = 1;
+      return;
     }
     supervisor.start();
   };

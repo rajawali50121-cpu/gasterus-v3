@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString } from "../src/postgres-ssl.js";
+import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString, getSupabasePgSslOptions } from "../src/postgres-ssl.js";
 
 test("Supabase direct and session-pooler connection hosts require TLS by default", () => {
   assert.equal(shouldUsePostgresSsl("postgresql://db.project-ref.supabase.co:5432/postgres", undefined), true);
@@ -50,15 +50,27 @@ test("Supabase database target rejects transaction pooler port and non-Supabase 
   );
 });
 
-test("Supabase session-pooler URL uses node-postgres libpq-compatible encrypted TLS", () => {
+test("Supabase session-pooler URL strips URL TLS overrides for explicit trusted-CA verification", () => {
   const normalized = new URL(normalizeSupabasePgConnectionString(
-    "postgresql://postgres.project-ref@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=%2Ftmp%2Fprod-ca-2021.crt",
+    "postgresql://postgres.project-ref@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=%2Ftmp%2Fprod-ca-2021.crt&uselibpqcompat=true",
     "supabase"
   ));
   assert.equal(normalized.port, "5432");
-  assert.equal(normalized.searchParams.get("sslmode"), "require");
-  assert.equal(normalized.searchParams.get("uselibpqcompat"), "true");
-  assert.equal(normalized.searchParams.has("sslrootcert"), false);
+  for(const key of ["sslmode","uselibpqcompat","sslrootcert","sslcert","sslkey"]){
+    assert.equal(normalized.searchParams.has(key),false);
+  }
+});
+
+test("Supabase TLS requires a base64 PEM CA and enables certificate verification",()=>{
+  assert.throws(()=>getSupabasePgSslOptions({}),/DATABASE_SSL_CA_CERT_BASE64_REQUIRED/);
+  assert.throws(()=>getSupabasePgSslOptions({DATABASE_SSL_CA_CERT_BASE64:"not base64!"}),/DATABASE_SSL_CA_CERT_BASE64_INVALID/);
+  assert.throws(()=>getSupabasePgSslOptions({
+    DATABASE_SSL_CA_CERT_BASE64:Buffer.from("not a certificate").toString("base64")
+  }),/DATABASE_SSL_CA_CERT_PEM_INVALID/);
+  const ca=["-----BEGIN CERTIFICATE-----","QUJDREVGRw==","-----END CERTIFICATE-----"].join(String.fromCharCode(10));
+  const ssl=getSupabasePgSslOptions({DATABASE_SSL_CA_CERT_BASE64:Buffer.from(ca).toString("base64")});
+  assert.equal(ssl.ca,ca);
+  assert.equal(ssl.rejectUnauthorized,true);
 });
 
 test("Supabase URL normalization rejects transaction-mode pooler", () => {

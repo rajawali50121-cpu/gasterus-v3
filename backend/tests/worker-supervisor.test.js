@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createWorkerSupervisor } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild, runSoccerFixtureOneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -61,6 +61,129 @@ function makeHarness({ children, graceMs = 20, specs } = {}) {
   });
   return { supervisor, logs, timers, clearedTimers, intervals, clearedIntervals };
 }
+
+test("historical import remains disabled unless explicitly enabled", async () => {
+  let spawned = false;
+  const result = await runHistoricalImportChild({
+    env: {},
+    spawnProcess() { spawned = true; throw new Error("must not spawn"); }
+  });
+  assert.deepEqual(result, { skipped: true });
+  assert.equal(spawned, false);
+});
+
+test("historical import reports complete only after a successful child exit", async () => {
+  const child = new EventEmitter();
+  const promise = runHistoricalImportChild({
+    env: { SPORTSBOOK_HISTORICAL_IMPORT_ENABLED: "true" },
+    spawnProcess(_command, args, options) {
+      assert.deepEqual(args, ["backend/src/sportsbook-next/historical-importer.js"]);
+      assert.equal(options.stdio, "inherit");
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    }
+  });
+  assert.deepEqual(await promise, { ran: true, complete: true });
+});
+
+test("incomplete historical import blocks worker startup", async () => {
+  const child = new EventEmitter();
+  const promise = runHistoricalImportChild({
+    env: { SPORTSBOOK_HISTORICAL_IMPORT_ENABLED: "true" },
+    spawnProcess() {
+      queueMicrotask(() => child.emit("exit", 2, null));
+      return child;
+    },
+    log: { error() {} }
+  });
+  await assert.rejects(promise, error =>
+    error.code === "SOCCER_V4_HISTORICAL_IMPORT_INCOMPLETE"
+  );
+});
+
+test("Regular v1 one-shot child remains disabled unless explicitly enabled", async () => {
+  let spawned = false;
+  const result = await runRegularV1OneShotChild({
+    env: {},
+    spawnProcess() { spawned = true; throw new Error("must not spawn"); }
+  });
+  assert.deepEqual(result, { skipped:true });
+  assert.equal(spawned,false);
+});
+
+test("Regular v1 one-shot child runs exactly once and blocks startup on failure", async () => {
+  const child = new EventEmitter();
+  const calls = [];
+  const promise = runRegularV1OneShotChild({
+    env: { SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true" },
+    spawnProcess(_command,args,options) {
+      calls.push({args,stdio:options.stdio});
+      queueMicrotask(()=>child.emit("exit",0,null));
+      return child;
+    }
+  });
+  assert.deepEqual(await promise,{ran:true,complete:true,oneShot:true});
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].args,[
+    "backend/src/sportsbook-next/regular-v1-worker.js","--one-shot"
+  ]);
+  assert.equal(calls[0].stdio,"inherit");
+});
+
+test("Regular v1 one-shot flag never enables the recurring Regular v1 worker", () => {
+  const specs = createDefaultWorkerSpecs({
+    SPORTRADAR_REGULAR_ENABLED:"true",
+    SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true"
+  });
+  assert.equal(specs.find(item=>item.name==="odds-comparison-regular-v1").enabled,false);
+});
+
+test("Soccer fixture one-shot remains disabled unless explicitly enabled", async () => {
+  let spawned = false;
+  const result = await runSoccerFixtureOneShotChild({
+    env: {},
+    spawnProcess() { spawned = true; throw new Error("must not spawn"); }
+  });
+  assert.deepEqual(result, { skipped: true });
+  assert.equal(spawned, false);
+});
+
+test("Soccer fixture one-shot requires a date and unique run ID", async () => {
+  await assert.rejects(
+    runSoccerFixtureOneShotChild({
+      env: { SPORTRADAR_SOCCER_FIXTURE_ONESHOT_ENABLED: "true" },
+      spawnProcess() { throw new Error("must not spawn"); }
+    }),
+    /SOCCER_V4_FIXTURE_ONE_SHOT_CONFIG_INVALID/
+  );
+});
+
+test("Soccer fixture one-shot runs only the dedicated schedule worker with Soccer enabled in the child", async () => {
+  const child = new EventEmitter();
+  let captured;
+  const promise = runSoccerFixtureOneShotChild({
+    env: {
+      SPORTRADAR_SOCCER_FIXTURE_ONESHOT_ENABLED: "true",
+      SPORTRADAR_SOCCER_ENABLED: "false",
+      SPORTRADAR_SOCCER_FIXTURE_FORCE_DATE: "2026-12-26",
+      SPORTRADAR_SOCCER_FIXTURE_FORCE_RUN_ID: "approved-refresh-20261226"
+    },
+    spawnProcess(_command, args, options) {
+      captured = { args, stdio: options.stdio, enabled: options.env.SPORTRADAR_SOCCER_ENABLED };
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    }
+  });
+  assert.deepEqual(await promise, {
+    ran: true, complete: true, oneShot: true,
+    date: "2026-12-26", runId: "approved-refresh-20261226"
+  });
+  assert.deepEqual(captured.args, [
+    "backend/src/sportsbook-next/soccer-v4-fixture-worker.js", "--one-shot"
+  ]);
+  assert.equal(captured.stdio, "inherit");
+  assert.equal(captured.enabled, "true");
+});
 
 test("gracefully drains every child and records close after stdio shutdown", async () => {
   const harness = makeHarness({ children: [new FakeChild(), new FakeChild()] });
@@ -148,4 +271,47 @@ test("SIGINT uses the same graceful drain contract as SIGTERM", async () => {
   const result = await harness.supervisor.shutdown("SIGINT");
   assert.equal(result.graceful, true);
   assert.deepEqual(child.signals, ["SIGINT"]);
+});
+
+
+test("Soccer v4 ingestion flag does not enable the internal model worker", () => {
+  const specs = createDefaultWorkerSpecs({ SPORTRADAR_SOCCER_ENABLED: "true" });
+  const ingestionWorkers = specs.filter(item =>
+    ["soccer-v4-results", "soccer-v4-fixtures-timeline"].includes(item.name)
+  );
+  const modelWorker = specs.find(item => item.name === "sportsbook-internal-model");
+  assert.deepEqual(ingestionWorkers.map(item => item.enabled), [true, true]);
+  assert.equal(modelWorker.enabled, false);
+});
+
+test("internal model worker requires its own exact true flag", () => {
+  for (const value of [undefined, "", "false", "TRUE", "True", "1"]) {
+    const specs = createDefaultWorkerSpecs({
+      SPORTRADAR_SOCCER_ENABLED: "true",
+      SPORTSBOOK_INTERNAL_MODEL_ENABLED: value
+    });
+    assert.equal(
+      specs.find(item => item.name === "sportsbook-internal-model").enabled,
+      false,
+      `expected value ${String(value)} to remain disabled`
+    );
+  }
+  const enabled = createDefaultWorkerSpecs({
+    SPORTSBOOK_INTERNAL_MODEL_ENABLED: "true"
+  });
+  assert.equal(
+    enabled.find(item => item.name === "sportsbook-internal-model").enabled,
+    true
+  );
+});
+
+test("all supervisor worker flags default closed and require exact true", () => {
+  const specs = createDefaultWorkerSpecs({});
+  assert.ok(specs.every(item => item.enabled === false));
+  const mixedCase = createDefaultWorkerSpecs({
+    SPORTRADAR_REGULAR_ENABLED: "TRUE",
+    SPORTRADAR_SOCCER_ENABLED: "True",
+    SPORTSBOOK_SETTLEMENT_ENABLED: "1"
+  });
+  assert.ok(mixedCase.every(item => item.enabled === false));
 });

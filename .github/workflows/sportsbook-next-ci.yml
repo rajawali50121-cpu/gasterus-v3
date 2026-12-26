@@ -1,6 +1,9 @@
 name: Sportradar sportsbook tests
 
 on:
+  push:
+    branches:
+      - "fix/ledger-exact-integer-arithmetic"
   pull_request:
     paths:
       - "backend/src/sportsbook-next/**"
@@ -13,6 +16,9 @@ on:
       - "backend/src/ledger.js"
       - "backend/tests/sportsbook-next-*.test.js"
       - "backend/tests/sportsbook-*-service.test.js"
+      - "backend/tests/sportsbook-internal-model-replay.test.js"
+      - "backend/tests/sportsbook-internal-model.test.js"
+      - "backend/tests/sportsbook-feed-simulation.test.js"
       - "backend/tests/schema.test.js"
       - ".github/workflows/sportsbook-next-ci.yml"
 
@@ -28,4 +34,4 @@ jobs:
         run: npm ci --prefix backend
       - name: Run all Sportradar sportsbook and schema tests
         working-directory: backend
-        run: node --test --test-reporter=spec tests/sportsbook-next-*.test.js tests/sportsbook-*-service.test.js tests/soccer-v4-worker.test.js tests/schema.test.js && node --check src/sportsbook-next/worker-supervisor.js && node --check src/sportsbook-next/results-repository.js && node --check src/sportsbook-next/results.js && node --check src/sportsbook-next/settlement-rules.js && node --check src/sportsbook-next/betting-service.js && node --check src/sportsbook-next/settlement-service.js && node --check src/sportsbook-next/settlement-worker.js && node --check src/sportsbook-next/soccer-v4-worker.js && node --check src/sportsbook-next/soccer-v4-client.js && node --check src/sportsbook-next/soccer-v4-config.js && node --check src/sportsbook-next/soccer-v4-quota.js && node --check src/sportsbook-next/regular-v1-config.js && node --check src/sportsbook-next/regular-v1-quota.js && node --check src/sportsbook-next/regular-v1-normalize.js && node --check src/sportsbook-next/regular-v1-repository.js && node --check src/sportsbook-next/regular-v1-worker.js && node --check src/sportsbook-next/index.js && node --check src/ledger.js
+        run: node --test --test-reporter=spec tests/sportsbook-next-*.test.js tests/sportsbook-*-service.test.js tests/sportsbook-ht-market-guard.test.js tests/sportsbook-baseline-pricing.test.js tests/sportsbook-internal-odds-engine.test.js tests/sportsbook-internal-model-replay.test.js tests/sportsbook-internal-model.test.js tests/sportsbook-feed-simulation.test.js tests/soccer-v4-worker.test.js tests/schema.test.js && node --check src/sportsbook-next/worker-supervisor.js && node --check src/sportsbook-next/results-repository.js && node --check src/sportsbook-next/results.js && node --check src/sportsbook-next/settlement-rules.js && node --check src/sportsbook-next/betting-service.js && node --check src/sportsbook-next/settlement-service.js && node --check src/sportsbook-next/settlement-worker.js && node --check src/sportsbook-next/soccer-v4-worker.js && node --check src/sportsbook-next/soccer-v4-client.js && node --check src/sportsbook-next/soccer-v4-config.js && node --check src/sportsbook-next/soccer-v4-quota.js && node --check src/sportsbook-next/historical-import-plan.js && node --check src/sportsbook-next/historical-importer.js && node --check src/sportsbook-next/internal-model-replay.js && node --check src/sportsbook-next/replay-internal-elo.js && node --check src/sportsbook-next/regular-v1-config.js && node --check src/sportsbook-next/regular-v1-quota.js && node --check src/sportsbook-next/regular-v1-normalize.js && node --check src/sportsbook-next/regular-v1-repository.js && node --check src/sportsbook-next/regular-v1-worker.js && node --check src/sportsbook-next/index.js && node --check src/ledger.js

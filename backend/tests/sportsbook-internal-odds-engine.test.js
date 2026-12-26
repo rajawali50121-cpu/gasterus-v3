@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   decimalOddsToMicros, priceMarket, balanceMarketLiability,
-  createAutoBetstop, assertMarketAcceptingBets,
-  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure
+  createAutoBetstop, assertMarketAcceptingBets, assertFreshInternalFixture,
+  readSportsbookRiskGuardLimits, assertSportsbookRiskExposure, assertSportsbookEventLiability, evaluateOddsMovement
 } from "../src/sportsbook-next/internal-odds-engine.js";
+import { createInternalSportsbookMarket } from "../src/sportsbook-next/internal-market-service.js";
 
 const oneXTwo = [
   { key: "HOME", fairProbability: 0.5 },
@@ -77,6 +78,28 @@ test("incident betstop is idempotency-key ready and validates event and incident
   }), { code: "INTERNAL_BETSTOP_EVENT_INVALID" });
 });
 
+test("internal pricing and ticket acceptance require fresh provider and local fixture timestamps",()=>{
+  const now=Date.parse("2026-12-15T10:00:00.000Z");
+  const fresh={
+    snapshotAt:"2026-12-15T09:59:30.000Z",
+    providerGeneratedAt:"2026-12-15T09:59:00.000Z",
+    maxAgeSeconds:900,now
+  };
+  assert.equal(assertFreshInternalFixture(fresh),true);
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,providerGeneratedAt:"2026-12-15T09:44:59.000Z"
+  }),{code:"INTERNAL_FIXTURE_STALE"});
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,snapshotAt:null
+  }),{code:"INTERNAL_FIXTURE_STALE"});
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,providerGeneratedAt:"2026-12-15T10:01:01.000Z"
+  }),{code:"INTERNAL_FIXTURE_STALE"});
+  assert.throws(()=>assertFreshInternalFixture({
+    ...fresh,maxAgeSeconds:0
+  }),{code:"INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID"});
+});
+
 test("bet acceptance rejects suspended, live, betstopped and expired markets", () => {
   const base = {
     marketActive: true, eventStatus: "not_started", betstopActive: false,
@@ -111,14 +134,16 @@ test("extreme favourites retain valid decimal prices with a feasibility-capped m
 });
 
 
-test("three aggregate risk limits are mandatory and enforced with safe integer arithmetic", () => {
+test("four aggregate risk limits are mandatory and event liability is enforced atomically", () => {
   const limits = readSportsbookRiskGuardLimits({
     SPORTSBOOK_MAX_STAKE: "1000000",
     SPORTSBOOK_MAX_MEMBER_EXPOSURE: "5000000",
-    SPORTSBOOK_MAX_MARKET_LIABILITY: "10000000"
+    SPORTSBOOK_MAX_MARKET_LIABILITY: "10000000",
+    SPORTSBOOK_MAX_EVENT_LIABILITY: "15000000"
   });
   assert.equal(limits.configured,true);
   assert.equal(limits.maxStake,1_000_000);
+  assert.equal(limits.maxEventLiability,15_000_000);
   assert.equal(assertSportsbookRiskExposure({
     stake:100_000,maxStake:limits.maxStake,
     currentMemberExposure:0,newMemberExposure:200_000,
@@ -147,10 +172,93 @@ test("three aggregate risk limits are mandatory and enforced with safe integer a
     currentMarketLiability:0,newMarketLiability:10_000_001,
     maxMarketLiability:limits.maxMarketLiability
   }),{code:"SPORTSBOOK_MAX_MARKET_LIABILITY_EXCEEDED"});
+  assert.equal(assertSportsbookEventLiability({
+    currentEventLiability:8_000_000,newEventLiability:2_000_000,
+    maxEventLiability:10_000_000
+  }),true);
+  assert.throws(()=>assertSportsbookEventLiability({
+    currentEventLiability:9_000_000,newEventLiability:2_000_000,
+    maxEventLiability:10_000_000
+  }),{code:"SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED"});
+  assert.throws(()=>assertSportsbookEventLiability({
+    currentEventLiability:0,newEventLiability:1,maxEventLiability:0
+  }),{code:"SPORTSBOOK_EVENT_LIABILITY_CONFIG_INVALID"});
   assert.equal(readSportsbookRiskGuardLimits({}).configured,false);
   assert.equal(readSportsbookRiskGuardLimits({
     SPORTSBOOK_MAX_STAKE:"0",
     SPORTSBOOK_MAX_MEMBER_EXPOSURE:"not-a-number",
-    SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5"
+    SPORTSBOOK_MAX_MARKET_LIABILITY:"1.5",
+    SPORTSBOOK_MAX_EVENT_LIABILITY:"-1"
   }).configured,false);
+});
+
+
+test("odds movement guard accepts bounded changes and rejects sudden price jumps", () => {
+  const previousSelections = [
+    { key: "HOME", oddsDecimal: "2.0000" },
+    { key: "DRAW", oddsDecimal: "3.5000" },
+    { key: "AWAY", oddsDecimal: "4.0000" }
+  ];
+  const bounded = evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [
+      { key: "HOME", oddsDecimal: "2.2000" },
+      { key: "DRAW", oddsDecimal: "3.4000" },
+      { key: "AWAY", oddsDecimal: "4.1000" }
+    ],
+    maxMovementBps: 2000
+  });
+  assert.equal(bounded.allowed, true);
+  assert.equal(bounded.largestMovementBps, 1000);
+  const jump = evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [
+      { key: "HOME", oddsDecimal: "2.5000" },
+      { key: "DRAW", oddsDecimal: "3.5000" },
+      { key: "AWAY", oddsDecimal: "4.0000" }
+    ],
+    maxMovementBps: 2000
+  });
+  assert.equal(jump.allowed, false);
+  assert.equal(jump.largestMovementBps, 2500);
+  assert.throws(() => evaluateOddsMovement({
+    previousSelections,
+    nextSelections: [{ key: "HOME", oddsDecimal: "2.1" }],
+    maxMovementBps: 2000
+  }), { code: "INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH" });
+  assert.throws(() => evaluateOddsMovement({
+    previousSelections,
+    nextSelections: previousSelections,
+    maxMovementBps: 6000
+  }), { code: "INTERNAL_ODDS_MOVEMENT_INPUT_INVALID" });
+});
+
+
+test("uncalibrated HT Asian Handicap and totals are rejected before database access", async () => {
+  const selectionsByMarket = {
+    SOCCER_ASIAN_HANDICAP_2WAY: [
+      { selectionCode: "HOME_HANDICAP", fairProbability: 0.52 },
+      { selectionCode: "AWAY_HANDICAP", fairProbability: 0.48 }
+    ],
+    SOCCER_TOTALS_2WAY: [
+      { selectionCode: "OVER", fairProbability: 0.52 },
+      { selectionCode: "UNDER", fairProbability: 0.48 }
+    ]
+  };
+  for (const [marketCode, selections] of Object.entries(selectionsByMarket)) {
+    await assert.rejects(
+      createInternalSportsbookMarket({
+        actorType: "OWNER",
+        input: {
+          providerEventId: "sr:sport_event:12345",
+          marketCode,
+          periodCode: "HT",
+          lineValue: 0.5,
+          marginBps: 500,
+          selections
+        }
+      }),
+      error => error?.code === "INTERNAL_HT_MARKET_NOT_CALIBRATED"
+    );
+  }
 });

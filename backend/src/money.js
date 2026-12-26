@@ -23,7 +23,7 @@ export async function expireStaleWalletApprovals(limit=50){
     for(const row of rows){
       let balanceAfter=null;
       if(row.request_type==='WITHDRAW'&&row.funds_state==='RESERVED'){
-        const ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,memberDelta:Number(row.amount),type:'WALLET_WITHDRAW_RELEASED',referenceType:'WALLET_REQUEST',referenceId:row.payload.walletRequestId,idempotencyKey:`wallet-release:${row.payload.walletRequestId}`,metadata:{reason:'SECOND_APPROVAL_EXPIRED'},actorId:null});balanceAfter=ledger.after;
+        const ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,memberDelta:Number(row.amount),type:'WALLET_WITHDRAW_RELEASED',referenceType:'WALLET_REQUEST',referenceId:row.payload.walletRequestId,idempotencyKey:`wallet-release:${row.payload.walletRequestId}`,metadata:{reason:'SECOND_APPROVAL_EXPIRED'},actorId:null,requireSystemAvailable:true});balanceAfter=ledger.after;
       }
       await client.query(`UPDATE approval_requests SET status='EXPIRED',reason='Second approval expired',updated_at=now() WHERE id=$1`,[row.id]);
       await client.query(`UPDATE wallet_requests SET status='CANCELLED',funds_state=CASE WHEN request_type='WITHDRAW' AND funds_state='RESERVED' THEN 'RELEASED' ELSE funds_state END,rejection_reason='Second approval expired',released_at=CASE WHEN request_type='WITHDRAW' THEN COALESCE(released_at,now()) ELSE released_at END,updated_at=now() WHERE id=$1`,[row.payload.walletRequestId]);

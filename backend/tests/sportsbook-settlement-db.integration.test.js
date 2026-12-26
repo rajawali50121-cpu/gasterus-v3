@@ -6,6 +6,7 @@ import { settleReadySportsbookTickets, ownerVoidRefundPostponedSportsbookTicket,
 import { persistSoccerResultRevisions } from "../src/sportsbook-next/results-repository.js";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { assertNoPendingSportsbookEventReview } from "../src/sportsbook-next/betting-service.js";
+import { createAuthoritativeQuotaLedger } from "../src/sportsbook-next/authoritative-quota-ledger.js";
 import { postTransfer, postSystemTransfer, SYSTEM_ACCOUNTS, verifyLedger } from "../src/ledger.js";
 import {
   createInternalSportsbookMarket, createInternalSportsbookTicket,
@@ -27,6 +28,11 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
   const marketKeys = [];
   let eventCounter = 0;
   const assertCode = (code) => error => error?.code === code;
+
+  // This isolated fixture explicitly closes its pool in finally; disable idle
+  // expiry and unref idle sockets so they cannot keep the node:test worker alive.
+  pool.options.idleTimeoutMillis = 0;
+  pool.options.allowExitOnIdle = true;
 
   try {
     await pool.query(
@@ -173,8 +179,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     await pool.query(
       `INSERT INTO sportsbook_v2_events(
          provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
-         snapshot_at,provider_payload
-       ) VALUES($1,'sr:sport:1',$2,'not_started','Internal Home','Internal Away',now(),$3::jsonb)`,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Internal Home','Internal Away',now(),now(),$3::jsonb)`,
       [internalEventId,internalScheduledAt,JSON.stringify({startTimeConfirmed:true})]
     );
     const internalMarket = await createInternalSportsbookMarket({
@@ -192,6 +198,25 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
+    const publishRequiredCoverage = async providerEventId => {
+      await createInternalSportsbookMarket({actorId:memberId,input:{
+        providerEventId,marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",
+        lineValue:"-0.25",marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"HOME_HANDICAP",fairProbability:0.52},
+          {selectionCode:"AWAY_HANDICAP",fairProbability:0.48}
+        ]
+      }});
+      await createInternalSportsbookMarket({actorId:memberId,input:{
+        providerEventId,marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",
+        lineValue:"2.5",marginBps:500,expirySeconds:300,
+        selections:[
+          {selectionCode:"OVER",fairProbability:0.5},
+          {selectionCode:"UNDER",fairProbability:0.5}
+        ]
+      }});
+    };
+    await publishRequiredCoverage(internalEventId);
     assert.equal(internalMarket.selections.length,3);
     assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
     const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
@@ -212,10 +237,12 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const internalEnv = {
       SPORTSBOOK_BET_ACCEPTANCE_ENABLED:"true",
       SPORTSBOOK_SETTLEMENT_ENABLED:"true",
+      SPORTSBOOK_MARKET_PUBLICATION_ENABLED:"true",
       SPORTSBOOK_SETTLEMENT_POLL_SECONDS:"15",
       SPORTSBOOK_MAX_STAKE:"10000",
       SPORTSBOOK_MAX_MEMBER_EXPOSURE:"50000",
       SPORTSBOOK_MAX_MARKET_LIABILITY:"50000",
+      SPORTSBOOK_MAX_EVENT_LIABILITY:"100000",
       SPORTRADAR_API_KEY:"integration-test-key",
       SPORTRADAR_SOCCER_API_KEY:"integration-test-key",
       SPORTRADAR_SOCCER_ENABLED:"true",
@@ -233,8 +260,25 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       SPORTSBOOK_BET_PARLAY_MAX_STAKE_IDR:"10000",
       SPORTSBOOK_BET_PARLAY_MAX_PAYOUT_IDR:"21000"
     };
+    // Readiness now reads the authoritative PostgreSQL quota ledger; seed
+    // the isolated CI account instead of relying on a disposable Redis cache.
+    const soccerQuotaAccountKey = "sportradar:soccer-v4:provider";
+    const soccerQuotaLedger = createAuthoritativeQuotaLedger({ pool });
+    await soccerQuotaLedger.ensureAccount({
+      accountKey:soccerQuotaAccountKey,providerProduct:"SOCCER_V4",
+      budgetScope:"PROVIDER",quotaLimit:800,safetyFloor:200
+    });
+    const soccerQuotaUsage = await soccerQuotaLedger.getUsage({accountKey:soccerQuotaAccountKey});
+    if (!soccerQuotaUsage.bootstrapped) {
+      await soccerQuotaLedger.bootstrapAccount({
+        accountKey:soccerQuotaAccountKey,baselineCalls:0,capturedAt:new Date(),
+        evidenceNote:"Isolated PostgreSQL sportsbook settlement integration bootstrap",
+        createdBy:"github-actions-ci"
+      });
+    }
     const internalNow = new Date().toISOString();
     const internalReadinessValues = new Map([
+      ["sportradar:quota-ledger:sportradar:soccer-v4:provider:usage",JSON.stringify({source:"postgresql",usedCalls:0,quotaLimit:800,cachedAt:internalNow})],
       ["sportsbook:soccer-v4:status:v1",JSON.stringify({cycleComplete:true})],
       ["sportsbook:soccer-v4:worker-heartbeat:v1",internalNow],
       ["sportsbook:soccer-v4:fixture-status:v1",JSON.stringify({healthy:true,complete:true,events:1,incidents:0})],
@@ -278,8 +322,8 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     await pool.query(
       `INSERT INTO sportsbook_v2_events(
          provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
-         snapshot_at,provider_payload
-       ) VALUES($1,'sr:sport:1',$2,'not_started','Betstop Race Home','Betstop Race Away',now(),$3::jsonb)`,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Betstop Race Home','Betstop Race Away',now(),now(),$3::jsonb)`,
       [betstopRaceEventId,betstopRaceScheduledAt,JSON.stringify({startTimeConfirmed:true})]
     );
     const betstopRaceMarket = await createInternalSportsbookMarket({
@@ -297,6 +341,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
+    await publishRequiredCoverage(betstopRaceEventId);
     const betstopRaceHome = betstopRaceMarket.selections.find(item=>item.key==="HOME");
     await tx(async client=>{
       await postTransfer(client,{
@@ -326,6 +371,61 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       ssl:pool.options.ssl,
       connectionTimeoutMillis:10_000
     };
+    let settlementCheckpointNo = 0;
+    const runPgCheckpoint = async (label, operation) => {
+      const startedAt = Date.now();
+      console.error("SPORTSBOOK_SETTLEMENT_CHECKPOINT_START", JSON.stringify({label}));
+      let diagnosticPromise = null;
+      const diagnosticTimer = setTimeout(() => {
+        diagnosticPromise = (async () => {
+          const diagnosticClient = new pg.Client({
+            ...connectionOptions,
+            connectionTimeoutMillis:5_000,
+            application_name:"gasterus-settlement-test-diagnostics"
+          });
+          try {
+            await diagnosticClient.connect();
+            const activity = await diagnosticClient.query(`
+              SELECT pid,application_name,state,wait_event_type,wait_event,
+                     ROUND(EXTRACT(EPOCH FROM (now()-query_start))::numeric,3) AS query_age_seconds,
+                     LEFT(query,500) AS query
+              FROM pg_stat_activity
+              WHERE datname=current_database() AND pid<>pg_backend_pid()
+              ORDER BY query_start NULLS LAST
+            `);
+            console.error("SPORTSBOOK_SETTLEMENT_PG_ACTIVITY", JSON.stringify({
+              label, activeQueries:activity.rows
+            }));
+          } catch (error) {
+            console.error("SPORTSBOOK_SETTLEMENT_PG_ACTIVITY_FAILED", JSON.stringify({
+              label, code:error?.code||null, message:error?.message||String(error)
+            }));
+          } finally {
+            await diagnosticClient.end().catch(()=>{});
+          }
+        })();
+      },3_000);
+      try {
+        const result = await operation();
+        console.error("SPORTSBOOK_SETTLEMENT_CHECKPOINT_COMPLETE", JSON.stringify({
+          label, elapsedMs:Date.now()-startedAt
+        }));
+        return result;
+      } catch (error) {
+        console.error("SPORTSBOOK_SETTLEMENT_CHECKPOINT_FAILED", JSON.stringify({
+          label, elapsedMs:Date.now()-startedAt,
+          code:error?.code||null, message:error?.message||String(error)
+        }));
+        throw error;
+      } finally {
+        clearTimeout(diagnosticTimer);
+        if (diagnosticPromise) await diagnosticPromise;
+      }
+    };
+    const settleWithCheckpoint = () => runPgCheckpoint(
+      `settleReadySportsbookTickets#${++settlementCheckpointNo}`,
+      () => settleReadySportsbookTickets({limit:50,actorId})
+    );
     const blocker = new pg.Client({
       ...connectionOptions,
       application_name:"gasterus-betstop-race-barrier"
@@ -499,6 +599,95 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       });
     });
     const stalePriceSession = {...internalSession,userId:stalePriceMemberId};
+    const incompleteEventId=`sr:sport_event:${Date.now()}9005`;
+    eventIds.push(incompleteEventId);
+    const incompleteScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Incomplete Home','Incomplete Away',now(),now(),$3::jsonb)`,
+      [incompleteEventId,incompleteScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const incompleteMarket=await createInternalSportsbookMarket({actorId:memberId,input:{
+      providerEventId:incompleteEventId,marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",
+      marginBps:500,expirySeconds:300,
+      selections:[
+        {selectionCode:"HOME",fairProbability:0.5},
+        {selectionCode:"DRAW",fairProbability:0.25},
+        {selectionCode:"AWAY",fairProbability:0.25}
+      ]
+    }});
+    const incompleteHome=incompleteMarket.selections.find(item=>item.key==="HOME");
+    await assert.rejects(
+      createInternalSportsbookTicket(stalePriceSession,{
+        stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:incomplete-fixture`,
+        legs:[{
+          providerEventId:incompleteEventId,internalMarketId:incompleteMarket.marketId,
+          internalSelectionId:incompleteHome.internalSelectionId,expectedOdds:incompleteHome.oddsDecimal
+        }]
+      },{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("SPORTSBOOK_FIXTURE_MARKET_COVERAGE_INCOMPLETE")
+    );
+    const incompleteBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[stalePriceMemberId]
+    );
+    assert.equal(Number(incompleteBalance.rows[0].current_balance),10_000,
+      "An incomplete fixture must be rejected before any ledger debit.");
+
+    // A MODEL market without a current provider-baseline audit record must fail closed
+    // both when it is the selected leg and when it is another required FT market.
+    const modelEvidenceEventId=`sr:sport_event:${Date.now()}9006`;
+    eventIds.push(modelEvidenceEventId);
+    const modelEvidenceScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Evidence Home','Evidence Away',now(),now(),$3::jsonb)`,
+      [modelEvidenceEventId,modelEvidenceScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const modelEvidenceMarket=await createInternalSportsbookMarket({actorId:memberId,input:{
+      providerEventId:modelEvidenceEventId,marketCode:"SOCCER_1X2_3WAY",periodCode:"FT",
+      marginBps:500,expirySeconds:300,
+      selections:[
+        {selectionCode:"HOME",fairProbability:0.5},
+        {selectionCode:"DRAW",fairProbability:0.25},
+        {selectionCode:"AWAY",fairProbability:0.25}
+      ]
+    }});
+    await publishRequiredCoverage(modelEvidenceEventId);
+    const modelCoverageMarket=await pool.query(
+      "SELECT id FROM sportsbook_internal_markets WHERE provider_event_id=$1 AND market_code='SOCCER_ASIAN_HANDICAP_2WAY'",
+      [modelEvidenceEventId]
+    );
+    assert.equal(modelCoverageMarket.rowCount,1);
+    await pool.query("UPDATE sportsbook_internal_markets SET odds_origin='MODEL' WHERE id=$1",[modelCoverageMarket.rows[0].id]);
+    const modelEvidenceHome=modelEvidenceMarket.selections.find(item=>item.key==="HOME");
+    const modelEvidenceInput={
+      stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:model-evidence-coverage`,
+      legs:[{
+        providerEventId:modelEvidenceEventId,internalMarketId:modelEvidenceMarket.marketId,
+        internalSelectionId:modelEvidenceHome.internalSelectionId,expectedOdds:modelEvidenceHome.oddsDecimal
+      }]
+    };
+    await assert.rejects(
+      createInternalSportsbookTicket(stalePriceSession,modelEvidenceInput,{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("SPORTSBOOK_FIXTURE_MARKET_COVERAGE_INCOMPLETE")
+    );
+    await pool.query("UPDATE sportsbook_internal_markets SET odds_origin='MODEL' WHERE id=$1",[modelEvidenceMarket.marketId]);
+    await assert.rejects(
+      createInternalSportsbookTicket(stalePriceSession,{
+        ...modelEvidenceInput,idempotencyKey:`sportsbook-internal:${suffix}:model-evidence-selected`
+      },{redis:internalReadinessRedis,env:internalEnv}),
+      assertCode("INTERNAL_PRICING_EVIDENCE_INVALID")
+    );
+    const modelEvidenceBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",[stalePriceMemberId]
+    );
+    assert.equal(Number(modelEvidenceBalance.rows[0].current_balance),10_000,
+      "Missing model baseline evidence must reject before any ledger debit.");
+
     await assert.rejects(
       createInternalSportsbookTicket(stalePriceSession,{
         ...internalInput,idempotencyKey:`sportsbook-internal:${suffix}:stale-price`
@@ -510,6 +699,123 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     );
     assert.equal(Number(stalePriceBalance.rows[0].current_balance),10_000,
       "A stale internal price must not debit the isolated stale-price test account.");
+    // Two simultaneous requests with the same member/idempotency key must create
+    // exactly one ticket and exactly one pair of ledger postings.
+    // Launch both requests together without a readiness barrier. The idempotency
+    // lookup may serialize the second request before readiness; waiting for both
+    // requests to reach readiness creates an artificial unresolved Promise.
+    const concurrentReadinessRedis = internalReadinessRedis;
+    const concurrentEventId=`sr:sport_event:${Date.now()}9004`;
+    const concurrentScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
+    eventIds.push(concurrentEventId);
+    await pool.query(
+      `INSERT INTO sportsbook_v2_events(
+         provider_event_id,sport_id,scheduled_at,event_status,home_name,away_name,
+         snapshot_at,provider_generated_at,provider_payload
+       ) VALUES($1,'sr:sport:1',$2,'not_started','Concurrent Home','Concurrent Away',now(),now(),$3::jsonb)`,
+      [concurrentEventId,concurrentScheduledAt,JSON.stringify({startTimeConfirmed:true})]
+    );
+    const concurrentMarket=await createInternalSportsbookMarket({
+      actorId:memberId,
+      input:{
+        providerEventId:concurrentEventId,
+        marketCode:"SOCCER_1X2_3WAY",
+        periodCode:"FT",
+        marginBps:500,
+        expirySeconds:300,
+        selections:[
+          {selectionCode:"HOME",fairProbability:0.5},
+          {selectionCode:"DRAW",fairProbability:0.25},
+          {selectionCode:"AWAY",fairProbability:0.25}
+        ]
+      }
+    });
+    await publishRequiredCoverage(concurrentEventId);
+    const concurrentHome=concurrentMarket.selections.find(item=>item.key==="HOME");
+    const concurrentInput={
+      ...internalInput,
+      idempotencyKey:`sportsbook-internal:${suffix}:concurrent-click`,
+      legs:[{
+        providerEventId:concurrentEventId,
+        internalMarketId:concurrentMarket.marketId,
+        internalSelectionId:concurrentHome.internalSelectionId,
+        expectedOdds:concurrentHome.oddsDecimal
+      }]
+    };
+    const concurrentSession={...internalSession,userId:stalePriceMemberId};
+    const concurrentAcceptances=await runPgCheckpoint(
+      "concurrent-idempotency-acceptance",
+      () => Promise.all([
+        createInternalSportsbookTicket(concurrentSession,concurrentInput,{
+          redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
+        }),
+        createInternalSportsbookTicket(concurrentSession,{...concurrentInput},{
+          redis:concurrentReadinessRedis,env:internalEnv,ip:"127.0.0.1"
+        })
+      ])
+    );
+    assert.deepEqual(concurrentAcceptances.map(item=>item.duplicate).sort(),[false,true]);
+    assert.equal(concurrentAcceptances[0].id,concurrentAcceptances[1].id);
+    const concurrentTicketCount=await pool.query(
+      "SELECT COUNT(*)::int AS count FROM sportsbook_v2_tickets WHERE member_id=$1 AND idempotency_key=$2",
+      [stalePriceMemberId,concurrentInput.idempotencyKey]
+    );
+    assert.equal(concurrentTicketCount.rows[0].count,1);
+    const concurrentLedgerCount=await pool.query(
+      "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET' AND reference_id=$1",
+      [concurrentAcceptances[0].id]
+    );
+    assert.equal(concurrentLedgerCount.rows[0].count,2);
+    const concurrentBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [stalePriceMemberId]
+    );
+    assert.equal(Number(concurrentBalance.rows[0].current_balance),0);
+    const concurrentLedger=await verifyLedger(pool);
+    assert.equal(concurrentLedger.balanced,true,JSON.stringify(concurrentLedger));
+
+    // An unchanged price is still unbettable after its explicit odds expiry.
+    await tx(async client=>{
+      await postTransfer(client,{
+        memberId:stalePriceMemberId,systemCode:sourceCode,memberDelta:10_000,
+        type:"TEST_INTERNAL_SPORTSBOOK_EXPIRED_PRICE_FUNDING",
+        referenceType:"SPORTSBOOK_TEST_FUNDING",referenceId:suffix,
+        idempotencyKey:`sportsbook-test:${suffix}:expired-price-fund`,actorId
+      });
+    });
+    const currentExpiredSelection=await pool.query(
+      "SELECT odds_decimal::text AS odds_decimal FROM sportsbook_internal_selections WHERE id=$1 AND market_id=$2",
+      [concurrentHome.internalSelectionId,concurrentMarket.marketId]
+    );
+    assert.equal(currentExpiredSelection.rowCount,1);
+    await pool.query(
+      "UPDATE sportsbook_internal_markets SET odds_expires_at=now()-interval '1 second' WHERE id=$1",
+      [concurrentMarket.marketId]
+    );
+    await assert.rejects(
+      createInternalSportsbookTicket(concurrentSession,{
+        ...concurrentInput,
+        idempotencyKey:`sportsbook-internal:${suffix}:expired-price`,
+        legs:[{
+          providerEventId:concurrentEventId,
+          internalMarketId:concurrentMarket.marketId,
+          internalSelectionId:concurrentHome.internalSelectionId,
+          expectedOdds:currentExpiredSelection.rows[0].odds_decimal
+        }]
+      },{redis:internalReadinessRedis,env:internalEnv,ip:"127.0.0.1"}),
+      assertCode("INTERNAL_ODDS_EXPIRED")
+    );
+    const expiredPriceBalance=await pool.query(
+      "SELECT current_balance FROM ledger_accounts WHERE owner_user_id=$1",
+      [stalePriceMemberId]
+    );
+    assert.equal(Number(expiredPriceBalance.rows[0].current_balance),10_000);
+    const expiredPriceTicketCount=await pool.query(
+      "SELECT COUNT(*)::int AS count FROM sportsbook_v2_tickets WHERE member_id=$1 AND idempotency_key=$2",
+      [stalePriceMemberId,`sportsbook-internal:${suffix}:expired-price`]
+    );
+    assert.equal(expiredPriceTicketCount.rows[0].count,0);
+
     const finalInternalLedger = await verifyLedger(pool);
     assert.equal(finalInternalLedger.balanced,true,JSON.stringify(finalInternalLedger));
 
@@ -645,7 +951,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       { ...parlayVoid, odds: "1.500000", result: { ...parlayVoid, status: "cancelled" } }
     ], { potential: 3000 });
 
-    const first = await settleReadySportsbookTickets({ limit: 50, actorId });
+    const first = await settleWithCheckpoint();
     assert.equal(first.settled, 5);
     assert.equal(first.won, 3);
     assert.equal(first.lost, 1);
@@ -832,7 +1138,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       odds: "2.000000", result: unmappedEvent
     }], { stake: 1000, potential: 2000 });
 
-    const halfSummary = await settleReadySportsbookTickets({ limit: 50, actorId });
+    const halfSummary = await settleWithCheckpoint();
     assert.equal(halfSummary.settled, 4, JSON.stringify(halfSummary));
     assert.equal(halfSummary.lost, 1);
     assert.equal(halfSummary.won, 3);
@@ -958,7 +1264,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(perTicketCounts.get(ahHalfWonTicket), 2);
     assert.equal(perTicketCounts.get(totalsHalfWonTicket), 2);
     assert.equal(perTicketCounts.get(halftimeWinTicket), 1);
-    const second = await settleReadySportsbookTickets({ limit: 50, actorId });
+    const second = await settleWithCheckpoint();
     const afterDuplicate = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=ANY($1::text[])",
       [[winTicket, lossTicket, voidTicket, parlayTicket]]
@@ -1043,7 +1349,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     const ledgerAfterFailureCheck = await verifyLedger(pool);
     assert.equal(ledgerAfterFailureCheck.balanced,true,JSON.stringify(ledgerAfterFailureCheck));
 
-    const internalSettlement = await settleReadySportsbookTickets({limit:50,actorId});
+    const internalSettlement = await settleWithCheckpoint();
     assert.equal(internalSettlement.settled,1,JSON.stringify(internalSettlement));
     const settledInternal = await pool.query(
       `SELECT t.status,t.settled_at,r.payout_amount
@@ -1078,7 +1384,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       [internalAccepted.id]
     );
     assert.equal(settlementCount.rows[0].count,1);
-    const internalSettlementReplay = await settleReadySportsbookTickets({limit:50,actorId});
+    const internalSettlementReplay = await settleWithCheckpoint();
     assert.equal(internalSettlementReplay.settled,0);
     const settlementCountAfterReplay = await pool.query(
       "SELECT COUNT(*)::int AS count FROM ledger_transactions WHERE reference_type='SPORTSBOOK_TICKET_SETTLEMENT' AND reference_id=$1",
@@ -1097,7 +1403,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }}
     }]);
     assert.equal(correctedToLoss.verified,1);
-    await settleReadySportsbookTickets({limit:50,actorId});
+    await settleWithCheckpoint();
     const pendingCorrection = await pool.query(
       "SELECT status,review_required FROM sportsbook_v2_tickets WHERE id=$1",
       [internalAccepted.id]
@@ -1169,7 +1475,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
 
     // Re-settle the reopened ticket against the corrected result.
-    const resettled = await settleReadySportsbookTickets({limit:50,actorId});
+    const resettled = await settleWithCheckpoint();
     assert.equal(resettled.settled,1,JSON.stringify(resettled));
     const correctedTicket = await pool.query(
       "SELECT status,review_required FROM sportsbook_v2_tickets WHERE id=$1",
@@ -1187,7 +1493,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       }}
     }]);
     assert.equal(secondCorrection.verified,1);
-    await settleReadySportsbookTickets({limit:50,actorId});
+    await settleWithCheckpoint();
     const pendingVoidCorrection = await pool.query(
       "SELECT review_required FROM sportsbook_v2_tickets WHERE id=$1",
       [internalAccepted.id]
@@ -1344,7 +1650,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(atomicRevisionsAfter.rows[0].count,0);
 
     // Remove the injected failure and prove the exact same ticket can settle normally.
-    const atomicRetry = await settleReadySportsbookTickets({limit:50,actorId});
+    const atomicRetry = await settleWithCheckpoint();
     assert.equal(atomicRetry.settled,1,JSON.stringify(atomicRetry));
     const atomicSettled = await pool.query(
       "SELECT status,settlement_ledger_transaction_id FROM sportsbook_v2_tickets WHERE id=$1",
@@ -1357,8 +1663,66 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
 
     const finalVerifiedLedger = await verifyLedger(pool);
     assert.equal(finalVerifiedLedger.balanced,true,JSON.stringify(finalVerifiedLedger));
+
+    const truncateTriggers=await pool.query(
+      "SELECT c.relname AS table_name,t.tgname AS trigger_name "+
+      "FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "+
+      "JOIN pg_namespace n ON n.oid=c.relnamespace "+
+      "WHERE n.nspname='public' AND t.tgname IN "+
+      "('ledger_entries_no_truncate','ledger_transactions_no_truncate') "+
+      "ORDER BY c.relname"
+    );
+    assert.deepEqual(truncateTriggers.rows,[
+      {table_name:"ledger_entries",trigger_name:"ledger_entries_no_truncate"},
+      {table_name:"ledger_transactions",trigger_name:"ledger_transactions_no_truncate"}
+    ]);
+
+    await assert.rejects(
+      pool.query("TRUNCATE TABLE public.ledger_entries"),
+      error => /ledger history is append-only/.test(error?.message||"")
+    );
+
+    const ledgerClient=await pool.connect();
+    try {
+      await ledgerClient.query("BEGIN");
+      await ledgerClient.query(
+        "ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_no_truncate"
+      );
+      await assert.rejects(
+        ledgerClient.query("TRUNCATE TABLE public.ledger_transactions CASCADE"),
+        error => /ledger history is append-only/.test(error?.message||"")
+      );
+    } finally {
+      try { await ledgerClient.query("ROLLBACK"); }
+      finally { ledgerClient.release(); }
+    }
+    const serviceRole=await pool.query("SELECT 1 FROM pg_roles WHERE rolname='service_role'");
+    if(serviceRole.rowCount){
+      const privileges=await pool.query(
+        "SELECT "+
+        "has_table_privilege('service_role','public.ledger_entries','UPDATE') AS entries_update,"+
+        "has_table_privilege('service_role','public.ledger_entries','DELETE') AS entries_delete,"+
+        "has_table_privilege('service_role','public.ledger_entries','TRUNCATE') AS entries_truncate,"+
+        "has_table_privilege('service_role','public.ledger_transactions','UPDATE') AS transactions_update,"+
+        "has_table_privilege('service_role','public.ledger_transactions','DELETE') AS transactions_delete,"+
+        "has_table_privilege('service_role','public.ledger_transactions','TRUNCATE') AS transactions_truncate"
+      );
+      assert.deepEqual(privileges.rows[0],{
+        entries_update:false,entries_delete:false,entries_truncate:false,
+        transactions_update:false,transactions_delete:false,transactions_truncate:false
+      });
+    }
   } finally {
     // The CI database is disposable. Keep its append-only audit and ledger evidence intact.
+    const poolStateBeforeClose = {
+      totalCount:pool.totalCount,idleCount:pool.idleCount,waitingCount:pool.waitingCount
+    };
+    console.error("SPORTSBOOK_SETTLEMENT_POOL_CLOSE_START",JSON.stringify(poolStateBeforeClose));
+    const poolCloseStartedAt = Date.now();
     await closeDatabase();
+    console.error("SPORTSBOOK_SETTLEMENT_POOL_CLOSE_COMPLETE",JSON.stringify({
+      elapsedMs:Date.now()-poolCloseStartedAt,
+      activeResources:process.getActiveResourcesInfo()
+    }));
   }
 });
