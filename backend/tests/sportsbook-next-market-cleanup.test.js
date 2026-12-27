@@ -46,5 +46,6 @@ test("global safety sweep suspends expired or stale MODEL markets without fixtur
   assert.match(captured.sql,/provider_generated_at > now\(\)-interval '900 seconds'/);
   assert.match(captured.sql,/snapshot_at > now\(\)-interval '900 seconds'/);
   assert.match(captured.sql,/closed_selections/);
+  assert.match(captured.sql,/odds_origin='MODEL' AND status='SUSPENDED'/);
   assert.deepEqual(result,{suspendedMarkets:62,suspendedSelections:124});
 });
