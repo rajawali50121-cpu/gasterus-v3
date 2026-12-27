@@ -71,6 +71,54 @@ const SUSPEND_STALE_MARKETS_SQL=`
     (SELECT COUNT(*) FROM closed_selections)::int AS suspended_selections
 `;
 
+
+const SUSPEND_UNSAFE_MODEL_MARKETS_SQL=`
+  WITH suspended_markets AS (
+    UPDATE sportsbook_internal_markets m
+    SET status='SUSPENDED',version=version+1,updated_at=now()
+    WHERE m.odds_origin='MODEL'
+      AND m.status='ACTIVE'
+      AND (
+        m.odds_expires_at IS NULL
+        OR m.odds_expires_at <= now()
+        OR NOT EXISTS (
+          SELECT 1
+          FROM sportsbook_v2_events e
+          WHERE e.provider_event_id=m.provider_event_id
+            AND lower(e.event_status) IN ('not_started','scheduled')
+            AND e.provider_generated_at IS NOT NULL
+            AND e.provider_generated_at > now()-interval '900 seconds'
+            AND e.provider_generated_at <= now()+interval '60 seconds'
+            AND e.snapshot_at IS NOT NULL
+            AND e.snapshot_at > now()-interval '900 seconds'
+            AND e.snapshot_at <= now()+interval '60 seconds'
+        )
+      )
+    RETURNING id
+  ),
+  closed_selections AS (
+    UPDATE sportsbook_internal_selections s
+    SET status='CLOSED',version=version+1,updated_at=now()
+    WHERE s.market_id IN (SELECT id FROM suspended_markets)
+      AND s.status='ACTIVE'
+    RETURNING id
+  )
+  SELECT
+    (SELECT COUNT(*) FROM suspended_markets)::int AS suspended_markets,
+    (SELECT COUNT(*) FROM closed_selections)::int AS suspended_selections
+`;
+
+// Global fail-closed sweep: it deliberately does not depend on a fresh fixture
+// batch, so expired/stale markets are suspended even when the feed is empty.
+export async function suspendExpiredOrStaleModelMarkets(query){
+  if(typeof query!=="function")throw new TypeError("query must be a function");
+  const result=await query(SUSPEND_UNSAFE_MODEL_MARKETS_SQL);
+  return {
+    suspendedMarkets:Number(result.rows?.[0]?.suspended_markets||0),
+    suspendedSelections:Number(result.rows?.[0]?.suspended_selections||0)
+  };
+}
+
 export async function suspendStaleModelMarkets(query,marketTasks=[],eventIds=[]){
   if(typeof query!=="function")throw new TypeError("query must be a function");
   const plan=buildMarketCleanupPlan(marketTasks,eventIds);
