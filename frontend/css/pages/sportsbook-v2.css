@@ -111,3 +111,12 @@ footer{text-align:center;color:#7898b8;font-size:9px;padding:18px;border-top:1px
 .period-toggle button:last-child{border-right:0}
 .period-toggle button[aria-pressed="true"]{background:linear-gradient(180deg,#f2dfad,#c49a53);color:#26364b}
 @media(max-width:760px){.period-toggle button{min-height:34px;padding:6px 8px;font-size:8px}}
+
+/* Indonesia-facing entertainment mode: informational fixtures only. */
+.non-money-banner{margin:0 0 14px;padding:12px 14px;border:1px solid #d8b16b;border-radius:8px;background:#fff7e6;color:#53370b}
+.non-money-banner strong{display:block;font-size:12px;font-weight:900;letter-spacing:.02em}
+.non-money-banner p{margin:5px 0 0;font-size:11px;line-height:1.5}
+.non-money-mode #betslip,.non-money-mode #ticket-history-section,.non-money-mode a[href="/bet-history.html"]{display:none!important}
+.non-money-mode .sb-period-block,.non-money-mode .sb-event-footer{display:none!important}
+.non-money-mode .outcome,.non-money-mode .sb-odds-button{pointer-events:none!important;cursor:default!important}
+@media(max-width:760px){.non-money-banner{margin:0 0 10px;padding:10px 11px}.non-money-banner strong{font-size:11px}.non-money-banner p{font-size:10px}}

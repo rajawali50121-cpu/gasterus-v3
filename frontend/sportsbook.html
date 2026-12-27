@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0b3d73">
-  <title>Sportsbook | GASTERUS</title>
-  <meta name="description" content="Pertandingan sepak bola dan odds aktual GASTERUS.">
+  <title>Informasi Sepak Bola | GASTERUS</title>
+  <meta name="description" content="Informasi pertandingan sepak bola GASTERUS. Mode hiburan tanpa uang dan tanpa penerimaan taruhan.">
   <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261215-internal-engine-1">
   <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261216-live-score-1">
   <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
 </head>
-<body>
+<body class="non-money-mode">
   <header class="topbar">
     <a class="brand" href="/index.html" aria-label="GASTERUS"><img class="brand-logo-img" src="/assets/logo.webp?v=20260913-reg-rt" alt="GASTERUS"></a>
     <nav aria-label="Navigasi akun">
@@ -20,10 +20,14 @@
   </header>
 
   <main class="shell">
+    <section class="non-money-banner" role="status" aria-live="polite">
+      <strong>MODE INFORMASI / HIBURAN — TANPA UANG</strong>
+      <p>Halaman ini hanya menampilkan informasi pertandingan. Tidak menerima taruhan, deposit, penarikan, atau saldo bernilai uang.</p>
+    </section>
     <section class="hero member-internal-diagnostics" hidden>
       <div class="hero-copy">
         <p class="eyebrow">SPORTSBOOK · ODDS INTERNAL</p>
-        <h1>Pertandingan &amp; Odds</h1>
+        <h1>Informasi Pertandingan</h1>
         <p class="sub">Feed Soccer v4 · odds, tiket, dan settlement dikelola mesin internal GASTERUS. Skor live adalah snapshot terakhir dengan waktu sumber.</p>
       </div>
       <div class="feed-pill" id="feed-status" data-state="loading">
