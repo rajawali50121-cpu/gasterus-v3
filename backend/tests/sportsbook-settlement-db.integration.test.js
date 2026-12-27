@@ -236,6 +236,9 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     };
     const internalEnv = {
       SPORTSBOOK_BET_ACCEPTANCE_ENABLED:"true",
+      SPORTSBOOK_TARGET_JURISDICTION:"SG",
+      SPORTSBOOK_REAL_MONEY_LEGAL_APPROVED:"true",
+      SPORTSBOOK_LEGAL_APPROVAL_REFERENCE:"isolated-ci-fixture-only",
       SPORTSBOOK_SETTLEMENT_ENABLED:"true",
       SPORTSBOOK_MARKET_PUBLICATION_ENABLED:"true",
       SPORTSBOOK_SETTLEMENT_POLL_SECONDS:"15",
