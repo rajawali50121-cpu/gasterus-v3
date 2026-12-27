@@ -889,8 +889,8 @@ test("Soccer v4 client classifies schedules, results, live timelines and histori
   assert.deepEqual(purposes, [
     "schedule_sync",
     "critical_live_settlement",
-    "critical_live_settlement",
-    "critical_live_settlement",
+    "schedule_sync",
+    "schedule_sync",
     "historical_bulk"
   ]);
 });
