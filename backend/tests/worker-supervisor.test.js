@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild, runSoccerFixtureOneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild, runOptionalRegularV1OneShotChild, runSoccerFixtureOneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -128,6 +128,37 @@ test("Regular v1 one-shot child runs exactly once and blocks startup on failure"
     "backend/src/sportsbook-next/regular-v1-worker.js","--one-shot"
   ]);
   assert.equal(calls[0].stdio,"inherit");
+});
+
+test("optional Regular v1 one-shot failure degrades comparison only and does not block startup", async () => {
+  const child = new EventEmitter();
+  const warnings = [];
+  const resultPromise = runOptionalRegularV1OneShotChild({
+    env: { SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED: "true" },
+    spawnProcess() {
+      queueMicrotask(() => child.emit("exit", 1, null));
+      return child;
+    },
+    log: { warn: (message, details) => warnings.push({ message, details }) }
+  });
+  assert.deepEqual(await resultPromise, {
+    ran: true, complete: false, oneShot: true, degraded: true,
+    errorCode: "REGULAR_V1_ONE_SHOT_CHILD_FAILED"
+  });
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].details.regularV1MarketsAvailable, false);
+});
+
+test("optional Regular v1 one-shot preserves the successful result", async () => {
+  const child = new EventEmitter();
+  const resultPromise = runOptionalRegularV1OneShotChild({
+    env: { SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED: "true" },
+    spawnProcess() {
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    }
+  });
+  assert.deepEqual(await resultPromise, { ran: true, complete: true, oneShot: true });
 });
 
 test("Regular v1 one-shot flag never enables the recurring Regular v1 worker", () => {
