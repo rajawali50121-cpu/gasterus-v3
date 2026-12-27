@@ -22,7 +22,7 @@ const pool = new pg.Pool({
 // connection cannot serialize or starve quota transactions.
 export const quotaLedgerPool = new pg.Pool({
   ...poolOptions,
-  max: 2,
+  max: 1,
   application_name: "gasterus-sportradar-quota-ledger"
 });
 const reportPoolError = message => error => process.stderr.write(JSON.stringify({
