@@ -42,6 +42,8 @@ test("30-day quota simulation accounts for baseline, results, fixture pages and 
   assert.ok(continuous.resultCallsBlocked > 0);
   assert.ok(continuous.routineCallsBlocked > 0);
   assert.ok(continuous.fixtureCallsServed + continuous.timelineCallsServed <= 309);
+  assert.ok(continuous.timelineCallsServed >= continuous.fixtureCallsServed,
+    "simulation must preserve timeline-before-fixture cycle order");
 });
 
 test("Soccer v4 Daily Summaries alone use the protected critical quota purpose", async () => {
