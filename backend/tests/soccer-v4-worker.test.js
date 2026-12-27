@@ -3,12 +3,53 @@ import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
-import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs } from "../src/sportsbook-next/soccer-v4-quota.js";
+import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs, canRunRoutineSoccerSync, simulateSoccerV4Quota30Days } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
+
+test("fixture and timeline quota guard never crosses the protected results floor", () => {
+  assert.equal(canRunRoutineSoccerSync({ bootstrapped: true, routineRemaining: 1 }), true);
+  assert.equal(canRunRoutineSoccerSync({ bootstrapped: true, routineRemaining: 0 }), false);
+  assert.equal(canRunRoutineSoccerSync({ bootstrapped: false, routineRemaining: 100 }), false);
+  assert.equal(canRunRoutineSoccerSync({ bootstrapped: true, routineRemaining: 2 }, 3), false);
+});
+
+test("30-day quota simulation accounts for baseline, results, fixture pages and timelines", () => {
+  const simulation = simulateSoccerV4Quota30Days({
+    quotaLimit: 800, safetyFloor: 200, baselineCalls: 291,
+    dailyResultCalls: 21, dailyFixtureCalls: 3, dailyTimelineCalls: 3
+  });
+  assert.equal(simulation.daily.length, 30);
+  assert.equal(simulation.days, 30);
+  assert.ok(simulation.usedCalls <= 800);
+  assert.ok(simulation.fixtureCallsServed + simulation.timelineCallsServed <= 309,
+    "routine traffic must remain above the 200-call results reserve");
+  assert.ok(simulation.routineCallsBlocked > 0);
+  assert.ok(simulation.resultCallsBlocked > 0,
+    "observed result demand also exceeds the remaining 30-day budget");
+  assert.ok(simulation.daily.every(day => day.routineCallsBlocked === 0 || day.routineRemaining === 0));
+});
+
+test("Soccer v4 Daily Summaries alone use the protected critical quota purpose", async () => {
+  const purposes = [];
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key", requestTimeoutMs: 1000
+  }, {
+    requireQuota: false,
+    cycleId: "quota-purpose-test",
+    beforeRequest: async (_signal, request) => { purposes.push(request.purpose); return null; },
+    fetchImpl: async url => new Response(JSON.stringify(
+      String(url).includes("timelines") ? { sport_event_timelines: [] } : { summaries: [] }
+    ), { status: 200, headers: { "content-type": "application/json" } })
+  });
+  await client.getLiveTimelines();
+  await client.getDailySummaries("2026-12-27");
+  assert.deepEqual(purposes, ["schedule_sync", "critical_live_settlement"]);
+});
 
 test("historical import requires one explicit EPL season, a 10-call cap and a 200-call floor", () => {
   const config = { enabled: true, maxCallsPer30Days: 800 };
