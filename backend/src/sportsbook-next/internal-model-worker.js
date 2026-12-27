@@ -225,8 +225,10 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "AND e.snapshot_at IS NOT NULL "+
     "AND e.snapshot_at > now()-($2::int * interval '1 second') "+
     "AND e.snapshot_at <= now()+interval '60 seconds' "+
-    // snapshot_at is the trusted local receipt timestamp for fixture freshness.
-    // provider_generated_at may legitimately be NULL when Soccer v4 omits generated_at.
+    // Both local receipt and provider generation timestamps must remain fresh.
+    "AND e.provider_generated_at IS NOT NULL "+
+    "AND e.provider_generated_at > now()-($2::int * interval '1 second') "+
+    "AND e.provider_generated_at <= now()+interval '60 seconds' "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,(e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
