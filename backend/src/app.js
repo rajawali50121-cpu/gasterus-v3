@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { wrapGzip } from './gzip-response.js';
 import { config } from './config.js';
 import { shouldBlockNonMoneyModeRequest } from './non-money-mode.js';
+import { isSettlementWorkerRequired } from './non-money-mode.js';
 import { isWorkerHeartbeatFresh } from './worker-health.js';
 import { treeMemory } from './memory-guard.js';
 import { connectRedis, checkRedis, redis } from './redis.js';
@@ -105,7 +106,7 @@ async function getSportsbookReadinessWithSnapshot({ snapshotOptional = false } =
 add('GET',new RegExp('^/api/health/toto-markets$'),totoMarketsHealth);
 add('GET',new RegExp('^/api/health/toto-markets/detail$'),totoMarketsDetail);
 add('GET',new RegExp('^/api/health/simple$'),simpleHealth);
-add('GET',/^\/healthz$/,async({res})=>{let healthy=false;try{const raw=await redis.get(config.workerHeartbeatKey);healthy=isWorkerHeartbeatFresh(raw,{staleAfterSeconds:Math.max(config.workerHeartbeatMaxAgeSeconds*2,120)});}catch{healthy=false;}ok(res,{status:healthy?'ok':'degraded'},healthy?200:503);});
+add('GET',/^\/healthz$/,async({res})=>{const workerRequired=isSettlementWorkerRequired(config.nonMoneyMode);let healthy=!workerRequired;if(workerRequired){try{const raw=await redis.get(config.workerHeartbeatKey);healthy=isWorkerHeartbeatFresh(raw,{staleAfterSeconds:Math.max(config.workerHeartbeatMaxAgeSeconds*2,120)});}catch{healthy=false;}}ok(res,{status:healthy?'ok':'degraded',settlementWorkerRequired:workerRequired},healthy?200:503);});
 
 add('POST',/^\/api\/sportsbook\/ws-ticket$/,async({req,res})=>{
   await body(req);
@@ -284,7 +285,7 @@ add('GET',/^\/ready$/,async({res})=>{
   const ready=database.ok&&cache.ok;
   ok(res,{status:ready?'ready':'degraded',database,cache},ready?200:503);
 });
-add('GET',/^\/internal\/monitoring$/,async({req,res})=>{internal(req,'ops');const [database,cache,ledger,workerHeartbeat]=await Promise.all([checkDatabase(),checkRedis(),tx(c=>verifyLedger(c)),redis.get(config.workerHeartbeatKey)]);const workerHeartbeatAt=workerHeartbeat?new Date(workerHeartbeat):null;const workerHeartbeatAgeSeconds=workerHeartbeatAt&&Number.isFinite(workerHeartbeatAt.getTime())?Math.max(0,Math.floor((Date.now()-workerHeartbeatAt.getTime())/1000)):null;const workerHealthy=workerHeartbeatAgeSeconds!==null&&workerHeartbeatAgeSeconds<=config.workerHeartbeatMaxAgeSeconds;ok(res,{status:database.ok&&cache.ok&&ledger.balanced&&workerHealthy?'healthy':'degraded',database,cache,ledger,worker:{healthy:workerHealthy,heartbeatAt:workerHeartbeat||null,heartbeatAgeSeconds:workerHeartbeatAgeSeconds,maxAgeSeconds:config.workerHeartbeatMaxAgeSeconds},queueDepth:await redis.lLen(config.queueName),metrics:{...metrics,averageLatencyMs:metrics.requests?metrics.latencyTotal/metrics.requests:0},memory:{...process.memoryUsage(),...treeMemory()},build:{commit:process.env.RAILWAY_GIT_COMMIT_SHA||null,revision:process.env.RAILWAY_GIT_COMMIT_MESSAGE||null,startedAt:new Date().toISOString()},uptimeSeconds:Math.floor(process.uptime())});});
+add('GET',/^\/internal\/monitoring$/,async({req,res})=>{internal(req,'ops');const [database,cache,ledger,workerHeartbeat]=await Promise.all([checkDatabase(),checkRedis(),tx(c=>verifyLedger(c)),redis.get(config.workerHeartbeatKey)]);const workerHeartbeatAt=workerHeartbeat?new Date(workerHeartbeat):null;const workerHeartbeatAgeSeconds=workerHeartbeatAt&&Number.isFinite(workerHeartbeatAt.getTime())?Math.max(0,Math.floor((Date.now()-workerHeartbeatAt.getTime())/1000)):null;const workerRequired=isSettlementWorkerRequired(config.nonMoneyMode);const workerHealthy=!workerRequired||(workerHeartbeatAgeSeconds!==null&&workerHeartbeatAgeSeconds<=config.workerHeartbeatMaxAgeSeconds);ok(res,{status:database.ok&&cache.ok&&ledger.balanced&&workerHealthy?'healthy':'degraded',database,cache,ledger,worker:{healthy:workerHealthy,required:workerRequired,heartbeatAt:workerHeartbeat||null,heartbeatAgeSeconds:workerHeartbeatAgeSeconds,maxAgeSeconds:config.workerHeartbeatMaxAgeSeconds},queueDepth:await redis.lLen(config.queueName),metrics:{...metrics,averageLatencyMs:metrics.requests?metrics.latencyTotal/metrics.requests:0},memory:{...process.memoryUsage(),...treeMemory()},build:{commit:process.env.RAILWAY_GIT_COMMIT_SHA||null,revision:process.env.RAILWAY_GIT_COMMIT_MESSAGE||null,startedAt:new Date().toISOString()},uptimeSeconds:Math.floor(process.uptime())});});
 add('GET',/^\/internal\/metrics$/,async({req,res})=>{internal(req,'ops');const q=await redis.lLen(config.queueName);const text=[`gasterus_requests_total ${metrics.requests}`,`gasterus_errors_total ${metrics.errors}`,`gasterus_rate_limited_total ${metrics.rateLimited}`,`gasterus_queue_depth ${q}`,`gasterus_process_uptime_seconds ${Math.floor(process.uptime())}`].join('\n')+'\n';res.writeHead(200,{'content-type':'text/plain; version=0.0.4','cache-control':'no-store'});res.end(text);});
 
 add('GET',/^\/api\/member\/register\/username-availability$/,async({req,res,url})=>{internal(req,'member');await rateLimit(req,'member-register-username-check',90,60);ok(res,await registrationUsernameAvailability(url.searchParams.get('username')));});

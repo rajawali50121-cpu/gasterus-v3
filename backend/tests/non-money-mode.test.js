@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { shouldBlockNonMoneyModeMutation, shouldBlockNonMoneyModeRequest } from "../src/non-money-mode.js";
-import { shouldStartSettlementQueueWorker } from "../src/non-money-mode.js";
+import { shouldStartSettlementQueueWorker, isSettlementWorkerRequired } from "../src/non-money-mode.js";
 import { createDefaultWorkerSpecs } from "../src/sportsbook-next/worker-supervisor.js";
 
 test("non-money mode blocks every money-moving route", () => {
@@ -57,4 +57,9 @@ test("non-money mode hides payment, wallet, casino and wagering read endpoints",
   ]) assert.equal(shouldBlockNonMoneyModeRequest("GET", path), true, path);
   assert.equal(shouldBlockNonMoneyModeRequest("GET", "/api/public/sportsbook/v2/events"), false);
   assert.equal(shouldBlockNonMoneyModeRequest("GET", "/api/public/sportsbook/v2/live"), false);
+});
+
+test("settlement heartbeat is optional only in non-money mode", () => {
+  assert.equal(isSettlementWorkerRequired(true), false);
+  assert.equal(isSettlementWorkerRequired(false), true);
 });

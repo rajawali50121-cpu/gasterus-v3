@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { config as appConfig } from "../config.js";
+import { isSettlementWorkerRequired } from "../non-money-mode.js";
 import { query, tx } from "../db.js";
 import { quotaLedgerPool } from "./db.js";
 import { AppError, assert } from "../errors.js";
@@ -342,13 +344,15 @@ export async function getInternalSportsbookReadiness({
   }
 } = {}) {
   const reasons = [];
+  const settlementWorkerRequired = isSettlementWorkerRequired(appConfig.nonMoneyMode);
+  if (appConfig.nonMoneyMode) reasons.push("NON_MONEY_MODE");
   const legalGate = evaluateSportsbookRealMoneyLegalGate(env);
   if (!legalGate.allowed) reasons.push(legalGate.reason);
   const limits = getSportsbookBetLimits(env);
   const riskGuardLimits = readSportsbookRiskGuardLimits(env);
   if (!riskGuardLimits.configured) reasons.push("SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
   if (String(env.SPORTSBOOK_BET_ACCEPTANCE_ENABLED || "").toLowerCase() !== "true") reasons.push("BET_ACCEPTANCE_DISABLED");
-  if (String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
+  if (settlementWorkerRequired && String(env.SPORTSBOOK_SETTLEMENT_ENABLED || "").toLowerCase() !== "true") reasons.push("SETTLEMENT_ENGINE_DISABLED");
   if (env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED !== "true") reasons.push("MARKET_PUBLICATION_DISABLED");
   let soccerConfig = null, soccerQuota = null;
   try {
@@ -398,8 +402,8 @@ export async function getInternalSportsbookReadiness({
   if (!heartbeatHealthy(fixtureHeartbeat,now,26*60*60*1000) || fixtureStatus?.healthy !== true ||
       fixtureStatus?.complete !== true) reasons.push("SOCCER_FIXTURE_FEED_UNHEALTHY");
   const settlementPollSeconds = Number(env.SPORTSBOOK_SETTLEMENT_POLL_SECONDS || 15);
-  if (settlementStatus?.healthy !== true ||
-      !heartbeatHealthy(settlementHeartbeat,now,Math.max(10*settlementPollSeconds*1000,5*60_000))) {
+  if (settlementWorkerRequired && (settlementStatus?.healthy !== true ||
+      !heartbeatHealthy(settlementHeartbeat,now,Math.max(10*settlementPollSeconds*1000,5*60_000)))) {
     reasons.push("SETTLEMENT_WORKER_UNHEALTHY");
   }
   if (modelStatus?.healthy !== true ||
@@ -407,7 +411,7 @@ export async function getInternalSportsbookReadiness({
     reasons.push("INTERNAL_ODDS_MODEL_UNHEALTHY");
   }
   const summary = settlementStatus?.summary;
-  if (!summary || !Number.isSafeInteger(summary.liquidityBlocked) || summary.liquidityBlocked > 0) {
+  if (settlementWorkerRequired && (!summary || !Number.isSafeInteger(summary.liquidityBlocked) || summary.liquidityBlocked > 0)) {
     reasons.push("SPORTSBOOK_SETTLEMENT_LIQUIDITY_BLOCKED");
   }
   let pendingReviews = null;

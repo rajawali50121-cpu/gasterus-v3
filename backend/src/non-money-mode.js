@@ -31,6 +31,10 @@ export function shouldStartSettlementQueueWorker({ nonMoneyMode, enabled }) {
   return enabled === true && nonMoneyMode !== true;
 }
 
+export function isSettlementWorkerRequired(nonMoneyMode) {
+  return nonMoneyMode !== true;
+}
+
 const NON_MONEY_READ_PATH = /(?:^|\/)(?:qris|deposit|withdrawals?|wallet|balance|payments?|transactions?|casino|lottery|bets?|betting|tickets|bank-status|withdrawal-ticker)(?:\/|$|-)/i;
 
 export function shouldBlockNonMoneyModeRequest(method, path) {
