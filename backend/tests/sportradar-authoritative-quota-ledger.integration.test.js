@@ -145,7 +145,7 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
       assert.equal(count.rows[0].rows, 0);
     });
 
-    await t.test("6. routine reservations preserve the safety floor; critical may consume it", async () => {
+    await t.test("6. only result-sync reservations may consume the safety floor", async () => {
       const accountKey = await makeAccount({ quotaLimit: 10, safetyFloor: 2, baselineCalls: 8 });
       await assert.rejects(
         reserve(accountKey, "routine-floor-" + randomUUID(), "routine"),
@@ -156,6 +156,10 @@ test("PostgreSQL authoritative Sportradar quota ledger: concurrency and state-lo
       );
       assert.equal(critical.duplicate, false);
       assert.equal(Number(critical.usage[0].usedCalls), 9);
+      await assert.rejects(
+        reserve(accountKey, "timeline-cannot-use-results-floor-" + randomUUID(), "schedule_sync"),
+        error => error.code === "SPORTRADAR_QUOTA_SAFETY_FLOOR"
+      );
     });
 
     await t.test("7. a worker crash after reservation still consumes quota", async () => {
