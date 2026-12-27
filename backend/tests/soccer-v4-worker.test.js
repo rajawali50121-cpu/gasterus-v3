@@ -31,6 +31,17 @@ test("30-day quota simulation accounts for baseline, results, fixture pages and 
   assert.ok(simulation.resultCallsBlocked > 0,
     "observed result demand also exceeds the remaining 30-day budget");
   assert.ok(simulation.daily.every(day => day.routineCallsBlocked === 0 || day.routineRemaining === 0));
+
+  // Continuous-operation projection: two result pages/hour, four schedule
+  // pages/day and twelve live timeline calls/day for the full rolling window.
+  const continuous = simulateSoccerV4Quota30Days({
+    quotaLimit: 800, safetyFloor: 200, baselineCalls: 291,
+    dailyResultCalls: 48, dailyFixtureCalls: 4, dailyTimelineCalls: 12
+  });
+  assert.ok(continuous.usedCalls <= 800);
+  assert.ok(continuous.resultCallsBlocked > 0);
+  assert.ok(continuous.routineCallsBlocked > 0);
+  assert.ok(continuous.fixtureCallsServed + continuous.timelineCallsServed <= 309);
 });
 
 test("Soccer v4 Daily Summaries alone use the protected critical quota purpose", async () => {
