@@ -32,3 +32,19 @@ test("market cleanup sends all fixture ids and exact expected identities to SQL"
   assert.match(captured.sql,/NOT EXISTS/);
   assert.deepEqual(result,{expectedMainMarkets:1,suspendedMarkets:2,suspendedSelections:4});
 });
+
+
+test("global safety sweep suspends expired or stale MODEL markets without fixture ids",async()=>{
+  let captured;
+  const result=await (await import("../src/sportsbook-next/market-cleanup.js")).suspendExpiredOrStaleModelMarkets(async(sql,params)=>{
+    captured={sql,params};
+    return {rows:[{suspended_markets:62,suspended_selections:124}]};
+  });
+  assert.equal(captured.params,undefined);
+  assert.match(captured.sql,/m\.odds_expires_at IS NULL/);
+  assert.match(captured.sql,/m\.odds_expires_at <= now\(\)/);
+  assert.match(captured.sql,/provider_generated_at > now\(\)-interval '900 seconds'/);
+  assert.match(captured.sql,/snapshot_at > now\(\)-interval '900 seconds'/);
+  assert.match(captured.sql,/closed_selections/);
+  assert.deepEqual(result,{suspendedMarkets:62,suspendedSelections:124});
+});
