@@ -111,7 +111,7 @@ test("Supabase session-pooler connection budget is bounded across worker process
   const budget = await read("../src/postgres-pool-budget.js");
   const workerDb = await read("../src/sportsbook-next/db.js");
   assert.match(config, /pgPoolMax: resolvePgPoolMax\(process\.env\.PG_POOL_MAX\)/);
-  assert.match(budget, /HARD_MAX_PG_POOL_SIZE = 2/);
+  assert.match(budget, /HARD_MAX_PG_POOL_SIZE = 1/);
   assert.match(workerDb, /max: 1/);
 });
 
