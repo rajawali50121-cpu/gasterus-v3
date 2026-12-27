@@ -26,3 +26,7 @@ export function shouldBlockNonMoneyModeMutation(method, path) {
   const normalizedPath = String(path || "");
   return !SAFE_NON_MONEY_MUTATIONS.some(pattern => pattern.test(normalizedPath));
 }
+
+export function shouldStartSettlementQueueWorker({ nonMoneyMode, enabled }) {
+  return enabled === true && nonMoneyMode !== true;
+}

@@ -22,7 +22,7 @@ GASTERUS may be exposed in Indonesia only as a non-money entertainment/simulatio
 - No deposit, withdrawal, cash-out, prize, or wallet-to-payment-provider flow is available.
 - Clearly label the experience as simulation/entertainment; do not imply that simulated odds or balances are real funds or guaranteed outcomes.
 - Real-money bet acceptance remains hard-disabled server-side; hiding controls in the UI is insufficient.
-- GASTERUS_NON_MONEY_MODE defaults to true in production unless explicitly overridden. In this mode, the API blocks non-allowlisted mutations, disables TOTO automatic settlement and the casino aggregator, and suppresses the sportsbook settlement worker. Safe account, support, responsible-play, and read-only realtime operations remain available.
+- GASTERUS_NON_MONEY_MODE defaults to true in production unless explicitly overridden. In this mode, the API blocks non-allowlisted mutations, disables TOTO automatic settlement and the casino aggregator, and suppresses both the legacy settlement-queue worker and sportsbook settlement worker. Safe account, support, responsible-play, and read-only realtime operations remain available.
 - Keep ledger, payment, deposit, withdrawal, and settlement pathways unavailable to this mode.
 - Keep provider terms, data rights, and any commercial-use permissions independently verified before enabling any commercial feed.
 

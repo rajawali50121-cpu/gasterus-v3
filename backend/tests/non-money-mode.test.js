@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { shouldBlockNonMoneyModeMutation } from "../src/non-money-mode.js";
+import { shouldStartSettlementQueueWorker } from "../src/non-money-mode.js";
+import { createDefaultWorkerSpecs } from "../src/sportsbook-next/worker-supervisor.js";
 
 test("non-money mode blocks every money-moving route", () => {
   for (const [method, path] of [
@@ -29,4 +31,14 @@ test("non-money mode keeps account, support, safety and read-only realtime opera
     ["GET", "/api/member/qris/create-order"],
     ["GET", "/api/public/sportsbook/v2/events"]
   ]) assert.equal(shouldBlockNonMoneyModeMutation(method, path), false, `${method} ${path}`);
+});
+
+test("non-money mode disables legacy and sportsbook settlement workers", () => {
+  assert.equal(shouldStartSettlementQueueWorker({ nonMoneyMode: true, enabled: true }), false);
+  assert.equal(shouldStartSettlementQueueWorker({ nonMoneyMode: false, enabled: true }), true);
+  const specs = createDefaultWorkerSpecs({
+    GASTERUS_NON_MONEY_MODE: "true",
+    SPORTSBOOK_SETTLEMENT_ENABLED: "true"
+  });
+  assert.equal(specs.find(spec => spec.name === "sportsbook-settlement").enabled, false);
 });
