@@ -105,8 +105,14 @@ const SUSPEND_UNSAFE_MODEL_MARKETS_SQL=`
   closed_selections AS (
     UPDATE sportsbook_internal_selections s
     SET status='CLOSED',version=version+1,updated_at=now()
-    WHERE s.market_id IN (SELECT id FROM suspended_markets)
-      AND s.status='ACTIVE'
+    WHERE s.status='ACTIVE'
+      AND (
+        s.market_id IN (SELECT id FROM suspended_markets)
+        OR s.market_id IN (
+          SELECT id FROM sportsbook_internal_markets
+          WHERE odds_origin='MODEL' AND status='SUSPENDED'
+        )
+      )
     RETURNING id
   )
   SELECT
