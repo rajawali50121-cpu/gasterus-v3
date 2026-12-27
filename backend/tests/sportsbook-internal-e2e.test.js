@@ -113,6 +113,7 @@ test("Supabase session-pooler connection budget is bounded across worker process
   assert.match(config, /pgPoolMax: resolvePgPoolMax\(process\.env\.PG_POOL_MAX\)/);
   assert.match(budget, /HARD_MAX_PG_POOL_SIZE = 1/);
   assert.match(workerDb, /max: 1/);
+  assert.match(workerDb, /max: 1,\s*application_name: "gasterus-sportradar-quota-ledger"/);
 });
 
 test("owner market desk is reachable through protected owner routes", async () => {
