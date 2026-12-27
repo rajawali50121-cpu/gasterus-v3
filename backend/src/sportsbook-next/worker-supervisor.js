@@ -308,7 +308,13 @@ if (isMainModule) {
       const backtestResult = await runInternalModelBacktestChild();
       if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
       const regularOneShotResult = await runOptionalRegularV1OneShotChild();
-      if (regularOneShotResult.ran) defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
+      if (regularOneShotResult.complete) {
+        defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
+      } else if (regularOneShotResult.degraded) {
+        defaultLogger.warn("Regular v1 comparison markets remain unavailable; independent workers will continue", {
+          code: regularOneShotResult.errorCode
+        });
+      }
       const soccerFixtureOneShotResult = await runSoccerFixtureOneShotChild();
       if (soccerFixtureOneShotResult.ran) defaultLogger.info("Soccer v4 one-shot Daily Schedules refresh child completed", soccerFixtureOneShotResult);
     } catch (error) {
