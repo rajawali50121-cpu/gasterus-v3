@@ -211,7 +211,9 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   };
   const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
   if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
-  const fixtureMaxAgeSeconds=safeInt("SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS",900,60,86400);
+  // Fixture freshness is a hard 15-minute safety boundary. Do not make
+  // this value operator-configurable: a larger value can expose stale fixtures.
+  const fixtureMaxAgeSeconds=900;
   const eligibleResult=await query(
     "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
@@ -223,9 +225,8 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     "AND e.snapshot_at IS NOT NULL "+
     "AND e.snapshot_at > now()-($2::int * interval '1 second') "+
     "AND e.snapshot_at <= now()+interval '60 seconds' "+
-    "AND e.provider_generated_at IS NOT NULL "+
-    "AND e.provider_generated_at > now()-($2::int * interval '1 second') "+
-    "AND e.provider_generated_at <= now()+interval '60 seconds' "+
+    // snapshot_at is the trusted local receipt timestamp for fixture freshness.
+    // provider_generated_at may legitimately be NULL when Soccer v4 omits generated_at.
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
     "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,(e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
