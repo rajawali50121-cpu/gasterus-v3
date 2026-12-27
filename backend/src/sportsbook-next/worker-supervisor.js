@@ -86,6 +86,21 @@ export async function runRegularV1OneShotChild({
   throw new Error("REGULAR_V1_ONE_SHOT_CHILD_FAILED");
 }
 
+export async function runOptionalRegularV1OneShotChild(options = {}) {
+  try {
+    return await runRegularV1OneShotChild(options);
+  } catch (error) {
+    const log = options.log || defaultLogger;
+    const errorCode = String(error?.code || "REGULAR_V1_ONE_SHOT_CHILD_FAILED").slice(0, 100);
+    log.warn("Optional Regular v1 comparison refresh failed; independent sportsbook workers will continue", {
+      code: "REGULAR_V1_ONE_SHOT_DEGRADED",
+      errorCode,
+      regularV1MarketsAvailable: false
+    });
+    return { ran: true, complete: false, oneShot: true, degraded: true, errorCode };
+  }
+}
+
 export async function runSoccerFixtureOneShotChild({
   spawnProcess = nodeSpawn, env = process.env, log = defaultLogger
 } = {}) {
@@ -292,7 +307,7 @@ if (isMainModule) {
       if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
       const backtestResult = await runInternalModelBacktestChild();
       if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
-      const regularOneShotResult = await runRegularV1OneShotChild();
+      const regularOneShotResult = await runOptionalRegularV1OneShotChild();
       if (regularOneShotResult.ran) defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
       const soccerFixtureOneShotResult = await runSoccerFixtureOneShotChild();
       if (soccerFixtureOneShotResult.ran) defaultLogger.info("Soccer v4 one-shot Daily Schedules refresh child completed", soccerFixtureOneShotResult);
