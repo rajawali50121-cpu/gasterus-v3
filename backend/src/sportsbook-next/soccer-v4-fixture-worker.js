@@ -7,7 +7,7 @@ import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { SoccerV4Client, getSoccerNextPageStart, parseSoccerGeneratedAt } from "./soccer-v4-client.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soccer-v4-fixture-scheduler.js";
-import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown } from "./soccer-v4-quota.js";
+import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, canRunRoutineSoccerSync } from "./soccer-v4-quota.js";
 import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSportEventId } from "./results.js";
@@ -199,9 +199,9 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
     for(const date of candidates)lastPolls[date]=Number(await redis.get(LAST_DATE_PREFIX+date)||0);
     const currentPollMs=envInteger("SPORTRADAR_SOCCER_FIXTURE_CURRENT_POLL_HOURS",6,1,24)*60*60*1000;
     const futurePollMs=24*60*60*1000;
-    let fetched=0,received=0,inserted=0,updated=0;
-    // Live timeline has first claim on the cycle budget and may consume the
-    // protected critical reserve. Schedule sync is lower priority by design.
+    let fetched=0,received=0,inserted=0,updated=0,quotaBlocked=false;
+    // Results alone may consume the protected reserve. Fixture and timeline
+    // calls are routine and must stop above that floor.
     const timelinePollMinutes=envInteger("SPORTRADAR_SOCCER_TIMELINE_POLL_MINUTES",120,15,1440);
     let timeline=null;
     if(!scheduleOnly){
@@ -214,8 +214,9 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
         LIMIT 1
       `);
       const quotaBeforeSchedule=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
-      if(hasLiveEvents.rowCount&&now-previousTimeline>=timelinePollMinutes*60_000&&
-         quotaBeforeSchedule.bootstrapped&&quotaBeforeSchedule.remaining>0&&client.cycleCalls<config.maxCallsPerCycle){
+      const timelineDue=Boolean(hasLiveEvents.rowCount)&&now-previousTimeline>=timelinePollMinutes*60_000;
+      if(timelineDue&&!canRunRoutineSoccerSync(quotaBeforeSchedule))quotaBlocked=true;
+      if(timelineDue&&canRunRoutineSoccerSync(quotaBeforeSchedule)&&client.cycleCalls<config.maxCallsPerCycle){
         lease.assertOwned();
         const response=await client.getLiveTimelines();
         lease.assertOwned();
@@ -245,6 +246,11 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
       });
       if(!date)break;
       if(forceDateClaimed&&date===requestedForceDate)forceDateClaimed=false;
+      const quotaBeforeFixture=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
+      if(!canRunRoutineSoccerSync(quotaBeforeFixture)){
+        quotaBlocked=true;
+        break;
+      }
       const start=cursors[date]||0;
       lease.assertOwned();
       const response=await client.getDailySchedules(date,{start,limit:200});
@@ -276,16 +282,18 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
     const partialDates=listPartialSoccerFixtureDates(candidates,finalCursors);
     const quota=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
     const status={
-      healthy:true,
-      complete:partialDates.length===0,
+      healthy:!quotaBlocked,
+      complete:partialDates.length===0&&!quotaBlocked,
       paginationComplete:partialDates.length===0,
+      quotaBlocked,
       partialDates,
       completedAt:new Date(now).toISOString(),
       forcedDate:scheduleOnly?requestedForceDate:null,
       forceRunId:scheduleOnly?forceRunId:null,
       datesFetched:fetched,events:received,eventsInserted:inserted,eventsUpdated:updated,
       timeline,liveTimelinePollMinutes:timelinePollMinutes,
-      calls:client.cycleCalls,quotaRemaining:quota.bootstrapped?quota.remaining:null
+      calls:client.cycleCalls,quotaRemaining:quota.bootstrapped?quota.remaining:null,
+      quotaRoutineRemaining:quota.bootstrapped?quota.routineRemaining:null
     };
     await redis.set(STATUS_KEY,JSON.stringify(status),{EX:48*60*60});
     await redis.set(HEARTBEAT_KEY,status.completedAt,{EX:26*60*60});
