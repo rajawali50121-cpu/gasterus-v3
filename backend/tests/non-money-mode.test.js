@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shouldBlockNonMoneyModeMutation } from "../src/non-money-mode.js";
+import { shouldBlockNonMoneyModeMutation, shouldBlockNonMoneyModeRequest } from "../src/non-money-mode.js";
 import { shouldStartSettlementQueueWorker } from "../src/non-money-mode.js";
 import { createDefaultWorkerSpecs } from "../src/sportsbook-next/worker-supervisor.js";
 
@@ -41,4 +41,20 @@ test("non-money mode disables legacy and sportsbook settlement workers", () => {
     SPORTSBOOK_SETTLEMENT_ENABLED: "true"
   });
   assert.equal(specs.find(spec => spec.name === "sportsbook-settlement").enabled, false);
+});
+
+test("non-money mode hides payment, wallet, casino and wagering read endpoints", () => {
+  for (const path of [
+    "/api/member/qris/config",
+    "/api/member/deposit-config",
+    "/api/member/wallet-ledger",
+    "/api/member/wallet-requests",
+    "/api/public/bank-status",
+    "/api/member/casino/providers",
+    "/api/member/lottery/markets",
+    "/api/member/bets",
+    "/api/member/sportsbook/v2/tickets"
+  ]) assert.equal(shouldBlockNonMoneyModeRequest("GET", path), true, path);
+  assert.equal(shouldBlockNonMoneyModeRequest("GET", "/api/public/sportsbook/v2/events"), false);
+  assert.equal(shouldBlockNonMoneyModeRequest("GET", "/api/public/sportsbook/v2/live"), false);
 });

@@ -30,3 +30,14 @@ export function shouldBlockNonMoneyModeMutation(method, path) {
 export function shouldStartSettlementQueueWorker({ nonMoneyMode, enabled }) {
   return enabled === true && nonMoneyMode !== true;
 }
+
+const NON_MONEY_READ_PATH = /(?:^|\/)(?:qris|deposit|withdrawals?|wallet|balance|payments?|transactions?|casino|lottery|bets?|betting|tickets|bank-status|withdrawal-ticker)(?:\/|$|-)/i;
+
+export function shouldBlockNonMoneyModeRequest(method, path) {
+  const normalizedMethod = String(method || "GET").toUpperCase();
+  const normalizedPath = String(path || "");
+  if (normalizedMethod === "GET" || normalizedMethod === "HEAD") {
+    return NON_MONEY_READ_PATH.test(normalizedPath);
+  }
+  return shouldBlockNonMoneyModeMutation(normalizedMethod, normalizedPath);
+}
