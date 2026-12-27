@@ -97,11 +97,11 @@ export class SoccerV4Client {
   }
 
   async getLiveTimelines() {
-    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines.json", "sport_event_timelines", { purpose: "critical_live_settlement" });
+    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines.json", "sport_event_timelines", { purpose: "schedule_sync" });
   }
 
   async getLiveTimelinesDelta() {
-    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines_delta.json", "sport_event_timeline_deltas", { purpose: "critical_live_settlement" });
+    return this.requestJson(this.config.baseUrl + "/schedules/live/timelines_delta.json", "sport_event_timeline_deltas", { purpose: "schedule_sync" });
   }
 
   async requestJson(url, expectedArray, { purpose = "routine" } = {}) {
