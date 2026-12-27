@@ -510,7 +510,7 @@ async function runCycle(){
     activeLease=await createRedisLease({redis,key:LOCK_KEY,token,ttlMs:LOCK_TTL_MS,renewIntervalMs:60_000,onLost:error=>{logger.error("Internal model lease lost; stopping cycle fail-closed",{code:error?.code||"WORKER_LEASE_LOST"});stopping=true;shutdown.abort();}});
     assertModelLease();
     const safetyCleanup=await suspendExpiredOrStaleModelMarkets(query);
-    if(safetyCleanup.suspendedMarkets>0){
+    if(safetyCleanup.suspendedMarkets>0||safetyCleanup.suspendedSelections>0){
       assertModelLease();
       const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
       const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"UNSAFE_MARKET_SWEEP"},{redisClient:redis});
