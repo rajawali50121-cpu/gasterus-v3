@@ -10,7 +10,7 @@ import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./inter
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
-import { suspendStaleModelMarkets } from "./market-cleanup.js";
+import { suspendExpiredOrStaleModelMarkets, suspendStaleModelMarkets } from "./market-cleanup.js";
 import { parseInternalModelTeamPair } from "./internal-model-replay.js";
 import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
 import { loadRegularV1Baseline } from "./baseline-pricing.js";
@@ -509,6 +509,14 @@ async function runCycle(){
   try{
     activeLease=await createRedisLease({redis,key:LOCK_KEY,token,ttlMs:LOCK_TTL_MS,renewIntervalMs:60_000,onLost:error=>{logger.error("Internal model lease lost; stopping cycle fail-closed",{code:error?.code||"WORKER_LEASE_LOST"});stopping=true;shutdown.abort();}});
     assertModelLease();
+    const safetyCleanup=await suspendExpiredOrStaleModelMarkets(query);
+    if(safetyCleanup.suspendedMarkets>0){
+      assertModelLease();
+      const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
+      const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"UNSAFE_MARKET_SWEEP"},{redisClient:redis});
+      if(!published)logger.warn("Unsafe market sweep snapshot publish unavailable");
+      logger.warn("Expired or stale internal model markets suspended",safetyCleanup);
+    }
     const resultsBatchLimit=safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000);
     const resultSync=await processVerifiedResults(resultsBatchLimit);
     if(stopping)return {skipped:"shutdown",resultSync};
