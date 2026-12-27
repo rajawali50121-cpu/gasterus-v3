@@ -56,8 +56,9 @@ export function simulateSoccerV4Quota30Days({
     const routineCeiling = quotaLimit - safetyFloor;
     const routineDemand = dailyFixtureCalls + dailyTimelineCalls;
     const routineServed = Math.min(routineDemand, Math.max(0, routineCeiling - used));
-    const fixtureServed = Math.min(dailyFixtureCalls, routineServed);
-    const timelineServed = Math.min(dailyTimelineCalls, routineServed - fixtureServed);
+    // Match the fixture worker's actual cycle order: live timeline first.
+    const timelineServed = Math.min(dailyTimelineCalls, routineServed);
+    const fixtureServed = Math.min(dailyFixtureCalls, routineServed - timelineServed);
     used += routineServed;
     resultCallsServed += resultServed;
     fixtureCallsServed += fixtureServed;
