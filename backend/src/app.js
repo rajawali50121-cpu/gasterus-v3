@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { wrapGzip } from './gzip-response.js';
 import { config } from './config.js';
+import { shouldBlockNonMoneyModeMutation } from './non-money-mode.js';
 import { isWorkerHeartbeatFresh } from './worker-health.js';
 import { treeMemory } from './memory-guard.js';
 import { connectRedis, checkRedis, redis } from './redis.js';
@@ -636,7 +637,7 @@ export function createApp(){return createServer(async(req,res)=>{securityHeaders
     });
   }
   return fail(res,new AppError(404,'Not found','NOT_FOUND'));
-}try{await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
+}try{if(config.nonMoneyMode&&shouldBlockNonMoneyModeMutation(req.method,url.pathname))return fail(res,new AppError(403,'Mode hiburan aktif: transaksi uang tidak tersedia.','NON_MONEY_MODE'));await match.route.handler({req,res,url,params:match.params,ip:clientIp(req)})}catch(error){metrics.errors++;logger.error('Request failed',{method:req.method,path:url.pathname,status:error.status||500,code:error.code,error:error.message});fail(res,error);}finally{metrics.latencyTotal+=performance.now()-began;}});}
 export async function initialize(){await connectRedis();await probeDatabaseRuntime('api_staging');await checkDatabase();startSupabaseMemberHistorySyncWorker();}
 
 // Cron-like scheduler: checks every 30 seconds for markets whose closeAt has passed
