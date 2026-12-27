@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { createClient } from "redis";
+import pg from "pg";
 import { pool, tx, closeDatabase } from "../src/db.js";
 import { ensureSystemAccounts } from "../src/ledger.js";
 
@@ -50,6 +51,7 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
   const redis = createClient({ url: process.env.REDIS_URL });
   redis.on("error", () => {});
   let blocker;
+  const blockerPool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
   let firstWorker;
   let secondWorker;
   let marketId;
@@ -76,7 +78,7 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
       [runId, marketId, period, userId]
     );
 
-    blocker = await pool.connect();
+    blocker = await blockerPool.connect();
     await blocker.query("BEGIN");
     await blocker.query("SELECT id FROM settlement_runs WHERE id=$1 FOR UPDATE", [runId]);
     await redis.rPush(queueName, JSON.stringify({ runId, marketId, period, mode: "SETTLE" }));
@@ -175,6 +177,7 @@ test("settlement worker preserves an in-flight job after timeout, recovers it, a
     if (marketId) await pool.query("DELETE FROM markets WHERE id=$1", [marketId]).catch(() => {});
     await pool.query("DELETE FROM users WHERE id=$1", [userId]).catch(() => {});
     if (redis.isOpen) await redis.quit().catch(() => {});
+    await blockerPool.end().catch(() => {});
     await closeDatabase().catch(() => {});
   }
 });
