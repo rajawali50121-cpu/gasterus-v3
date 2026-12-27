@@ -57,6 +57,8 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(oddsEngine, /SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED/);
   assert.match(service, /SPORTSBOOK_EVENT_LIABILITY_UNAVAILABLE/);
   assert.match(service, /function assertFreshFixtureForPricing/);
+  assert.match(service, /return 900;/);
+  assert.doesNotMatch(service, /SPORTSBOOK_INTERNAL_FIXTURE_MAX_AGE_SECONDS/);
   const publicSnapshot=service.slice(service.indexOf("export async function readInternalSportsbookSnapshot"));
   const fixtureList=service.slice(service.indexOf("export async function listInternalSportsbookFixtures"));
   assert.match(publicSnapshot,/e\.provider_generated_at IS NOT NULL/);
