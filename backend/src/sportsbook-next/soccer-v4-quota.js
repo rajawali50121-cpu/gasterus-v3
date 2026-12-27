@@ -26,6 +26,60 @@ export async function getSoccerV4QuotaUsage(redis, config) {
   return { used, limit, remaining: Math.max(0, limit - used) };
 }
 
+// Routine fixture/timeline calls must stop above the protected results floor.
+export function canRunRoutineSoccerSync(usage, calls = 1) {
+  if (!Number.isSafeInteger(calls) || calls < 1) return false;
+  return usage?.bootstrapped === true && Number.isSafeInteger(usage.routineRemaining) &&
+    usage.routineRemaining >= calls;
+}
+
+// Deterministic 30-day budget model. Results run first; fixture and timeline
+// traffic is routine and can never cross the results safety floor.
+export function simulateSoccerV4Quota30Days({
+  quotaLimit, safetyFloor, baselineCalls = 0,
+  dailyResultCalls = 0, dailyFixtureCalls = 0, dailyTimelineCalls = 0, days = 30
+}) {
+  const values = [quotaLimit, safetyFloor, baselineCalls, dailyResultCalls,
+    dailyFixtureCalls, dailyTimelineCalls, days];
+  if (values.some(value => !Number.isSafeInteger(value) || value < 0) ||
+      quotaLimit < 1 || safetyFloor > quotaLimit || baselineCalls > quotaLimit ||
+      days !== 30) {
+    throw new TypeError("SOCCER_V4_30_DAY_SIMULATION_INPUT_INVALID");
+  }
+  let used = baselineCalls, resultCallsServed = 0, fixtureCallsServed = 0;
+  let timelineCallsServed = 0, resultCallsBlocked = 0, routineCallsBlocked = 0;
+  const daily = [];
+  for (let day = 1; day <= days; day += 1) {
+    const resultDemand = dailyResultCalls;
+    const resultServed = Math.min(resultDemand, Math.max(0, quotaLimit - used));
+    used += resultServed;
+    const routineCeiling = quotaLimit - safetyFloor;
+    const routineDemand = dailyFixtureCalls + dailyTimelineCalls;
+    const routineServed = Math.min(routineDemand, Math.max(0, routineCeiling - used));
+    const fixtureServed = Math.min(dailyFixtureCalls, routineServed);
+    const timelineServed = Math.min(dailyTimelineCalls, routineServed - fixtureServed);
+    used += routineServed;
+    resultCallsServed += resultServed;
+    fixtureCallsServed += fixtureServed;
+    timelineCallsServed += timelineServed;
+    resultCallsBlocked += resultDemand - resultServed;
+    routineCallsBlocked += routineDemand - routineServed;
+    daily.push({ day, usedCalls: used, resultCallsServed: resultServed,
+      fixtureCallsServed: fixtureServed, timelineCallsServed: timelineServed,
+      routineCallsBlocked: routineDemand - routineServed,
+      remainingCalls: quotaLimit - used,
+      routineRemaining: Math.max(0, routineCeiling - used) });
+  }
+  return {
+    days, quotaLimit, safetyFloor, baselineCalls, usedCalls: used,
+    remainingCalls: Math.max(0, quotaLimit - used),
+    resultCallsServed, fixtureCallsServed, timelineCallsServed,
+    resultCallsBlocked, routineCallsBlocked,
+    demandMet: resultCallsBlocked === 0 && routineCallsBlocked === 0,
+    daily
+  };
+}
+
 export async function waitForSoccerV4RequestSlot(redis, options) {
   return waitForSportradarRequestSlot(redis, options);
 }
