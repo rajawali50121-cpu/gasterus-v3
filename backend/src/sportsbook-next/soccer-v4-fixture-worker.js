@@ -229,6 +229,11 @@ async function runCycle(config,client,ledger,{now=Date.now(),scheduleOnly=false}
       const cursors={};
       for(const value of candidates)cursors[value]=Number(await redis.get(PAGE_CURSOR_PREFIX+value)||0);
       const hasPartialCursor=candidates.some(value=>cursors[value]>0);
+      const quotaBeforeSelection=await ledger.getUsage({accountKey:SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider});
+      if(!canRunRoutineSoccerSync(quotaBeforeSelection)){
+        quotaBlocked=true;
+        break;
+      }
       if(requestedForceDate&&!forceDateClaimed&&(!hasPartialCursor||Boolean(forceRunId))){
         const forceMarkerKey=forceRunId
           ? FORCE_DATE_PREFIX+requestedForceDate+":"+forceRunId
