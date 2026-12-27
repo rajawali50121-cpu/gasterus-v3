@@ -177,7 +177,8 @@ test("frontend betslip sends internal market and selection identifiers, never pr
   assert.match(script, /ODDS BELUM TERSEDIA/);
   assert.match(script, /DATA PERTANDINGAN TERTUNDA/);
   assert.match(script, /fixtureOnly/);
-  assert.match(page, /sportsbook-v2\.js\?v=20261216-internal-engine-2/);
+  assert.match(page, /sportsbook-v2\.js\?v=20261228-fixture-fallback-1/);
+  assert.match(page, /sportsbook-v2\.css\?v=20261228-fixture-fallback-1/);
 });
 
 test("internal Elo/Poisson model produces normalized 1X2, totals and Asian Handicap prices", async () => {

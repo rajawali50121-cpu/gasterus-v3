@@ -186,6 +186,7 @@ function parseMarketRows(rows, now) {
       market.isActive === true &&
       Date.parse(String(market.oddsExpiresAt || "")) > now &&
       (market.books || []).some(book => (book.outcomes || []).some(outcome =>
+        outcome.bettable === true &&
         Number.isFinite(Number(outcome.oddsDecimal)) && Number(outcome.oddsDecimal) > 1
       ))
     );
