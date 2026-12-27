@@ -24,6 +24,7 @@ import { publishSportsbookEvent } from "./odds-publisher.js";
 import { logger } from "../logger.js";
 import { filterCompleteBettableEvents, filterPublicFt1x2Events, hasCompleteBettableMarketSet } from "./market-coverage.js";
 import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
+import { evaluateSportsbookRealMoneyLegalGate } from "./legal-gate.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -341,6 +342,8 @@ export async function getInternalSportsbookReadiness({
   }
 } = {}) {
   const reasons = [];
+  const legalGate = evaluateSportsbookRealMoneyLegalGate(env);
+  if (!legalGate.allowed) reasons.push(legalGate.reason);
   const limits = getSportsbookBetLimits(env);
   const riskGuardLimits = readSportsbookRiskGuardLimits(env);
   if (!riskGuardLimits.configured) reasons.push("SPORTSBOOK_RISK_LIMITS_NOT_CONFIGURED");
@@ -416,6 +419,7 @@ export async function getInternalSportsbookReadiness({
   const result = {
     enabled: reasons.length===0,
     reasons:[...new Set(reasons)],
+    legalGate: { jurisdiction: legalGate.jurisdiction, approved: legalGate.allowed, reason: legalGate.reason },
     bettingLimits:{
       single:{minStakeIdr:limits.single.minStakeIdr,maxStakeIdr:limits.single.maxStakeIdr,maxPayoutIdr:limits.single.maxPayoutIdr},
       parlay:{minStakeIdr:limits.parlay.minStakeIdr,maxStakeIdr:limits.parlay.maxStakeIdr,maxPayoutIdr:limits.parlay.maxPayoutIdr}
