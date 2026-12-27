@@ -46,10 +46,10 @@ function hasCompleteFt1x2DisplayMarket(event, now) {
 export function filterPublicFt1x2Events(events, {now = Date.now()} = {}) {
   const eligible = (events || []).filter(event => isPrematchDisplayEligible(event, now));
   const complete = eligible.filter(event => hasCompleteBettableMarketSet(event, now));
-  // Display an event once its FT 1X2 market is complete. Keep other active,
-  // publication-gated markets on that event; full coverage remains a separate
-  // requirement for betting readiness.
-  const display = eligible.filter(event => hasCompleteFt1x2DisplayMarket(event, now));
+  // Fixture discovery is independent from odds publication. A valid scheduled
+  // fixture remains visible even when it has no active internal market.
+  // Bettable coverage remains a separate, stricter readiness requirement.
+  const display = eligible;
   return {
     events: display,
     eligibleEvents: eligible.length,

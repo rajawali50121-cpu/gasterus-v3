@@ -189,3 +189,17 @@ test("global odds availability remains closed when no fixture is complete or cov
   assert.equal(invalid.enabled,false);
   assert.ok(invalid.reasons.includes("NO_ACTIVE_INTERNAL_ODDS"));
 });
+
+
+test("public feed retains confirmed fixtures when no internal market exists",()=>{
+  const fixture=makeEvent();
+  fixture.markets=[];
+  const result=filterPublicFt1x2Events([fixture],{now});
+  assert.equal(result.events.length,1);
+  assert.equal(result.displayEvents,1);
+  assert.equal(result.eligibleEvents,1);
+  assert.equal(result.completeEvents,0);
+  assert.equal(result.incompleteEvents,1);
+  assert.deepEqual(result.events[0].markets,[]);
+  assert.equal(hasCompleteBettableMarketSet(result.events[0],now),false);
+});

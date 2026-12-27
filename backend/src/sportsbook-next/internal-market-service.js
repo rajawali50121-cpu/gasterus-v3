@@ -120,6 +120,15 @@ function parseMarketRows(rows, now) {
         startTimeConfirmed: row.start_time_confirmed === true,
         replacedBy: row.replaced_by || null,
         betstopActive: row.betstop_active === true,
+        snapshotAt: row.snapshot_at || null,
+        providerGeneratedAt: row.provider_generated_at || null,
+        fixtureFresh: (() => {
+          const snapshotAt = Date.parse(String(row.snapshot_at || ""));
+          const providerGeneratedAt = Date.parse(String(row.provider_generated_at || ""));
+          return Number.isFinite(snapshotAt) && Number.isFinite(providerGeneratedAt) &&
+            snapshotAt > now - 900_000 && snapshotAt <= now + 60_000 &&
+            providerGeneratedAt > now - 900_000 && providerGeneratedAt <= now + 60_000;
+        })(),
         markets: []
       };
       events.set(row.provider_event_id, event);
@@ -168,13 +177,26 @@ function parseMarketRows(rows, now) {
       updatedAt: row.selection_updated_at
     });
   }
-  return [...events.values()].map(event => ({
-    ...event,
-    markets: event.markets.map(market => {
+  return [...events.values()].map(event => {
+    const markets = event.markets.map(market => {
       const { _active, ...visible } = market;
       return visible;
-    })
-  }));
+    });
+    const oddsAvailable = markets.some(market =>
+      market.isActive === true &&
+      Date.parse(String(market.oddsExpiresAt || "")) > now &&
+      (market.books || []).some(book => (book.outcomes || []).some(outcome =>
+        Number.isFinite(Number(outcome.oddsDecimal)) && Number(outcome.oddsDecimal) > 1
+      ))
+    );
+    return {
+      ...event,
+      markets,
+      oddsAvailable,
+      oddsStatus: oddsAvailable ? "AVAILABLE" : "UNAVAILABLE",
+      fixtureDataStatus: event.fixtureFresh ? "FRESH" : "STALE"
+    };
+  });
 }
 
 export async function readInternalSportsbookSnapshot({ now = Date.now(), publicOnly = false } = {}) {
@@ -183,6 +205,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
   const { rows } = await query(`
     SELECT e.provider_event_id,e.sport_id,e.competition_id,e.competition_name,
            e.scheduled_at,e.event_status,e.home_name,e.away_name,e.provider_payload,
+           e.snapshot_at,e.provider_generated_at,
            COALESCE((e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
            COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
@@ -196,7 +219,16 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
            s.odds_decimal::text AS odds_decimal,s.status AS selection_status,
            s.version AS selection_version,s.updated_at AS selection_updated_at
     FROM sportsbook_v2_events e
-    JOIN sportsbook_internal_markets m ON m.provider_event_id=e.provider_event_id
+    LEFT JOIN sportsbook_internal_markets m
+      ON m.provider_event_id=e.provider_event_id
+     AND m.status <> 'CLOSED'
+     AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
+     AND e.snapshot_at IS NOT NULL
+     AND e.snapshot_at > now()-($1::int * interval '1 second')
+     AND e.snapshot_at <= now()+interval '60 seconds'
+     AND e.provider_generated_at IS NOT NULL
+     AND e.provider_generated_at > now()-($1::int * interval '1 second')
+     AND e.provider_generated_at <= now()+interval '60 seconds'
     LEFT JOIN sportsbook_internal_selections s ON s.market_id=m.id
     LEFT JOIN LATERAL (
       SELECT a.after_state->'pricingEvidence' AS pricing_evidence
@@ -209,21 +241,18 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
     WHERE e.sport_id='sr:sport:1'
       AND e.competition_id=$2
       AND e.scheduled_at > now()+interval '5 minutes'
-      AND e.snapshot_at IS NOT NULL
-      AND e.snapshot_at > now()-($1::int * interval '1 second')
-      AND e.snapshot_at <= now()+interval '60 seconds'
-      AND e.provider_generated_at IS NOT NULL
-      AND e.provider_generated_at > now()-($1::int * interval '1 second')
-      AND e.provider_generated_at <= now()+interval '60 seconds'
       AND lower(e.event_status) IN ('not_started','scheduled')
-      AND m.status <> 'CLOSED'
-      AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     ORDER BY e.scheduled_at,e.competition_name,e.home_name,m.period_code,m.market_code,m.line_value,
              s.selection_code
   `,[fixtureMaxAgeSeconds,PUBLIC_SPORTSBOOK_COMPETITION_ID]);
   const visibleRows = publicOnly
     ? rows.filter(row => {
-        if(!marketPublicationEnabled)return false;
+        // Fixture rows are retained independently of market publication.
+        // Odds rows remain hidden unless fixture freshness and active market
+        // validity are both proven by the query and expiry checks.
+        if(!row.market_id)return true;
+        if(!marketPublicationEnabled || row.market_status!=="ACTIVE" ||
+           !row.odds_expires_at || Date.parse(row.odds_expires_at)<=now)return false;
         if(row.market_odds_origin!=="MODEL")return true;
         return evaluateMarketPublicationGate({
           publicationEnabled:true,
@@ -238,7 +267,19 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
         }).allowed;
       })
     : rows;
-  const parsedEvents = parseMarketRows(visibleRows, now);
+  const fixtureSeedRows = publicOnly
+    ? [...new Map(rows.map(row => [row.provider_event_id, {
+        ...row,
+        market_id:null,market_code:null,period_code:null,market_line_value:null,
+        market_status:null,odds_expires_at:null,market_odds_origin:null,
+        market_name:null,selection_id:null,selection_code:null,
+        selection_line_value:null,odds_decimal:null,selection_status:null,
+        selection_version:null,selection_updated_at:null
+      }])).values()]
+    : [];
+  const parsedEvents = parseMarketRows(publicOnly
+    ? [...fixtureSeedRows,...visibleRows]
+    : visibleRows, now);
   const coverage = publicOnly
     ? filterPublicFt1x2Events(parsedEvents,{now})
     : filterCompleteBettableEvents(parsedEvents,{now});
@@ -269,7 +310,7 @@ export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
   const fixtureMaxAgeSeconds=getInternalFixtureMaxAgeSeconds();
   const { rows } = await query(`
     SELECT e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
-           e.home_name,e.away_name,
+           e.home_name,e.away_name,e.snapshot_at,e.provider_generated_at,
            COALESCE((e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
            COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
            COUNT(m.id)::int AS internal_market_count,
@@ -281,12 +322,6 @@ export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
      AND NOT (m.period_code='HT' AND m.market_code IN ('SOCCER_ASIAN_HANDICAP_2WAY','SOCCER_TOTALS_2WAY'))
     WHERE e.sport_id='sr:sport:1'
       AND e.scheduled_at > now()+interval '5 minutes'
-      AND e.snapshot_at IS NOT NULL
-      AND e.snapshot_at > now()-($2::int * interval '1 second')
-      AND e.snapshot_at <= now()+interval '60 seconds'
-      AND e.provider_generated_at IS NOT NULL
-      AND e.provider_generated_at > now()-($2::int * interval '1 second')
-      AND e.provider_generated_at <= now()+interval '60 seconds'
       AND lower(e.event_status) IN ('not_started','scheduled')
     GROUP BY e.provider_event_id,e.competition_name,e.scheduled_at,e.event_status,
              e.home_name,e.away_name,e.provider_payload
@@ -301,6 +336,15 @@ export async function listInternalSportsbookFixtures({ limit = 100 } = {}) {
     home:row.home_name,away:row.away_name,
     startTimeConfirmed:row.start_time_confirmed===true,
     replacedBy:row.replaced_by||null,
+    snapshotAt:row.snapshot_at||null,
+    providerGeneratedAt:row.provider_generated_at||null,
+    fixtureFresh: (() => {
+      const snapshotAt=Date.parse(String(row.snapshot_at||""));
+      const providerGeneratedAt=Date.parse(String(row.provider_generated_at||""));
+      return Number.isFinite(snapshotAt)&&Number.isFinite(providerGeneratedAt)&&
+        snapshotAt>Date.now()-900_000&&snapshotAt<=Date.now()+60_000&&
+        providerGeneratedAt>Date.now()-900_000&&providerGeneratedAt<=Date.now()+60_000;
+    })(),
     internalMarketCount:Number(row.internal_market_count),
     betstopActive:row.betstop_active===true
   }));

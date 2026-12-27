@@ -460,9 +460,11 @@ function eventsForTab(tab){
 }
 function eventsMatchingPeriod(events,period,tab="early"){
   if(tab==="live")return events;
-  if(period==="HT")return events.filter(event=>hasPeriodBlock(event,"HT"));
-  if(period==="FT")return events.filter(event=>hasFullTimeBlock(event));
-  if(tab==="today"||tab==="early")return events.filter(event=>hasFullTimeBlock(event));
+  const fixtureOnly=events.filter(event=>!Array.isArray(event.markets)||event.markets.length===0);
+  const withMarkets=events.filter(event=>Array.isArray(event.markets)&&event.markets.length>0);
+  if(period==="HT")return [...fixtureOnly,...withMarkets.filter(event=>hasPeriodBlock(event,"HT"))];
+  if(period==="FT")return [...fixtureOnly,...withMarkets.filter(event=>hasFullTimeBlock(event))];
+  if(tab==="today"||tab==="early")return [...fixtureOnly,...withMarkets.filter(event=>hasFullTimeBlock(event))];
   return events;
 }
 function updateTabCounts(){
@@ -714,6 +716,17 @@ function renderEvent(event){
   }
   teams.append(el("strong","sb-team-name sb-away "+(favored==="away"?"is-giver":""),event.away||"Away"));
   card.append(teams);
+  if(event.fixtureFresh===false){
+    const status=el("div","sb-fixture-odds-status is-stale");
+    status.append(el("strong","","DATA PERTANDINGAN TERTUNDA"));
+    status.append(el("span","","Fixture berasal dari pembaruan terakhir. Odds tidak ditampilkan karena data melewati batas freshness 15 menit."));
+    card.append(status);
+  }else if(event.oddsAvailable!==true){
+    const status=el("div","sb-fixture-odds-status");
+    status.append(el("strong","","ODDS BELUM TERSEDIA"));
+    status.append(el("span","","Pertandingan tersedia, tetapi belum ada market internal aktif yang lolos validasi."));
+    card.append(status);
+  }
   if(isLive){
     const meta=el("div","sb-live-meta");
     meta.append(el("strong",event.stale?"sb-live-stale":"sb-live-fresh",event.stale?"DATA TERTUNDA":"UPDATE TERBARU"));

@@ -44,8 +44,11 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   assert.match(app, /createInternalSportsbookTicket\(member/);
   assert.match(app, /createInternalSportsbookMarket/);
   assert.match(app, /sportsbook-v2-public-feed/);
-  assert.match(service, /JOIN sportsbook_internal_markets/);
-  assert.match(service, /JOIN sportsbook_internal_selections/);
+  assert.match(service, /LEFT JOIN sportsbook_internal_markets/);
+  assert.match(service, /LEFT JOIN sportsbook_internal_selections/);
+  assert.match(service, /fixtureFresh/);
+  assert.match(service, /oddsStatus/);
+  assert.match(service, /fixtureSeedRows/);
   assert.match(service, /marketCode: row\.market_code/);
   assert.match(service, /id: row\.market_code/);
   assert.match(service, /FOR UPDATE OF m,s/);
@@ -63,8 +66,9 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   const fixtureList=service.slice(service.indexOf("export async function listInternalSportsbookFixtures"));
   assert.match(publicSnapshot,/e\.provider_generated_at IS NOT NULL/);
   assert.match(publicSnapshot,/e\.snapshot_at IS NOT NULL/);
-  assert.match(fixtureList,/e\.provider_generated_at IS NOT NULL/);
-  assert.match(fixtureList,/e\.snapshot_at IS NOT NULL/);
+  assert.match(publicSnapshot,/LEFT JOIN sportsbook_internal_markets/);
+  assert.doesNotMatch(publicSnapshot,/WHERE[\s\S]*?e\.snapshot_at IS NOT NULL/);
+  assert.doesNotMatch(fixtureList,/WHERE[\s\S]*?e\.snapshot_at IS NOT NULL/);
   assert.match(service, /snapshot_at,provider_generated_at/);
   assert.ok((service.match(/assertFreshFixtureForPricing\(/g)||[]).length>=3,
     "fixture freshness must be checked at market creation and ticket acceptance");
@@ -170,6 +174,9 @@ test("frontend betslip sends internal market and selection identifiers, never pr
   assert.match(script, /providerEventId:sportEventId,internalMarketId,internalSelectionId,expectedOdds/);
   assert.doesNotMatch(script, /providerBookId,providerSelectionKey,expectedOdds\}\)\=\>/);
   assert.match(page, /Odds dan betting internal GASTERUS/);
+  assert.match(script, /ODDS BELUM TERSEDIA/);
+  assert.match(script, /DATA PERTANDINGAN TERTUNDA/);
+  assert.match(script, /fixtureOnly/);
   assert.match(page, /sportsbook-v2\.js\?v=20261216-internal-engine-2/);
 });
 
