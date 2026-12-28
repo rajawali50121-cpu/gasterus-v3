@@ -10,7 +10,7 @@ import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soc
 import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, canRunRoutineSoccerSync } from "./soccer-v4-quota.js";
 import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
-import { normalizeSportEventId } from "./results.js";
+import { normalizeSoccerV4FixtureItem } from "./soccer-v4-fixture-normalize.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 import { createRedisLease } from "./worker-lease.js";
@@ -39,37 +39,6 @@ function utcDate(offset,now=Date.now()){
   return date.toISOString().slice(0,10);
 }
 function parseJson(value){try{return value?JSON.parse(value):null;}catch{return null;}}
-export function normalizeSoccerV4FixtureItem(item){
-  const event=item?.sport_event;
-  const context=event?.sport_event_context||{};
-  const status=item?.sport_event_status||{};
-  const competitors=Array.isArray(event?.competitors)?event.competitors:[];
-  const home=competitors.find(value=>String(value?.qualifier).toLowerCase()==="home");
-  const away=competitors.find(value=>String(value?.qualifier).toLowerCase()==="away");
-  const eventId=normalizeSportEventId(event?.id);
-  const scheduledAt=event?.start_time;
-  if(!eventId||!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||!home?.name||!away?.name)return null;
-  const incoming=String(status.status||"not_started").toLowerCase();
-  const eventStatus=incoming==="live"?"started":incoming==="ended"?"ended":incoming;
-  // Soccer v4 identifies an unconfirmed kickoff with start_time_tbd=true.
-  // A confirmed start time is therefore the explicit boolean false, never a
-  // guessed value from an undocumented start_time_confirmed field.
-  const startTimeTbd=event.start_time_tbd===true;
-  const startTimeConfirmed=event.start_time_tbd===false;
-  const replacedBy=normalizeSportEventId(event.replaced_by);
-  return {
-    eventId,scheduledAt:new Date(scheduledAt).toISOString(),
-    sportId:context?.sport?.id||"sr:sport:1",
-    competitionId:context?.competition?.id||null,
-    competitionName:context?.competition?.name||context?.category?.name||"Kompetisi belum tersedia",
-    eventStatus,homeName:String(home.name),awayName:String(away.name),
-    startTimeConfirmed,startTimeTbd,replacedBy,
-    payload:{
-      ...item,startTimeConfirmed,startTimeTbd,replacedBy,
-      fixtureSource:"sportradar-soccer-v4"
-    }
-  };
-}
 async function persistFixtures(items,providerGeneratedAt){
   assertFixtureLease();
   const normalized=items.map(normalizeSoccerV4FixtureItem).filter(Boolean);
