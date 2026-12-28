@@ -271,7 +271,11 @@ function canonicalRegularEventId(item) {
 function regularMarketMergeKey(market) {
   const id=String(market?.odds_type_id??market?.id??"");
   const rawName=String(market?.name??"").toLowerCase();
-  const name=id==="5"&&["handicap","asian_handicap"].includes(rawName)?"asian_handicap":rawName;
+  const hasDraw=(market?.books??[]).some(book=>
+    (book?.outcomes??[]).some(outcome=>String(outcome?.type??"").toLowerCase()==="draw")
+  );
+  const name=id==="5"&&!hasDraw&&["handicap","asian_handicap"].includes(rawName)
+    ?"asian_handicap":rawName;
   const lineField=id==="3"?"total":id==="5"?"handicap":null;
   if(!lineField)return id+"|"+name;
   const values=(Array.isArray(market?.books)?market.books:[])
