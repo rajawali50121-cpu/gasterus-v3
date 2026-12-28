@@ -33,7 +33,7 @@ test("Soccer v4 status mapper preserves every documented lifecycle state", () =>
   assert.equal(normalizeSoccerV4EventStatus(undefined,{fallback:"not_started"}), "not_started");
 });
 
-test("Soccer v4 fixture mapper derives kickoff confirmation from start_time_tbd", () => {
+test("Soccer v4 fixture mapper uses documented kickoff flags and season competition identity", () => {
   const base = {
     sport_event: {
       id: "sr:match:44001",
@@ -69,6 +69,14 @@ test("Soccer v4 fixture mapper derives kickoff confirmation from start_time_tbd"
   assert.equal(unconfirmed.startTimeConfirmed, false);
   assert.equal(unconfirmed.dateConfirmed, false);
   assert.equal(unconfirmed.payload.startTimeConfirmed, false);
+
+  const seasonContext = normalizeSoccerV4FixtureItem({
+    sport_event: {
+      ...base.sport_event,
+      sport_event_context: { season: { id:"sr:season:123", competition_id:"sr:competition:17" } }
+    }
+  });
+  assert.equal(seasonContext.competitionId,"sr:competition:17");
 });
 
 test("fixture and timeline quota guard never crosses the protected results floor", () => {
