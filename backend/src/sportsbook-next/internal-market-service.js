@@ -91,7 +91,9 @@ export function validateLine(marketCode, value) {
       "Market 1X2 tidak memakai line.", "INTERNAL_LINE_NOT_ALLOWED");
     return null;
   }
-  const line = Number(value);
+  const text=typeof value==="string"?value.trim():null;
+  const line=typeof value==="number"?value:
+    text!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(text)?Number(text):NaN;
   const maxLine = marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
   assert(Number.isFinite(line) && Math.abs(line) <= maxLine &&
     Math.abs(line * 4 - Math.round(line * 4)) < 1e-8, 400,
