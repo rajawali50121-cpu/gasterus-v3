@@ -103,7 +103,15 @@ async function persistTimelines(rows){
     }
     await query(`
       UPDATE sportsbook_v2_events
-      SET event_status=CASE WHEN $2::text IS NOT NULL THEN $2 ELSE event_status END,
+      SET event_status=CASE
+            WHEN $2::text IS NULL THEN event_status
+            WHEN lower(event_status) IN ('closed','cancelled','abandoned','postponed') THEN event_status
+            WHEN lower(event_status) IN ('started','suspended','interrupted','ended')
+              AND $2 IN ('not_started','delayed') THEN event_status
+            WHEN lower(event_status)='ended'
+              AND $2 IN ('started','suspended','interrupted') THEN event_status
+            ELSE $2
+          END,
           snapshot_at=now(),
           provider_payload=(CASE WHEN $3::jsonb IS NULL
             THEN COALESCE(provider_payload,'{}'::jsonb)
