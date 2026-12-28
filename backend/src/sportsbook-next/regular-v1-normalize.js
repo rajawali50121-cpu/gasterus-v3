@@ -23,17 +23,17 @@ function regularV1MarketArray(value) {
   throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
 }
 
-function formatRegularLine(value) {
+function formatRegularLine(value,maxAbs=20) {
   if(value===null||value===undefined)return null;
   const text=typeof value==="string"?value.trim():null;
   const number=typeof value==="number"?value:
     text!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(text)?Number(text):NaN;
-  if(!Number.isFinite(number)||Math.abs(number)>4||
+  if(!Number.isFinite(number)||Math.abs(number)>maxAbs||
      Math.abs(number*4-Math.round(number*4))>1e-8)return null;
   return Number(number.toFixed(4)).toString();
 }
-function parseRegularLine(value) {
-  const formatted=formatRegularLine(value);
+function parseRegularLine(value,maxAbs=20) {
+  const formatted=formatRegularLine(value,maxAbs);
   return formatted===null?null:Number(formatted);
 }
 function normalizedRegularOutcome(outcome,type,lineValue,lineKind) {
@@ -157,7 +157,7 @@ function normalizeAsianHandicapRegularMarket(market,definition,context) {
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
       if(!definition.selectionTypes.includes(type))continue;
-      const line=parseRegularLine(outcome.handicap??outcome.line);
+      const line=parseRegularLine(outcome.handicap??outcome.line,4);
       if(line===null)continue;
       const absoluteKey=formatRegularLine(Math.abs(line));
       if(!byAbsoluteLine.has(absoluteKey))byAbsoluteLine.set(absoluteKey,new Map());
