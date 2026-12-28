@@ -965,7 +965,8 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
         }]:[];
         return {
           sport_event:{
-            id:"sr:sport_event:"+id,scheduled:"2026-12-12T12:00:00Z",
+            id:"sr:sport_event:"+id,
+            scheduled:id===100?"not-a-valid-date":"2026-12-12T12:00:00Z",
             ...(id===100?{
               competitors:[
                 {name:"Home FC",qualifier:"home"},
@@ -1024,6 +1025,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   ]);
   assert.equal(mergedExisting.sport_event.sport_event_context.competition.id,"sr:competition:17");
   assert.deepEqual(mergedExisting.sport_event.tournament,{id:"sr:tournament:17",name:"Premier League"});
+  assert.equal(mergedExisting.sport_event.scheduled,"2026-12-12T12:00:00Z");
   const normalizedRecovered=normalizeRegularV1DailySchedule(
     {generated_at:"2026-12-12T00:00:00Z",sport_events:[recovered]},
     "sr:sport:1","2026-12-12","2026-12-12T00:00:01Z"
