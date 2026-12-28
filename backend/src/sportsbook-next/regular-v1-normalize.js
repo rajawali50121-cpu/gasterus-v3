@@ -89,14 +89,18 @@ function normalizeFixedRegularMarket(market,definition,context) {
     if(!book?.id||isRemoved(book.removed))return [];
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
     const byType=new Map();
+    const seenTypes=new Set();
+    let ambiguous=false;
     for(const outcome of book.outcomes){
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
-      if(!definition.selectionTypes.includes(type)||byType.has(type))continue;
+      if(!definition.selectionTypes.includes(type))continue;
+      if(seenTypes.has(type)){ambiguous=true;break;}
+      seenTypes.add(type);
       const normalized=normalizedRegularOutcome(outcome,type,null,null);
       if(normalized)byType.set(type,normalized);
     }
-    if(definition.selectionTypes.some(type=>!byType.has(type)))return [];
+    if(ambiguous||definition.selectionTypes.some(type=>!byType.has(type)))return [];
     return [{id:book.id,name:book.name??null,removed:false,
       outcomes:definition.selectionTypes.map(type=>byType.get(type))}];
   });
@@ -109,6 +113,8 @@ function normalizeTotalRegularMarket(market,definition,context) {
     if(!book?.id||isRemoved(book.removed))continue;
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
     const byLine=new Map();
+    const seenByLine=new Map();
+    const ambiguousLines=new Set();
     for(const outcome of book.outcomes){
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
@@ -117,13 +123,15 @@ function normalizeTotalRegularMarket(market,definition,context) {
       if(line===null)continue;
       const lineKey=formatRegularLine(line);
       if(!byLine.has(lineKey))byLine.set(lineKey,new Map());
-      const byType=byLine.get(lineKey);
-      if(byType.has(type))continue;
+      if(!seenByLine.has(lineKey))seenByLine.set(lineKey,new Set());
+      const seenTypes=seenByLine.get(lineKey);
+      if(seenTypes.has(type)){ambiguousLines.add(lineKey);continue;}
+      seenTypes.add(type);
       const normalized=normalizedRegularOutcome(outcome,type,line,"total");
-      if(normalized)byType.set(type,normalized);
+      if(normalized)byLine.get(lineKey).set(type,normalized);
     }
     for(const [lineKey,byType] of byLine){
-      if(definition.selectionTypes.some(type=>!byType.has(type)))continue;
+      if(ambiguousLines.has(lineKey)||definition.selectionTypes.some(type=>!byType.has(type)))continue;
       const lineValue=Number(lineKey);
       if(!lineGroups.has(lineKey))lineGroups.set(lineKey,{lineValue,books:[]});
       lineGroups.get(lineKey).books.push({
@@ -143,6 +151,8 @@ function normalizeAsianHandicapRegularMarket(market,definition,context) {
     if(!book?.id||isRemoved(book.removed))continue;
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
     const byAbsoluteLine=new Map();
+    const seenByLine=new Map();
+    const ambiguousLines=new Set();
     for(const outcome of book.outcomes){
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
@@ -151,11 +161,14 @@ function normalizeAsianHandicapRegularMarket(market,definition,context) {
       if(line===null)continue;
       const absoluteKey=formatRegularLine(Math.abs(line));
       if(!byAbsoluteLine.has(absoluteKey))byAbsoluteLine.set(absoluteKey,new Map());
-      const byType=byAbsoluteLine.get(absoluteKey);
-      if(byType.has(type))continue;
-      byType.set(type,{outcome,line});
+      if(!seenByLine.has(absoluteKey))seenByLine.set(absoluteKey,new Set());
+      const seenTypes=seenByLine.get(absoluteKey);
+      if(seenTypes.has(type)){ambiguousLines.add(absoluteKey);continue;}
+      seenTypes.add(type);
+      byAbsoluteLine.get(absoluteKey).set(type,{outcome,line});
     }
-    for(const pair of byAbsoluteLine.values()){
+    for(const [absoluteKey,pair] of byAbsoluteLine){
+      if(ambiguousLines.has(absoluteKey))continue;
       const home=pair.get("home"),away=pair.get("away");
       if(!home||!away||Math.abs(home.line+away.line)>1e-8)continue;
       const homeLine=home.line;
