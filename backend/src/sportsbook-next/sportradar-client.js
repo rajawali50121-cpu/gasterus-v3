@@ -243,7 +243,7 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
 
     const markets = extractXmlElements(innerXml, "market").flatMap(({attributes: marketAttributes, innerXml: marketXml}) => {
       const rawOddsTypeId = marketAttributes.odds_type_id;
-      if (rawOddsTypeId == null || !/^\\d+$/.test(String(rawOddsTypeId))) return [];
+      if (rawOddsTypeId == null || !/^[0-9]+$/.test(String(rawOddsTypeId))) return [];
       const books = extractXmlElements(marketXml, "book").map(({attributes: bookAttributes, innerXml: bookXml}) => ({
         ...bookAttributes,
         outcomes: extractXmlElements(bookXml, "outcome").map(({attributes: outcomeAttributes}) => ({
