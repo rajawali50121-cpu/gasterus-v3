@@ -3,12 +3,47 @@ import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
+import { normalizeSoccerV4FixtureItem } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
 import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs, canRunRoutineSoccerSync, simulateSoccerV4Quota30Days } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
+
+test("Soccer v4 fixture mapper derives kickoff confirmation from start_time_tbd", () => {
+  const base = {
+    sport_event: {
+      id: "sr:match:44001",
+      start_time: "2026-12-29T12:00:00Z",
+      sport_event_context: {
+        sport: { id: "sr:sport:1" },
+        competition: { id: "sr:competition:17", name: "Premier League" }
+      },
+      competitors: [
+        { id: "sr:competitor:1", name: "Home FC", qualifier: "home" },
+        { id: "sr:competitor:2", name: "Away FC", qualifier: "away" }
+      ],
+      start_time_confirmed: true
+    }
+  };
+  const confirmed = normalizeSoccerV4FixtureItem({
+    ...base, sport_event: { ...base.sport_event, start_time_tbd: false }
+  });
+  assert.equal(confirmed.eventId, "sr:sport_event:44001");
+  assert.equal(confirmed.startTimeConfirmed, true);
+  assert.equal(confirmed.startTimeTbd, false);
+  assert.equal(confirmed.payload.startTimeConfirmed, true);
+  assert.equal(confirmed.homeName, "Home FC");
+  assert.equal(confirmed.awayName, "Away FC");
+
+  const unconfirmed = normalizeSoccerV4FixtureItem({
+    ...base, sport_event: { ...base.sport_event, start_time_tbd: true }
+  });
+  assert.equal(unconfirmed.startTimeConfirmed, false);
+  assert.equal(unconfirmed.startTimeTbd, true);
+  assert.equal(unconfirmed.payload.startTimeConfirmed, false);
+});
 
 test("fixture and timeline quota guard never crosses the protected results floor", () => {
   assert.equal(canRunRoutineSoccerSync({ bootstrapped: true, routineRemaining: 1 }), true);
