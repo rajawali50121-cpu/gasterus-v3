@@ -525,7 +525,11 @@ export function normalizePricingEvidence(value, actorType) {
   const providerEventId=String(value.providerEventId||"");
   const marketCode=String(value.marketCode||"").toUpperCase();
   const periodCode=String(value.periodCode||"").toUpperCase();
-  const lineValue=value.lineValue===null?null:Number(value.lineValue);
+  const rawLineValue=value.lineValue;
+  const lineText=typeof rawLineValue==="string"?rawLineValue.trim():null;
+  const lineValue=rawLineValue===null?null:
+    typeof rawLineValue==="number"?rawLineValue:
+    lineText!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(lineText)?Number(lineText):NaN;
   const maxLineValue=marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
   assert(/^sr:sport_event:\d+$/.test(providerEventId) &&
     ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode) &&
