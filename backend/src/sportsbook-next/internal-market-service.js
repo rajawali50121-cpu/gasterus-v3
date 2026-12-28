@@ -523,10 +523,11 @@ function normalizePricingEvidence(value, actorType) {
   const marketCode=String(value.marketCode||"").toUpperCase();
   const periodCode=String(value.periodCode||"").toUpperCase();
   const lineValue=value.lineValue===null?null:Number(value.lineValue);
+  const maxLineValue=marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
   assert(/^sr:sport_event:\d+$/.test(providerEventId) &&
     ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode) &&
     periodCode==="FT" &&
-    (lineValue===null || (Number.isFinite(lineValue)&&Math.abs(lineValue)<=4&&
+    (lineValue===null || (Number.isFinite(lineValue)&&Math.abs(lineValue)<=maxLineValue&&
       Math.abs(lineValue*4-Math.round(lineValue*4))<1e-8)),
     400,"Identitas fixture/market bukti pricing tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
   const maxProbabilityDelta=Number(value.maxProbabilityDelta);
