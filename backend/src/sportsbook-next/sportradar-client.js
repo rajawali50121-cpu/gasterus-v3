@@ -297,9 +297,36 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
     const existing = merged[existingIndex];
     const existingEvent = existing.sport_event ?? existing;
     const recoveredEvent = recoveredRow.sport_event ?? recoveredRow;
+    const existingContext = existingEvent.sport_event_context ?? {};
+    const recoveredContext = recoveredEvent.sport_event_context ?? {};
+    const mergedContext = {...recoveredContext,...existingContext};
+    for (const key of ["sport","category","competition","season","stage","round"]) {
+      if (existingContext[key] || recoveredContext[key]) {
+        mergedContext[key] = {
+          ...(recoveredContext[key] ?? {}),
+          ...(existingContext[key] ?? {})
+        };
+      }
+    }
+    const competitorsByIdentity = new Map();
+    for (const competitor of [
+      ...(Array.isArray(recoveredEvent.competitors) ? recoveredEvent.competitors : []),
+      ...(Array.isArray(existingEvent.competitors) ? existingEvent.competitors : [])
+    ]) {
+      const identity = String(competitor?.qualifier || competitor?.id || "");
+      if (identity) competitorsByIdentity.set(identity,competitor);
+    }
     const combinedEvent = {
+      ...recoveredEvent,
       ...existingEvent,
-      scheduled: existingEvent.scheduled ?? recoveredEvent.scheduled
+      scheduled: existingEvent.scheduled ?? recoveredEvent.scheduled,
+      start_time_tbd: existingEvent.start_time_tbd ?? recoveredEvent.start_time_tbd,
+      start_time_confirmed: existingEvent.start_time_confirmed ?? recoveredEvent.start_time_confirmed,
+      date_confirmed: existingEvent.date_confirmed ?? recoveredEvent.date_confirmed,
+      replaced_by: existingEvent.replaced_by ?? recoveredEvent.replaced_by,
+      tournament: existingEvent.tournament ?? recoveredEvent.tournament,
+      sport_event_context: Object.keys(mergedContext).length ? mergedContext : undefined,
+      competitors: [...competitorsByIdentity.values()]
     };
     const existingMarkets = Array.isArray(existing.markets) ? [...existing.markets] : [];
     for (const recoveredMarket of recoveredRow.markets ?? []) {
