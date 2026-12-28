@@ -581,7 +581,7 @@ test("Regular v1 event schedule must explicitly confirm start_time_tbd=false", (
     uncertain,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
   )[0];
   assert.equal(event.startTimeConfirmed,false);
-  assert.equal(event.markets[0].live,true);
+  assert.equal(event.markets[0].live,false);
 });
 
 test("Regular v1 rejects malformed replaced_by IDs instead of dropping the replacement", () => {
@@ -1402,4 +1402,29 @@ test("Regular v1 partial persistence upserts only returned events and skips date
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_prices p SET is_active=FALSE FROM sportsbook_v2_events")),false);
   assert.equal(statements.some(item=>item.sql.includes("to_regprocedure")),false);
   assert.equal(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ft_mappings")),false);
+});
+
+test("Regular v1 maps market is_live from the provider flag, never from event status or start-time certainty", () => {
+  const explicitLive = structuredClone(payload);
+  explicitLive.sport_events[0].sport_event.start_time_tbd = true;
+  explicitLive.sport_events[0].markets[0].is_live = true;
+  const liveEvent = normalizeRegularV1DailySchedule(
+    explicitLive,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(liveEvent.markets[0].live,true);
+
+  const explicitPrematch = structuredClone(payload);
+  explicitPrematch.sport_events[0].sport_event.status = "ended";
+  explicitPrematch.sport_events[0].markets[0].is_live = false;
+  const prematchEvent = normalizeRegularV1DailySchedule(
+    explicitPrematch,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(prematchEvent.markets[0].live,false);
+
+  const xmlBoolean = structuredClone(payload);
+  xmlBoolean.sport_events[0].markets[0].is_live = "true";
+  const xmlEvent = normalizeRegularV1DailySchedule(
+    xmlBoolean,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(xmlEvent.markets[0].live,true);
 });
