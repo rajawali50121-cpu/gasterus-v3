@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
-import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
+import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
 import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
 import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs, canRunRoutineSoccerSync, simulateSoccerV4Quota30Days } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
@@ -932,6 +932,22 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
   const result = await client.getLiveTimelinesDelta();
   assert.match(requestedUrl, /\/schedules\/live\/timelines_delta\.json$/);
   assert.deepEqual(result.body.sport_event_timeline_deltas, []);
+});
+
+test("Soccer v4 timeline maps replacement event IDs and confirmation flags",()=>{
+  const metadata=normalizeSoccerV4TimelineEventMetadata({
+    sport_event_timeline:{
+      id:"sr:sport_event:12345",
+      replaced_by:"sr:sport_event:67890",
+      start_time_confirmed:true,
+      date_confirmed:true
+    }
+  });
+  assert.deepEqual(metadata,{
+    replacedBy:"sr:sport_event:67890",
+    startTimeConfirmed:true,
+    dateConfirmed:true
+  });
 });
 
 test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous incidents", () => {
