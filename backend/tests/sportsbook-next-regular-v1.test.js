@@ -966,10 +966,13 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
         return {
           sport_event:{
             id:"sr:sport_event:"+id,scheduled:"2026-12-12T12:00:00Z",
-            ...(id===100?{competitors:[
-              {name:"Home FC",qualifier:"home"},
-              {name:"Away FC",qualifier:"away"}
-            ]}:{})
+            ...(id===100?{
+              competitors:[
+                {name:"Home FC",qualifier:"home"},
+                {name:"Away FC",qualifier:"away"}
+              ],
+              sport_event_context:{competition:{name:"Premier League"}}
+            }:{})
           },
           markets
         };
