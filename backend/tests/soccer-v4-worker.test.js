@@ -1001,7 +1001,8 @@ test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous
           { id: 3, type: "video_assistant_referee", description: "no_goal" },
           { id: 4, type: "video_assistant_referee_over", description: "call_overturned" },
           { id: 5, type: "penalty", method: "penalty" },
-          { id: 6, type: "video_assistant_referee_over", description: "red_card" }
+          { id: 6, type: "video_assistant_referee_over", description: "red_card" },
+          { id: 7, type: "card", card_description: "yellow_card", description: "second_yellow" }
         ]
       }
     }]
@@ -1009,7 +1010,7 @@ test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous
   assert.equal(rows.length, 1);
   assert.equal(rows[0].eventId, "sr:sport_event:12345");
   assert.deepEqual(rows[0].timeline.map(classifySoccerV4TimelineIncident).filter(Boolean).map(x => x.incidentType),
-    ["GOAL", "RED_CARD", "VAR", "PENALTY"]);
+    ["GOAL", "RED_CARD", "VAR", "PENALTY", "RED_CARD"]);
   assert.equal(classifySoccerV4TimelineIncident(rows[0].timeline[3]),null);
   assert.equal(classifySoccerV4TimelineIncident(rows[0].timeline[5]),null);
   assert.equal(classifySoccerV4MatchSituation(rows[0].status).incidentType, "UNKNOWN_INCIDENT");
