@@ -36,21 +36,29 @@ function parseRegularLine(value,maxAbs=20) {
   const formatted=formatRegularLine(value,maxAbs);
   return formatted===null?null:Number(formatted);
 }
+function parseRegularDecimal(value) {
+  const text=typeof value==="string"?value.trim():null;
+  const number=typeof value==="number"?value:
+    text!==null&&/^[0-9]+(?:[.][0-9]+)?$/.test(text)?Number(text):NaN;
+  return Number.isFinite(number)?number:null;
+}
+
 function normalizedRegularOutcome(outcome,type,lineValue,lineKind) {
   const rawFieldId=outcome?.odds_field_id;
   const fieldId=typeof rawFieldId==="number"?rawFieldId:
     typeof rawFieldId==="string"&&/^[0-9]+$/.test(rawFieldId.trim())?Number(rawFieldId.trim()):NaN;
-  const odds=Number(outcome?.odds);
-  if(!Number.isSafeInteger(fieldId)||fieldId<=0||!Number.isFinite(odds)||odds<=1||odds>1000)return null;
+  const odds=parseRegularDecimal(outcome?.odds);
+  const openingOdds=parseRegularDecimal(outcome?.opening_odds);
+  if(!Number.isSafeInteger(fieldId)||fieldId<=0||odds===null||odds<=1||odds>1000)return null;
   const lineKey=lineValue===null||lineValue===undefined
     ? "" : "|"+lineKind+"="+formatRegularLine(lineValue);
   return {
-    id:String(fieldId),type,name:outcome?.name??type,
+    id:String(fieldId),type,
+    name:typeof outcome?.name==="string"&&outcome.name.trim()?outcome.name.trim():type,
     fieldId:String(fieldId),
     selectionKey:"field:"+fieldId+"|"+type+lineKey,
     oddsDecimal:odds,
-    openingOddsDecimal:outcome?.opening_odds==null||!Number.isFinite(Number(outcome.opening_odds))
-      ? null : Number(outcome.opening_odds),
+    openingOddsDecimal:openingOdds!==null&&openingOdds>1&&openingOdds<=1000?openingOdds:null,
     line:lineValue===null||lineValue===undefined?null:Number(lineValue),
     removed:false
   };
