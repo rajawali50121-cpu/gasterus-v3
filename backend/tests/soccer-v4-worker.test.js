@@ -29,10 +29,6 @@ test("Soccer v4 status mapper preserves every documented lifecycle state", () =>
     assert.equal(normalizeSoccerV4EventStatus(provider), canonical, provider);
   }
   assert.equal(normalizeSoccerV4EventStatus("unexpected_provider_state"), null);
-  const unknownFixture=normalizeSoccerV4FixtureItem({
-    ...base,sport_event_status:{status:"future_provider_state"}
-  });
-  assert.equal(unknownFixture.eventStatus,"unknown");
   assert.equal(normalizeSoccerV4EventStatus(undefined), null);
   assert.equal(normalizeSoccerV4EventStatus(undefined,{fallback:"not_started"}), "not_started");
 });
@@ -73,6 +69,11 @@ test("Soccer v4 fixture mapper uses documented kickoff flags and season competit
   assert.equal(unconfirmed.startTimeConfirmed, false);
   assert.equal(unconfirmed.dateConfirmed, false);
   assert.equal(unconfirmed.payload.startTimeConfirmed, false);
+
+  const unknownFixture=normalizeSoccerV4FixtureItem({
+    ...base,sport_event_status:{status:"future_provider_state"}
+  });
+  assert.equal(unknownFixture.eventStatus,"unknown");
 
   const seasonContext = normalizeSoccerV4FixtureItem({
     sport_event: {
