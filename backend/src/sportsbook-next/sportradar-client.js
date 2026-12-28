@@ -268,6 +268,18 @@ function canonicalRegularEventId(item) {
     ? id.replace(/^sr:match:/, "sr:sport_event:") : null;
 }
 
+function mergeRegularContextEntity(existing,recovered) {
+  if (!existing) return recovered ?? null;
+  if (!recovered) return existing;
+  const merged={...recovered,...existing};
+  for (const key of ["id","name","competition_id"]) {
+    if (existing[key]===null||existing[key]===undefined||existing[key]==="") {
+      merged[key]=recovered[key];
+    }
+  }
+  return merged;
+}
+
 function regularMarketMergeKey(market) {
   const id=String(market?.odds_type_id??market?.id??"");
   const rawName=String(market?.name??"").toLowerCase();
@@ -353,10 +365,9 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
     const mergedContext = {...recoveredContext,...existingContext};
     for (const key of ["sport","category","competition","season","stage","round"]) {
       if (existingContext[key] || recoveredContext[key]) {
-        mergedContext[key] = {
-          ...(recoveredContext[key] ?? {}),
-          ...(existingContext[key] ?? {})
-        };
+        mergedContext[key] = mergeRegularContextEntity(
+          existingContext[key],recoveredContext[key]
+        );
       }
     }
     const competitorsByIdentity = new Map();
@@ -387,7 +398,7 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
       start_time_confirmed: existingEvent.start_time_confirmed ?? recoveredEvent.start_time_confirmed,
       date_confirmed: existingEvent.date_confirmed ?? recoveredEvent.date_confirmed,
       replaced_by: existingEvent.replaced_by ?? recoveredEvent.replaced_by,
-      tournament: existingEvent.tournament ?? recoveredEvent.tournament,
+      tournament: mergeRegularContextEntity(existingEvent.tournament,recoveredEvent.tournament),
       sport_event_context: Object.keys(mergedContext).length ? mergedContext : undefined,
       competitors: [...competitorsByIdentity.values()]
     };
