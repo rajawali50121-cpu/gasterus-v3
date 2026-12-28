@@ -86,6 +86,7 @@ function makeRegularMarket(market,definition,{lineValue=null,lineKind=null,books
     lastUpdated:updatedAt,
     responseGeneratedAt:generatedAt,
     live:false,
+    isInPlay:false,
     marketSnapshotAt:fetchedAt,
     lineValue:lineValue===null?null:Number(lineValue),
     ...(lineKind==="handicap"&&lineValue!==null

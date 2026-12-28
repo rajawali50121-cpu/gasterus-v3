@@ -71,7 +71,14 @@ async function persistFixtures(items,providerGeneratedAt){
           END,
           home_name=EXCLUDED.home_name,away_name=EXCLUDED.away_name,
           snapshot_at=now(),provider_generated_at=EXCLUDED.provider_generated_at,
-          provider_payload=COALESCE(sportsbook_v2_events.provider_payload,'{}'::jsonb) || EXCLUDED.provider_payload
+          provider_payload=COALESCE(sportsbook_v2_events.provider_payload,'{}'::jsonb)
+            || (EXCLUDED.provider_payload - 'isInPlay')
+            || jsonb_build_object('isInPlay',CASE
+              WHEN lower(sportsbook_v2_events.event_status) IN ('ended','closed','cancelled','abandoned','postponed') THEN FALSE
+              WHEN lower(EXCLUDED.event_status) IN ('ended','closed','cancelled','abandoned','postponed') THEN FALSE
+              WHEN lower(sportsbook_v2_events.event_status) IN ('started','suspended','interrupted') THEN TRUE
+              WHEN lower(EXCLUDED.event_status) IN ('started','suspended','interrupted') THEN TRUE
+              ELSE FALSE END)
         RETURNING (xmax=0) AS inserted
       `,[event.eventId,event.sportId,event.competitionId,event.competitionName,
         event.scheduledAt,event.eventStatus,event.homeName,event.awayName,
@@ -117,10 +124,21 @@ async function persistTimelines(rows){
             ELSE $2
           END,
           snapshot_at=now(),
-          provider_payload=(CASE WHEN $3::jsonb IS NULL
-            THEN COALESCE(provider_payload,'{}'::jsonb)
+          provider_payload=(CASE
+            WHEN $3::jsonb IS NULL THEN COALESCE(provider_payload,'{}'::jsonb)
+            WHEN NULLIF(provider_payload #>> '{liveStatus,generatedAt}','') IS NOT NULL
+              AND (NULLIF($3::jsonb->>'generatedAt','') IS NULL
+                OR (provider_payload #>> '{liveStatus,generatedAt}')::timestamptz >
+                   ($3::jsonb->>'generatedAt')::timestamptz)
+              THEN COALESCE(provider_payload,'{}'::jsonb)
             ELSE jsonb_set(COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE)
           END)
+          || jsonb_build_object('isInPlay',CASE
+            WHEN lower(event_status) IN ('ended','closed','cancelled','abandoned','postponed') THEN FALSE
+            WHEN $2 IN ('ended','closed','cancelled','abandoned','postponed') THEN FALSE
+            WHEN lower(event_status) IN ('started','suspended','interrupted') THEN TRUE
+            WHEN $2 IN ('started','suspended','interrupted') THEN TRUE
+            ELSE FALSE END)
           || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('replacedBy',$4::text) END
           || CASE WHEN $5::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('startTimeConfirmed',$5::boolean) END
           || CASE WHEN $6::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('dateConfirmed',$6::boolean) END

@@ -118,6 +118,7 @@ function parseMarketRows(rows, now) {
         competitionId: row.competition_id,
         scheduled: row.scheduled_at,
         status: row.event_status,
+        isInPlay: row.is_in_play === true,
         home: row.home_name,
         away: row.away_name,
         startTimeConfirmed: row.start_time_confirmed === true,
@@ -149,7 +150,8 @@ function parseMarketRows(rows, now) {
         name: row.market_name || definition.name,
         providerProduct: "gasterus-internal",
         periodCode: row.period_code,
-        live: false,
+        live: row.market_is_live === true,
+        isInPlay: row.market_is_live === true,
         isActive: row.market_status === "ACTIVE",
         internalMarketId: row.market_id,
         lineValue: row.market_line_value == null ? null : String(row.market_line_value),
@@ -210,6 +212,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
     SELECT e.provider_event_id,e.sport_id,e.competition_id,e.competition_name,
            e.scheduled_at,e.event_status,e.home_name,e.away_name,e.provider_payload,
            e.snapshot_at,e.provider_generated_at,
+           COALESCE((e.provider_payload->>'isInPlay')::boolean,FALSE) AS is_in_play,
            COALESCE((e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
            COALESCE(NULLIF(e.provider_payload->>'replacedBy',''),NULLIF(e.provider_payload->'sport_event'->>'replaced_by','')) AS replaced_by,
            EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
@@ -217,6 +220,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
            evidence.pricing_evidence,
            m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
            m.status AS market_status,m.odds_expires_at,m.odds_origin AS market_odds_origin,
+           COALESCE(m.is_live,FALSE) AS market_is_live,
            CASE m.market_code WHEN 'SOCCER_1X2_3WAY' THEN '1x2'
              WHEN 'SOCCER_ASIAN_HANDICAP_2WAY' THEN 'handicap' ELSE 'total' END AS market_name,
            s.id AS selection_id,s.selection_code,s.line_value AS selection_line_value,

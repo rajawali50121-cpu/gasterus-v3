@@ -3,13 +3,47 @@ import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, normalizeSoccerV4LiveStatus, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
-import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
+import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus, isSoccerV4InPlayStatus } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
 import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs, canRunRoutineSoccerSync, simulateSoccerV4Quota30Days } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
+
+test("Soccer v4 fixture and timeline explicitly expose in-play state without regressing stale lifecycle",()=>{
+  const base={
+    sport_event:{
+      id:"sr:sport_event:99881",start_time:"2026-12-29T12:00:00Z",
+      start_time_confirmed:true,date_confirmed:true,
+      competitors:[
+        {id:"sr:competitor:1",name:"Home FC",qualifier:"home"},
+        {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
+      ]
+    }
+  };
+  const pre=normalizeSoccerV4FixtureItem({...base,sport_event_status:{status:"not_started"}});
+  const live=normalizeSoccerV4FixtureItem({...base,sport_event_status:{status:"started"}});
+  const ended=normalizeSoccerV4FixtureItem({...base,sport_event_status:{status:"ended"}});
+  assert.equal(pre.isInPlay,false);
+  assert.equal(pre.payload.isInPlay,false);
+  assert.equal(live.isInPlay,true);
+  assert.equal(live.payload.isInPlay,true);
+  assert.equal(ended.isInPlay,false);
+  assert.equal(isSoccerV4InPlayStatus("suspended"),true);
+  assert.equal(isSoccerV4InPlayStatus("interrupted"),true);
+  assert.equal(isSoccerV4InPlayStatus("closed"),false);
+
+  const liveStatus=normalizeSoccerV4LiveStatus({
+    status:"started",match_status:"first_half",home_normaltime_score:1,away_normaltime_score:0,
+    clock:{played:"23:00"},period_scores:[{type:"regular_period",home_score:1,away_score:0}],
+    match_situation:{status:"dangerous"}
+  },"2026-12-29T12:23:00Z");
+  assert.equal(liveStatus.isInPlay,true);
+  assert.equal(liveStatus.periodScores.length,1);
+  assert.equal(liveStatus.clock.played,"23:00");
+  assert.equal(normalizeSoccerV4LiveStatus({status:"ended"}).isInPlay,false);
+});
 
 test("Soccer v4 status mapper preserves every documented lifecycle state", () => {
   const cases = [

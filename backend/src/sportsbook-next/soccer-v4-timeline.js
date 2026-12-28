@@ -15,6 +15,9 @@ export function normalizeSoccerV4LiveStatus(status,generatedAt=null) {
   return {
     status:typeof source.status==="string"?source.status.trim().toLowerCase():"",
     matchStatus:typeof source.match_status==="string"?source.match_status.trim().toLowerCase():null,
+    isInPlay:["started","live","suspended","interrupted"].includes(
+      String(source.status??source.match_status??"").trim().toLowerCase()
+    ),
     homeScore:source.home_normaltime_score??source.home_score??null,
     awayScore:source.away_normaltime_score??source.away_score??null,
     totalHomeScore:source.home_score??null,

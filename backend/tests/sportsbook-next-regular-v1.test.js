@@ -502,6 +502,16 @@ test("Regular v1 leaves BTTS and Double Chance unmapped without verified outcome
   }
 });
 
+test("Regular v1 odds-comparison markets are explicitly pre-match and never marked in-play",()=>{
+  const event=normalizeRegularV1DailySchedule(
+    structuredClone(payload),"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  for(const market of event.markets){
+    assert.equal(market.live,false);
+    assert.equal(market.isInPlay,false);
+  }
+});
+
 test("Regular v1 maps competition ID and display label from season context",()=>{
   const source=structuredClone(payload);
   delete source.sport_events[0].sport_event.tournament;

@@ -16,6 +16,12 @@ export function normalizeSoccerV4EventStatus(value,{fallback=null}={}){
   return status==="live"?"started":status;
 }
 
+export function isSoccerV4InPlayStatus(status) {
+  return ["started","live","suspended","interrupted"].includes(
+    typeof status==="string"?status.trim().toLowerCase():""
+  );
+}
+
 export function normalizeSoccerV4FixtureItem(item){
   const event=item?.sport_event;
   const context=event?.sport_event_context||{};
@@ -27,6 +33,7 @@ export function normalizeSoccerV4FixtureItem(item){
   const scheduledAt=event?.start_time;
   if(!eventId||!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||!home?.name||!away?.name)return null;
   const eventStatus=normalizeSoccerV4EventStatus(status.status,{fallback:"not_started"})??"unknown";
+  const isInPlay=isSoccerV4InPlayStatus(eventStatus);
   const startTimeConfirmed=event.start_time_confirmed===true;
   const dateConfirmed=event.date_confirmed===true;
   const replacedBy=normalizeSportEventId(event.replaced_by);
@@ -35,10 +42,10 @@ export function normalizeSoccerV4FixtureItem(item){
     sportId:context?.sport?.id||"sr:sport:1",
     competitionId:context?.competition?.id||context?.season?.competition_id||null,
     competitionName:context?.competition?.name||context?.season?.name||context?.category?.name||"Kompetisi belum tersedia",
-    eventStatus,homeName:String(home.name),awayName:String(away.name),
+    eventStatus,isInPlay,homeName:String(home.name),awayName:String(away.name),
     startTimeConfirmed,dateConfirmed,replacedBy,
     payload:{
-      ...item,startTimeConfirmed,dateConfirmed,
+      ...item,isInPlay,startTimeConfirmed,dateConfirmed,
       ...(replacedBy?{replacedBy}:{}),
       fixtureSource:"sportradar-soccer-v4"
     }
