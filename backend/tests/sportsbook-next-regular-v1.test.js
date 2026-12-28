@@ -1450,3 +1450,35 @@ test("Regular v1 maps market is_live from the provider flag, never from event st
   )[0];
   assert.equal(xmlEvent.markets[0].live,true);
 });
+
+test("Regular v1 rejects duplicate outcome types instead of silently selecting the first price",()=>{
+  const duplicate1x2=expandedRegularV1Payload();
+  const oneXTwo=duplicate1x2.sport_events[0].markets.find(market=>String(market.odds_type_id)==="2");
+  oneXTwo.books[0].outcomes.push({...oneXTwo.books[0].outcomes[0],odds:"2.05"});
+  const oneXTwoEvent=normalizeRegularV1DailySchedule(
+    duplicate1x2,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(oneXTwoEvent.markets.some(market=>market.key==="regular-v1:2|3way"),false);
+
+  const duplicateTotal=expandedRegularV1Payload();
+  const total=duplicateTotal.sport_events[0].markets.find(market=>String(market.odds_type_id)==="3");
+  const totalBook=total.books[0];
+  totalBook.outcomes.push({...totalBook.outcomes[0],odds:"2.05"});
+  const totalEvent=normalizeRegularV1DailySchedule(
+    duplicateTotal,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(totalEvent.markets.some(market=>market.key==="regular-v1:3|total|total=2.5"),false);
+  assert.equal(totalEvent.markets.some(market=>market.key==="regular-v1:3|total|total=2.75"),true);
+
+  const duplicateHandicap=expandedRegularV1Payload();
+  const handicap=duplicateHandicap.sport_events[0].markets.find(market=>
+    String(market.odds_type_id)==="5"&&market.name==="asian_handicap"
+  );
+  const handicapBook=handicap.books.find(book=>book.id==="asian-05");
+  handicapBook.outcomes.push({...handicapBook.outcomes[0],odds:"2.05"});
+  const handicapEvent=normalizeRegularV1DailySchedule(
+    duplicateHandicap,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(handicapEvent.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.5"),false);
+  assert.equal(handicapEvent.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.75"),true);
+});
