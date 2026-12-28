@@ -1,5 +1,27 @@
 import { normalizeSportEventId } from "./results.js";
 
+export function normalizeSoccerV4LiveStatus(status,generatedAt=null) {
+  const source=status&&typeof status==="object"?status:{};
+  const timestamp=typeof generatedAt==="string"&&Number.isFinite(Date.parse(generatedAt))
+    ?new Date(generatedAt).toISOString():null;
+  return {
+    status:typeof source.status==="string"?source.status.trim().toLowerCase():"",
+    matchStatus:typeof source.match_status==="string"?source.match_status.trim().toLowerCase():null,
+    homeScore:source.home_normaltime_score??source.home_score??null,
+    awayScore:source.away_normaltime_score??source.away_score??null,
+    totalHomeScore:source.home_score??null,
+    totalAwayScore:source.away_score??null,
+    periodScores:Array.isArray(source.period_scores)?source.period_scores:[],
+    clock:source.clock&&typeof source.clock==="object"?source.clock:null,
+    winnerId:source.winner_id??null,
+    matchSituation:source.match_situation&&typeof source.match_situation==="object"
+      ?source.match_situation:null,
+    decidedByFederation:source.decided_by_fed===true,
+    scoutAbandoned:source.scout_abandoned===true,
+    generatedAt:timestamp
+  };
+}
+
 export function normalizeSoccerV4TimelineEventMetadata(item) {
   const event=item?.sport_event??item?.sport_event_timeline??
     item?.sport_event_timeline_delta??item??{};
