@@ -85,14 +85,15 @@ function getInternalOddsMovementLimitBps(){
   return value;
 }
 
-function validateLine(marketCode, value) {
+export function validateLine(marketCode, value) {
   if (!MARKET[marketCode]?.line) {
     assert(value === null || value === undefined || value === "", 400,
       "Market 1X2 tidak memakai line.", "INTERNAL_LINE_NOT_ALLOWED");
     return null;
   }
   const line = Number(value);
-  assert(Number.isFinite(line) && Math.abs(line) <= 20 &&
+  const maxLine = marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
+  assert(Number.isFinite(line) && Math.abs(line) <= maxLine &&
     Math.abs(line * 4 - Math.round(line * 4)) < 1e-8, 400,
   "Line Asian Handicap/Total harus kelipatan 0,25 dan berada dalam batas aman.", "INTERNAL_LINE_INVALID");
   return line.toFixed(4);
