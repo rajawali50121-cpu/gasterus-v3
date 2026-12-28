@@ -7,7 +7,8 @@ import { SportradarClient, summarizeRegularV1MarketCoverage, summarizeRegularV1M
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
-  normalizeRegularV1SportEventMarkets
+  normalizeRegularV1SportEventMarkets,
+  splitAsianHandicapLine
 } from "../src/sportsbook-next/regular-v1-normalize.js";
 import { getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "../src/sportsbook-next/regular-v1-repository.js";
@@ -420,6 +421,31 @@ test("Regular v1 maps competition ID and display label from season context",()=>
   )[0];
   assert.equal(event.competitionId,"sr:competition:17");
   assert.equal(event.competition,"England · Premier League 26/27");
+});
+
+test("Asian Handicap quarter lines preserve exact values and split into equal half-stake legs",()=>{
+  assert.deepEqual(splitAsianHandicapLine(0.25),[0,0.5]);
+  assert.deepEqual(splitAsianHandicapLine(0.75),[0.5,1]);
+  assert.deepEqual(splitAsianHandicapLine(-0.75),[-1,-0.5]);
+  assert.deepEqual(splitAsianHandicapLine(4),[4]);
+  assert.equal(splitAsianHandicapLine(4.25),null);
+  assert.equal(splitAsianHandicapLine(0.3),null);
+
+  const source=structuredClone(payload);
+  source.sport_events[0].markets=[{
+    odds_type_id:5,name:"handicap",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        {odds_field_id:41,type:"home",handicap:"0.75",odds:"1.91"},
+        {odds_field_id:42,type:"away",handicap:"-0.75",odds:"1.91"}
+      ]
+    }]
+  }];
+  const event=normalizeRegularV1DailySchedule(
+    source,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(event.markets.length,1);
+  assert.equal(event.markets[0].lineValue,0.75);
+  assert.deepEqual(event.markets[0].lineParts,[0.5,1]);
 });
 
 test("Regular v1 maps both documented market 5 names to canonical Asian Handicap", () => {
