@@ -38,7 +38,8 @@ export function normalizeSoccerV4FixtureItem(item){
     eventStatus,homeName:String(home.name),awayName:String(away.name),
     startTimeConfirmed,dateConfirmed,replacedBy,
     payload:{
-      ...item,startTimeConfirmed,dateConfirmed,replacedBy,
+      ...item,startTimeConfirmed,dateConfirmed,
+      ...(replacedBy?{replacedBy}:{}),
       fixtureSource:"sportradar-soccer-v4"
     }
   };
