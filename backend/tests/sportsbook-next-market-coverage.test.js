@@ -37,6 +37,14 @@ test("FT 1X2/AH/O-U is eligible without HT 1X2",()=>{
   assert.equal(result.incompleteEvents,0);
 });
 
+test("complete O/U coverage accepts valid high-goal lines but rejects out-of-range totals",()=>{
+  const event=makeEvent();
+  event.markets[2].lineValue="5.5";
+  assert.equal(hasCompleteBettableMarketSet(event,now),true);
+  event.markets[2].lineValue="20.25";
+  assert.equal(hasCompleteBettableMarketSet(event,now),false);
+});
+
 test("HT 1X2 remains optional and does not block FT publication",()=>{
   const event=makeEvent();
   assert.equal(hasCompleteBettableMarketSet(event,now),true);
