@@ -460,6 +460,19 @@ test("Regular v1 rejects missing outcome identities and non-decimal market lines
   assert.equal(normalizeRegularV1DailySchedule(
     malformedTotal,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
   )[0].markets.length,0);
+
+  const malformedOdds=structuredClone(payload);
+  malformedOdds.sport_events[0].markets[0].books[0].outcomes[0].odds="0x10";
+  assert.equal(normalizeRegularV1DailySchedule(
+    malformedOdds,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+
+  const malformedOpeningOdds=structuredClone(payload);
+  malformedOpeningOdds.sport_events[0].markets[0].books[0].outcomes[0].opening_odds="0.5";
+  const normalized=normalizeRegularV1DailySchedule(
+    malformedOpeningOdds,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(normalized.markets[0].books[0].outcomes[0].openingOddsDecimal,null);
 });
 
 test("Regular v1 event markets client uses the documented markets.json endpoint", async () => {
