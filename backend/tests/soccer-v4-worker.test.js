@@ -936,23 +936,27 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
 test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous incidents", () => {
   const rows = normalizeSoccerV4TimelineItems({
     sport_event_timeline_deltas: [{
-      sport_event_timeline: { id: "sr:sport_event:12345", start_time: "2026-12-15T10:00:00Z" },
-      sport_event_status: {
-        status: "live",
-        match_situation: { status: "dangerous", updated_at: "2026-12-15T10:20:00Z" }
-      },
-      timeline: [
-        { id: 1, type: "goal" },
-        { id: 2, type: "card", card_description: "red_card" },
-        { id: 3, type: "video_assistant_referee", description: "no_goal" },
-        { id: 4, type: "penalty", method: "penalty" }
-      ]
+      sport_event_timeline: {
+        id: "sr:sport_event:12345",
+        start_time: "2026-12-15T10:00:00Z",
+        sport_event_status: {
+          status: "live",
+          match_situation: { status: "dangerous", updated_at: "2026-12-15T10:20:00Z" }
+        },
+        timeline: [
+          { id: 1, type: "goal" },
+          { id: 2, type: "card", card_description: "red_card" },
+          { id: 3, type: "video_assistant_referee", description: "no_goal" },
+          { id: 4, type: "video_assistant_referee_over", description: "call_overturned" },
+          { id: 5, type: "penalty", method: "penalty" }
+        ]
+      }
     }]
   });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].eventId, "sr:sport_event:12345");
   assert.deepEqual(rows[0].timeline.map(classifySoccerV4TimelineIncident).map(x => x.incidentType),
-    ["GOAL", "RED_CARD", "VAR", "PENALTY"]);
+    ["GOAL", "RED_CARD", "VAR", "VAR", "PENALTY"]);
   assert.equal(classifySoccerV4MatchSituation(rows[0].status).incidentType, "UNKNOWN_INCIDENT");
 });
 
