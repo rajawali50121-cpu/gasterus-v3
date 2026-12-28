@@ -390,10 +390,14 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
       }
       competitorsByIdentity.set(identity,mergedCompetitor);
     }
+    const existingScheduled=typeof existingEvent.scheduled==="string"&&
+      Number.isFinite(Date.parse(existingEvent.scheduled))?existingEvent.scheduled:null;
+    const recoveredScheduled=typeof recoveredEvent.scheduled==="string"&&
+      Number.isFinite(Date.parse(recoveredEvent.scheduled))?recoveredEvent.scheduled:null;
     const combinedEvent = {
       ...recoveredEvent,
       ...existingEvent,
-      scheduled: existingEvent.scheduled ?? recoveredEvent.scheduled,
+      scheduled: existingScheduled ?? recoveredScheduled,
       start_time_tbd: existingEvent.start_time_tbd ?? recoveredEvent.start_time_tbd,
       start_time_confirmed: existingEvent.start_time_confirmed ?? recoveredEvent.start_time_confirmed,
       date_confirmed: existingEvent.date_confirmed ?? recoveredEvent.date_confirmed,
