@@ -35,6 +35,7 @@ export function buildSoccerResultCandidateGroups(events, {
   }
   const cutoff = nowMs - bufferMinutes * 60_000;
   const groups = new Map();
+  const recheckGroups = new Set();
   const uniqueEvents = new Map();
   let candidateCount = 0;
   let correctionWatchCount = 0;
@@ -67,6 +68,8 @@ export function buildSoccerResultCandidateGroups(events, {
     const isVerifiedFinal = (["cancelled", "abandoned", "postponed"].includes(status) && verified) ||
       (status === "closed" && verified);
     const date = new Date(kickoff).toISOString().slice(0, 10);
+    const hasOpenTicket = event.hasOpenTicket ?? event.has_open_ticket ?? true;
+    if (hasOpenTicket === true || correctionWatch) recheckGroups.add(date);
 
     if (correctionWatch) {
       groups.set(date, (groups.get(date) || 0) + 1);
@@ -83,18 +86,20 @@ export function buildSoccerResultCandidateGroups(events, {
 
   return {
     dates: [...groups.keys()].sort(),
+    recheckDates: [...recheckGroups].sort(),
     candidateCount,
     correctionWatchCount
   };
 }
 
-export function selectOldestDueSoccerResultDate(dates, lastPolls = {}, now = Date.now(), intervalMs = 60 * 60 * 1000, cursors = {}, intervalForDate = null, priorityDate = null) {
+export function selectOldestDueSoccerResultDate(dates, lastPolls = {}, now = Date.now(), intervalMs = 60 * 60 * 1000, cursors = {}, intervalForDate = null, priorityDate = null, recheckDates = []) {
   if (!Array.isArray(dates) || !lastPolls || typeof lastPolls !== "object" ||
-      !Number.isFinite(now) || !Number.isFinite(intervalMs) || intervalMs < 0) throw new TypeError("SOCCER_V4_RESULT_DATE_SELECTION_INVALID");
+      !Number.isFinite(now) || !Number.isFinite(intervalMs) || intervalMs < 0 || !Array.isArray(recheckDates)) throw new TypeError("SOCCER_V4_RESULT_DATE_SELECTION_INVALID");
+  const recheck = new Set(recheckDates);
   return [...new Set(dates)].map(date => {
     const cursor = Number(cursors[date] || 0), lastPoll = Number(lastPolls[date] || 0);
     const dueInterval = typeof intervalForDate === "function" ? intervalForDate(date) : intervalMs;
-    const due = cursor > 0 || (Number.isFinite(dueInterval) && dueInterval >= 0 &&
+    const due = cursor > 0 || (recheck.has(date) && Number.isFinite(dueInterval) && dueInterval >= 0 &&
       (!Number.isFinite(lastPoll) || lastPoll <= 0 || now - lastPoll >= dueInterval));
     return { date, due, priority: date === priorityDate ? 0 : cursor > 0 ? 1 : 2 };
   }).filter(item => item.due).sort((a,b) => a.priority-b.priority || a.date.localeCompare(b.date))[0]?.date ?? null;

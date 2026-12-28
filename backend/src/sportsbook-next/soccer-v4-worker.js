@@ -51,7 +51,8 @@ async function runCycle(config, client) {
       lease.assertOwned();
       const date = selectOldestDueSoccerResultDate(candidateResult.dates, lastPolls, Date.now(),
         config.pollIntervalMs, cursors,
-        candidateDate => candidateDate === currentUtcDate ? config.pollIntervalMs : DAY_MS, currentUtcDate);
+        candidateDate => candidateDate === currentUtcDate ? config.pollIntervalMs : DAY_MS, currentUtcDate,
+        candidateResult.recheckDates);
       if (!date) break;
       const start = cursors[date] || 0, limit = 200;
       const response = await client.getDailySummaries(date, { start, limit });
