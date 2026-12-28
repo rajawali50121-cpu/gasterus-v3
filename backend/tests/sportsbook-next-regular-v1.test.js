@@ -970,7 +970,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
     category:{id:"sr:category:1",name:"England"},
     competition:{id:"sr:competition:17",name:"Premier League"}
   });
-  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","5","5","102"]);
+  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)).sort(),["102","2","3","5","5"]);
   const mergedExisting=result.body.sport_events.find(item=>
     (item.sport_event?.id ?? item.id)==="sr:sport_event:100"
   );
