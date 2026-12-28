@@ -255,12 +255,13 @@ function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetched
         periodCode:"FT",selectionTypes:["home","draw","away"],startTimeConfirmed},
       "3":{id:"3",name:"total",key:"regular-v1:3|total",marketCode:"SOCCER_TOTALS_2WAY",
         periodCode:"FT",selectionTypes:["over","under"],startTimeConfirmed},
-      "5":{id:"5",name:"asian_handicap",key:"regular-v1:5|asian_handicap",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
+      "5":{id:"5",name:"asian_handicap",acceptedNames:["handicap","asian_handicap"],
+        key:"regular-v1:5|asian_handicap",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
         periodCode:"FT",selectionTypes:["home","away"],startTimeConfirmed},
       "102":{id:"102",name:"1x2_half_time",key:MARKET_KEY,marketCode:"SOCCER_1X2_3WAY",
         periodCode:"HT",selectionTypes:["home","draw","away"],startTimeConfirmed}
     })[marketId];
-    if(!definition||marketName!==definition.name)return [];
+    if(!definition||!(definition.acceptedNames??[definition.name]).includes(marketName))return [];
     if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
     if(marketId==="3")return normalizeTotalRegularMarket(market,definition,contextForMarket);
     if(marketId==="5")return normalizeAsianHandicapRegularMarket(market,definition,contextForMarket);
