@@ -860,6 +860,9 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
           const id=start+i+1;
           return '<sport_event id="sr:match:'+id+'" scheduled="2026-12-12T12:00:00Z" start_time_tbd="false">' +
             '<tournament id="sr:tournament:17" name="Premier League"/>' +
+            '<sport_event_context><sport id="sr:sport:1" name="Soccer"/>' +
+            '<category id="sr:category:1" name="England"/>' +
+            '<competition id="sr:competition:17" name="Premier League"/></sport_event_context>' +
             '<competitors>' +
             '<competitor id="sr:competitor:1" name="Home FC" qualifier="home"/>' +
             '<competitor id="sr:competitor:2" name="Away FC" qualifier="away"/>' +
@@ -919,6 +922,11 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
     {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
   ]);
   assert.deepEqual(recovered.sport_event.tournament,{id:"sr:tournament:17",name:"Premier League"});
+  assert.deepEqual(recovered.sport_event.sport_event_context,{
+    sport:{id:"sr:sport:1",name:"Soccer"},
+    category:{id:"sr:category:1",name:"England"},
+    competition:{id:"sr:competition:17",name:"Premier League"}
+  });
   assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","5","102"]);
   const mergedExisting=result.body.sport_events.find(item=>
     (item.sport_event?.id ?? item.id)==="sr:sport_event:100"
