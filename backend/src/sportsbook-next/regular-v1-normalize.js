@@ -24,8 +24,10 @@ function regularV1MarketArray(value) {
 }
 
 function formatRegularLine(value) {
-  if(value===null||value===undefined||value==="")return null;
-  const number=Number(value);
+  if(value===null||value===undefined)return null;
+  const text=typeof value==="string"?value.trim():null;
+  const number=typeof value==="number"?value:
+    text!==null&&/^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$/.test(text)?Number(text):NaN;
   if(!Number.isFinite(number)||Math.abs(number)>4||
      Math.abs(number*4-Math.round(number*4))>1e-8)return null;
   return Number(number.toFixed(4)).toString();
@@ -35,9 +37,11 @@ function parseRegularLine(value) {
   return formatted===null?null:Number(formatted);
 }
 function normalizedRegularOutcome(outcome,type,lineValue,lineKind) {
-  const fieldId=Number(outcome?.odds_field_id);
+  const rawFieldId=outcome?.odds_field_id;
+  const fieldId=typeof rawFieldId==="number"?rawFieldId:
+    typeof rawFieldId==="string"&&/^[0-9]+$/.test(rawFieldId.trim())?Number(rawFieldId.trim()):NaN;
   const odds=Number(outcome?.odds);
-  if(!Number.isSafeInteger(fieldId)||!Number.isFinite(odds)||odds<=1||odds>1000)return null;
+  if(!Number.isSafeInteger(fieldId)||fieldId<=0||!Number.isFinite(odds)||odds<=1||odds>1000)return null;
   const lineKey=lineValue===null||lineValue===undefined
     ? "" : "|"+lineKind+"="+formatRegularLine(lineValue);
   return {
