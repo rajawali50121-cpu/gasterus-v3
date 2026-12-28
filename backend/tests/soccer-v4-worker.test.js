@@ -3,13 +3,35 @@ import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
-import { normalizeSoccerV4FixtureItem } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
+import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
 import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs, canRunRoutineSoccerSync, simulateSoccerV4Quota30Days } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
 import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
+
+test("Soccer v4 status mapper preserves every documented lifecycle state", () => {
+  const cases = [
+    ["not_started","not_started"],
+    ["started","started"],
+    ["live","started"],
+    ["postponed","postponed"],
+    ["suspended","suspended"],
+    ["delayed","delayed"],
+    ["interrupted","interrupted"],
+    ["cancelled","cancelled"],
+    ["ended","ended"],
+    ["closed","closed"],
+    ["abandoned","abandoned"]
+  ];
+  for (const [provider, canonical] of cases) {
+    assert.equal(normalizeSoccerV4EventStatus(provider), canonical, provider);
+  }
+  assert.equal(normalizeSoccerV4EventStatus("unexpected_provider_state"), null);
+  assert.equal(normalizeSoccerV4EventStatus(undefined), null);
+  assert.equal(normalizeSoccerV4EventStatus(undefined,{fallback:"not_started"}), "not_started");
+});
 
 test("Soccer v4 fixture mapper derives kickoff confirmation from start_time_tbd", () => {
   const base = {
