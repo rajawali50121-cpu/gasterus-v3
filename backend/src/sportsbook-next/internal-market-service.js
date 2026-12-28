@@ -512,7 +512,7 @@ export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Dat
   };
 }
 
-function normalizePricingEvidence(value, actorType) {
+export function normalizePricingEvidence(value, actorType) {
   if (value == null) return null;
   assert(actorType === "RISK_ENGINE" && value && typeof value === "object" && !Array.isArray(value),
     400,"Bukti sumber harga hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
