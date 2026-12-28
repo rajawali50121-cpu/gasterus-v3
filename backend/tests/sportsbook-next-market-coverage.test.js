@@ -136,14 +136,20 @@ test("public feed can display a complete FT 1X2 while keeping full bet coverage 
   assert.equal(readiness.marketCoverage.completeEvents,0);
 });
 
-test("public FT 1X2 display still excludes expired, unconfirmed, replaced and betstopped fixtures",()=>{
-  const expired=makeEvent();expired.markets=expired.markets.filter(m=>m.marketCode==="SOCCER_1X2_3WAY");expired.markets[0].oddsExpiresAt=new Date(now-1).toISOString();
+test("public fixture display retains an expired-odds fixture while excluding unconfirmed, replaced and betstopped fixtures",()=>{
+  const expired=makeEvent();expired.markets[0].oddsExpiresAt=new Date(now-1).toISOString();
   const unconfirmed=makeEvent();unconfirmed.startTimeConfirmed=false;
   const replaced=makeEvent();replaced.replacedBy="sr:sport_event:99999";
   const stopped=makeEvent();stopped.betstopActive=true;
   const result=filterPublicFt1x2Events([expired,unconfirmed,replaced,stopped],{now});
-  assert.equal(result.events.length,0);
-  assert.equal(result.displayEvents,0);
+  assert.equal(result.events.length,1);
+  assert.equal(result.events[0].id,expired.id);
+  assert.equal(result.displayEvents,1);
+  assert.equal(result.eligibleEvents,1);
+  assert.equal(result.completeEvents,0);
+  assert.equal(result.incompleteEvents,1);
+  assert.ok(Date.parse(result.events[0].markets[0].oddsExpiresAt)<=now);
+  assert.equal(hasCompleteBettableMarketSet(result.events[0],now),false);
 });
 
 test("fixture-scoped readiness allows two complete fixtures while two incomplete fixtures remain non-bettable",()=>{
