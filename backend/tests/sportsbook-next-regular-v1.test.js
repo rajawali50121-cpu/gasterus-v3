@@ -437,6 +437,71 @@ test("Regular v1 preserves quarter Over/Under lines and rejects non-quarter valu
   )[0].markets.length,0);
 });
 
+test("Regular v1 maps documented Correct Score and HT/FT markets with strict outcome validation",()=>{
+  const correctScore=structuredClone(payload);
+  correctScore.sport_events[0].markets=[{
+    odds_type_id:106,name:"correct_score",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        {odds_field_id:"-2",type:"others",odds:"151.000"},
+        {odds_field_id:20,type:"1-0",odds:"15.000"},
+        {odds_field_id:21,type:"2-1",odds:"14.000"}
+      ]
+    }]
+  }];
+  const scoreMarket=normalizeRegularV1DailySchedule(
+    correctScore,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets[0];
+  assert.equal(scoreMarket.marketCode,"SOCCER_CORRECT_SCORE");
+  assert.deepEqual(scoreMarket.books[0].outcomes.map(x=>x.type),["others","1-0","2-1"]);
+  assert.equal(scoreMarket.books[0].outcomes[0].fieldId,"-2");
+
+  const htft=structuredClone(payload);
+  htft.sport_events[0].markets=[{
+    odds_type_id:107,name:"ht_ft",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        ...["1/1","x/1","2/1","1/x","x/x","2/x","1/2","x/2","2/2"]
+          .map((type,index)=>({odds_field_id:11+index,type,odds:"4.50"}))
+      ]
+    }]
+  }];
+  const htftMarket=normalizeRegularV1DailySchedule(
+    htft,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets[0];
+  assert.equal(htftMarket.marketCode,"SOCCER_HALF_TIME_FULL_TIME");
+  assert.equal(htftMarket.books[0].outcomes.length,9);
+
+  const duplicate=structuredClone(correctScore);
+  duplicate.sport_events[0].markets[0].books[0].outcomes.push(
+    {odds_field_id:22,type:"1-0",odds:"16.00"}
+  );
+  assert.equal(normalizeRegularV1DailySchedule(
+    duplicate,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+
+  const malformed=structuredClone(htft);
+  malformed.sport_events[0].markets[0].books[0].outcomes[0].type="1/3";
+  assert.equal(normalizeRegularV1DailySchedule(
+    malformed,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets[0].books[0].outcomes.length,8);
+});
+
+test("Regular v1 leaves BTTS and Double Chance unmapped without verified outcome schema",()=>{
+  for(const [id,name] of [[103,"both_teams_to_score"],[109,"double_chance"]]){
+    const source=structuredClone(payload);
+    source.sport_events[0].markets=[{
+      odds_type_id:id,name,books:[{
+        id:"sr:book:6",name:"Book",outcomes:[
+          {odds_field_id:1,type:"yes",odds:"1.91"},
+          {odds_field_id:2,type:"no",odds:"1.91"}
+        ]
+      }]
+    }];
+    assert.equal(normalizeRegularV1DailySchedule(
+      source,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+    )[0].markets.length,0);
+  }
+});
+
 test("Regular v1 maps competition ID and display label from season context",()=>{
   const source=structuredClone(payload);
   delete source.sport_events[0].sport_event.tournament;

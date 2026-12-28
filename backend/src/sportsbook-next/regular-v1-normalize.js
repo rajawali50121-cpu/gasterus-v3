@@ -44,13 +44,13 @@ function parseRegularDecimal(value) {
   return Number.isFinite(number)?number:null;
 }
 
-function normalizedRegularOutcome(outcome,type,lineValue,lineKind) {
+function normalizedRegularOutcome(outcome,type,lineValue,lineKind,{allowNegativeFieldId=false}={}) {
   const rawFieldId=outcome?.odds_field_id;
   const fieldId=typeof rawFieldId==="number"?rawFieldId:
-    typeof rawFieldId==="string"&&/^[0-9]+$/.test(rawFieldId.trim())?Number(rawFieldId.trim()):NaN;
+    typeof rawFieldId==="string"&&(allowNegativeFieldId?/^-?[0-9]+$/:/^[0-9]+$/).test(rawFieldId.trim())?Number(rawFieldId.trim()):NaN;
   const odds=parseRegularDecimal(outcome?.odds);
   const openingOdds=parseRegularDecimal(outcome?.opening_odds);
-  if(!Number.isSafeInteger(fieldId)||fieldId<=0||odds===null||odds<=1||odds>1000)return null;
+  if(!Number.isSafeInteger(fieldId)||fieldId===0||(!allowNegativeFieldId&&fieldId<0)||odds===null||odds<=1||odds>1000)return null;
   const lineKey=lineValue===null||lineValue===undefined
     ? "" : "|"+lineKind+"="+formatRegularLine(lineValue);
   return {
@@ -117,6 +117,30 @@ function normalizeFixedRegularMarket(market,definition,context) {
   });
   return books.length?[makeRegularMarket(market,definition,{...context,books})]:[];
 }
+function normalizeEnumeratedRegularMarket(market,definition,context) {
+  if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
+  const books=market.books.flatMap(book=>{
+    if(!book?.id||isRemoved(book.removed))return [];
+    if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    const outcomes=new Map();
+    let ambiguous=false;
+    for(const outcome of book.outcomes){
+      if(isRemoved(outcome?.removed))continue;
+      const type=typeof outcome?.type==="string"?outcome.type.trim().toLowerCase():"";
+      if(!definition.isValidOutcome(type))continue;
+      if(outcomes.has(type)){ambiguous=true;break;}
+      const normalized=normalizedRegularOutcome(outcome,type,null,null,{
+        allowNegativeFieldId:definition.allowNegativeFieldId===true
+      });
+      if(normalized)outcomes.set(type,normalized);
+    }
+    if(ambiguous||outcomes.size===0)return [];
+    return [{id:book.id,name:book.name??null,removed:false,
+      outcomes:[...outcomes.values()]}];
+  });
+  return books.length?[makeRegularMarket(market,definition,{...context,books})]:[];
+}
+
 function normalizeTotalRegularMarket(market,definition,context) {
   if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
   const lineGroups=new Map();
@@ -277,12 +301,20 @@ function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetched
         key:"regular-v1:5|asian_handicap",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
         periodCode:"FT",selectionTypes:["home","away"],startTimeConfirmed},
       "102":{id:"102",name:"1x2_half_time",key:MARKET_KEY,marketCode:"SOCCER_1X2_3WAY",
-        periodCode:"HT",selectionTypes:["home","draw","away"],startTimeConfirmed}
+        periodCode:"HT",selectionTypes:["home","draw","away"],startTimeConfirmed},
+      "106":{id:"106",name:"correct_score",key:"regular-v1:106|correct_score",
+        marketCode:"SOCCER_CORRECT_SCORE",periodCode:"FT",
+        isValidOutcome:type=>type==="others"||/^\d+-\d+$/.test(type),
+        allowNegativeFieldId:true},
+      "107":{id:"107",name:"ht_ft",key:"regular-v1:107|ht_ft",
+        marketCode:"SOCCER_HALF_TIME_FULL_TIME",periodCode:"FT",
+        isValidOutcome:type=>/^[12x]\/[12x]$/.test(type)}
     })[marketId];
     if(!definition||!(definition.acceptedNames??[definition.name]).includes(marketName))return [];
     if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
     if(marketId==="3")return normalizeTotalRegularMarket(market,definition,contextForMarket);
     if(marketId==="5")return normalizeAsianHandicapRegularMarket(market,definition,contextForMarket);
+    if(marketId==="106"||marketId==="107")return normalizeEnumeratedRegularMarket(market,definition,contextForMarket);
     return normalizeFixedRegularMarket(market,definition,contextForMarket);
   }).filter(market=>market.books.length>0);
 
