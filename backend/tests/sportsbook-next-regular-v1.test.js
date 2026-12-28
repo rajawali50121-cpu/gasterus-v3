@@ -974,7 +974,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   const mergedExisting=result.body.sport_events.find(item=>
     (item.sport_event?.id ?? item.id)==="sr:sport_event:100"
   );
-  assert.deepEqual(mergedExisting.markets.map(market=>String(market.odds_type_id)).sort(),["2","3","5","5","102"]);
+  assert.deepEqual(mergedExisting.markets.map(market=>String(market.odds_type_id)).sort(),["102","2","3","5","5"]);
   const mergedTotalMarket=mergedExisting.markets.find(market=>String(market.odds_type_id)==="3");
   assert.deepEqual(mergedTotalMarket.books[0].outcomes.map(outcome=>[outcome.type,outcome.total]),[
     ["over","2.5"],["under","2.5"],["over","3.5"],["under","3.5"]
