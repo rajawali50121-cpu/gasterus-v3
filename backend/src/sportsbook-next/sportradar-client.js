@@ -365,7 +365,19 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
       ...(Array.isArray(existingEvent.competitors) ? existingEvent.competitors : [])
     ]) {
       const identity = String(competitor?.qualifier || competitor?.id || "");
-      if (identity) competitorsByIdentity.set(identity,competitor);
+      if (!identity) continue;
+      const previous=competitorsByIdentity.get(identity);
+      if (!previous) {
+        competitorsByIdentity.set(identity,competitor);
+        continue;
+      }
+      const mergedCompetitor={...previous,...competitor};
+      for (const key of ["id","name","qualifier"]) {
+        if (competitor?.[key]===null||competitor?.[key]===undefined||competitor[key]==="") {
+          mergedCompetitor[key]=previous[key];
+        }
+      }
+      competitorsByIdentity.set(identity,mergedCompetitor);
     }
     const combinedEvent = {
       ...recoveredEvent,
