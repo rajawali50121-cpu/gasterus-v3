@@ -17,6 +17,10 @@ function isRemoved(value) {
   return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
 }
 
+function isProviderTrue(value) {
+  return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
+}
+
 function regularV1MarketArray(value) {
   if (Array.isArray(value)) return value;
   if (value && typeof value === "object" && !Array.isArray(value)) return [value];
@@ -72,7 +76,7 @@ function makeRegularMarket(market,definition,{lineValue=null,lineKind=null,books
     providerGeneratedAtInvalid:!generatedAt,
     lastUpdated:updatedAt,
     responseGeneratedAt:generatedAt,
-    live:status==="not_started"&&definition.startTimeConfirmed===true?false:true,
+    live:isProviderTrue(market.is_live),
     marketSnapshotAt:fetchedAt,
     lineValue:lineValue===null?null:Number(lineValue),
     specifiers,
