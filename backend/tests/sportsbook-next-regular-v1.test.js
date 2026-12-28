@@ -380,6 +380,31 @@ test("Regular v1 ignores provider-declared removed markets and outcomes", () => 
   )[0].markets.length,0);
 });
 
+test("Regular v1 maps and persists Over/Under lines above four goals",async()=>{
+  const source=structuredClone(payload);
+  source.sport_events[0].markets=[{
+    odds_type_id:3,name:"total",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        {odds_field_id:31,type:"over",total:"4.5",odds:"2.10"},
+        {odds_field_id:32,type:"under",total:"4.5",odds:"1.70"}
+      ]
+    }]
+  }];
+  const events=normalizeRegularV1DailySchedule(
+    source,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  );
+  assert.equal(events[0].markets[0].lineValue,4.5);
+  const statements=[];
+  const transaction=async callback=>callback({
+    query:async(sql,params)=>{statements.push({sql:String(sql),params});return {rows:[],rowCount:1};}
+  });
+  const result=await persistRegularV1PartialSnapshot(events,"2026-12-11T02:31:20.000Z",{transaction});
+  assert.deepEqual(result,{events:1,markets:1,prices:2});
+  const marketInsert=statements.find(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets"));
+  assert.equal(JSON.parse(marketInsert.params[0])[0].provider_market_key,
+    "regular-v1:3|total|total=4.5");
+});
+
 test("Regular v1 maps both documented market 5 names to canonical Asian Handicap", () => {
   const source=structuredClone(payload);
   source.sport_events[0].markets=[{
