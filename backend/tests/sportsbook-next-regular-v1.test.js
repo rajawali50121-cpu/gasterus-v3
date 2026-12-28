@@ -1488,3 +1488,20 @@ test("Regular v1 rejects duplicate outcome types instead of silently selecting t
   assert.equal(handicapEvent.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.5"),false);
   assert.equal(handicapEvent.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.75"),true);
 });
+
+test("Regular v1 pre-match-only backfill corrects legacy inferred live flags without touching ticket state",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const {fileURLToPath}=await import("node:url");
+  const path=fileURLToPath(new URL("../migrations/079_regular_v1_markets_prematch_only.sql",import.meta.url));
+  const sql=await readFile(path,"utf8");
+  for(const token of [
+    "UPDATE public.sportsbook_v2_markets",
+    "provider_market_key LIKE 'regular-v1:%'",
+    "providerProduct' = 'oddscomparison-regular-v1'",
+    "SET is_live = FALSE",
+    "jsonb_set",
+    "'{live}'",
+    "'false'::jsonb"
+  ])assert.ok(sql.includes(token),token);
+  assert.doesNotMatch(sql,/\bDELETE\s+FROM\b|\bTRUNCATE\b|\bDROP\s+TABLE\b|sportsbook_v2_tickets|sportsbook_v2_ticket_legs/i);
+});
