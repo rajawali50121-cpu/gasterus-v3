@@ -147,3 +147,96 @@ Dokumentasi praktik terbaik: https://developer.sportradar.com/getting-started/do
 - Langkah berikutnya adalah menyelesaikan Tahap A dan B secara read-only. Bila akun Sportradar tidak dapat dibaca melalui konektor yang tersedia, status entitlement tetap BELUM DIVERIFIKASI dan tidak boleh ditebak.
 
 **Keputusan sementara: NO-GO untuk mengikat desain pada produk odds provider mana pun. Baseline yang paling masuk akal untuk dievaluasi adalah Soccer API v4 Free Trial sebagai pemasok fakta pertandingan, dengan seluruh odds dan market tetap internal GASTERUS.**
+
+---
+
+# EXECUTION UPDATE — TAHAP A (2026-12-28)
+
+Audit tambahan ini menggunakan dokumentasi resmi publik. Tidak ada login akun Sportradar, API call berkuota, request ke sales, perubahan DB, atau deployment.
+
+## A1 — Produk self-service pada akun GASTERUS
+
+**UNVERIFIED / BLOCKED.** Tampilan akun Sportradar GASTERUS tidak dapat diakses dari konteks browser sesi ini. Tidak ada bukti produk mana yang benar-benar muncul atau sudah ditambahkan ke aplikasi akun.
+
+Bukti publik: Soccer API v4 memiliki alur Add Trial self-service melalui Marketplace. Dokumentasi Soccer Extended menyatakan akses extended data perlu dibuka oleh sales representative. Katalog bukan bukti entitlement akun. Sesuai hard constraint, tidak ada kontak sales dan Soccer Extended v4 tidak diasumsikan tersedia.
+
+## A2 — Kuota dan QPS aktual per produk
+
+| Produk | Default trial terdokumentasi | Aktual akun GASTERUS |
+|---|---|---|
+| Soccer API v4 | 1.000 request per rolling 30 hari; 1 QPS; trial 30 hari | UNVERIFIED |
+| Soccer Extended v4 | Tidak ada entitlement self-service yang terbukti; kuota akun tidak diketahui | UNVERIFIED / tidak diasumsikan tersedia |
+
+Dokumentasi menyatakan kuota rolling 30 hari dan QPS ditetapkan per produk dan dapat dilihat di akun. Default bukan bukti nilai aktual. Jangan mengubah cadence/polling berdasarkan angka default.
+
+## A3 — Probabilities dalam paket Extended
+
+- Soccer API Base overview mencantumkan Season Probabilities / pre-match 3-way probabilities sebagai feed utama.
+- Probabilities extension/add-on mencakup Live Probabilities dan Season Outright Probabilities.
+- Soccer Extended docs menyatakan endpoint Probabilities hanya tersedia dengan Probabilities plan dalam package Soccer Extended v4.
+- Entitlement aktual akun tidak dapat dibaca; ketersediaan pada akun GASTERUS tetap UNVERIFIED.
+
+## A4 — Push Feeds, Live Odds API, dan Probabilities API mandiri
+
+Dokumentasi resmi menyatakan Soccer Push Feeds adalah add-on Realtime, bukan bagian self-issued Soccer trial; Live Odds API tidak tersedia untuk self-issued trial; Probabilities API/add-on termasuk produk yang tidak dapat ditambahkan sendiri. Status apakah produk tersebut tampil pada Marketplace akun GASTERUS tetap UNVERIFIED karena akun tidak dapat dibuka. Status akses self-service menurut dokumentasi: TIDAK TERSEDIA / SALES-REQUIRED.
+
+API Simulations dapat digunakan tanpa API key untuk replay pertandingan historis dan menguji parsing, streaming, reconnect, dan recovery. Simulations bukan live production feed dan bukan bukti entitlement Push.
+
+## A5 — Coverage liga target GASTERUS
+
+**BLOCKED.** Riwayat proyek tidak memuat daftar target competition ID, nama liga, atau season ID yang disetujui secara eksplisit. Karena itu perbandingan trial-vs-target tidak dapat dinyatakan PASS dan tidak ada daftar liga yang ditebak.
+
+Dokumentasi Soccer v4 menyatakan coverage berbeda per competition dan season. Season Info dan Coverage Matrix diperlukan untuk memverifikasi coverage tiap season dan match. Tier bukan jaminan setiap field tersedia pada setiap fixture. Coverage aktual akun dan trial belum diverifikasi.
+
+## A6 — Verifikasi commit dan file
+
+- Commit 3f0131f9e9338a07087320679988adbf99eeb348 berhasil di-fetch dari GitHub; commit hanya mengubah backend/tests/INVENTARISASI_MAPPING.md.
+- File pada branch fix/ledger-exact-integer-arithmetic berhasil dibaca ulang. Blob SHA saat pemeriksaan: e8ca4aba9490d8c6dfe9d4d87dac92177cec6dc7.
+- PR #224 tetap OPEN dan UNMERGED.
+- Workflow pada commit: Sportradar sportsbook tests = completed/success; Sportradar Soccer v4 isolated worker = completed/success; Backend and repository checks = in_progress saat diperiksa.
+- CI tidak membuktikan entitlement atau coverage akun.
+
+## Gerbang keputusan yang tercapai
+
+### G1 — LIVE PUSH
+
+**TERCAPAI untuk Push Feeds.** Dokumentasi resmi menyatakan Push tidak termasuk self-issued Soccer trial dan memerlukan sales. Hard constraint melarang sales. REST Soccer v4 menyediakan feed live yang dapat dipolling, tetapi latency dan kuota untuk memenuhi freshness target GASTERUS belum dibuktikan. Simulations hanya replay, bukan live production.
+
+Pilihan yang perlu diputuskan manusia sebelum desain live dilanjutkan:
+1. Gunakan sumber fallback gratis untuk live facts setelah coverage dan reliability lolos audit.
+2. Terima latensi REST polling yang lebih tinggi setelah quota budget dan freshness dibuktikan.
+3. Eskalasi keputusan komersial kepada pemilik proyek; agent tidak akan menghubungi sales atau memulai komitmen.
+
+Live Odds API eksternal bukan dependency odds GASTERUS karena odds/pricing dimiliki internal. Status sales-required dicatat sebagai informasi, bukan dependency runtime.
+
+### G4 — EXTENDED / COMMERCIAL ACCESS
+
+**TERCAPAI untuk Soccer Extended v4 dan add-on terkait.** Dokumentasi menyatakan akses extended data memerlukan sales untuk dibuka; Push dan Probabilities add-on juga tidak self-service. Karena instruksi melarang sales, kontrak, dan biaya, agent tidak mengaktifkannya. Hanya endpoint Soccer API v4 Base yang terbukti memiliki alur self-service boleh dievaluasi; entitlement aktual akun tetap belum diverifikasi.
+
+G3 tidak tercapai: tidak ada merge atau deployment.
+
+## Sumber dokumentasi resmi
+
+- Your Account: https://developer.sportradar.com/getting-started/docs/your-account
+- Make Your First Call: https://developer.sportradar.com/getting-started/docs/make-your-first-call
+- Rate Limits & Quotas: https://developer.sportradar.com/getting-started/docs/bp-rate-limits-and-quotas
+- Soccer API vs Soccer Extended: https://developer.sportradar.com/soccer/docs/soccer-api-vs-soccer-extended-api
+- Soccer Extended Overview: https://developer.sportradar.com/soccer/reference/soccer-extended-overview
+- Soccer Extended FAQ: https://developer.sportradar.com/soccer/reference/soccer-extended-faq
+- Soccer Push Feeds: https://developer.sportradar.com/soccer/reference/soccer-push-feeds
+- Push Feeds access: https://developer.sportradar.com/getting-started/docs/push-feeds
+- Soccer Data Coverage and Tiers: https://developer.sportradar.com/soccer/docs/soccer-ig-data-coverage-tiers
+- Soccer API overview: https://developer.sportradar.com/soccer/reference/soccer-overview
+
+## Ringkasan Tahap A
+
+| Item | Status | Bukti |
+|---|---|---|
+| A1 akun self-service | UNVERIFIED | Account UI tidak dapat diakses; docs hanya membuktikan alur self-service umum |
+| A2 kuota/QPS aktual | UNVERIFIED | Default publik 1.000/30 hari, 1 QPS; aktual harus dibaca dari account |
+| A3 probabilities | PARTIAL | Base pre-match probabilities dibedakan dari Extended Probabilities add-on; entitlement akun belum terbukti |
+| A4 Push/Live Odds/Probabilities | DOCUMENTED SALES-REQUIRED | Dokumentasi resmi menyatakan bukan self-service |
+| A5 target league coverage | BLOCKED | Tidak ada daftar kompetisi/seasons target yang disetujui |
+| A6 commit/file/PR | VERIFIED | Commit SHA, file blob SHA, PR state, workflow run status dicatat di atas |
+
+**Keputusan eksekusi:** berhenti pada G1 dan G4 sesuai instruksi. Tahap B, B-FALLBACK, C, dan D tidak dijalankan karena gerbang manusia tercapai. Tidak ada perubahan runtime, database, ledger, settlement, konfigurasi produksi, merge, atau deployment.
