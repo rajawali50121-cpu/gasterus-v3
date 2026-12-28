@@ -73,10 +73,11 @@ test("Soccer v4 fixture mapper uses documented kickoff flags and season competit
   const seasonContext = normalizeSoccerV4FixtureItem({
     sport_event: {
       ...base.sport_event,
-      sport_event_context: { season: { id:"sr:season:123", competition_id:"sr:competition:17" } }
+      sport_event_context: { season: { id:"sr:season:123", name:"Premier League 26/27", competition_id:"sr:competition:17" } }
     }
   });
   assert.equal(seasonContext.competitionId,"sr:competition:17");
+  assert.equal(seasonContext.competitionName,"Premier League 26/27");
 });
 
 test("fixture and timeline quota guard never crosses the protected results floor", () => {
