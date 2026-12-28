@@ -901,10 +901,8 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
             '<market odds_type_id="3" name="total"><books><book id="sr:book:6" name="Book"><outcomes>' +
             '<outcome odds_field_id="4" type="over" total="2.5" odds="1.9"/>' +
             '<outcome odds_field_id="5" type="under" total="2.5" odds="1.9"/>' +
-            '</outcomes></book></books></market>' +
-            '<market odds_type_id="3" name="total"><books><book id="sr:book:6" name="Book"><outcomes>' +
-            '<outcome odds_field_id="14" type="over" total="3.5" odds="2.2"/>' +
-            '<outcome odds_field_id="15" type="under" total="3.5" odds="1.7"/>' +
+            '<outcome odds_field_id="4" type="over" total="3.5" odds="2.2"/>' +
+            '<outcome odds_field_id="5" type="under" total="3.5" odds="1.7"/>' +
             '</outcomes></book></books></market>' +
             '<market odds_type_id="5" name="handicap"><books><book id="sr:book:6" name="Book"><outcomes>' +
             '<outcome odds_field_id="6" type="home" handicap="0.5" odds="1.9"/>' +
@@ -924,10 +922,22 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
         return {ok:true,status:200,headers,text:async()=>'<schedule generated_at="2026-12-12T00:00:00Z">'+rows+'</schedule>'};
       }
       const count=start===0?99:98;
-      const rows=Array.from({length:count},(_,i)=>({
-        sport_event:{id:"sr:sport_event:"+(start+i+1),scheduled:"2026-12-12T12:00:00Z"},
-        markets:[]
-      }));
+      const rows=Array.from({length:count},(_,i)=>{
+        const id=start+i+1;
+        const markets=id===100?[{
+          odds_type_id:3,name:"total",books:[{
+            id:"sr:book:6",name:"Book",outcomes:[
+              {odds_field_id:4,type:"over",total:"2.5",odds:"1.9"},
+              {odds_field_id:5,type:"under",total:"2.5",odds:"1.9"},
+              {odds_field_id:4,type:"over",total:"3.5",odds:"2.2"}
+            ]
+          }]
+        }]:[];
+        return {
+          sport_event:{id:"sr:sport_event:"+id,scheduled:"2026-12-12T12:00:00Z"},
+          markets
+        };
+      });
       return {ok:true,status:200,headers,json:async()=>({
         generated_at:"2026-12-12T00:00:00Z",sport_events:rows
       })};
@@ -960,11 +970,15 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
     category:{id:"sr:category:1",name:"England"},
     competition:{id:"sr:competition:17",name:"Premier League"}
   });
-  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","3","5","5","102"]);
+  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","5","5","102"]);
   const mergedExisting=result.body.sport_events.find(item=>
     (item.sport_event?.id ?? item.id)==="sr:sport_event:100"
   );
-  assert.deepEqual(mergedExisting.markets.map(market=>String(market.odds_type_id)),["2","3","3","5","5","102"]);
+  assert.deepEqual(mergedExisting.markets.map(market=>String(market.odds_type_id)),["2","3","5","5","102"]);
+  const mergedTotalMarket=mergedExisting.markets.find(market=>String(market.odds_type_id)==="3");
+  assert.deepEqual(mergedTotalMarket.books[0].outcomes.map(outcome=>[outcome.type,outcome.total]),[
+    ["over","2.5"],["under","2.5"],["over","3.5"],["under","3.5"]
+  ]);
   assert.deepEqual(mergedExisting.sport_event.competitors,[
     {id:"sr:competitor:1",name:"Home FC",qualifier:"home"},
     {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
