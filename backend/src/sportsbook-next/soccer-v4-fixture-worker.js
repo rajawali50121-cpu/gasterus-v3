@@ -11,7 +11,7 @@ import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, canRunRouti
 import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "./soccer-v4-fixture-normalize.js";
-import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
+import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, normalizeSoccerV4LiveStatus, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 import { createRedisLease } from "./worker-lease.js";
 
@@ -106,12 +106,9 @@ async function persistTimelines(rows){
           || CASE WHEN $5::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('startTimeConfirmed',$5::boolean) END
           || CASE WHEN $6::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('dateConfirmed',$6::boolean) END
       WHERE provider_event_id=$1
-    `,[row.eventId,eventStatus,JSON.stringify({
-      status:providerStatus,matchStatus:status.match_status||null,
-      homeScore:status.home_normaltime_score??status.home_score??null,
-      awayScore:status.away_normaltime_score??status.away_score??null,
-      generatedAt:row.item?.generated_at||null
-    }),eventMetadata.replacedBy,eventMetadata.startTimeConfirmed,eventMetadata.dateConfirmed]);
+    `,[row.eventId,eventStatus,JSON.stringify(
+      normalizeSoccerV4LiveStatus(status,row.item?.generated_at)
+    ),eventMetadata.replacedBy,eventMetadata.startTimeConfirmed,eventMetadata.dateConfirmed]);
     for(const event of row.timeline){
       const timelineId=String(event?.id??"");
       const type=String(event?.type||"unknown").slice(0,100);
