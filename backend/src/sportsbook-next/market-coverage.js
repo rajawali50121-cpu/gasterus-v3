@@ -10,7 +10,7 @@ function validMarketLine(market, lineType) {
   const line = Number(market.lineValue);
   if (!Number.isFinite(line) || Math.abs(line * 4 - Math.round(line * 4)) > 1e-8) return false;
   if (lineType === "handicap") return Math.abs(line) <= 4;
-  return line > 0 && line <= 4;
+  return line > 0 && line <= 20;
 }
 
 function hasRequiredOutcomes(market, requiredTypes) {
