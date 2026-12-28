@@ -986,7 +986,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=1.5"));
   assert.equal(normalizedRecovered.home,"Home FC");
   assert.equal(normalizedRecovered.away,"Away FC");
-  assert.equal(normalizedRecovered.competitionId,"sr:tournament:17");
+  assert.equal(normalizedRecovered.competitionId,"sr:competition:17");
   assert.equal(normalizedRecovered.competition,"Premier League");
 });
 
