@@ -150,6 +150,11 @@ function normalizeAsianHandicapRegularMarket(market,definition,context) {
   for(const book of market.books){
     if(!book?.id||isRemoved(book.removed))continue;
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    // Market id 5 is also labelled "handicap" by the provider for some
+    // three-way handicap contracts. Never reinterpret a HOME/DRAW/AWAY market
+    // as two-way Asian Handicap merely because it shares the provider ID.
+    if(book.outcomes.some(outcome=>!isRemoved(outcome?.removed)&&
+      String(outcome?.type||"").toLowerCase()==="draw"))continue;
     const byAbsoluteLine=new Map();
     const seenByLine=new Map();
     const ambiguousLines=new Set();
