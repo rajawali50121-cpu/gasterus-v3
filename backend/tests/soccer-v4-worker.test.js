@@ -56,6 +56,11 @@ test("Soccer v4 fixture mapper uses documented kickoff flags and season competit
   assert.equal(confirmed.dateConfirmed, true);
   assert.equal(confirmed.payload.startTimeConfirmed, true);
   assert.equal(confirmed.payload.dateConfirmed, true);
+  assert.equal("replacedBy" in confirmed.payload,false);
+  const replaced=normalizeSoccerV4FixtureItem({
+    sport_event:{...base.sport_event,replaced_by:"sr:sport_event:44002"}
+  });
+  assert.equal(replaced.payload.replacedBy,"sr:sport_event:44002");
   assert.equal(confirmed.homeName, "Home FC");
   assert.equal(confirmed.awayName, "Away FC");
 
