@@ -380,6 +380,27 @@ test("Regular v1 ignores provider-declared removed markets and outcomes", () => 
   )[0].markets.length,0);
 });
 
+test("Regular v1 rejects missing outcome identities and non-decimal market lines", () => {
+  const missingFieldId=structuredClone(payload);
+  missingFieldId.sport_events[0].markets[0].books[0].outcomes[0].odds_field_id=null;
+  assert.equal(normalizeRegularV1DailySchedule(
+    missingFieldId,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+
+  const malformedTotal=structuredClone(payload);
+  malformedTotal.sport_events[0].markets=[{
+    odds_type_id:3,name:"total",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        {odds_field_id:11,type:"over",total:true,odds:"1.90"},
+        {odds_field_id:12,type:"under",total:true,odds:"1.90"}
+      ]
+    }]
+  }];
+  assert.equal(normalizeRegularV1DailySchedule(
+    malformedTotal,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+});
+
 test("Regular v1 event markets client uses the documented markets.json endpoint", async () => {
   const config=loadRegularV1Config(enabledEnv);
   let requestedUrl="";
