@@ -2,7 +2,8 @@ import { normalizeSportEventId } from "./results.js";
 
 export function normalizeSoccerV4LiveStatus(status,generatedAt=null) {
   const source=status&&typeof status==="object"?status:{};
-  const hasStatus=typeof source.status==="string"||typeof source.match_status==="string"||
+  const hasStatus=(typeof source.status==="string"&&source.status.trim().length>0)||
+    (typeof source.match_status==="string"&&source.match_status.trim().length>0)||
     source.home_score!=null||source.away_score!=null||
     source.home_normaltime_score!=null||source.away_normaltime_score!=null||
     (Array.isArray(source.period_scores)&&source.period_scores.length>0)||
