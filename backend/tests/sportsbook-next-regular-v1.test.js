@@ -405,6 +405,22 @@ test("Regular v1 maps and persists Over/Under lines above four goals",async()=>{
     "regular-v1:3|total|total=4.5");
 });
 
+test("Regular v1 maps competition ID and display label from season context",()=>{
+  const source=structuredClone(payload);
+  source.sport_events[0].sport_event.sport_event_context={
+    season:{
+      id:"sr:season:123",name:"Premier League 26/27",
+      competition_id:"sr:competition:17"
+    },
+    category:{id:"sr:category:1",name:"England"}
+  };
+  const event=normalizeRegularV1DailySchedule(
+    source,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(event.competitionId,"sr:competition:17");
+  assert.equal(event.competition,"England · Premier League 26/27");
+});
+
 test("Regular v1 maps both documented market 5 names to canonical Asian Handicap", () => {
   const source=structuredClone(payload);
   source.sport_events[0].markets=[{
