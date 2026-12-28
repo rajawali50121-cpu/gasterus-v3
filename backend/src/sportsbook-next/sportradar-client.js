@@ -224,8 +224,8 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
       else if (event[key] === "false") event[key] = false;
     }
     const markets = extractXmlElements(innerXml, "market").flatMap(({attributes: marketAttributes, innerXml: marketXml}) => {
-      const oddsTypeId = Number(marketAttributes.odds_type_id);
-      if (oddsTypeId !== 102) return [];
+      const rawOddsTypeId = marketAttributes.odds_type_id;
+      if (rawOddsTypeId == null || !/^\\d+$/.test(String(rawOddsTypeId))) return [];
       const books = extractXmlElements(marketXml, "book").map(({attributes: bookAttributes, innerXml: bookXml}) => ({
         ...bookAttributes,
         outcomes: extractXmlElements(bookXml, "outcome").map(({attributes: outcomeAttributes}) => ({
@@ -235,8 +235,7 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
       }));
       return [{
         ...marketAttributes,
-        odds_type_id: 102,
-        name: marketAttributes.name ?? "1x2_half_time",
+        odds_type_id: Number(rawOddsTypeId),
         books
       }];
     });
@@ -286,8 +285,12 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
     };
     const existingMarkets = Array.isArray(existing.markets) ? [...existing.markets] : [];
     for (const recoveredMarket of recoveredRow.markets ?? []) {
+      const recoveredId = String(recoveredMarket?.odds_type_id ?? recoveredMarket?.id ?? "");
+      const recoveredName = String(recoveredMarket?.name ?? "");
+      if (!/^\\d+$/.test(recoveredId) || !recoveredName) continue;
       const marketIndex = existingMarkets.findIndex(market =>
-        Number(market?.odds_type_id) === 102 || String(market?.id) === "102"
+        String(market?.odds_type_id ?? market?.id ?? "") === recoveredId &&
+        String(market?.name ?? "") === recoveredName
       );
       if (marketIndex < 0) existingMarkets.push(recoveredMarket);
       else if (!(existingMarkets[marketIndex]?.books?.length) && recoveredMarket.books?.length) {
