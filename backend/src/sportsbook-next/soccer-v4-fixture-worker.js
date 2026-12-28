@@ -10,7 +10,7 @@ import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "./soc
 import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, canRunRoutineSoccerSync } from "./soccer-v4-quota.js";
 import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
-import { normalizeSoccerV4FixtureItem } from "./soccer-v4-fixture-normalize.js";
+import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "./soccer-v4-fixture-normalize.js";
 import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 import { createRedisLease } from "./worker-lease.js";
@@ -57,7 +57,7 @@ async function persistFixtures(items,providerGeneratedAt){
           competition_name=EXCLUDED.competition_name,
           scheduled_at=EXCLUDED.scheduled_at,
           event_status=CASE
-            WHEN lower(sportsbook_v2_events.event_status) IN ('started','ended','closed','cancelled','abandoned','postponed')
+            WHEN lower(sportsbook_v2_events.event_status) IN ('started','ended','closed','cancelled','abandoned','postponed','suspended','interrupted','delayed')
               THEN sportsbook_v2_events.event_status
             ELSE EXCLUDED.event_status
           END,
@@ -81,7 +81,8 @@ async function persistTimelines(rows){
     const registered=await query("SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1",[row.eventId]);
     if(!registered.rowCount)continue;
     const status=row.status||row.item?.sport_event_status||{};
-    const liveStatus=String(status.status||"").toLowerCase();
+    const providerStatus=String(status.status||"").trim().toLowerCase();
+    const eventStatus=normalizeSoccerV4EventStatus(providerStatus);
     const dangerousSituation=classifySoccerV4MatchSituation(status);
     if(dangerousSituation){
       const updatedAt=String(status?.match_situation?.updated_at||"dangerous");
@@ -95,8 +96,7 @@ async function persistTimelines(rows){
     }
     await query(`
       UPDATE sportsbook_v2_events
-      SET event_status=CASE WHEN $2 IN ('live','started') THEN 'started'
-                            WHEN $2 IN ('ended','closed') THEN $2 ELSE event_status END,
+      SET event_status=CASE WHEN $2::text IS NOT NULL THEN $2 ELSE event_status END,
           snapshot_at=now(),
           provider_payload=jsonb_set(
             COALESCE(provider_payload,'{}'::jsonb),
@@ -105,8 +105,8 @@ async function persistTimelines(rows){
             TRUE
           )
       WHERE provider_event_id=$1
-    `,[row.eventId,liveStatus,JSON.stringify({
-      status:liveStatus,matchStatus:status.match_status||null,
+    `,[row.eventId,eventStatus,JSON.stringify({
+      status:providerStatus,matchStatus:status.match_status||null,
       homeScore:status.home_normaltime_score??status.home_score??null,
       awayScore:status.away_normaltime_score??status.away_score??null,
       generatedAt:row.item?.generated_at||null
