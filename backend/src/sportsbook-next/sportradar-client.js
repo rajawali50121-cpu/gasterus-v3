@@ -268,6 +268,50 @@ function canonicalRegularEventId(item) {
     ? id.replace(/^sr:match:/, "sr:sport_event:") : null;
 }
 
+function regularMarketMergeKey(market) {
+  const id=String(market?.odds_type_id??market?.id??"");
+  const rawName=String(market?.name??"").toLowerCase();
+  const name=id==="5"&&["handicap","asian_handicap"].includes(rawName)?"asian_handicap":rawName;
+  const lineField=id==="3"?"total":id==="5"?"handicap":null;
+  if(!lineField)return id+"|"+name;
+  const values=(Array.isArray(market?.books)?market.books:[])
+    .flatMap(book=>Array.isArray(book?.outcomes)?book.outcomes:[])
+    .map(outcome=>outcome?.[lineField]??outcome?.line)
+    .map(value=>Number(value))
+    .filter(Number.isFinite)
+    .map(value=>Number((id==="5"?Math.abs(value):value).toFixed(4)));
+  return id+"|"+name+"|"+[...new Set(values)].sort((a,b)=>a-b).join(",");
+}
+
+function mergeRegularMarketBooks(existingMarket,recoveredMarket) {
+  const books=new Map();
+  const addBook=(book,preferExisting)=> {
+    const key=String(book?.id??book?.name??"");
+    if(!key)return;
+    const previous=books.get(key);
+    if(!previous){
+      books.set(key,{...book,outcomes:Array.isArray(book?.outcomes)?[...book.outcomes]:[]});
+      return;
+    }
+    const outcomes=new Map();
+    const outcomeKey=outcome=>String(outcome?.odds_field_id??outcome?.field_id??outcome?.id??
+      [outcome?.type,outcome?.total??outcome?.handicap??outcome?.line??""].join("|"));
+    for(const outcome of previous.outcomes??[])outcomes.set(outcomeKey(outcome),outcome);
+    for(const outcome of book?.outcomes??[]){
+      const id=outcomeKey(outcome);
+      if(preferExisting||!outcomes.has(id))outcomes.set(id,outcome);
+    }
+    books.set(key,{
+      ...(preferExisting?book:previous),
+      ...(preferExisting?previous:book),
+      outcomes:[...outcomes.values()]
+    });
+  };
+  for(const book of recoveredMarket?.books??[])addBook(book,false);
+  for(const book of existingMarket?.books??[])addBook(book,true);
+  return {...recoveredMarket,...existingMarket,books:[...books.values()]};
+}
+
 function mergeRegularXmlEvents(jsonRows, xmlRows) {
   const merged = [...jsonRows];
   const jsonIndexes = new Map();
@@ -332,15 +376,15 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
     for (const recoveredMarket of recoveredRow.markets ?? []) {
       const recoveredId = String(recoveredMarket?.odds_type_id ?? recoveredMarket?.id ?? "");
       const recoveredName = String(recoveredMarket?.name ?? "");
-      if (!/^\d+$/.test(recoveredId) || !recoveredName) continue;
+      if (!/^[0-9]+$/.test(recoveredId) || !recoveredName) continue;
+      const recoveredKey=regularMarketMergeKey(recoveredMarket);
       const marketIndex = existingMarkets.findIndex(market =>
-        String(market?.odds_type_id ?? market?.id ?? "") === recoveredId &&
-        String(market?.name ?? "") === recoveredName
+        regularMarketMergeKey(market)===recoveredKey
       );
       if (marketIndex < 0) existingMarkets.push(recoveredMarket);
-      else if (!(existingMarkets[marketIndex]?.books?.length) && recoveredMarket.books?.length) {
-        existingMarkets[marketIndex] = recoveredMarket;
-      }
+      else existingMarkets[marketIndex]=mergeRegularMarketBooks(
+        existingMarkets[marketIndex],recoveredMarket
+      );
     }
     merged[existingIndex] = existing.sport_event
       ? {...existing, sport_event: combinedEvent, markets: existingMarkets}
