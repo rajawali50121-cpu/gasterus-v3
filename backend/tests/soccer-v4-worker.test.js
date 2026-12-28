@@ -449,7 +449,7 @@ test("Soccer result candidates include pending events on older dates and select 
     resultEvent("2026-11-26T08:00:00.000Z", { resultStatus: "closed", resultVerified: true, providerGeneratedAt: "2026-11-26T10:00:00Z" })
   ], { now: RESULT_NOW });
   assert.deepEqual(groups.dates, ["2026-11-24"]);
-  assert.equal(selectOldestDueSoccerResultDate(groups.dates, {}, RESULT_NOW), "2026-11-24");
+  assert.equal(selectOldestDueSoccerResultDate(groups.dates, {}, RESULT_NOW, 60 * 60 * 1000, {}, null, null, groups.recheckDates), "2026-11-24");
 });
 
 test("Soccer result worker makes zero requests when there are no eligible candidates", () => {
@@ -484,8 +484,8 @@ test("Soccer ended remains pending while provider-confirmed closed is final with
 
 test("Soccer result date rotation skips a just-polled oldest date until the next interval", () => {
   const dates = ["2026-11-24", "2026-11-25"];
-  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-24": RESULT_NOW }, RESULT_NOW, 60_000), "2026-11-25");
-  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-24": RESULT_NOW }, RESULT_NOW + 60_000, 60_000), "2026-11-24");
+  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-24": RESULT_NOW }, RESULT_NOW, 60_000, {}, null, null, dates), "2026-11-25");
+  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-24": RESULT_NOW }, RESULT_NOW + 60_000, 60_000, {}, null, null, dates), "2026-11-24");
 });
 
 
@@ -493,18 +493,18 @@ test("Soccer scheduler prioritizes today, then unfinished cursors, then oldest h
   const now = Date.parse("2026-11-28T12:00:00.000Z"), today = "2026-11-28";
   const dates = ["2026-11-24", "2026-11-25", today], interval = date => date === today ? 3600000 : 86400000;
   const polls = { "2026-11-24": 0, "2026-11-25": 0, [today]: now - 3600000 };
-  assert.equal(selectOldestDueSoccerResultDate(dates, polls, now, 3600000, { "2026-11-24": 100, [today]: 0 }, interval, today), today);
-  assert.equal(selectOldestDueSoccerResultDate(dates, { ...polls, [today]: now }, now, 3600000, { "2026-11-24": 100 }, interval, today), "2026-11-24");
-  assert.equal(selectOldestDueSoccerResultDate(dates, { ...polls, [today]: now }, now, 3600000, { "2026-11-25": 100 }, interval, today), "2026-11-25");
+  assert.equal(selectOldestDueSoccerResultDate(dates, polls, now, 3600000, { "2026-11-24": 100, [today]: 0 }, interval, today, dates), today);
+  assert.equal(selectOldestDueSoccerResultDate(dates, { ...polls, [today]: now }, now, 3600000, { "2026-11-24": 100 }, interval, today, dates), "2026-11-24");
+  assert.equal(selectOldestDueSoccerResultDate(dates, { ...polls, [today]: now }, now, 3600000, { "2026-11-25": 100 }, interval, today, dates), "2026-11-25");
 });
 
 test("Soccer result polling is hourly for today and daily for historical dates", () => {
   const now = Date.parse("2026-11-28T12:00:00.000Z");
   const dates = ["2026-11-26", "2026-11-28"];
   const interval = date => date === "2026-11-28" ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
-  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-26": now - 23 * 60 * 60 * 1000, "2026-11-28": now - 30 * 60 * 1000 }, now, 60 * 60 * 1000, {}, interval), null);
-  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-26": now - 24 * 60 * 60 * 1000, "2026-11-28": now - 30 * 60 * 1000 }, now, 60 * 60 * 1000, {}, interval), "2026-11-26");
-  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-26": now, "2026-11-28": now - 60 * 60 * 1000 }, now, 60 * 60 * 1000, {}, interval), "2026-11-28");
+  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-26": now - 23 * 60 * 60 * 1000, "2026-11-28": now - 30 * 60 * 1000 }, now, 60 * 60 * 1000, {}, interval, null, dates), null);
+  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-26": now - 24 * 60 * 60 * 1000, "2026-11-28": now - 30 * 60 * 1000 }, now, 60 * 60 * 1000, {}, interval, null, dates), "2026-11-26");
+  assert.equal(selectOldestDueSoccerResultDate(dates, { "2026-11-26": now, "2026-11-28": now - 60 * 60 * 1000 }, now, 60 * 60 * 1000, {}, interval, null, dates), "2026-11-28");
 });
 
 test("Soccer result buffer excludes kickoffs that have not passed the configured buffer", () => {
