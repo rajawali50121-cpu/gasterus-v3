@@ -1001,7 +1001,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   assert.equal(normalizedRecovered.home,"Home FC");
   assert.equal(normalizedRecovered.away,"Away FC");
   assert.equal(normalizedRecovered.competitionId,"sr:competition:17");
-  assert.equal(normalizedRecovered.competition,"Premier League");
+  assert.equal(normalizedRecovered.competition,"England · Premier League");
 });
 
 test("Regular v1 tolerates provider-filtered events when JSON and XML agree and advances cursor by X-Result", async () => {
