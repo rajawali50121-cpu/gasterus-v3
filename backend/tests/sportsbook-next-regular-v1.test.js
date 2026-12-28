@@ -902,7 +902,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
             '<outcome odds_field_id="4" type="over" total="2.5" odds="1.9"/>' +
             '<outcome odds_field_id="5" type="under" total="2.5" odds="1.9"/>' +
             '</outcomes></book></books></market>' +
-            '<market odds_type_id="5" name="asian_handicap"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<market odds_type_id="5" name="handicap"><books><book id="sr:book:6" name="Book"><outcomes>' +
             '<outcome odds_field_id="6" type="home" handicap="0.5" odds="1.9"/>' +
             '<outcome odds_field_id="7" type="away" handicap="-0.5" odds="1.9"/>' +
             '</outcomes></book></books></market>' +
