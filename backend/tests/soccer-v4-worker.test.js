@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadSoccerV4Config } from "../src/sportsbook-next/soccer-v4-config.js";
 import { SoccerV4Client, parseSoccerCacheTtlMs, getSoccerNextPageStart, parseSoccerGeneratedAt } from "../src/sportsbook-next/soccer-v4-client.js";
-import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
+import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, normalizeSoccerV4LiveStatus, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "../src/sportsbook-next/soccer-v4-timeline.js";
 import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "../src/sportsbook-next/soccer-v4-fixture-normalize.js";
 import { __soccerQuota, getSoccerV4QuotaUsage, nextSoccerPollDelayMs, canRunRoutineSoccerSync, simulateSoccerV4Quota30Days } from "../src/sportsbook-next/soccer-v4-quota.js";
 import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } from "../src/sportsbook-next/results-repository.js";
@@ -932,6 +932,34 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
   const result = await client.getLiveTimelinesDelta();
   assert.match(requestedUrl, /\/schedules\/live\/timelines_delta\.json$/);
   assert.deepEqual(result.body.sport_event_timeline_deltas, []);
+});
+
+test("Soccer v4 live status preserves regulation/full score, periods, clock and winner",()=>{
+  const liveStatus=normalizeSoccerV4LiveStatus({
+    status:"live",
+    match_status:"overtime",
+    home_normaltime_score:2,
+    away_normaltime_score:1,
+    home_score:3,
+    away_score:2,
+    period_scores:[
+      {type:"regular_period",number:1,home_score:1,away_score:0},
+      {type:"regular_period",number:2,home_score:1,away_score:1},
+      {type:"overtime",home_score:1,away_score:1},
+      {type:"penalties",home_score:4,away_score:3}
+    ],
+    clock:{played:"105:00"},
+    winner_id:"sr:competitor:1"
+  },"2026-12-28T04:00:00Z");
+  assert.equal(liveStatus.homeScore,2);
+  assert.equal(liveStatus.awayScore,1);
+  assert.equal(liveStatus.totalHomeScore,3);
+  assert.equal(liveStatus.totalAwayScore,2);
+  assert.equal(liveStatus.periodScores.length,4);
+  assert.deepEqual(liveStatus.clock,{played:"105:00"});
+  assert.equal(liveStatus.winnerId,"sr:competitor:1");
+  assert.equal(liveStatus.matchStatus,"overtime");
+  assert.equal(liveStatus.generatedAt,"2026-12-28T04:00:00.000Z");
 });
 
 test("Soccer v4 timeline maps replacement event IDs and confirmation flags",()=>{
