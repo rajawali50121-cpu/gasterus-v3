@@ -406,6 +406,37 @@ test("Regular v1 maps and persists Over/Under lines above four goals",async()=>{
     "regular-v1:3|total|total=4.5");
 });
 
+test("Regular v1 preserves quarter Over/Under lines and rejects non-quarter values",()=>{
+  for(const line of ["2.25","2.75","19.75","20"]) {
+    const source=structuredClone(payload);
+    source.sport_events[0].markets=[{
+      odds_type_id:3,name:"total",books:[{
+        id:"sr:book:6",name:"Book",outcomes:[
+          {odds_field_id:51,type:"over",total:line,odds:"1.91"},
+          {odds_field_id:52,type:"under",total:line,odds:"1.91"}
+        ]
+      }]
+    }];
+    const event=normalizeRegularV1DailySchedule(
+      source,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+    )[0];
+    assert.equal(event.markets.length,1);
+    assert.equal(event.markets[0].lineValue,Number(line));
+  }
+  const invalid=structuredClone(payload);
+  invalid.sport_events[0].markets=[{
+    odds_type_id:3,name:"total",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        {odds_field_id:53,type:"over",total:"2.3",odds:"1.91"},
+        {odds_field_id:54,type:"under",total:"2.3",odds:"1.91"}
+      ]
+    }]
+  }];
+  assert.equal(normalizeRegularV1DailySchedule(
+    invalid,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0].markets.length,0);
+});
+
 test("Regular v1 maps competition ID and display label from season context",()=>{
   const source=structuredClone(payload);
   delete source.sport_events[0].sport_event.tournament;
