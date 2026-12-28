@@ -380,6 +380,25 @@ test("Regular v1 ignores provider-declared removed markets and outcomes", () => 
   )[0].markets.length,0);
 });
 
+test("Regular v1 maps both documented market 5 names to canonical Asian Handicap", () => {
+  const source=structuredClone(payload);
+  source.sport_events[0].markets=[{
+    odds_type_id:5,name:"handicap",books:[{
+      id:"sr:book:6",name:"Book",outcomes:[
+        {odds_field_id:21,type:"home",handicap:"0.5",odds:"1.91"},
+        {odds_field_id:22,type:"away",handicap:"-0.5",odds:"1.91"}
+      ]
+    }]
+  }];
+  const event=normalizeRegularV1DailySchedule(
+    source,"sr:sport:1","2026-12-12","2026-12-11T02:31:20.000Z"
+  )[0];
+  assert.equal(event.markets.length,1);
+  assert.equal(event.markets[0].marketCode,"SOCCER_ASIAN_HANDICAP_2WAY");
+  assert.equal(event.markets[0].name,"asian_handicap");
+  assert.equal(event.markets[0].key,"regular-v1:5|asian_handicap|handicap=0.5");
+});
+
 test("Regular v1 rejects missing outcome identities and non-decimal market lines", () => {
   const missingFieldId=structuredClone(payload);
   missingFieldId.sport_events[0].markets[0].books[0].outcomes[0].odds_field_id=null;
