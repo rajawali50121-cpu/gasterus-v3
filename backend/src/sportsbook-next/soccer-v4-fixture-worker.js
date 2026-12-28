@@ -59,6 +59,8 @@ async function persistFixtures(items,providerGeneratedAt){
           event_status=CASE
             WHEN lower(sportsbook_v2_events.event_status) IN ('closed','cancelled','abandoned','postponed')
               THEN sportsbook_v2_events.event_status
+            WHEN EXCLUDED.event_status='unknown'
+              THEN sportsbook_v2_events.event_status
             WHEN lower(sportsbook_v2_events.event_status) IN ('started','suspended','interrupted','ended')
               AND EXCLUDED.event_status IN ('not_started','delayed')
               THEN sportsbook_v2_events.event_status
