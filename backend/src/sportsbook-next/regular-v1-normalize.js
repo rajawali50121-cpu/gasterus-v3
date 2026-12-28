@@ -27,7 +27,7 @@ function formatRegularLine(value) {
   if(value===null||value===undefined)return null;
   const text=typeof value==="string"?value.trim():null;
   const number=typeof value==="number"?value:
-    text!==null&&/^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$/.test(text)?Number(text):NaN;
+    text!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(text)?Number(text):NaN;
   if(!Number.isFinite(number)||Math.abs(number)>4||
      Math.abs(number*4-Math.round(number*4))>1e-8)return null;
   return Number(number.toFixed(4)).toString();
