@@ -235,11 +235,13 @@ function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetched
   const away=competitors.find(value=>value?.qualifier==="away");
   const context=item.sport_event_context??event.sport_event_context??{};
   const competition=context.competition??item.competition??event.competition??null;
+  const season=context.season??item.season??event.season??null;
   const tournament=event.tournament??item.tournament??null;
   const category=context.category??item.category??event.category??null;
   const competitionName=typeof competition?.name==="string"&&competition.name.trim()
     ? competition.name.trim()
-    : typeof tournament?.name==="string"&&tournament.name.trim()?tournament.name.trim():null;
+    : typeof tournament?.name==="string"&&tournament.name.trim()?tournament.name.trim()
+      : typeof season?.name==="string"&&season.name.trim()?season.name.trim():null;
   const categoryName=typeof category?.name==="string"&&category.name.trim()?category.name.trim():null;
   const competitionLabel=competitionName&&categoryName&&
     competitionName.toLocaleLowerCase()!==categoryName.toLocaleLowerCase()
@@ -275,7 +277,7 @@ function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetched
 
   return {
     id:eventId,sportId,
-    competitionId:competition?.id??tournament?.id??null,competition:competitionLabel,
+    competitionId:competition?.id??season?.competition_id??tournament?.id??null,competition:competitionLabel,
     scheduled,status,startTimeConfirmed,replacedBy,
     home:home?.name??null,away:away?.name??null,
     marketFeedDate:date,marketSnapshotAt:fetchedAt,
