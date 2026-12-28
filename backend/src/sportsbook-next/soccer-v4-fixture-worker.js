@@ -99,22 +99,31 @@ async function persistTimelines(rows){
       UPDATE sportsbook_v2_events
       SET event_status=CASE WHEN $2::text IS NOT NULL THEN $2 ELSE event_status END,
           snapshot_at=now(),
-          provider_payload=CASE
-            WHEN $4::text IS NULL THEN jsonb_set(
-              COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE
-            )
+          provider_payload=(
+            CASE WHEN $6::boolean IS NULL THEN
+              CASE WHEN $4::text IS NULL THEN jsonb_set(
+                COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE
+              ) ELSE jsonb_set(
+                jsonb_set(COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE),
+                '{replacedBy}',to_jsonb($4::text),TRUE
+              ) END
             ELSE jsonb_set(
-              jsonb_set(COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE),
-              '{replacedBy}',to_jsonb($4::text),TRUE
-            )
-          END
+              CASE WHEN $4::text IS NULL THEN jsonb_set(
+                COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE
+              ) ELSE jsonb_set(
+                jsonb_set(COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE),
+                '{replacedBy}',to_jsonb($4::text),TRUE
+              ) END,
+              '{startTimeConfirmed}',to_jsonb($5::boolean),TRUE
+            ) END
+          )
       WHERE provider_event_id=$1
     `,[row.eventId,eventStatus,JSON.stringify({
       status:providerStatus,matchStatus:status.match_status||null,
       homeScore:status.home_normaltime_score??status.home_score??null,
       awayScore:status.away_normaltime_score??status.away_score??null,
       generatedAt:row.item?.generated_at||null
-    }),eventMetadata.replacedBy]);
+    }),eventMetadata.replacedBy,eventMetadata.startTimeConfirmed,eventMetadata.dateConfirmed]);
     for(const event of row.timeline){
       const timelineId=String(event?.id??"");
       const type=String(event?.type||"unknown").slice(0,100);
