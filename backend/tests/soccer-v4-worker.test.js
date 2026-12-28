@@ -941,6 +941,7 @@ test("Soccer v4 Live Timelines Delta reads the documented live delta response", 
 
 test("Soccer v4 live status preserves regulation/full score, periods, clock and winner",()=>{
   assert.equal(normalizeSoccerV4LiveStatus({}),null);
+  assert.equal(normalizeSoccerV4LiveStatus({status:""}),null);
   const liveStatus=normalizeSoccerV4LiveStatus({
     status:"live",
     match_status:"overtime",
