@@ -225,7 +225,7 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
     }
     const markets = extractXmlElements(innerXml, "market").flatMap(({attributes: marketAttributes, innerXml: marketXml}) => {
       const rawOddsTypeId = marketAttributes.odds_type_id;
-      if (rawOddsTypeId == null || !/^\\d+$/.test(String(rawOddsTypeId))) return [];
+      if (rawOddsTypeId == null || !/^\d+$/.test(String(rawOddsTypeId))) return [];
       const books = extractXmlElements(marketXml, "book").map(({attributes: bookAttributes, innerXml: bookXml}) => ({
         ...bookAttributes,
         outcomes: extractXmlElements(bookXml, "outcome").map(({attributes: outcomeAttributes}) => ({
@@ -287,7 +287,7 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
     for (const recoveredMarket of recoveredRow.markets ?? []) {
       const recoveredId = String(recoveredMarket?.odds_type_id ?? recoveredMarket?.id ?? "");
       const recoveredName = String(recoveredMarket?.name ?? "");
-      if (!/^\\d+$/.test(recoveredId) || !recoveredName) continue;
+      if (!/^\d+$/.test(recoveredId) || !recoveredName) continue;
       const marketIndex = existingMarkets.findIndex(market =>
         String(market?.odds_type_id ?? market?.id ?? "") === recoveredId &&
         String(market?.name ?? "") === recoveredName
