@@ -11,7 +11,7 @@ import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, canRunRouti
 import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSoccerV4FixtureItem, normalizeSoccerV4EventStatus } from "./soccer-v4-fixture-normalize.js";
-import { normalizeSoccerV4TimelineItems, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
+import { normalizeSoccerV4TimelineItems, normalizeSoccerV4TimelineEventMetadata, classifySoccerV4TimelineIncident, classifySoccerV4MatchSituation } from "./soccer-v4-timeline.js";
 import { recordInternalBetstop } from "./internal-market-service.js";
 import { createRedisLease } from "./worker-lease.js";
 
@@ -83,6 +83,7 @@ async function persistTimelines(rows){
     const status=row.status||row.item?.sport_event_status||{};
     const providerStatus=String(status.status||"").trim().toLowerCase();
     const eventStatus=normalizeSoccerV4EventStatus(providerStatus);
+    const eventMetadata=normalizeSoccerV4TimelineEventMetadata(row.item);
     const dangerousSituation=classifySoccerV4MatchSituation(status);
     if(dangerousSituation){
       const updatedAt=String(status?.match_situation?.updated_at||"dangerous");
@@ -98,19 +99,22 @@ async function persistTimelines(rows){
       UPDATE sportsbook_v2_events
       SET event_status=CASE WHEN $2::text IS NOT NULL THEN $2 ELSE event_status END,
           snapshot_at=now(),
-          provider_payload=jsonb_set(
-            COALESCE(provider_payload,'{}'::jsonb),
-            '{liveStatus}',
-            $3::jsonb,
-            TRUE
-          )
+          provider_payload=CASE
+            WHEN $4::text IS NULL THEN jsonb_set(
+              COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE
+            )
+            ELSE jsonb_set(
+              jsonb_set(COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE),
+              '{replacedBy}',to_jsonb($4::text),TRUE
+            )
+          END
       WHERE provider_event_id=$1
     `,[row.eventId,eventStatus,JSON.stringify({
       status:providerStatus,matchStatus:status.match_status||null,
       homeScore:status.home_normaltime_score??status.home_score??null,
       awayScore:status.away_normaltime_score??status.away_score??null,
       generatedAt:row.item?.generated_at||null
-    })]);
+    }),eventMetadata.replacedBy]);
     for(const event of row.timeline){
       const timelineId=String(event?.id??"");
       const type=String(event?.type||"unknown").slice(0,100);
