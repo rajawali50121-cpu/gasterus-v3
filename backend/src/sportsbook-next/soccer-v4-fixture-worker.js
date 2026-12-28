@@ -57,7 +57,13 @@ async function persistFixtures(items,providerGeneratedAt){
           competition_name=EXCLUDED.competition_name,
           scheduled_at=EXCLUDED.scheduled_at,
           event_status=CASE
-            WHEN lower(sportsbook_v2_events.event_status) IN ('started','ended','closed','cancelled','abandoned','postponed','suspended','interrupted','delayed')
+            WHEN lower(sportsbook_v2_events.event_status) IN ('closed','cancelled','abandoned','postponed')
+              THEN sportsbook_v2_events.event_status
+            WHEN lower(sportsbook_v2_events.event_status) IN ('started','suspended','interrupted','ended')
+              AND EXCLUDED.event_status IN ('not_started','delayed')
+              THEN sportsbook_v2_events.event_status
+            WHEN lower(sportsbook_v2_events.event_status)='ended'
+              AND EXCLUDED.event_status IN ('started','suspended','interrupted')
               THEN sportsbook_v2_events.event_status
             ELSE EXCLUDED.event_status
           END,
