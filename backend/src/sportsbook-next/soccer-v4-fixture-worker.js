@@ -69,7 +69,7 @@ async function persistFixtures(items,providerGeneratedAt){
           END,
           home_name=EXCLUDED.home_name,away_name=EXCLUDED.away_name,
           snapshot_at=now(),provider_generated_at=EXCLUDED.provider_generated_at,
-          provider_payload=EXCLUDED.provider_payload
+          provider_payload=COALESCE(sportsbook_v2_events.provider_payload,'{}'::jsonb) || EXCLUDED.provider_payload
         RETURNING (xmax=0) AS inserted
       `,[event.eventId,event.sportId,event.competitionId,event.competitionName,
         event.scheduledAt,event.eventStatus,event.homeName,event.awayName,
