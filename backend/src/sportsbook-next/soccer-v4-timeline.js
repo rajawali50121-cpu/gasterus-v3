@@ -83,9 +83,14 @@ export function classifySoccerV4TimelineIncident(event) {
       (type === "video_assistant_referee" && (description === "red_card" || commentary.includes("red card")))) {
     return { incidentType:"RED_CARD",reason:"Soccer v4 timeline: "+type+" "+(description||card) };
   }
-  if (["video_assistant_referee","video_assistant_referee_over"].includes(type) ||
-      ["no_goal","no_penalty","no_red_card","call_stands","call_overturned"].includes(description)) {
+  // The opening VAR event suspends markets. The *_over event is only a
+  // review-completion marker and must not create a second active betstop.
+  if (type === "video_assistant_referee") {
     return { incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review") };
+  }
+  if (type === "video_assistant_referee_over") return null;
+  if (["no_goal","no_penalty","no_red_card"].includes(description)) {
+    return { incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+description };
   }
   if (/danger|unknown_incident|other_dangerous/.test(type) ||
       /dangerous incident|dangerous situation/.test(commentary)) {
