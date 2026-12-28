@@ -231,11 +231,21 @@ export async function persistRegularV1Snapshot(
       );
     }
 
-    const promoter=await client.query(
-      "SELECT to_regprocedure('public.activate_observed_regular_v1_ht_mappings()') IS NOT NULL AS available"
-    );
-    if(promoter.rows?.[0]?.available===true) {
-      await client.query("SELECT public.activate_observed_regular_v1_ht_mappings()");
+    // Only a complete, fully paginated date snapshot may promote mapping
+    // evidence. Partial snapshots must never turn an incomplete provider feed
+    // into a VERIFIED settlement contract.
+    if(validComplete){
+      const promoters=await client.query(`
+        SELECT
+          to_regprocedure('public.activate_observed_regular_v1_ht_mappings()') IS NOT NULL AS ht_available,
+          to_regprocedure('public.activate_observed_regular_v1_ft_mappings()') IS NOT NULL AS ft_available
+      `);
+      if(promoters.rows?.[0]?.ht_available===true) {
+        await client.query("SELECT public.activate_observed_regular_v1_ht_mappings()");
+      }
+      if(promoters.rows?.[0]?.ft_available===true) {
+        await client.query("SELECT public.activate_observed_regular_v1_ft_mappings()");
+      }
     }
   });
 

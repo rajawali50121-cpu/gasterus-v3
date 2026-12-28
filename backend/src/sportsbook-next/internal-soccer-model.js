@@ -12,6 +12,14 @@ function poisson(mean){
   const total=values.reduce((sum,value)=>sum+value,0);
   return values.map(value=>value/total);
 }
+export function buildPoissonScoreMatrix(homeMean,awayMean){
+  if(!Number.isFinite(homeMean)||!Number.isFinite(awayMean)||homeMean<=0||awayMean<=0)
+    throw new TypeError("INTERNAL_MODEL_SCORE_MATRIX_INPUT_INVALID");
+  const home=poisson(homeMean),away=poisson(awayMean),matrix=[];
+  for(let h=0;h<=MAX_GOALS;h++)for(let a=0;a<=MAX_GOALS;a++)
+    matrix.push({home:h,away:a,p:home[h]*away[a]});
+  return matrix;
+}
 const roundProbability=value=>Number(clamp(value,0.000001,0.999999).toFixed(8));
 function splitQuarterLine(value){
   if(!Number.isFinite(value)||Math.abs(value)>20||Math.abs(value*4-Math.round(value*4))>1e-8)
@@ -67,23 +75,23 @@ export function calculateSoccerFairMarkets({
   homeMatches=0,awayMatches=0,
   homeGoalsFor=0,homeGoalsAgainst=0,
   awayGoalsFor=0,awayGoalsAgainst=0,
-  homeAdvantage=65,homeGoalBaseline=1.45,awayGoalBaseline=1.15
+  homeAdvantage=65,homeGoalBaseline=1.45,awayGoalBaseline=1.15,
+  leagueGoalsPerTeam=1.30,priorMatches=10
 }={}){
   const inputs=[homeRating,awayRating,homeAdvantage,homeGoalBaseline,awayGoalBaseline,
-    homeMatches,awayMatches,homeGoalsFor,homeGoalsAgainst,awayGoalsFor,awayGoalsAgainst];
+    leagueGoalsPerTeam,priorMatches,homeMatches,awayMatches,homeGoalsFor,homeGoalsAgainst,
+    awayGoalsFor,awayGoalsAgainst];
   if(!inputs.every(Number.isFinite)||homeGoalBaseline<=0||awayGoalBaseline<=0||
+     leagueGoalsPerTeam<=0||!Number.isSafeInteger(priorMatches)||priorMatches<1||priorMatches>100||
      homeMatches<0||awayMatches<0||homeGoalsFor<0||homeGoalsAgainst<0||
      awayGoalsFor<0||awayGoalsAgainst<0)
     throw new TypeError("INTERNAL_MODEL_INPUT_INVALID");
-  // Shrink small-sample goal rates toward the neutral league prior. Without this,
-  // one or two extreme scorelines can saturate attack/defence multipliers and
-  // produce implausible prices across an entire fixture batch.
-  const LEAGUE_GOALS_PER_TEAM=1.30;
-  const PRIOR_MATCHES=10;
+  // Shrink small-sample goal rates toward an explicit league prior. Defaults
+  // preserve the existing FT model; first-half backtests can supply their own prior.
   const teamFactor=(goals,matches)=>{
     if(matches<=0)return 1;
-    const shrunkRate=(goals+LEAGUE_GOALS_PER_TEAM*PRIOR_MATCHES)/(matches+PRIOR_MATCHES);
-    return clamp(Math.sqrt(shrunkRate/LEAGUE_GOALS_PER_TEAM),0.80,1.20);
+    const shrunkRate=(goals+leagueGoalsPerTeam*priorMatches)/(matches+priorMatches);
+    return clamp(Math.sqrt(shrunkRate/leagueGoalsPerTeam),0.80,1.20);
   };
   const homeAttack=teamFactor(homeGoalsFor,homeMatches);
   const homeDefence=teamFactor(homeGoalsAgainst,homeMatches);
@@ -93,15 +101,12 @@ export function calculateSoccerFairMarkets({
   // side can still contribute signal when its opponent is cold-started.
   // The combined sample shrinks the rating effect instead of zeroing it until
   // both teams independently cross the prior-match threshold.
-  const ratingReliability=Math.sqrt(Math.min(1,(homeMatches+awayMatches)/(2*PRIOR_MATCHES)));
+  const ratingReliability=Math.sqrt(Math.min(1,(homeMatches+awayMatches)/(2*priorMatches)));
   const ratingDelta=(homeRating-awayRating+homeAdvantage)*ratingReliability;
   const homeMean=clamp(homeGoalBaseline*Math.exp(clamp(ratingDelta/900,-0.30,0.30))*homeAttack*awayDefence,0.20,4.50);
   const awayMean=clamp(awayGoalBaseline*Math.exp(clamp(-ratingDelta/900,-0.30,0.30))*awayAttack*homeDefence,0.15,4.00);
   function distribution(scale=1){
-    const home=poisson(homeMean*scale),away=poisson(awayMean*scale);
-    const matrix=[];
-    for(let h=0;h<=MAX_GOALS;h++)for(let a=0;a<=MAX_GOALS;a++)
-      matrix.push({home:h,away:a,p:home[h]*away[a]});
+    const matrix=buildPoissonScoreMatrix(homeMean*scale,awayMean*scale);
     const homeWin=matrix.filter(x=>x.home>x.away).reduce((s,x)=>s+x.p,0);
     const draw=matrix.filter(x=>x.home===x.away).reduce((s,x)=>s+x.p,0);
     const awayWin=matrix.filter(x=>x.home<x.away).reduce((s,x)=>s+x.p,0);
@@ -145,8 +150,9 @@ export function calculateSoccerFairMarkets({
   };
 }
 
-export function selectMainSoccerMarkets(markets){
+export function selectMainSoccerMarkets(markets,baselineMarkets){
   const rows=Array.isArray(markets)?markets:[];
+  const baselines=Array.isArray(baselineMarkets)?baselineMarkets:[];
   const selected=[];
   for(const periodCode of ["FT","HT"]){
     const period=rows.filter(market=>market?.periodCode===periodCode);
@@ -155,13 +161,23 @@ export function selectMainSoccerMarkets(markets){
     for(const marketCode of ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]){
       const candidates=period.filter(market=>market.marketCode===marketCode&&
         Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability));
-      candidates.sort((a,b)=>{
+      const baselineLines=baselines
+        .filter(item=>item?.marketCode===marketCode&&item?.periodCode===periodCode&&
+          Number.isFinite(Number(item.lineValue)))
+        .map(item=>Number(item.lineValue));
+      const alignedCandidates=candidates.filter(market=>
+        baselineLines.some(line=>Math.abs(line-Number(market.lineValue))<1e-8)
+      );
+      // Keep one diagnostic candidate when no exact baseline line exists. The
+      // publication worker will count baselineMissing and reject publication.
+      const rankedCandidates=alignedCandidates.length?alignedCandidates:candidates;
+      rankedCandidates.sort((a,b)=>{
         const probabilityDelta=Math.abs(a.selections[0].fairProbability-0.5)-
           Math.abs(b.selections[0].fairProbability-0.5);
         return Math.abs(probabilityDelta)>1e-12?probabilityDelta:
           Math.abs(Number(a.lineValue))-Math.abs(Number(b.lineValue));
       });
-      if(candidates[0])selected.push(candidates[0]);
+      if(rankedCandidates[0])selected.push(rankedCandidates[0]);
     }
   }
   return selected;
@@ -177,4 +193,37 @@ export function updateEloRatings({homeRating,awayRating,homeScore,awayScore,kFac
   const marginMultiplier=goalDifference>1?Math.log1p(goalDifference)*2.2/(0.001*Math.abs(homeRating-awayRating)+2.2):1;
   const change=kFactor*marginMultiplier*(actualHome-expectedHome);
   return {homeRating:Number((homeRating+change).toFixed(4)),awayRating:Number((awayRating-change).toFixed(4)),expectedHome,change};
+}
+
+export function calculateAdaptiveModelBlendBps({
+  baseBlendBps,homeMatches,awayMatches,priorMatches=10
+}={}){
+  if(![baseBlendBps,homeMatches,awayMatches,priorMatches].every(Number.isFinite)||
+     !Number.isSafeInteger(baseBlendBps)||baseBlendBps<0||baseBlendBps>5000||
+     !Number.isSafeInteger(homeMatches)||homeMatches<0||
+     !Number.isSafeInteger(awayMatches)||awayMatches<0||
+     !Number.isSafeInteger(priorMatches)||priorMatches<1||priorMatches>100){
+    throw new TypeError("INTERNAL_MODEL_BLEND_CONFIDENCE_INPUT_INVALID");
+  }
+  const homeReliability=Math.min(1,homeMatches/priorMatches);
+  const awayReliability=Math.min(1,awayMatches/priorMatches);
+  return Math.floor(baseBlendBps*Math.sqrt(homeReliability*awayReliability));
+}
+
+export function isInternalMarketSettlementEnabled(marketCode, enabledSettlementMarketCodes) {
+  return enabledSettlementMarketCodes instanceof Set &&
+    enabledSettlementMarketCodes.has(String(marketCode || "").toUpperCase());
+}
+
+export function shouldPublishInternalSoccerMarket({
+  periodCode,marketCode,homeMatches,awayMatches
+}={}){
+  const period=String(periodCode||"").toUpperCase();
+  if(!["FT","HT"].includes(period))
+    throw new TypeError("INTERNAL_MODEL_PUBLICATION_PERIOD_INVALID");
+  // HT pricing remains closed until the internal first-half model is
+  // independently calibrated. A provider baseline must never bypass this gate.
+  if(period==="HT")return false;
+  const home=Number(homeMatches),away=Number(awayMatches);
+  return Number.isSafeInteger(home)&&Number.isSafeInteger(away)&&home>=3&&away>=3;
 }

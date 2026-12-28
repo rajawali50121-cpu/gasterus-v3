@@ -9,6 +9,7 @@ import { bettingSummary, listAllBets } from './betting.js';
 import { requirePermission } from './auth.js';
 import { createMemberNotification } from './notifications.js';
 import { MONEY_CURRENCY, recordMoneyEvent } from './money.js';
+import { markLinkedQrisOrderPaid } from './qris-order-status.js';
 
 function filterDate(value){if(!value)return'';const date=String(value).trim();const parsed=new Date(`${date}T00:00:00Z`);assert(/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date,400,'Format tanggal tidak valid.','DATE_FILTER_INVALID');return date;}
 
@@ -44,7 +45,7 @@ async function ensureWithdrawalReserved(client,row,actorId){
 }
 async function releaseWithdrawal(client,row,actorId,reason){
   if(row.request_type!=='WITHDRAW'||row.funds_state!=='RESERVED')return null;
-  const ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,memberDelta:Number(row.amount),type:'WALLET_WITHDRAW_RELEASED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-release:${row.id}`,metadata:{reason},actorId});
+  const ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,memberDelta:Number(row.amount),type:'WALLET_WITHDRAW_RELEASED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-release:${row.id}`,metadata:{reason},actorId,requireSystemAvailable:true});
   await client.query(`UPDATE wallet_requests SET funds_state='RELEASED',released_at=now(),updated_at=now() WHERE id=$1`,[row.id]);
   await recordMoneyEvent(client,{walletRequestId:row.id,memberId:row.member_id,eventType:'WITHDRAW_RELEASED',amount:Number(row.amount),currency:row.currency||MONEY_CURRENCY,actorId,metadata:{reason,balanceAfter:ledger.after}});
   return ledger;
@@ -58,6 +59,7 @@ async function executeWallet(client,row,actorId){
     if(integration==='PROVIDER'&&policy.requireProviderConfirmation!==false&&!actorId)assert(row.provider_status==='CONFIRMED',409,'Konfirmasi payment provider belum diterima.','PROVIDER_CONFIRMATION_REQUIRED');
     ledger=await postTransfer(client,{memberId:row.member_id,systemCode:SYSTEM_ACCOUNTS.CLEARING,memberDelta:amount,type:'WALLET_DEPOSIT_SETTLED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-settle:${row.id}`,metadata:{requestType:row.request_type,providerCode:row.provider_code||null,providerReference:row.provider_reference||null,manualOverride:isManualOverride},actorId});
     balanceAfter=ledger.after;
+    await markLinkedQrisOrderPaid(client,row.id);
   }else{
     row=await ensureWithdrawalReserved(client,row,actorId);
     await postSystemTransfer(client,{fromCode:SYSTEM_ACCOUNTS.WITHDRAW_HOLD,toCode:SYSTEM_ACCOUNTS.CLEARING,amount,type:'WALLET_WITHDRAW_SETTLED',referenceType:'WALLET_REQUEST',referenceId:row.id,idempotencyKey:`wallet-settle:${row.id}`,metadata:{requestType:row.request_type,payoutSnapshot:row.payout_snapshot||null},actorId});

@@ -164,3 +164,69 @@ test("the full-time totals ladder remains priceable for sparse-sample fixtures",
     assert.ok(prices.every(item=>Number(item.oddsDecimal)<=1000));
   }
 });
+
+
+test("baseline-aligned line selection chooses only available exact market lines", async () => {
+  const { selectMainSoccerMarkets } = await import("../src/sportsbook-next/internal-soccer-model.js");
+  const market=(marketCode,lineValue,probability,periodCode="FT")=>({
+    marketCode,periodCode,lineValue,
+    selections:[
+      {selectionCode:marketCode==="SOCCER_TOTALS_2WAY"?"OVER":"HOME_HANDICAP",fairProbability:probability},
+      {selectionCode:marketCode==="SOCCER_TOTALS_2WAY"?"UNDER":"AWAY_HANDICAP",fairProbability:1-probability}
+    ]
+  });
+  const totals=[market("SOCCER_TOTALS_2WAY",2.25,0.54),market("SOCCER_TOTALS_2WAY",2.5,0.501),market("SOCCER_TOTALS_2WAY",2.75,0.62)];
+  const handicap=[market("SOCCER_ASIAN_HANDICAP_2WAY",-0.25,0.57),market("SOCCER_ASIAN_HANDICAP_2WAY",-0.5,0.505),market("SOCCER_ASIAN_HANDICAP_2WAY",-0.75,0.61)];
+  const baselines=[
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.25},
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.75},
+    {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.25},
+    {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.75}
+  ];
+  const chosen=selectMainSoccerMarkets([...totals,...handicap],baselines);
+  assert.equal(chosen.find(x=>x.marketCode==="SOCCER_TOTALS_2WAY").lineValue,2.25);
+  assert.equal(chosen.find(x=>x.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY").lineValue,-0.25);
+  assert.ok(chosen.every(x=>baselines.some(b=>b.marketCode===x.marketCode&&b.periodCode===x.periodCode&&b.lineValue===x.lineValue)));
+});
+
+test("baseline line selection uses absolute line as deterministic probability tie-break", async () => {
+  const { selectMainSoccerMarkets } = await import("../src/sportsbook-next/internal-soccer-model.js");
+  const candidates=[
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.25,selections:[{fairProbability:0.6}]},
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.75,selections:[{fairProbability:0.4}]}
+  ];
+  const selected=selectMainSoccerMarkets(candidates,candidates.map(({marketCode,periodCode,lineValue})=>({marketCode,periodCode,lineValue})));
+  assert.equal(selected[0].lineValue,2.25);
+});
+
+test("baseline selection ignores different market and period and retains a diagnostic fallback when no line matches", async () => {
+  const { selectMainSoccerMarkets } = await import("../src/sportsbook-next/internal-soccer-model.js");
+  const candidates=[
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.25,selections:[{fairProbability:0.55}]},
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.5,selections:[{fairProbability:0.501}]}
+  ];
+  const wrongScope=[
+    {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:2.5},
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"HT",lineValue:2.5}
+  ];
+  const selected=selectMainSoccerMarkets(candidates,wrongScope);
+  assert.equal(selected[0].lineValue,2.5);
+  assert.equal(selected[0].selections[0].fairProbability,0.501);
+});
+
+test("baseline-constrained selection preserves internal model probabilities and odds inputs", async () => {
+  const { selectMainSoccerMarkets } = await import("../src/sportsbook-next/internal-soccer-model.js");
+  const modelMarket={
+    marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.25,
+    selections:[
+      {selectionCode:"OVER",fairProbability:0.61324567},
+      {selectionCode:"UNDER",fairProbability:0.38675433}
+    ]
+  };
+  const before=structuredClone(modelMarket);
+  const selected=selectMainSoccerMarkets([modelMarket],[
+    {marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.25}
+  ]);
+  assert.deepEqual(selected[0],before);
+  assert.deepEqual(modelMarket,before);
+});

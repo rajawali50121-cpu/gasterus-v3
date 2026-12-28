@@ -9,7 +9,7 @@ import {
   normalizeRegularV1DailySchedule,
   normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
-import { __regularV1Quota, reserveRegularV1Call, getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
+import { getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import {
   shouldRefreshRegularV1Date,
@@ -25,6 +25,8 @@ const enabledEnv = {
   SPORTRADAR_REGULAR_QUOTA_BASELINE_CONFIRMED: "true",
   SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS: "1000",
   SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE: "0",
+  SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE: "0",
+  SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE: "0",
 };
 
 const payload = {
@@ -72,11 +74,28 @@ test("Regular v1 Trial config isolates its feed quota and preserves safety headr
   assert.equal(config.providerQuotaPer30Days,1000);
   assert.equal(config.internalMaxCallsPer30Days,800);
   assert.equal(config.providerRemainingAtBaseline,1000);
+  assert.equal(config.initialManagedCallsUsed30Days,0);
+  assert.equal(config.initialWorkerCallsUsed30Days,0);
   assert.equal(config.managedBudgetPer30Days,800);
   assert.equal(config.workerCallsLimitPer30Days,480);
   assert.equal(config.headroomCallsPer30Days,320);
   assert.equal(config.minimumWorkerCalls30Days,480);
   assert.equal(config.pollIntervalMs,72*60*60*1000);
+});
+
+test("Regular v1 one-shot mode is isolated to one UTC date and capped at ten calls", () => {
+  const config = loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_ENABLED:"false",
+    SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED:"true",
+    SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE:"12",
+    SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE:"48"
+  });
+  assert.equal(config.enabled,true);
+  assert.equal(config.oneShot,true);
+  assert.equal(config.daysAhead,0);
+  assert.equal(config.maxPagesPerDate,10);
+  assert.equal(config.maxCallsPerCycle,10);
 });
 
 test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
@@ -91,6 +110,29 @@ test("Regular v1 refuses an unconfirmed or underfunded quota baseline", () => {
     SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"500",
     SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"100"
   }), /rolling budget is insufficient/);
+});
+
+test("Regular v1 rejects baselines that consume the protected 160-call headroom", () => {
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"300",
+    SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"1000",
+    SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"100"
+  }), /rolling budget is insufficient/);
+  const valid = loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"300",
+    SPORTRADAR_REGULAR_PROVIDER_QUOTA_PER_30_DAYS:"1000",
+    SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"100",
+    SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE:"100"
+  });
+  assert.equal(valid.minimumWorkerCalls30Days,380);
+  assert.equal(valid.headroomCallsPer30Days,220);
+  assert.throws(() => loadRegularV1Config({
+    ...enabledEnv,
+    SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE:"0",
+    SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE:"1"
+  }), /initial managed or worker usage/);
 });
 
 test("Regular v1 config cannot exceed its daily cadence, horizon, page, or cycle ceilings", () => {
@@ -249,6 +291,25 @@ test("Regular v1 aggregate publication requires all four complete, fresh UTC dat
   );
 });
 
+test("Regular v1 aggregate supports exactly one complete fresh date for one-shot mode", () => {
+  const now=Date.parse("2026-12-26T12:00:00.000Z");
+  const date="2026-12-26";
+  const cache={
+    date,fetchedAt:new Date(now).toISOString(),complete:true,persisted:true,
+    pagination:{complete:true,pages:1},events:[]
+  };
+  const snapshot=buildRegularV1AggregateSnapshot({
+    sportId:"sr:sport:1",daysAhead:0,caches:[cache],now
+  });
+  assert.equal(snapshot.complete,true);
+  assert.deepEqual(snapshot.dates,[date]);
+  assert.deepEqual(snapshot.pendingDates,[]);
+  assert.throws(
+    ()=>buildRegularV1AggregateSnapshot({sportId:"sr:sport:1",daysAhead:0,caches:[],now}),
+    /SPORTRADAR_REGULAR_V1_AGGREGATE_INCOMPLETE/
+  );
+});
+
 test("Regular v1 Daily Sport Schedule accepts documented direct sport_events entries", () => {
   const directPayload = {
     generated_at: payload.generated_at,
@@ -325,7 +386,7 @@ test("Regular v1 event markets client uses the documented markets.json endpoint"
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       requestedUrl=String(url);
@@ -352,7 +413,7 @@ test("Regular v1 schedule client uses the official sport/date schedule.json endp
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       requestedUrl=String(url);
@@ -374,7 +435,7 @@ test("Regular v1 does not retry HTTP 429 and applies the shared provider cooldow
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{beforeRequests+=1;},
     onRateLimit:async()=>{cooldowns+=1;},
     fetchImpl:async()=>{
@@ -399,7 +460,7 @@ test("Regular v1 request timeout aborts the provider request without retry", asy
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:5
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async(_url,{signal})=>{
       requests+=1;
@@ -422,7 +483,7 @@ test("Regular v1 in-flight HTTP requests abort immediately when the worker shutd
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:15_000
-  },{
+  },{ requireQuota: false,
     signal:controller.signal,
     beforeRequest:async()=>{},
     fetchImpl:async(_url,{signal})=>{
@@ -439,32 +500,19 @@ test("Regular v1 in-flight HTTP requests abort immediately when the worker shutd
   await assert.rejects(request,error=>error.name==="AbortError");
 });
 
-test("Regular v1 quota reservations use isolated provider and worker keys with safety headroom", async () => {
-  const config=loadRegularV1Config(enabledEnv);
-  let args=null;
-  const redis={eval:async(_script,values)=>{args=values;return [4,560,440,480];}};
-  await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.parse("2026-12-11T00:00:00Z")),
-    error=>error.code==="REGULAR_V1_30_DAY_QUOTA_EXHAUSTED" &&
-      error.quotaScope==="worker_internal_30_days" &&
-      error.quotaUsed===480 && error.quotaLimit===480
-  );
-  assert.deepEqual(args.keys,[__regularV1Quota.ALL_KEY,__regularV1Quota.BASELINE_KEY,__regularV1Quota.WORKER_KEY]);
-  assert.deepEqual(args.arguments.slice(3,6),["1000","800","480"]);
-});
-
-test("Regular v1 quota reports provider usage separately from its 800-call internal managed budget", async () => {
-  const config=loadRegularV1Config({ ...enabledEnv, SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE:"200" });
-  const redis={eval:async(script,values)=>{
-    assert.equal(script,__regularV1Quota.USAGE_SCRIPT);
-    assert.equal(values.keys[0],__regularV1Quota.ALL_KEY);
-    return [220,20,15];
-  }};
-  const usage=await getRegularV1QuotaUsage(redis,config,Date.parse("2026-12-11T00:00:00Z"));
+test("Regular v1 quota status reads authoritative PostgreSQL usage for all three budgets", async () => {
+  const values = {
+    "sportradar:regular-v1:provider": { bootstrapped:true,usedCalls:220,remaining:780,quotaLimit:1000 },
+    "sportradar:regular-v1:managed": { bootstrapped:true,usedCalls:30,routineRemaining:610,quotaLimit:800 },
+    "sportradar:regular-v1:worker": { bootstrapped:true,usedCalls:20,routineRemaining:460,quotaLimit:480 }
+  };
+  const ledger = { getUsage: async ({accountKey}) => values[accountKey] };
+  const usage = await getRegularV1QuotaUsage(ledger);
   assert.deepEqual(usage,{
+    bootstrapped:true,
     used:220,remaining:780,limit:1000,
-    managedUsed:20,managedRemaining:780,managedLimit:800,
-    workerUsed:15,workerRemaining:465,workerLimit:480
+    managedUsed:30,managedRemaining:610,managedLimit:800,
+    workerUsed:20,workerRemaining:460,workerLimit:480
   });
 });
 
@@ -476,7 +524,7 @@ test("Regular v1 persistence deactivates only namespaced rows", async () => {
   const transaction=async callback=>callback({
     query:async(sql,params)=> {
       statements.push({sql:String(sql),params});
-      if (String(sql).includes("to_regprocedure")) return {rows:[{available:false}],rowCount:1};
+      if (String(sql).includes("to_regprocedure")) return {rows:[{ht_available:true,ft_available:true}],rowCount:1};
       return {rows:[],rowCount:1};
     }
   });
@@ -492,6 +540,25 @@ test("Regular v1 persistence deactivates only namespaced rows", async () => {
   assert.match(priceDeactivation.sql,/provider_market_key LIKE 'regular-v1:%'/);
   assert.ok(statements.some(item=>item.sql.includes("INSERT INTO sportsbook_v2_markets")));
   assert.ok(statements.some(item=>item.sql.includes("INSERT INTO sportsbook_v2_prices")));
+  assert.ok(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ht_mappings")));
+  assert.ok(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ft_mappings")));
+});
+
+test("Regular v1 FT mapping migration keeps unobserved contracts pending and requires complete observed outcomes",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const path=fileURLToPath(new URL("../migrations/075_regular_v1_ft_mapping_verification.sql",import.meta.url));
+  const sql=await readFile(path,"utf8");
+  for(const token of [
+    "'2','3way','FT'","'3','total','FT'","'5','asian_handicap','FT'",
+    "'SOCCER_1X2_3WAY','PENDING',FALSE",
+    "'SOCCER_TOTALS_2WAY','PENDING',FALSE",
+    "'SOCCER_ASIAN_HANDICAP_2WAY','PENDING',FALSE",
+    "activate_observed_regular_v1_ft_mappings",
+    "requires_observed_complete_market","provider_book_id IS NOT NULL",
+    "COUNT(DISTINCT lower(price.outcome_type))=3",
+    "COUNT(DISTINCT lower(price.outcome_type))=2"
+  ])assert.ok(sql.includes(token),token);
+  assert.doesNotMatch(sql,/UPDATE\s+sportsbook_v2_provider_market_mappings[\s\S]*?SET\s+mapping_status='VERIFIED'[\s\S]*?WHERE[\s\S]*?OR\s+TRUE/i);
 });
 
 test("Regular v1 schema migration is additive and does not retire FT rows", async () => {
@@ -573,7 +640,7 @@ test("Regular v1 duplicate pagination diagnostics identify both page positions a
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -603,7 +670,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -622,7 +689,7 @@ test("Regular v1 schedule pagination continues after a full 100-event page and r
   const cappedClient=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async()=>({
       ok:true,status:200,headers:{get:()=>null},
@@ -653,14 +720,6 @@ test("the production worker supervisor launches only current trial and internal 
   assert.doesNotMatch(dockerfile,/SPORTRADAR_ODDS_ENABLED|sportsbook-next\/worker\.js/);
   assert.match(dockerfile,/SPORTRADAR_REGULAR_ENABLED=false/);
 });
-test("Regular v1 quota baseline is retained until its original rolling 30-day window expires", () => {
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
-  assert.doesNotMatch(__regularV1Quota.RESERVE_SCRIPT,/EXPIRE', KEYS\[2\]/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local providerUsed = tonumber\(baselineCount\) \+ redis.call\('ZCARD', KEYS\[1\]\)/);
-  assert.match(__regularV1Quota.RESERVE_SCRIPT,/local managedUsed = redis.call\('ZCARD', KEYS\[1\]\)/);
-});
-
-
 test("HT mapping migration adds provider product identity without destructive ticket migration", async () => {
   const {readFile}=await import("node:fs/promises");
   const {fileURLToPath}=await import("node:url");
@@ -671,13 +730,6 @@ test("HT mapping migration adds provider product identity without destructive ti
 });
 
 
-test("Regular v1 usage script initializes and rolls the baseline like the reservation script", () => {
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', ARGV\[3\], 'captured_at', now/);
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/HSET', KEYS\[2\], 'count', 0, 'captured_at', now/);
-  assert.match(__regularV1Quota.USAGE_SCRIPT,/tonumber\(baselineAt\) < cutoff/);
-});
-
-
 test("Regular v1 retrieves a 1,142-event daily schedule with 99-item pages inside the 12-page limit", async () => {
   const config=loadRegularV1Config(enabledEnv);
   const requests=[];
@@ -685,7 +737,7 @@ test("Regular v1 retrieves a 1,142-event daily schedule with 99-item pages insid
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -716,7 +768,7 @@ test("Regular v1 pagination completes exact full-page totals from documented res
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -749,7 +801,7 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -813,7 +865,7 @@ test("Regular v1 tolerates provider-filtered events when JSON and XML agree and 
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     onWarning:warning=>warnings.push(warning),
     fetchImpl:async url=>{
@@ -872,7 +924,7 @@ test("Regular v1 tolerates a 7 percent same-offset JSON/XML provider filter gap"
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     onWarning:warning=>warnings.push(warning),
     fetchImpl:async url=>{
@@ -931,7 +983,7 @@ test("Regular v1 tolerates a 20 percent same-offset JSON/XML provider filter gap
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     onWarning:warning=>warnings.push(warning),
     fetchImpl:async url=>{
@@ -980,7 +1032,7 @@ test("Regular v1 rejects a short page before the advertised pagination total", a
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async()=>({
       ok:true,status:200,
@@ -1002,7 +1054,7 @@ test("Regular v1 fails closed when JSON and XML unique event counts still disagr
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -1042,7 +1094,7 @@ test("Regular v1 preserves validated partial rows when XML pagination headers co
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async url=>{
       const parsed=new URL(String(url));
@@ -1081,7 +1133,7 @@ test("Regular v1 invalid event identity returns safe structural diagnostics", as
   const client=new SportradarClient({
     apiKey:"test-key",regularBaseUrl:config.regularBaseUrl,
     maxCallsPer30Days:800,initialCallsUsed30Days:0,requestTimeoutMs:1000
-  },{
+  },{ requireQuota: false,
     beforeRequest:async()=>{},
     fetchImpl:async()=>({
       ok:true,status:200,
@@ -1117,33 +1169,6 @@ test("Regular v1 worker exits without provider or database access when disabled"
   });
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/worker disabled; no provider requests or database writes will be made/);
-});
-
-
-test("Regular v1 worker 480-call cap is enforced while preserving unused provider headroom", async () => {
-  const config=loadRegularV1Config(enabledEnv);
-  const sets=new Map();
-  const redis={
-    async eval(_script,{keys,arguments:args}) {
-      const [now,cutoff,baseline,providerLimit,managedLimit,workerLimit,requestId]=args;
-      const all=sets.get(keys[0])||new Set();
-      const worker=sets.get(keys[2])||new Set();
-      const providerUsed=Number(baseline)+all.size;
-      if(providerUsed>=Number(providerLimit))return [0,providerUsed,all.size,worker.size];
-      if(all.size>=Number(managedLimit))return [3,providerUsed,all.size,worker.size];
-      if(worker.size>=Number(workerLimit))return [4,providerUsed,all.size,worker.size];
-      all.add(requestId);worker.add(requestId);sets.set(keys[0],all);sets.set(keys[2],worker);
-      return [1,providerUsed+1,all.size,worker.size];
-    }
-  };
-  for(let i=0;i<480;i+=1)await reserveRegularV1Call(redis,config,Date.UTC(2026,11,12)+i);
-  await assert.rejects(
-    reserveRegularV1Call(redis,config,Date.UTC(2026,11,13)),
-    error=>error.quotaScope==="worker_internal_30_days"&&error.quotaUsed===480&&error.quotaLimit===480
-  );
-  assert.equal(sets.get(__regularV1Quota.WORKER_KEY).size,480);
-  assert.equal(sets.get(__regularV1Quota.ALL_KEY).size,480);
-  assert.equal(config.headroomCallsPer30Days,320);
 });
 
 
@@ -1318,7 +1343,7 @@ test("Regular v1 repository persists supported FT line markets without touching 
   const transaction=async callback=>callback({
     query:async(sql,params)=>{
       statements.push({sql:String(sql),params});
-      if(String(sql).includes("to_regprocedure"))return {rows:[{available:false}],rowCount:1};
+      if(String(sql).includes("to_regprocedure"))return {rows:[{ht_available:true,ft_available:true}],rowCount:1};
       return {rows:[],rowCount:1};
     }
   });
@@ -1375,4 +1400,6 @@ test("Regular v1 partial persistence upserts only returned events and skips date
   assert.ok(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets SET is_active=FALSE WHERE provider_event_id=ANY($1::text[])")));
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_markets m SET is_active=FALSE FROM sportsbook_v2_events")),false);
   assert.equal(statements.some(item=>item.sql.includes("UPDATE sportsbook_v2_prices p SET is_active=FALSE FROM sportsbook_v2_events")),false);
+  assert.equal(statements.some(item=>item.sql.includes("to_regprocedure")),false);
+  assert.equal(statements.some(item=>item.sql.includes("activate_observed_regular_v1_ft_mappings")),false);
 });

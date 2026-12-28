@@ -297,7 +297,7 @@ export function normalizeRegularV1SportEventMarkets(payload, fetchedAt = new Dat
 }
 
 export function buildRegularV1AggregateSnapshot({ sportId, daysAhead = 3, caches, now = Date.now() }) {
-  if (sportId !== "sr:sport:1" || daysAhead !== 3 || !Array.isArray(caches) || !Number.isFinite(now)) {
+  if (sportId !== "sr:sport:1" || !Number.isSafeInteger(daysAhead) || daysAhead < 0 || daysAhead > 3 || !Array.isArray(caches) || !Number.isFinite(now)) {
     throw new TypeError("SPORTRADAR_REGULAR_V1_AGGREGATE_SCOPE_INVALID");
   }
   const expectedDates = Array.from({ length: daysAhead + 1 }, (_, offset) =>

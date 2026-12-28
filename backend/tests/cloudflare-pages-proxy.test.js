@@ -119,3 +119,34 @@ test('Cloudflare Pages respects upstream private and no-store cache directives',
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   assert.equal(puts, 0);
 });
+
+
+test('Cloudflare Pages forwards the sportsbook WebSocket upgrade to the configured backend', async t => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async request => {
+    calls.push(request);
+    return { status: 101, headers: new Headers(), webSocket: {} };
+  };
+
+  const response = await worker.fetch(
+    new Request('https://gasterus-v3.pages.dev/ws/sportsbook?ticket=' + 'a'.repeat(48), {
+      headers: {
+        upgrade: 'websocket',
+        connection: 'Upgrade',
+        origin: 'https://gasterus-v3.pages.dev',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        'sec-websocket-version': '13'
+      }
+    }),
+    { BACKEND_URL: RAILWAY_BACKEND, ASSETS: { fetch: async () => { throw new Error('WebSocket must be proxied'); } } }
+  );
+
+  assert.equal(response.status, 101);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0].url).origin, RAILWAY_BACKEND);
+  assert.equal(new URL(calls[0].url).pathname, '/ws/sportsbook');
+  assert.equal(calls[0].headers.get('upgrade'), 'websocket');
+  assert.equal(calls[0].headers.get('origin'), 'https://gasterus-v3.pages.dev');
+});

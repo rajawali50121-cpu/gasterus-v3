@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { shouldStartSettlementQueueWorker } from '../backend/src/non-money-mode.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -98,6 +99,8 @@ if (String(process.env.ADMIN_PROXY_SECRET || '').trim().length < 32) {
 }
 const internalCommon={HOST:'127.0.0.1',CORE_HOST:'127.0.0.1',CORE_PORT:String(CORE_INTERNAL_PORT),PUBLIC_PROTO:process.env.PUBLIC_PROTO || (process.env.NODE_ENV==='production'?'https':'http'),ADMIN_PROXY_SECRET:process.env.ADMIN_PROXY_SECRET};
 const onRailway=Boolean(process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_ENVIRONMENT_ID);
+const nonMoneyMode=bool('GASTERUS_NON_MONEY_MODE',onRailway);
+const settlementQueueWorkerEnabled=shouldStartSettlementQueueWorker({nonMoneyMode,enabled:bool('WORKER_ENABLED',true)});
 const runStartupMigrations=bool('RUN_STARTUP_MIGRATIONS', !onRailway);
 
 console.log(JSON.stringify({service:'gasterus-launcher',version:'6.9.0.5',phase:'startup',publicPort:PUBLIC_PORT,corePort:CORE_INTERNAL_PORT,memberPort:MEMBER_INTERNAL_PORT,adminPort:ADMIN_INTERNAL_PORT,onRailway,runStartupMigrations}));
@@ -113,7 +116,7 @@ if(runStartupMigrations){
 await runWithRetry('schema readiness',coreDir,['migrations/schema-ready.js'],{},5,2000);
 start('core',coreDir,['src/server.js'],{HOST:'127.0.0.1',PORT:String(CORE_INTERNAL_PORT)});
 await waitReady(`${coreUrl}/ready`);
-if(bool('WORKER_ENABLED',true))start('worker',coreDir,['src/worker.js'],{HOST:'127.0.0.1',PORT:String(CORE_INTERNAL_PORT)});else console.log(JSON.stringify({service:'gasterus-launcher',version:'6.9.0.5',phase:'worker-skipped',workerEnabled:false}));
+if(settlementQueueWorkerEnabled)start('worker',coreDir,['src/worker.js'],{HOST:'127.0.0.1',PORT:String(CORE_INTERNAL_PORT)});else console.log(JSON.stringify({service:'gasterus-launcher',version:'6.9.0.5',phase:'worker-skipped',workerEnabled:false,nonMoneyMode}));
 if(bool('FEED_WORKER_ENABLED',true))start('feed-worker',coreDir,['src/feed-worker.js'],{HOST:'127.0.0.1'});else console.log(JSON.stringify({service:'gasterus-launcher',version:'6.9.0.5',phase:'feed-worker-skipped',feedWorkerEnabled:false}));
 start('member',deployDir,['member-server.js'],{...internalCommon,PORT:String(MEMBER_INTERNAL_PORT)});
 start('admin',adminDir,['server.js'],{...internalCommon,PORT:String(ADMIN_INTERNAL_PORT)});

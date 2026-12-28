@@ -1,12 +1,30 @@
 import { randomUUID } from 'node:crypto';
 import { query, tx } from './db.js';
 import { AppError, assert } from './errors.js';
+import { redis } from './redis.js';
+import { getInternalSportsbookReadiness } from './sportsbook-next/internal-market-service.js';
 import { bettingConfig, listBettingMarkets, marketByIdentifier } from './markets.js';
 import { postTransfer, SYSTEM_ACCOUNTS } from './ledger.js';
 import { audit } from './audit.js';
 import { LOTTERY_GAME_MAP, TOTO_STANDARD_RULES, calculateLotteryPricing, legacyGameCode, normalizeLotterySelection, publicGameDefinition } from './lottery-games.js';
 import { enforceResponsiblePlay } from './responsible-play.js';
 import { bettingWindowReady } from './toto-betting-window.js';
+
+async function assertSportsbookBetAcceptanceReady() {
+  let readiness;
+  try {
+    readiness = await getInternalSportsbookReadiness({ redis });
+  } catch {
+    throw new AppError(409,'Sportsbook sedang tidak tersedia.','SPORTSBOOK_NOT_READY',{
+      reasons:['SPORTSBOOK_READINESS_UNAVAILABLE']
+    });
+  }
+  if (readiness?.enabled !== true) {
+    throw new AppError(409,'Sportsbook sedang tidak tersedia.','SPORTSBOOK_NOT_READY',{
+      reasons:readiness?.reasons || ['SPORTSBOOK_READINESS_UNAVAILABLE']
+    });
+  }
+}
 
 const clean=(v,max=160)=>String(v??'').trim().slice(0,max);
 function filterDate(value){if(!value)return'';const date=String(value).trim();const parsed=new Date(`${date}T00:00:00Z`);assert(/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date,400,'Format tanggal tidak valid.','DATE_FILTER_INVALID');return date;}
@@ -108,6 +126,13 @@ export async function quoteBet(session,input){return tx(async client=>{const mar
 
 export async function createBet(session,input,{draft=false,ip=''}={}){
   const idempotencyKey=clean(input.idempotencyKey,100)||null;
+  // Preserve idempotent replay even while acceptance is disabled; the transaction below
+  // repeats this lookup to remain race-safe when concurrent requests use the same key.
+  if(!draft&&idempotencyKey){
+    const existing=await query('SELECT id FROM bet_orders WHERE member_id=$1 AND idempotency_key=$2',[session.userId,idempotencyKey]);
+    if(existing.rows[0])return orderBy({query},'o.id=$1',[existing.rows[0].id]);
+  }
+  if(!draft)await assertSportsbookBetAcceptanceReady();
   return tx(async client=>{
     if(idempotencyKey){const existing=await client.query('SELECT id FROM bet_orders WHERE member_id=$1 AND idempotency_key=$2',[session.userId,idempotencyKey]);if(existing.rows[0])return orderBy(client,'o.id=$1',[existing.rows[0].id]);}
     const market=await resolveInputMarket(input,client);const config=await configInTx(market.id,client);assertOpen(config,input.period);await assertPeriodUnsettled(client,market.id,config.period);const normalized=await normalizeRows(input.rows,config,client);const id=randomUUID(),inv=invoice(),gameName=clean(input.gameName||'Lottery',80);
@@ -120,7 +145,13 @@ export async function createBet(session,input,{draft=false,ip=''}={}){
   },{isolation:'SERIALIZABLE'});
 }
 
-export async function submitDraft(session,id,ip=''){return tx(async client=>{
+export async function submitDraft(session,id,ip=''){
+  // Preflight outside the transaction; the locked row and DRAFT status are rechecked below.
+  const preflight=await query('SELECT status FROM bet_orders WHERE id=$1 AND member_id=$2',[id,session.userId]);
+  assert(preflight.rows[0],404,'Draft tidak ditemukan.','BET_NOT_FOUND');
+  assert(preflight.rows[0].status==='DRAFT',409,'Draft sudah pernah diproses.','BET_NOT_DRAFT');
+  await assertSportsbookBetAcceptanceReady();
+  return tx(async client=>{
   const {rows}=await client.query(`SELECT o.* FROM bet_orders o WHERE o.id=$1 AND o.member_id=$2 FOR UPDATE`,[id,session.userId]);const row=rows[0];assert(row,404,'Draft tidak ditemukan.','BET_NOT_FOUND');assert(row.status==='DRAFT',409,'Draft sudah pernah diproses.','BET_NOT_DRAFT');
   const config=await configInTx(row.market_id,client);assertOpen(config,row.period);await assertPeriodUnsettled(client,row.market_id,config.period);
   const draftItems=(await client.query(`SELECT bet_type,game_code,selection_value,number_value,amount,stake_after_discount,payout_multiplier FROM bet_items WHERE order_id=$1 ORDER BY line_no FOR UPDATE`,[id])).rows;const normalized=await normalizeRows(draftItems.map(i=>({type:i.bet_type,gameCode:i.game_code,selection:i.selection_value||i.number_value,amount:Number(i.amount)})),config,client);assert(normalized.total===Number(row.total_stake),409,'Harga atau diskon draft telah berubah. Buat ulang draft sebelum mengirim.','DRAFT_PRICING_CHANGED');for(let i=0;i<draftItems.length;i++){assert(Number(draftItems[i].stake_after_discount)===normalized.rows[i].stake&&Number(draftItems[i].payout_multiplier)===normalized.rows[i].payoutMultiplier,409,'Konfigurasi payout draft telah berubah. Buat ulang draft.','DRAFT_PRICING_CHANGED');}

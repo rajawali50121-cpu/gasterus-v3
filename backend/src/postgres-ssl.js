@@ -52,24 +52,32 @@ export function assertSupabaseSessionConnection(connectionString) {
 }
 
 /**
- * node-postgres 8.16 treats sslmode=require as verify-full unless
- * libpq compatibility is explicitly enabled. Supabase's shared session
- * pooler uses port 5432; normalize its URL to encrypted TLS without the
- * accidental strict-verification mode that causes SELF_SIGNED_CERT_IN_CHAIN.
- *
- * This compatibility mode encrypts traffic but does not authenticate the
- * server certificate. Use the project's downloadable CA certificate and
- * sslmode=verify-full when the CA is provisioned as a trusted runtime secret.
+ * Supabase PostgreSQL must use authenticated TLS. The trusted CA is supplied
+ * as base64 PEM through DATABASE_SSL_CA_CERT_BASE64; node-postgres receives
+ * the CA directly and Node verifies both the certificate chain and hostname.
  */
+export function getSupabasePgSslOptions(env = process.env) {
+  const encoded=String(env.DATABASE_SSL_CA_CERT_BASE64||"").trim();
+  if(!encoded)throw new Error("DATABASE_SSL_CA_CERT_BASE64_REQUIRED");
+  if(!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))throw new Error("DATABASE_SSL_CA_CERT_BASE64_INVALID");
+  const ca=Buffer.from(encoded,"base64").toString("utf8").trim();
+  const certificates=ca.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+  if(!certificates||certificates.join("\n").replace(/\s/g,"")!==ca.replace(/\s/g,"")){
+    throw new Error("DATABASE_SSL_CA_CERT_PEM_INVALID");
+  }
+  return {ca,rejectUnauthorized:true};
+}
+
 export function normalizeSupabasePgConnectionString(connectionString, provider = process.env.DATABASE_PROVIDER) {
   const raw = String(connectionString || "").trim();
   if (String(provider || "").trim().toLowerCase() !== "supabase") return raw;
 
   assertSupabaseSessionConnection(raw);
   const parsed = new URL(raw);
-  parsed.searchParams.set("sslmode", "require");
-  parsed.searchParams.set("uselibpqcompat", "true");
-  // Do not allow a stale path from a local filesystem to override driver TLS.
-  parsed.searchParams.delete("sslrootcert");
+  // Do not let URL parameters select libpq compatibility or replace the
+  // explicit CA/rejectUnauthorized TLS options passed to node-postgres.
+  for(const key of ["sslmode","sslrootcert","sslcert","sslkey","uselibpqcompat"]){
+    parsed.searchParams.delete(key);
+  }
   return parsed.toString();
 }

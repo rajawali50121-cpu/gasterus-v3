@@ -11,7 +11,8 @@ function positiveInteger(name, value, fallback) {
 }
 
 export function loadRegularV1Config(env = process.env) {
-  const enabled = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true";
+  const oneShot = String(env.SPORTSBOOK_REGULAR_V1_ONESHOT_ENABLED || "").toLowerCase() === "true";
+  const enabled = String(env.SPORTRADAR_REGULAR_ENABLED || "").toLowerCase() === "true" || oneShot;
   if (!enabled) return Object.freeze({ enabled: false });
 
   const apiKey = String(env.SPORTRADAR_API_KEY || "").trim();
@@ -35,42 +36,70 @@ export function loadRegularV1Config(env = process.env) {
       initialCallsUsed30Days < 0 || initialCallsUsed30Days > providerQuotaPer30Days) {
     throw new Error("SPORTRADAR_REGULAR_INITIAL_30_DAY_USAGE is invalid");
   }
+  if (env.SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE === undefined ||
+      env.SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE === undefined) {
+    throw new Error("Regular v1 requires explicit managed and worker initial usage baselines");
+  }
+  const initialManagedCallsUsed30Days = Number(env.SPORTRADAR_REGULAR_INITIAL_MANAGED_30_DAY_USAGE);
+  const initialWorkerCallsUsed30Days = Number(env.SPORTRADAR_REGULAR_INITIAL_WORKER_30_DAY_USAGE);
+  if (!Number.isSafeInteger(initialManagedCallsUsed30Days) || initialManagedCallsUsed30Days < 0 ||
+      !Number.isSafeInteger(initialWorkerCallsUsed30Days) || initialWorkerCallsUsed30Days < 0) {
+    throw new Error("Regular v1 managed and worker initial usage baselines are invalid");
+  }
   const providerRemainingAtBaseline = providerQuotaPer30Days - initialCallsUsed30Days;
   const managedBudgetPer30Days = Math.min(INTERNAL_MAX_CALLS_PER_30_DAYS, providerRemainingAtBaseline);
+  if (initialManagedCallsUsed30Days > managedBudgetPer30Days ||
+      initialWorkerCallsUsed30Days > WORKER_CALLS_PER_30_DAYS ||
+      initialWorkerCallsUsed30Days > initialManagedCallsUsed30Days) {
+    throw new Error("Regular v1 initial managed or worker usage exceeds its internal quota");
+  }
 
   const pollMinutes = positiveInteger("SPORTRADAR_REGULAR_POLL_MINUTES", env.SPORTRADAR_REGULAR_POLL_MINUTES, 4320);
   if (pollMinutes !== 4320) {
     throw new Error("SPORTRADAR_REGULAR_POLL_MINUTES must be 4320 for the approved rolling-quota-safe full-schedule refresh");
   }
-  const daysAhead = Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
-  if (daysAhead !== 3) {
-    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must be 3");
+  const daysAhead = oneShot ? 0 : Number(env.SPORTRADAR_REGULAR_DAYS_AHEAD ?? 3);
+  if ((!oneShot && daysAhead !== 3) || (oneShot && daysAhead !== 0)) {
+    throw new Error("SPORTRADAR_REGULAR_DAYS_AHEAD must match the approved mode");
   }
   const requestedPageSize = positiveInteger("SPORTRADAR_REGULAR_PAGE_SIZE", env.SPORTRADAR_REGULAR_PAGE_SIZE, 99);
   if (requestedPageSize > 100) throw new Error("SPORTRADAR_REGULAR_PAGE_SIZE cannot exceed the documented maximum of 100");
   // Regular v1 Trial returned one fewer JSON event than X-Result at limit=100.
   // Use the documented 99-item page size to keep the response count contract exact.
   const pageSize = Math.min(requestedPageSize, 99);
-  const maxPagesPerDate = positiveInteger("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE", env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE, 12);
-  if (maxPagesPerDate > 12) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 12");
-  const maxCallsPerCycle = positiveInteger("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE", env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE, maxPagesPerDate * (daysAhead + 1));
-  if (maxCallsPerCycle > 48) throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE cannot exceed 48");
+  const requestedMaxPagesPerDate = positiveInteger(
+    "SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE",
+    env.SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE,
+    oneShot ? 10 : 12
+  );
+  if (requestedMaxPagesPerDate > 12) throw new Error("SPORTRADAR_REGULAR_MAX_PAGES_PER_DATE cannot exceed 12");
+  const maxPagesPerDate = oneShot ? Math.min(requestedMaxPagesPerDate, 10) : requestedMaxPagesPerDate;
+  const requestedMaxCallsPerCycle = positiveInteger(
+    "SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE",
+    env.SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE,
+    maxPagesPerDate * (daysAhead + 1)
+  );
+  const maxCallsPerCycle = oneShot ? Math.min(requestedMaxCallsPerCycle, 10) : requestedMaxCallsPerCycle;
+  if (maxCallsPerCycle > (oneShot ? 10 : 48)) {
+    throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE exceeds the approved mode cap");
+  }
   if (maxCallsPerCycle < maxPagesPerDate * (daysAhead + 1)) {
     throw new Error("SPORTRADAR_REGULAR_MAX_CALLS_PER_CYCLE is too small to complete the configured horizon");
   }
 
-  const minimumWorkerCalls30Days = WORKER_CALLS_PER_30_DAYS;
-  if (managedBudgetPer30Days < minimumWorkerCalls30Days + HEADROOM_CALLS_PER_30_DAYS) {
+  const workerCallsLimitPer30Days = WORKER_CALLS_PER_30_DAYS;
+  const minimumWorkerCalls30Days = workerCallsLimitPer30Days - initialWorkerCallsUsed30Days;
+  const managedCallsRemainingAtBaseline = managedBudgetPer30Days - initialManagedCallsUsed30Days;
+  if (managedCallsRemainingAtBaseline < minimumWorkerCalls30Days + HEADROOM_CALLS_PER_30_DAYS) {
     throw new Error(
-      "Regular v1 rolling budget is insufficient: projected worker calls " +
+      "Regular v1 rolling budget is insufficient: remaining worker calls " +
       minimumWorkerCalls30Days + ", safety headroom " +
-      HEADROOM_CALLS_PER_30_DAYS + ", effective GASTERUS budget " +
-      managedBudgetPer30Days + ", provider remaining at baseline " +
+      HEADROOM_CALLS_PER_30_DAYS + ", managed calls remaining " +
+      managedCallsRemainingAtBaseline + ", provider remaining at baseline " +
       providerRemainingAtBaseline
     );
   }
-  const workerCallsLimitPer30Days = WORKER_CALLS_PER_30_DAYS;
-  const headroomCallsPer30Days = managedBudgetPer30Days - workerCallsLimitPer30Days;
+  const headroomCallsPer30Days = managedCallsRemainingAtBaseline - minimumWorkerCalls30Days;
   if (headroomCallsPer30Days < HEADROOM_CALLS_PER_30_DAYS) {
     throw new Error("Regular v1 must preserve at least 160 calls of safety headroom");
   }
@@ -87,11 +116,12 @@ export function loadRegularV1Config(env = process.env) {
   const accessCode = accessLevel === "trial" ? "t" : "p";
 
   return Object.freeze({
-    enabled: true, apiKey, accessLevel, packageType, oddsFormat, language,
+    enabled: true, oneShot, apiKey, accessLevel, packageType, oddsFormat, language,
     sportId: "sr:sport:1",
     marketProbeEventId: probeEventId || null,
     regularBaseUrl: "https://api.sportradar.com/oddscomparison-" + packageType + accessCode + "1/" + language + "/" + oddsFormat,
     providerQuotaPer30Days, initialCallsUsed30Days,
+    initialManagedCallsUsed30Days, initialWorkerCallsUsed30Days,
     internalMaxCallsPer30Days: INTERNAL_MAX_CALLS_PER_30_DAYS,
     providerRemainingAtBaseline, managedBudgetPer30Days,
     workerCallsLimitPer30Days, headroomCallsPer30Days,
