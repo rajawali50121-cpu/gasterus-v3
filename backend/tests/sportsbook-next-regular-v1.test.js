@@ -818,7 +818,12 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
       if(format==="xml"){
         const rows=Array.from({length:99},(_,i)=>{
           const id=start+i+1;
-          return '<sport_event id="sr:match:'+id+'" scheduled="2026-12-12T12:00:00Z">' +
+          return '<sport_event id="sr:match:'+id+'" scheduled="2026-12-12T12:00:00Z" start_time_tbd="false">' +
+            '<tournament id="sr:tournament:17" name="Premier League"/>' +
+            '<competitors>' +
+            '<competitor id="sr:competitor:1" name="Home FC" qualifier="home"/>' +
+            '<competitor id="sr:competitor:2" name="Away FC" qualifier="away"/>' +
+            '</competitors>' +
             '<markets>' +
             '<market odds_type_id="2" name="3way"><books><book id="sr:book:6" name="Book"><outcomes>' +
             '<outcome odds_field_id="1" type="home" odds="2.0"/>' +
@@ -868,6 +873,12 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   );
   assert.ok(recovered);
   assert.equal(recovered.sport_event.scheduled,"2026-12-12T12:00:00Z");
+  assert.equal(recovered.sport_event.start_time_tbd,false);
+  assert.deepEqual(recovered.sport_event.competitors,[
+    {id:"sr:competitor:1",name:"Home FC",qualifier:"home"},
+    {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
+  ]);
+  assert.deepEqual(recovered.sport_event.tournament,{id:"sr:tournament:17",name:"Premier League"});
   assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","5","102"]);
   const mergedExisting=result.body.sport_events.find(item=>
     (item.sport_event?.id ?? item.id)==="sr:sport_event:100"
@@ -882,6 +893,10 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   ].sort());
   assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.5"));
   assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:3|total|total=2.5"));
+  assert.equal(normalizedRecovered.home,"Home FC");
+  assert.equal(normalizedRecovered.away,"Away FC");
+  assert.equal(normalizedRecovered.competitionId,"sr:tournament:17");
+  assert.equal(normalizedRecovered.competition,"Premier League");
 });
 
 test("Regular v1 tolerates provider-filtered events when JSON and XML agree and advances cursor by X-Result", async () => {
