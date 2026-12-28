@@ -819,12 +819,26 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
         const rows=Array.from({length:99},(_,i)=>{
           const id=start+i+1;
           return '<sport_event id="sr:match:'+id+'" scheduled="2026-12-12T12:00:00Z">' +
-            '<markets><market odds_type_id="102" name="1x2_half_time">' +
-            '<books><book id="sr:book:6" name="Book"><outcomes>' +
-            '<outcome odds_field_id="3" type="home" odds="2.0"/>' +
-            '<outcome odds_field_id="4" type="draw" odds="3.0"/>' +
-            '<outcome odds_field_id="5" type="away" odds="4.0"/>' +
-            '</outcomes></book></books></market></markets></sport_event>';
+            '<markets>' +
+            '<market odds_type_id="2" name="3way"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="1" type="home" odds="2.0"/>' +
+            '<outcome odds_field_id="2" type="draw" odds="3.0"/>' +
+            '<outcome odds_field_id="3" type="away" odds="4.0"/>' +
+            '</outcomes></book></books></market>' +
+            '<market odds_type_id="3" name="total"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="4" type="over" total="2.5" odds="1.9"/>' +
+            '<outcome odds_field_id="5" type="under" total="2.5" odds="1.9"/>' +
+            '</outcomes></book></books></market>' +
+            '<market odds_type_id="5" name="asian_handicap"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="6" type="home" handicap="0.5" odds="1.9"/>' +
+            '<outcome odds_field_id="7" type="away" handicap="-0.5" odds="1.9"/>' +
+            '</outcomes></book></books></market>' +
+            '<market odds_type_id="102" name="1x2_half_time"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="8" type="home" odds="2.0"/>' +
+            '<outcome odds_field_id="9" type="draw" odds="3.0"/>' +
+            '<outcome odds_field_id="10" type="away" odds="4.0"/>' +
+            '</outcomes></book></books></market>' +
+            '</markets></sport_event>';
         }).join("");
         return {ok:true,status:200,headers,text:async()=>'<schedule generated_at="2026-12-12T00:00:00Z">'+rows+'</schedule>'};
       }
@@ -854,8 +868,16 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
   );
   assert.ok(recovered);
   assert.equal(recovered.sport_event.scheduled,"2026-12-12T12:00:00Z");
-  assert.equal(recovered.markets[0].odds_type_id,102);
-  assert.equal(recovered.markets[0].books[0].outcomes.length,3);
+  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","5","102"]);
+  const normalizedRecovered=normalizeRegularV1DailySchedule(
+    {generated_at:"2026-12-12T00:00:00Z",sport_events:[recovered]},
+    "sr:sport:1","2026-12-12","2026-12-12T00:00:01Z"
+  )[0];
+  assert.deepEqual(normalizedRecovered.markets.map(market=>market.marketCode).sort(),[
+    "SOCCER_1X2_3WAY","SOCCER_1X2_3WAY","SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"
+  ].sort());
+  assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.5"));
+  assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:3|total|total=2.5"));
 });
 
 test("Regular v1 tolerates provider-filtered events when JSON and XML agree and advances cursor by X-Result", async () => {
