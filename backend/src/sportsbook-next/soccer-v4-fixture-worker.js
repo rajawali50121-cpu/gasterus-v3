@@ -90,6 +90,8 @@ async function persistTimelines(rows){
     const providerStatus=String(status.status||"").trim().toLowerCase();
     const eventStatus=normalizeSoccerV4EventStatus(providerStatus);
     const eventMetadata=normalizeSoccerV4TimelineEventMetadata(row.item);
+    const liveStatus=normalizeSoccerV4LiveStatus(status,row.item?.generated_at);
+    const liveStatusJson=liveStatus?JSON.stringify(liveStatus):null;
     const dangerousSituation=classifySoccerV4MatchSituation(status);
     if(dangerousSituation){
       const updatedAt=String(status?.match_situation?.updated_at||"dangerous");
@@ -121,10 +123,7 @@ async function persistTimelines(rows){
           || CASE WHEN $5::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('startTimeConfirmed',$5::boolean) END
           || CASE WHEN $6::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('dateConfirmed',$6::boolean) END
       WHERE provider_event_id=$1
-    `,[row.eventId,eventStatus,(() => {
-      const liveStatus=normalizeSoccerV4LiveStatus(status,row.item?.generated_at);
-      return liveStatus?JSON.stringify(liveStatus):null;
-    })(),eventMetadata.replacedBy,eventMetadata.startTimeConfirmed,eventMetadata.dateConfirmed]);
+    `,[row.eventId,eventStatus,liveStatusJson,eventMetadata.replacedBy,eventMetadata.startTimeConfirmed,eventMetadata.dateConfirmed]);
     for(const event of row.timeline){
       const timelineId=String(event?.id??"");
       const type=String(event?.type||"unknown").slice(0,100);
