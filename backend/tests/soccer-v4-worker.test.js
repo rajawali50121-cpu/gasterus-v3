@@ -313,6 +313,62 @@ test("Soccer v4 paginates up to 200 events and does not silently drop later page
 const RESULT_NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const resultEvent = (scheduledAt, result = {}) => ({ providerEventId: "sr:sport_event:" + Date.parse(scheduledAt), scheduledAt, ...result });
 
+test("complete date without OPEN ticket or correction watch is not reselected", () => {
+  const date = "2026-11-26";
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:9200001",
+      hasOpenTicket: false, correctionWatch: false, modelTraining: true
+    })
+  ], { now: RESULT_NOW });
+  assert.deepEqual(groups.recheckDates, []);
+  assert.equal(selectOldestDueSoccerResultDate(
+    groups.dates, { [date]: RESULT_NOW - 2 * 60 * 60 * 1000 }, RESULT_NOW,
+    60 * 60 * 1000, {}, null, null, groups.recheckDates
+  ), null);
+});
+
+test("complete date with an OPEN ticket remains eligible for polling", () => {
+  const date = "2026-11-26";
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:9200002",
+      hasOpenTicket: true, correctionWatch: false
+    })
+  ], { now: RESULT_NOW });
+  assert.deepEqual(groups.recheckDates, [date]);
+  assert.equal(selectOldestDueSoccerResultDate(
+    groups.dates, { [date]: RESULT_NOW - 2 * 60 * 60 * 1000 }, RESULT_NOW,
+    60 * 60 * 1000, {}, null, null, groups.recheckDates
+  ), date);
+});
+
+test("complete date inside correction watch remains eligible for polling", () => {
+  const date = "2026-11-26";
+  const groups = buildSoccerResultCandidateGroups([
+    resultEvent("2026-11-26T08:00:00.000Z", {
+      providerEventId: "sr:sport_event:9200003",
+      hasOpenTicket: false, correctionWatch: true,
+      resultStatus: "closed", resultVerified: true
+    })
+  ], { now: RESULT_NOW });
+  assert.deepEqual(groups.recheckDates, [date]);
+  assert.equal(selectOldestDueSoccerResultDate(
+    groups.dates, { [date]: RESULT_NOW - 2 * 60 * 60 * 1000 }, RESULT_NOW,
+    60 * 60 * 1000, {}, null, null, groups.recheckDates
+  ), date);
+});
+
+test("incomplete date with a pagination cursor is selected and resumes from that cursor", () => {
+  const date = "2026-11-26";
+  const cursors = { [date]: 200 };
+  const selected = selectOldestDueSoccerResultDate(
+    [date], {}, RESULT_NOW, 60 * 60 * 1000, cursors, null, null, []
+  );
+  assert.equal(selected, date);
+  assert.equal(cursors[selected], 200);
+});
+
 test("Soccer result polling includes recent closed fixtures for model learning without requiring tickets", () => {
   const groups = buildSoccerResultCandidateGroups([
     resultEvent("2026-11-26T08:00:00.000Z", {
