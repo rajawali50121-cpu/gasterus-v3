@@ -407,6 +407,7 @@ test("Regular v1 maps and persists Over/Under lines above four goals",async()=>{
 
 test("Regular v1 maps competition ID and display label from season context",()=>{
   const source=structuredClone(payload);
+  delete source.sport_events[0].sport_event.tournament;
   source.sport_events[0].sport_event.sport_event_context={
     season:{
       id:"sr:season:123",name:"Premier League 26/27",
