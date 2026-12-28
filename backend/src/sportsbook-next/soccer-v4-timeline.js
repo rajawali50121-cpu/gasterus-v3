@@ -1,5 +1,15 @@
 import { normalizeSportEventId } from "./results.js";
 
+export function normalizeSoccerV4TimelineEventMetadata(item) {
+  const event=item?.sport_event??item?.sport_event_timeline??
+    item?.sport_event_timeline_delta??item??{};
+  return {
+    replacedBy:normalizeSportEventId(event?.replaced_by),
+    startTimeConfirmed:typeof event?.start_time_confirmed==="boolean"?event.start_time_confirmed:null,
+    dateConfirmed:typeof event?.date_confirmed==="boolean"?event.date_confirmed:null
+  };
+}
+
 export function normalizeSoccerV4TimelineItems(body) {
   const rows = Array.isArray(body?.sport_event_timelines) ? body.sport_event_timelines
     : Array.isArray(body?.sport_event_timeline_deltas) ? body.sport_event_timeline_deltas
