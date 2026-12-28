@@ -99,9 +99,10 @@ async function persistTimelines(rows){
       UPDATE sportsbook_v2_events
       SET event_status=CASE WHEN $2::text IS NOT NULL THEN $2 ELSE event_status END,
           snapshot_at=now(),
-          provider_payload=jsonb_set(
-            COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE
-          )
+          provider_payload=(CASE WHEN $3::jsonb IS NULL
+            THEN COALESCE(provider_payload,'{}'::jsonb)
+            ELSE jsonb_set(COALESCE(provider_payload,'{}'::jsonb),'{liveStatus}',$3::jsonb,TRUE)
+          END)
           || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('replacedBy',$4::text) END
           || CASE WHEN $5::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('startTimeConfirmed',$5::boolean) END
           || CASE WHEN $6::boolean IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('dateConfirmed',$6::boolean) END
