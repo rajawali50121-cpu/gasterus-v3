@@ -223,9 +223,27 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
       if (event[key] === "true") event[key] = true;
       else if (event[key] === "false") event[key] = false;
     }
+    const competitors = extractXmlElements(innerXml, "competitor")
+      .map(({attributes}) => attributes)
+      .filter(competitor => competitor.id && competitor.name && competitor.qualifier);
+    if (competitors.length) event.competitors = competitors;
+
+    const tournament = extractXmlElements(innerXml, "tournament")[0]?.attributes ?? null;
+    if (tournament) event.tournament = tournament;
+
+    const contextElement = extractXmlElements(innerXml, "sport_event_context")[0];
+    if (contextElement) {
+      const context = {};
+      for (const name of ["sport", "category", "competition", "season", "stage", "round"]) {
+        const value = extractXmlElements(contextElement.innerXml, name)[0]?.attributes;
+        if (value) context[name] = value;
+      }
+      if (Object.keys(context).length) event.sport_event_context = context;
+    }
+
     const markets = extractXmlElements(innerXml, "market").flatMap(({attributes: marketAttributes, innerXml: marketXml}) => {
       const rawOddsTypeId = marketAttributes.odds_type_id;
-      if (rawOddsTypeId == null || !/^\d+$/.test(String(rawOddsTypeId))) return [];
+      if (rawOddsTypeId == null || !/^\\d+$/.test(String(rawOddsTypeId))) return [];
       const books = extractXmlElements(marketXml, "book").map(({attributes: bookAttributes, innerXml: bookXml}) => ({
         ...bookAttributes,
         outcomes: extractXmlElements(bookXml, "outcome").map(({attributes: outcomeAttributes}) => ({
