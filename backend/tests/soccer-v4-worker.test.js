@@ -29,6 +29,10 @@ test("Soccer v4 status mapper preserves every documented lifecycle state", () =>
     assert.equal(normalizeSoccerV4EventStatus(provider), canonical, provider);
   }
   assert.equal(normalizeSoccerV4EventStatus("unexpected_provider_state"), null);
+  const unknownFixture=normalizeSoccerV4FixtureItem({
+    ...base,sport_event_status:{status:"future_provider_state"}
+  });
+  assert.equal(unknownFixture.eventStatus,"unknown");
   assert.equal(normalizeSoccerV4EventStatus(undefined), null);
   assert.equal(normalizeSoccerV4EventStatus(undefined,{fallback:"not_started"}), "not_started");
 });
