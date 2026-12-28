@@ -43,8 +43,8 @@ export function classifySoccerV4TimelineIncident(event) {
       (type === "video_assistant_referee" && (description === "red_card" || commentary.includes("red card")))) {
     return { incidentType:"RED_CARD",reason:"Soccer v4 timeline: "+type+" "+(description||card) };
   }
-  if (type === "video_assistant_referee" ||
-      ["no_goal","no_penalty","no_red_card"].includes(description)) {
+  if (["video_assistant_referee","video_assistant_referee_over"].includes(type) ||
+      ["no_goal","no_penalty","no_red_card","call_stands","call_overturned"].includes(description)) {
     return { incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review") };
   }
   if (/danger|unknown_incident|other_dangerous/.test(type) ||
