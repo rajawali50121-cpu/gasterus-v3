@@ -26,8 +26,7 @@ export function normalizeSoccerV4FixtureItem(item){
   const eventId=normalizeSportEventId(event?.id);
   const scheduledAt=event?.start_time;
   if(!eventId||!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||!home?.name||!away?.name)return null;
-  const eventStatus=normalizeSoccerV4EventStatus(status.status,{fallback:"not_started"});
-  if(!eventStatus)return null;
+  const eventStatus=normalizeSoccerV4EventStatus(status.status,{fallback:"not_started"})??"unknown";
   const startTimeConfirmed=event.start_time_confirmed===true;
   const dateConfirmed=event.date_confirmed===true;
   const replacedBy=normalizeSportEventId(event.replaced_by);
