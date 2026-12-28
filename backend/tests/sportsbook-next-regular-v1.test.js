@@ -7,9 +7,9 @@ import { SportradarClient, summarizeRegularV1MarketCoverage, summarizeRegularV1M
 import {
   buildRegularV1AggregateSnapshot,
   normalizeRegularV1DailySchedule,
-  normalizeRegularV1SportEventMarkets,
-  splitAsianHandicapLine
+  normalizeRegularV1SportEventMarkets
 } from "../src/sportsbook-next/regular-v1-normalize.js";
+import { splitAsianHandicapLine } from "../src/sportsbook-next/asian-handicap.js";
 import { getRegularV1QuotaUsage } from "../src/sportsbook-next/regular-v1-quota.js";
 import { persistRegularV1Snapshot, persistRegularV1PartialSnapshot } from "../src/sportsbook-next/regular-v1-repository.js";
 import {
