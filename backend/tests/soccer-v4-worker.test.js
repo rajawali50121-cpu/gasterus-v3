@@ -33,6 +33,22 @@ test("Soccer v4 status mapper preserves every documented lifecycle state", () =>
   assert.equal(normalizeSoccerV4EventStatus(undefined,{fallback:"not_started"}), "not_started");
 });
 
+test("Unknown Soccer v4 event status remains unknown instead of becoming pre-match",()=>{
+  const fixture=normalizeSoccerV4FixtureItem({
+    sport_event:{
+      id:"sr:sport_event:99901",
+      start_time:"2026-12-29T12:00:00Z",
+      competitors:[
+        {id:"sr:competitor:11",name:"Home FC",qualifier:"home"},
+        {id:"sr:competitor:12",name:"Away FC",qualifier:"away"}
+      ]
+    },
+    sport_event_status:{status:"future_provider_state"}
+  });
+  assert.equal(fixture.eventStatus,"unknown");
+  assert.equal(normalizeSoccerV4EventStatus("future_provider_state"),null);
+});
+
 test("Soccer v4 fixture mapper uses documented kickoff flags and season competition identity", () => {
   const base = {
     sport_event: {
