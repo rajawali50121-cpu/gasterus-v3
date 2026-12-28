@@ -28,6 +28,10 @@ test("pricing evidence accepts O/U totals above four goals and rejects out-of-ra
     error=>error.code==="INTERNAL_LINE_INVALID"
   );
   assert.throws(
+    ()=>validateLine("SOCCER_TOTALS_2WAY",true),
+    error=>error.code==="INTERNAL_LINE_INVALID"
+  );
+  assert.throws(
     ()=>normalizePricingEvidence(evidence("SOCCER_ASIAN_HANDICAP_2WAY",4.25),"RISK_ENGINE"),
     error=>error.code==="INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID"
   );
