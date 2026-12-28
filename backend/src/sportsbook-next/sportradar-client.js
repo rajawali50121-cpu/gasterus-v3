@@ -294,8 +294,11 @@ function mergeRegularMarketBooks(existingMarket,recoveredMarket) {
       return;
     }
     const outcomes=new Map();
-    const outcomeKey=outcome=>String(outcome?.odds_field_id??outcome?.field_id??outcome?.id??
-      [outcome?.type,outcome?.total??outcome?.handicap??outcome?.line??""].join("|"));
+    const outcomeKey=outcome=>[
+      outcome?.odds_field_id??outcome?.field_id??outcome?.id??"",
+      String(outcome?.type??"").toLowerCase(),
+      outcome?.total??outcome?.handicap??outcome?.line??""
+    ].join("|");
     for(const outcome of previous.outcomes??[])outcomes.set(outcomeKey(outcome),outcome);
     for(const outcome of book?.outcomes??[]){
       const id=outcomeKey(outcome);
