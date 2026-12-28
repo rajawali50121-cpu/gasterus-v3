@@ -83,7 +83,8 @@ export function classifySoccerV4TimelineIncident(event) {
   }
   if (["red_card","yellow_red_card","second_yellow"].includes(type) ||
       description === "red_card" ||
-      (type === "card" && /red|second_yellow/.test(card)) ||
+      (type === "card" && (/red|second_yellow/.test(card)||
+        ["red_card","yellow_red_card","second_yellow"].includes(description))) ||
       (type === "video_assistant_referee" && (description === "red_card" || commentary.includes("red card")))) {
     return { incidentType:"RED_CARD",reason:"Soccer v4 timeline: "+type+" "+(description||card) };
   }
