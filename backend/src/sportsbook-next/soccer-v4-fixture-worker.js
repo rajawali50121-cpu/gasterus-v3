@@ -39,7 +39,7 @@ function utcDate(offset,now=Date.now()){
   return date.toISOString().slice(0,10);
 }
 function parseJson(value){try{return value?JSON.parse(value):null;}catch{return null;}}
-function eventParts(item){
+export function normalizeSoccerV4FixtureItem(item){
   const event=item?.sport_event;
   const context=event?.sport_event_context||{};
   const status=item?.sport_event_status||{};
@@ -51,26 +51,28 @@ function eventParts(item){
   if(!eventId||!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||!home?.name||!away?.name)return null;
   const incoming=String(status.status||"not_started").toLowerCase();
   const eventStatus=incoming==="live"?"started":incoming==="ended"?"ended":incoming;
+  // Soccer v4 identifies an unconfirmed kickoff with start_time_tbd=true.
+  // A confirmed start time is therefore the explicit boolean false, never a
+  // guessed value from an undocumented start_time_confirmed field.
+  const startTimeTbd=event.start_time_tbd===true;
+  const startTimeConfirmed=event.start_time_tbd===false;
+  const replacedBy=normalizeSportEventId(event.replaced_by);
   return {
     eventId,scheduledAt:new Date(scheduledAt).toISOString(),
     sportId:context?.sport?.id||"sr:sport:1",
     competitionId:context?.competition?.id||null,
     competitionName:context?.competition?.name||context?.category?.name||"Kompetisi belum tersedia",
     eventStatus,homeName:String(home.name),awayName:String(away.name),
-    startTimeConfirmed:event.start_time_confirmed===true,
-    dateConfirmed:event.date_confirmed===true,
-    replacedBy:normalizeSportEventId(event.replaced_by),
+    startTimeConfirmed,startTimeTbd,replacedBy,
     payload:{
-      ...item,startTimeConfirmed:event.start_time_confirmed===true,
-      dateConfirmed:event.date_confirmed===true,
-      replacedBy:normalizeSportEventId(event.replaced_by),
+      ...item,startTimeConfirmed,startTimeTbd,replacedBy,
       fixtureSource:"sportradar-soccer-v4"
     }
   };
 }
 async function persistFixtures(items,providerGeneratedAt){
   assertFixtureLease();
-  const normalized=items.map(eventParts).filter(Boolean);
+  const normalized=items.map(normalizeSoccerV4FixtureItem).filter(Boolean);
   return tx(async client=>{
     let inserted=0,updated=0;
     for(const event of normalized){
