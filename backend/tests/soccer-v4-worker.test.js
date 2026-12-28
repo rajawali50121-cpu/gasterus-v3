@@ -24,24 +24,28 @@ test("Soccer v4 fixture mapper derives kickoff confirmation from start_time_tbd"
         { id: "sr:competitor:1", name: "Home FC", qualifier: "home" },
         { id: "sr:competitor:2", name: "Away FC", qualifier: "away" }
       ],
-      start_time_confirmed: true
+      start_time_confirmed: true,
+      date_confirmed: true
     }
   };
-  const confirmed = normalizeSoccerV4FixtureItem({
-    ...base, sport_event: { ...base.sport_event, start_time_tbd: false }
-  });
+  const confirmed = normalizeSoccerV4FixtureItem(base);
   assert.equal(confirmed.eventId, "sr:sport_event:44001");
   assert.equal(confirmed.startTimeConfirmed, true);
-  assert.equal(confirmed.startTimeTbd, false);
+  assert.equal(confirmed.dateConfirmed, true);
   assert.equal(confirmed.payload.startTimeConfirmed, true);
+  assert.equal(confirmed.payload.dateConfirmed, true);
   assert.equal(confirmed.homeName, "Home FC");
   assert.equal(confirmed.awayName, "Away FC");
 
   const unconfirmed = normalizeSoccerV4FixtureItem({
-    ...base, sport_event: { ...base.sport_event, start_time_tbd: true }
+    sport_event: {
+      ...base.sport_event,
+      start_time_confirmed: false,
+      date_confirmed: false
+    }
   });
   assert.equal(unconfirmed.startTimeConfirmed, false);
-  assert.equal(unconfirmed.startTimeTbd, true);
+  assert.equal(unconfirmed.dateConfirmed, false);
   assert.equal(unconfirmed.payload.startTimeConfirmed, false);
 });
 
