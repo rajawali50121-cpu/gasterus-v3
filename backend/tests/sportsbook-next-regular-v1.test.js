@@ -902,9 +902,17 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
             '<outcome odds_field_id="4" type="over" total="2.5" odds="1.9"/>' +
             '<outcome odds_field_id="5" type="under" total="2.5" odds="1.9"/>' +
             '</outcomes></book></books></market>' +
+            '<market odds_type_id="3" name="total"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="14" type="over" total="3.5" odds="2.2"/>' +
+            '<outcome odds_field_id="15" type="under" total="3.5" odds="1.7"/>' +
+            '</outcomes></book></books></market>' +
             '<market odds_type_id="5" name="handicap"><books><book id="sr:book:6" name="Book"><outcomes>' +
             '<outcome odds_field_id="6" type="home" handicap="0.5" odds="1.9"/>' +
             '<outcome odds_field_id="7" type="away" handicap="-0.5" odds="1.9"/>' +
+            '</outcomes></book></books></market>' +
+            '<market odds_type_id="5" name="handicap"><books><book id="sr:book:6" name="Book"><outcomes>' +
+            '<outcome odds_field_id="16" type="home" handicap="1.5" odds="2.1"/>' +
+            '<outcome odds_field_id="17" type="away" handicap="-1.5" odds="1.8"/>' +
             '</outcomes></book></books></market>' +
             '<market odds_type_id="102" name="1x2_half_time"><books><book id="sr:book:6" name="Book"><outcomes>' +
             '<outcome odds_field_id="8" type="home" odds="2.0"/>' +
@@ -952,11 +960,11 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
     category:{id:"sr:category:1",name:"England"},
     competition:{id:"sr:competition:17",name:"Premier League"}
   });
-  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","5","102"]);
+  assert.deepEqual(recovered.markets.map(market=>String(market.odds_type_id)),["2","3","3","5","5","102"]);
   const mergedExisting=result.body.sport_events.find(item=>
     (item.sport_event?.id ?? item.id)==="sr:sport_event:100"
   );
-  assert.deepEqual(mergedExisting.markets.map(market=>String(market.odds_type_id)),["2","3","5","102"]);
+  assert.deepEqual(mergedExisting.markets.map(market=>String(market.odds_type_id)),["2","3","3","5","5","102"]);
   assert.deepEqual(mergedExisting.sport_event.competitors,[
     {id:"sr:competitor:1",name:"Home FC",qualifier:"home"},
     {id:"sr:competitor:2",name:"Away FC",qualifier:"away"}
@@ -968,10 +976,14 @@ test("Regular v1 recovers a 98-of-99 JSON page from XML at the same offset, incl
     "sr:sport:1","2026-12-12","2026-12-12T00:00:01Z"
   )[0];
   assert.deepEqual(normalizedRecovered.markets.map(market=>market.marketCode).sort(),[
-    "SOCCER_1X2_3WAY","SOCCER_1X2_3WAY","SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_TOTALS_2WAY"
+    "SOCCER_1X2_3WAY","SOCCER_1X2_3WAY",
+    "SOCCER_ASIAN_HANDICAP_2WAY","SOCCER_ASIAN_HANDICAP_2WAY",
+    "SOCCER_TOTALS_2WAY","SOCCER_TOTALS_2WAY"
   ].sort());
   assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=0.5"));
   assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:3|total|total=2.5"));
+  assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:3|total|total=3.5"));
+  assert.ok(normalizedRecovered.markets.some(market=>market.key==="regular-v1:5|asian_handicap|handicap=1.5"));
   assert.equal(normalizedRecovered.home,"Home FC");
   assert.equal(normalizedRecovered.away,"Away FC");
   assert.equal(normalizedRecovered.competitionId,"sr:tournament:17");
