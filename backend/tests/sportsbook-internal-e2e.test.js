@@ -66,8 +66,19 @@ test("member feed, eligibility and ticket placement use only GASTERUS-owned mark
   const fixtureList=service.slice(service.indexOf("export async function listInternalSportsbookFixtures"));
   assert.match(publicSnapshot,/e\.provider_generated_at IS NOT NULL/);
   assert.match(publicSnapshot,/e\.snapshot_at IS NOT NULL/);
-  assert.match(publicSnapshot,/LEFT JOIN sportsbook_internal_markets/);
-  assert.doesNotMatch(publicSnapshot,/WHERE[\s\S]*?e\.snapshot_at IS NOT NULL/);
+  const marketJoin=publicSnapshot.slice(
+    publicSnapshot.indexOf("LEFT JOIN sportsbook_internal_markets"),
+    publicSnapshot.indexOf("LEFT JOIN sportsbook_internal_selections")
+  );
+  assert.match(marketJoin,/AND e\.snapshot_at IS NOT NULL/);
+  assert.match(marketJoin,/AND e\.provider_generated_at IS NOT NULL/);
+  const fixtureWhereStart=publicSnapshot.indexOf("WHERE e.sport_id");
+  const fixtureOrderStart=publicSnapshot.indexOf("ORDER BY e.scheduled_at",fixtureWhereStart);
+  assert.ok(fixtureWhereStart>=0&&fixtureOrderStart>fixtureWhereStart,
+    "public fixture query must retain a bounded fixture WHERE clause");
+  const fixtureWhere=publicSnapshot.slice(fixtureWhereStart,fixtureOrderStart);
+  assert.doesNotMatch(fixtureWhere,/e\.snapshot_at IS NOT NULL/);
+  assert.doesNotMatch(fixtureWhere,/e\.provider_generated_at IS NOT NULL/);
   assert.doesNotMatch(fixtureList,/WHERE[\s\S]*?e\.snapshot_at IS NOT NULL/);
   assert.match(service, /snapshot_at,provider_generated_at/);
   assert.ok((service.match(/assertFreshFixtureForPricing\(/g)||[]).length>=3,
