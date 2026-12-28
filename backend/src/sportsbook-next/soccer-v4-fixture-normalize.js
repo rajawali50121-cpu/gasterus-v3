@@ -35,7 +35,7 @@ export function normalizeSoccerV4FixtureItem(item){
     eventId,scheduledAt:new Date(scheduledAt).toISOString(),
     sportId:context?.sport?.id||"sr:sport:1",
     competitionId:context?.competition?.id||context?.season?.competition_id||null,
-    competitionName:context?.competition?.name||context?.category?.name||"Kompetisi belum tersedia",
+    competitionName:context?.competition?.name||context?.season?.name||context?.category?.name||"Kompetisi belum tersedia",
     eventStatus,homeName:String(home.name),awayName:String(away.name),
     startTimeConfirmed,dateConfirmed,replacedBy,
     payload:{
