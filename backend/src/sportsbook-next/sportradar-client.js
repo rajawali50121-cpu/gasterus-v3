@@ -302,8 +302,8 @@ function mergeRegularMarketBooks(existingMarket,recoveredMarket) {
       if(preferExisting||!outcomes.has(id))outcomes.set(id,outcome);
     }
     books.set(key,{
-      ...(preferExisting?book:previous),
       ...(preferExisting?previous:book),
+      ...(preferExisting?book:previous),
       outcomes:[...outcomes.values()]
     });
   };
