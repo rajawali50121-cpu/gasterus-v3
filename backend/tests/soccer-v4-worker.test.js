@@ -1008,7 +1008,8 @@ test("Soccer v4 timeline delta maps sport_event_timeline_delta IDs and dangerous
   assert.equal(rows.length, 1);
   assert.equal(rows[0].eventId, "sr:sport_event:12345");
   assert.deepEqual(rows[0].timeline.map(classifySoccerV4TimelineIncident).map(x => x.incidentType),
-    ["GOAL", "RED_CARD", "VAR", "VAR", "PENALTY"]);
+    ["GOAL", "RED_CARD", "VAR", "PENALTY"]);
+  assert.equal(classifySoccerV4TimelineIncident(rows[0].timeline[3]),null);
   assert.equal(classifySoccerV4MatchSituation(rows[0].status).incidentType, "UNKNOWN_INCIDENT");
 });
 
