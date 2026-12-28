@@ -69,6 +69,10 @@ export function classifySoccerV4TimelineIncident(event) {
     ? event.commentaries.map(item => String(item?.text || "")).join(" ").toLowerCase()
     : String(event?.commentary?.text || "").toLowerCase();
 
+  // A VAR completion marker records the review outcome but is not a new
+  // incident and must never create another active market suspension.
+  if (type === "video_assistant_referee_over") return null;
+
   if (["goal","own_goal","goal_scored"].includes(type)) {
     return { incidentType:"GOAL",reason:"Soccer v4 timeline: "+type };
   }
@@ -88,7 +92,6 @@ export function classifySoccerV4TimelineIncident(event) {
   if (type === "video_assistant_referee") {
     return { incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+(description||"review") };
   }
-  if (type === "video_assistant_referee_over") return null;
   if (["no_goal","no_penalty","no_red_card"].includes(description)) {
     return { incidentType:"VAR",reason:"Soccer v4 timeline: VAR "+description };
   }
