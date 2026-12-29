@@ -27,6 +27,7 @@ import { logger } from "../logger.js";
 import { filterCompleteBettableEvents, filterPublicFt1x2Events, hasCompleteBettableMarketSet } from "./market-coverage.js";
 import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
 import { evaluateSportsbookRealMoneyLegalGate } from "./legal-gate.js";
+import { parseLineToMicros, isValidMarketLine, formatMicrosToLine } from "./pricing-line-codec.js";
 
 const SOCCER_STATUS = "sportsbook:soccer-v4:status:v1";
 const SOCCER_HEARTBEAT = "sportsbook:soccer-v4:worker-heartbeat:v1";
@@ -91,14 +92,15 @@ export function validateLine(marketCode, value) {
       "Market 1X2 tidak memakai line.", "INTERNAL_LINE_NOT_ALLOWED");
     return null;
   }
-  const text=typeof value==="string"?value.trim():null;
-  const line=typeof value==="number"?value:
-    text!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(text)?Number(text):NaN;
-  const maxLine = marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
-  assert(Number.isFinite(line) && Math.abs(line) <= maxLine &&
-    Math.abs(line * 4 - Math.round(line * 4)) < 1e-8, 400,
-  "Line Asian Handicap/Total harus kelipatan 0,25 dan berada dalam batas aman.", "INTERNAL_LINE_INVALID");
-  return line.toFixed(4);
+  let lineMicros = null;
+  try {
+    lineMicros = parseLineToMicros(value);
+  } catch {
+    lineMicros = null;
+  }
+  assert(lineMicros !== null && isValidMarketLine(marketCode, lineMicros), 400,
+    "Line Asian Handicap/Total harus kelipatan 0,25 dan berada dalam batas aman.", "INTERNAL_LINE_INVALID");
+  return formatMicrosToLine(lineMicros);
 }
 function marketSelectionLine(marketCode, marketLine, selectionCode) {
   if (marketCode === "SOCCER_ASIAN_HANDICAP_2WAY" && selectionCode === "AWAY_HANDICAP") {
@@ -530,16 +532,21 @@ export function normalizePricingEvidence(value, actorType) {
   const marketCode=String(value.marketCode||"").toUpperCase();
   const periodCode=String(value.periodCode||"").toUpperCase();
   const rawLineValue=value.lineValue;
-  const lineText=typeof rawLineValue==="string"?rawLineValue.trim():null;
+  let lineMicros=null;
+  let validLine=rawLineValue===null;
+  if(rawLineValue!==null){
+    try{
+      lineMicros=parseLineToMicros(rawLineValue);
+      validLine=lineMicros!==null&&isValidMarketLine(marketCode,lineMicros);
+    }catch{
+      validLine=false;
+    }
+  }
   const lineValue=rawLineValue===null?null:
-    typeof rawLineValue==="number"?rawLineValue:
-    lineText!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(lineText)?Number(lineText):NaN;
-  const maxLineValue=marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
+    validLine?Number(formatMicrosToLine(lineMicros)):NaN;
   assert(/^sr:sport_event:\d+$/.test(providerEventId) &&
     ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode) &&
-    periodCode==="FT" &&
-    (lineValue===null || (Number.isFinite(lineValue)&&Math.abs(lineValue)<=maxLineValue&&
-      Math.abs(lineValue*4-Math.round(lineValue*4))<1e-8)),
+    periodCode==="FT" && validLine,
     400,"Identitas fixture/market bukti pricing tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
   const maxProbabilityDelta=Number(value.maxProbabilityDelta);
   assert(Number.isFinite(maxProbabilityDelta)&&maxProbabilityDelta>=0&&maxProbabilityDelta<=0.10,
