@@ -1,7 +1,7 @@
 export const MICROS_PER_GOAL = 1_000_000n;
 export const QUARTER_GOAL_MICROS = 250_000n;
 const FOUR_DP_MICROS = 100n;
-const DECIMAL_PATTERN = /^[+-]?(?:\\d+(?:\\.\\d{0,4})?|\\.\\d{1,4})$/;
+const DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d{0,4})?|\.\d{1,4})$/;
 
 export function parseLineToMicros(value) {
   if (value === null) return null;
@@ -40,5 +40,5 @@ export function formatMicrosToLine(micros) {
   const units = absolute / FOUR_DP_MICROS;
   const whole = units / 10_000n;
   const fraction = String(units % 10_000n).padStart(4, "0");
-  return `${negative ? "-" : ""}${whole}.${fraction}`;
+  return (negative ? "-" : "") + whole + "." + fraction;
 }

@@ -20,6 +20,20 @@ test("rejects invalid strings, unsupported types and floating-point drift", () =
   }
 });
 
+test("validates explicit decimal examples and quarter-line grid", () => {
+  for (const value of ["2.25", "2.2500", "0.00", "-1.75", "4.00"]) {
+    assert.equal(isValidMarketLine(AH, parseLineToMicros(value)), true, "AH " + value);
+  }
+  assert.equal(isValidMarketLine(OU, parseLineToMicros("20.00")), true);
+  assert.equal(isValidMarketLine(OU, parseLineToMicros("-1.75")), true);
+  assert.equal(isValidMarketLine(AH, parseLineToMicros("4.25")), false);
+  assert.equal(isValidMarketLine(OU, parseLineToMicros("2.2")), false);
+  assert.throws(() => parseLineToMicros("abc"), { name: "TypeError" });
+  assert.throws(() => parseLineToMicros(""), { name: "TypeError" });
+  assert.equal(parseLineToMicros(null), null);
+  assert.equal(isValidMarketLine(OU, parseLineToMicros(null)), false);
+});
+
 test("validates AH and OU boundaries, negative values and zero", () => {
   for (const value of [-4, -3.75, -0.25, 0, 0.25, 3.75, 4]) {
     assert.equal(isValidMarketLine(AH, parseLineToMicros(value)), true);
