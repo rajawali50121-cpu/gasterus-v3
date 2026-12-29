@@ -144,6 +144,8 @@ export const config = Object.freeze({
   rapidApiCasinoEnabled: !nonMoneyMode && bool('RAPIDAPI_CASINO_ENABLED', Boolean(rapidApiKey)),
   rapidApiCasinoCacheSeconds: int('RAPIDAPI_CASINO_CACHE_SECONDS', 300, 15, 3600),
   rapidApiCasinoTimeoutMs: int('RAPIDAPI_CASINO_TIMEOUT_MS', 12000, 3000, 30000),
+  // Original GASTERUS casino games are isolated demo-only until explicitly enabled.
+  originalCasinoEnabled: bool('GASTERUS_ORIGINAL_CASINO_ENABLED', false),
 
   betnexApiKey,
   betnexCallbackKey,

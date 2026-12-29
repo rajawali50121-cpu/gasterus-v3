@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071525">
+  <title>GASTERUS Fortune — Slot Demo</title>
+  <link rel="stylesheet" href="/css/mobile-blue.css?v=20261014-svg-ui-r1">
+  <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
+  <link rel="stylesheet" href="/css/original-slot.css?v=20261223-original-slot-r1">
+</head>
+<body class="original-slot-page">
+  <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
+  <main class="slot-shell">
+    <header class="slot-header">
+      <a href="/casino.html" class="slot-back" aria-label="Kembali ke casino">← Casino</a>
+      <div class="slot-brand">GASTERUS <span>FORTUNE</span></div>
+      <span class="slot-mode">DEMO ONLY</span>
+    </header>
+    <section class="slot-hero">
+      <p class="slot-eyebrow">ORIGINAL GASTERUS GAME</p>
+      <h1>Fortune of the Archipelago</h1>
+      <p>Putar lima gulungan, temukan simbol Wild dan Scatter, dan kumpulkan putaran gratis.</p>
+    </section>
+    <section class="slot-machine" aria-label="Mesin slot GASTERUS Fortune">
+      <div class="slot-reel-frame">
+        <div class="slot-reels" id="slot-reels" aria-live="polite">
+          <div class="slot-reel"><span>🐉</span><span>🪷</span><span>🪙</span></div>
+          <div class="slot-reel"><span>🐅</span><span>💎</span><span>🏯</span></div>
+          <div class="slot-reel"><span>🪙</span><span>⭐</span><span>🐉</span></div>
+          <div class="slot-reel"><span>🏯</span><span>🪷</span><span>🎴</span></div>
+          <div class="slot-reel"><span>💎</span><span>🐅</span><span>🪙</span></div>
+        </div>
+      </div>
+      <div class="slot-payline-label">20 PAYLINES · 5 REELS · 3 ROWS</div>
+      <div class="slot-controls">
+        <label class="slot-bet-control">Taruhan demo
+          <select id="slot-bet">
+            <option value="20">20 kredit</option>
+            <option value="40">40 kredit</option>
+            <option value="100" selected>100 kredit</option>
+            <option value="200">200 kredit</option>
+            <option value="500">500 kredit</option>
+            <option value="1000">1.000 kredit</option>
+          </select>
+        </label>
+        <button id="slot-spin" class="slot-spin-button" type="button" disabled>SPIN</button>
+        <button id="slot-free-spin" class="slot-free-button" type="button" disabled>FREE SPIN <span id="slot-free-count">0</span></button>
+      </div>
+      <div class="slot-result" id="slot-result" role="status" aria-live="polite">Siap bermain dalam mode demo.</div>
+    </section>
+    <details class="slot-paytable">
+      <summary>Paytable &amp; Aturan Permainan</summary>
+      <p>Pengali simbol dihitung dari taruhan per garis (total taruhan dibagi 20 garis).</p>
+      <div class="slot-paytable-scroll">
+        <table>
+          <thead><tr><th>Simbol</th><th>3 simbol</th><th>4 simbol</th><th>5 simbol</th></tr></thead>
+          <tbody>
+            <tr><td>🐉 Naga</td><td>3,1×</td><td>12,1×</td><td>45,6×</td></tr>
+            <tr><td>🐅 Harimau</td><td>2,3×</td><td>9,1×</td><td>33,4×</td></tr>
+            <tr><td>🏯 Istana</td><td>1,5×</td><td>6,0×</td><td>24,3×</td></tr>
+            <tr><td>💎 Permata</td><td>1,5×</td><td>4,5×</td><td>18,2×</td></tr>
+            <tr><td>🪷 Teratai</td><td>0,8×</td><td>3,1×</td><td>12,1×</td></tr>
+            <tr><td>🪙 Koin</td><td>0,8×</td><td>2,3×</td><td>9,1×</td></tr>
+            <tr><td>⭐ Wild</td><td>7,6×</td><td>30,3×</td><td>121,2×</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>Scatter 🎴:</strong> 3 simbol = 0,8× total taruhan; 4 = 4,6×; 5 atau lebih = 30,3×.</p>
+      <p><strong>Free spins:</strong> 4 Scatter memberi 1 putaran gratis; 5 atau lebih memberi 5. Free spins tidak memicu free spins tambahan.</p>
+    </details>
+    <section class="slot-info">
+      <div><strong id="slot-win">0</strong><span>Kredit menang terakhir</span></div>
+      <div><strong id="slot-scatter">0</strong><span>Scatter terakhir</span></div>
+      <div><strong>DEMO</strong><span>Tidak memakai saldo member</span></div>
+    </section>
+    <p class="slot-disclaimer">Permainan ini adalah demonstrasi orisinal. Kredit demo tidak memiliki nilai uang, tidak dapat ditarik, dan tidak memengaruhi wallet atau ledger GASTERUS.</p>
+    <footer class="slot-footer"><a href="/casino.html">Kembali ke Lobby Casino</a> · <a href="/responsible-play.html">Responsible Play</a></footer>
+  </main>
+  <script type="module" src="/js/original-slot.js?v=20261223-original-slot-r2"></script>
+</body>
+</html>
