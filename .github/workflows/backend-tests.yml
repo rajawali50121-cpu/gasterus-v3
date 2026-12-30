@@ -1,5 +1,9 @@
 name: Backend and repository checks
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 on:
   pull_request:
     branches: [master, railway-migration-fix-039, chore/sportradar-only-final, feat/sportsbook-bet-acceptance-core]
