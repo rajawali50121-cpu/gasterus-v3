@@ -432,3 +432,13 @@ test("market publication flag is enforced at model service, public API, and WebS
   assert.match(websocket, /readInternalSportsbookSnapshot\(\{publicOnly:true\}\)/);
   assert.match(modelWorker, /SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true"/);
 });
+
+test("public internal-market snapshot derives live state from the fixture, not an absent internal-market column", async () => {
+  const service = await read("../src/sportsbook-next/internal-market-service.js");
+  const snapshot = service.slice(
+    service.indexOf("export async function readInternalSportsbookSnapshot"),
+    service.indexOf("export async function listInternalSportsbookFixtures")
+  );
+  assert.match(snapshot, /COALESCE\(\(e\.provider_payload->>'isInPlay'\)::boolean,FALSE\) AS market_is_live/);
+  assert.doesNotMatch(snapshot, /m\.is_live/);
+});
