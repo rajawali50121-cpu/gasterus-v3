@@ -222,7 +222,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
            evidence.pricing_evidence,
            m.id AS market_id,m.market_code,m.period_code,m.line_value AS market_line_value,
            m.status AS market_status,m.odds_expires_at,m.odds_origin AS market_odds_origin,
-           COALESCE(m.is_live,FALSE) AS market_is_live,
+           COALESCE((e.provider_payload->>'isInPlay')::boolean,FALSE) AS market_is_live,
            CASE m.market_code WHEN 'SOCCER_1X2_3WAY' THEN '1x2'
              WHEN 'SOCCER_ASIAN_HANDICAP_2WAY' THEN 'handicap' ELSE 'total' END AS market_name,
            s.id AS selection_id,s.selection_code,s.line_value AS selection_line_value,
