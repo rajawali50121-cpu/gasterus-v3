@@ -407,3 +407,29 @@ test("odds movement indicators use a green up arrow and red down arrow presentat
   assert.ok(css.includes(".odds-change-indicator.is-down{color:#c92e3b;background:#fff0f1}"));
   assert.ok(css.includes("@media(prefers-reduced-motion:reduce)"));
 });
+
+
+test("extra market details follow the visible card filters and omit empty categories",()=>{
+  const detailCode=extractBetween("function detailTabsForMarkets(markets)","function renderEvent(event)");
+  const detailTabs=vm.runInNewContext(detailCode+";detailTabsForMarkets",{
+    marketKind:market=>market.kind||null,
+    marketPeriod:market=>market.period||"FT"
+  });
+  const tabs=detailTabs([
+    {kind:"hdp",period:"FT"},
+    {kind:"ou",period:"FT"}
+  ]);
+  assert.deepEqual(Array.from(tabs,tab=>Array.from(tab)),[
+    ["all","Semua"],
+    ["handicap","HDP & O/U"]
+  ]);
+  assert.deepEqual(Array.from(detailTabs([{kind:"1x2",period:"HT"}]),tab=>Array.from(tab)),[
+    ["all","Semua"],
+    ["1x2","1X2"],
+    ["ht","Babak 1"]
+  ]);
+  const card=extractBetween("function renderEvent(event)","function openEventDetails(event,availableMarkets=null)");
+  assert.match(card,/const extras=markets\.filter\(market=>!displayed\.has\(market\)\)/);
+  assert.match(card,/openEventDetails\(event,extras\)/);
+  assert.match(source,/const tabs=detailTabsForMarkets\(markets\)/);
+});
