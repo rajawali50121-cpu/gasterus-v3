@@ -160,7 +160,8 @@ export function selectMainSoccerMarkets(markets,baselineMarkets){
     if(oneX2)selected.push(oneX2);
     for(const marketCode of ["SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]){
       const candidates=period.filter(market=>market.marketCode===marketCode&&
-        Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability));
+        Number.isFinite(Number(market.lineValue))&&Number.isFinite(market.selections?.[0]?.fairProbability)&&
+        (marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||Math.abs(Number(market.lineValue)+0.25)<1e-8));
       const baselineLines=baselines
         .filter(item=>item?.marketCode===marketCode&&item?.periodCode===periodCode&&
           Number.isFinite(Number(item.lineValue)))
