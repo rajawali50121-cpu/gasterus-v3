@@ -64,7 +64,10 @@ export function calculateAsianSettlementProbabilities(matrix,{marketCode,lineVal
   }
   const fair=s=>{
     const win=s.FULL_WIN+0.5*s.HALF_WIN,loss=s.FULL_LOSS+0.5*s.HALF_LOSS;
-    if(!(win+loss>0))throw new TypeError("INTERNAL_MODEL_NO_DECISIVE_PROBABILITY");
+    // A score distribution containing only pushes has no identifiable fair
+    // price. Preserve its settlement-state mass and report null rather than
+    // throwing; publication/pricing callers must still reject a null price.
+    if(!(win+loss>0))return null;
     return roundProbability(win/(win+loss));
   };
   return {first:{...first,fairProbability:fair(first)},second:{...second,fairProbability:fair(second)}};
