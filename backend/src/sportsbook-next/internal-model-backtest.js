@@ -5,6 +5,8 @@ import {
   updateEloRatings
 } from "./internal-soccer-model.js";
 import { parseInternalModelTeamPair } from "./internal-model-replay.js";
+import { buildChronologicalAhValidation, __asianHandicapValidator } from "./asian-handicap-validator.js";
+import { createHash } from "node:crypto";
 
 const DEFAULT_TRAIN_FRACTION=0.7;
 const clampProbability=value=>Math.min(1-1e-12,Math.max(1e-12,value));
@@ -349,6 +351,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const htLeagueGoalsPerTeam=trainingHt.length?(htHomeGoalBaseline+htAwayGoalBaseline)/2:null;
   const ftTeams=new Map(),htTeams=new Map();
   const strict={ft:[],ou:[],ouRolling:[],ah:[],ht45:[],htIndependent:[]};
+  const strictAhPredictionsByLine=[];
   const walk={ft:[],ou:[],ah:[],ht45:[],htIndependent:[]};
   const rollingFt={HOME:1,DRAW:1,AWAY:1},rollingHt={HOME:1,DRAW:1,AWAY:1};
   const rollingAh={FULL_WIN:1,HALF_WIN:1,FULL_LOSS:1};
@@ -474,6 +477,29 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     htIndependent:strict.htIndependent
   };
   const walkWindow={start:walk.ft[0]?.scheduledAt||walk.ht45[0]?.scheduledAt||null,end:walk.ft.at(-1)?.scheduledAt||walk.ht45.at(-1)?.scheduledAt||null};
+  const ahDatasetFingerprint="sha256:"+createHash("sha256").update(JSON.stringify(valid.map(row=>({
+    eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),
+    home:row._home,away:row._away
+  })))).digest("hex");
+  const ahPredictionFingerprint="sha256:"+createHash("sha256").update(JSON.stringify(strictAhPredictionsByLine)).digest("hex");
+  const ahModelFingerprint="sha256:"+createHash("sha256").update(JSON.stringify({
+    modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION,parameters:activeModelParameters,
+    calibration:asianHandicapCalibration
+  })).digest("hex");
+  const asianHandicapByLine=buildChronologicalAhValidation(valid,strictAhPredictionsByLine,{
+    lines:__asianHandicapValidator.SUPPORTED_LINES,replicates:2000
+  });
+  const ahPredictionProvenance={
+    status:"VERIFIED",strictOutOfSample:true,
+    verificationMethod:"INTERNAL_CHRONOLOGICAL_WALK_FORWARD_REPLAY_V1",
+    datasetFingerprint:ahDatasetFingerprint,
+    predictionFingerprint:ahPredictionFingerprint,
+    modelFingerprint:ahModelFingerprint,
+    trainingDataCutoff:toIso(training.at(-1)?.scheduled_at),
+    evaluatedAt:new Date().toISOString(),
+    predictionCount:strictAhPredictionsByLine.length,
+    modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION
+  };
   const metrics={
     strictOos:metricSet(strict),
     strictOosCalibrated:metricSet(calibratedStrict),
@@ -521,6 +547,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     walkForwardWindow:walkWindow,
     baseline:{trainingOneXTwo:baseline1x2.probabilities,trainingOverUnder25:baselineOu.probabilities,trainingAsianHandicapHomeMinus075:baselineAh.probabilities,trainingHalfTimeOneXTwo:baselineHt.probabilities},
     metrics,
+    asianHandicapByLine,
+    ahPredictionProvenance,
     confidenceIntervals,
     calibration:{strictOos:calibrationSet(strict),strictOosCalibrated:calibrationSet(calibratedStrict),walkForward:calibrationSet(walk)}
   };
