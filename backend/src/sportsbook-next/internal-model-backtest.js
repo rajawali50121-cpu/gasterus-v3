@@ -6,6 +6,7 @@ import {
 } from "./internal-soccer-model.js";
 import { parseInternalModelTeamPair } from "./internal-model-replay.js";
 import { buildChronologicalAhValidation, __asianHandicapValidator } from "./asian-handicap-validator.js";
+import { INTERNAL_CALIBRATION_MODEL_VERSION } from "./market-publication-gate.js";
 import { createHash } from "node:crypto";
 
 const DEFAULT_TRAIN_FRACTION=0.7;
