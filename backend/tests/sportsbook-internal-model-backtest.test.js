@@ -31,6 +31,24 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
   assert.ok(result.sample.walkForward.ftPredictions>result.sample.strictOos.ftPredictions);
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOneXTwo.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOneXTwo.logLoss));
+  const counts={HOME:1,DRAW:1,AWAY:1};
+  const outcome=item=>item.home_score>item.away_score?"HOME":item.home_score<item.away_score?"AWAY":"DRAW";
+  for(const item of rows.slice(0,28))counts[outcome(item)]++;
+  let rollingBaselineBrier=0,rollingBaselineLogLoss=0;
+  for(const item of rows.slice(28)){
+    const total=counts.HOME+counts.DRAW+counts.AWAY;
+    const probabilities=Object.fromEntries(Object.entries(counts).map(([key,value])=>[key,value/total]));
+    const actual=outcome(item);
+    rollingBaselineBrier+=Object.entries(probabilities).reduce((sum,[key,p])=>sum+(p-(key===actual?1:0))**2,0);
+    rollingBaselineLogLoss-=Math.log(probabilities[actual]);
+    counts[actual]++;
+  }
+  assert.equal(result.metrics.strictOos.fullTimeOneXTwo.baselineBrier,
+    Number((rollingBaselineBrier/12).toFixed(6)));
+  assert.equal(result.metrics.strictOos.fullTimeOneXTwo.baselineLogLoss,
+    Number((rollingBaselineLogLoss/12).toFixed(6)));
+  assert.equal(result.metrics.strictOosCalibrated.fullTimeOneXTwo.baselineBrier,
+    Number((rollingBaselineBrier/12).toFixed(6)));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.logLoss));
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeCurrent45Percent.brier));
