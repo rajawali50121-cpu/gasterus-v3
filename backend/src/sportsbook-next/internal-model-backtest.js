@@ -448,7 +448,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     strictOosCalibrated:metricSet(calibratedStrict),
     walkForward:metricSet(walk)
   };
-  const confidenceIntervals={
+  const confidenceIntervals=tune?{
     method:"paired-circular-moving-block-bootstrap",
     strictOosCalibrated:{
       fullTimeOneXTwo:pairedBlockBootstrapSkillInterval(
@@ -460,6 +460,9 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
         {seed:0x47535432}
       )
     }
+  }:{
+    method:"paired-circular-moving-block-bootstrap",
+    status:"skipped_inner_validation"
   };
   return {
     modelParameters:{
@@ -500,9 +503,21 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
   }
   const byCompetition=[...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([competitionId,items])=>{
     const report=buildWalkForwardSoccerBacktest(items,{trainFraction});
+    const oneXTwo=report.confidenceIntervals?.strictOosCalibrated?.fullTimeOneXTwo;
+    const overUnder=report.confidenceIntervals?.strictOosCalibrated?.fullTimeOverUnder25;
+    const flattenInterval=interval=>interval?{
+      status:interval.status,sample:interval.sample,replicates:interval.replicates,
+      blockLength:interval.blockLength,
+      brierSkillLower:interval.brierSkillScore?.lower,
+      brierSkillUpper:interval.brierSkillScore?.upper,
+      logLossSkillLower:interval.logLossSkillScore?.lower,
+      logLossSkillUpper:interval.logLossSkillScore?.upper
+    }:null;
     return {competitionId,sample:report.sample,oosWindow:report.oosWindow,
       walkForwardWindow:report.walkForwardWindow,modelParameters:report.modelParameters,
       metrics:report.metrics,confidenceIntervals:report.confidenceIntervals,
+      bootstrapFt1x2:flattenInterval(oneXTwo),
+      bootstrapOu25:flattenInterval(overUnder),
       calibration:report.calibration};
   });
   return {
