@@ -51,10 +51,13 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
     Number((rollingBaselineBrier/12).toFixed(6)));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.logLoss));
+  assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeAsianHandicapHomeMinus025.brier));
+  assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeAsianHandicapHomeMinus025.logLoss));
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeCurrent45Percent.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeIndependent.logLoss));
   assert.ok(Number.isFinite(result.metrics.walkForward.fullTimeOneXTwo.brier));
   assert.ok(Number.isFinite(result.calibration.strictOos.fullTimeOneXTwo.ece));
+  assert.ok(Number.isFinite(result.calibration.strictOos.fullTimeAsianHandicapHomeMinus025.ece));
   assert.ok(Number.isFinite(result.metrics.strictOosCalibrated.fullTimeOneXTwo.brier));
   assert.equal(result.metrics.strictOosCalibrated.fullTimeOneXTwo.sample,result.metrics.strictOos.fullTimeOneXTwo.sample);
   assert.equal(result.modelParameters.oosCalibration.fitScope,"training-only-walk-forward");
@@ -103,6 +106,7 @@ test("multi-competition walk-forward reports isolate every competition",()=>{
   assert.deepEqual(b.metrics,buildWalkForwardSoccerBacktest(second,{trainFraction:0.7}).metrics);
   assert.equal(a.bootstrapFt1x2.status,"insufficient_sample");
   assert.equal(a.bootstrapOu25.status,"insufficient_sample");
+  assert.equal(a.bootstrapAhHomeMinus025.status,"insufficient_sample");
 });
 
 test("O/U parameter search is nested inside the outer training window",()=>{
@@ -136,6 +140,13 @@ test("O/U rolling-baseline blend is selected only from inner chronological valid
   assert.ok(Number.isFinite(intervals.fullTimeOneXTwo.brierSkillScore.lower));
   assert.ok(intervals.fullTimeOneXTwo.brierSkillScore.lower<=intervals.fullTimeOneXTwo.brierSkillScore.upper);
   assert.equal(intervals.fullTimeOverUnder25.status,"computed");
+  const ahInterval=report.confidenceIntervals.strictOosCalibrated.fullTimeAsianHandicapHomeMinus025;
+  assert.equal(ahInterval.status,"computed");
+  assert.equal(ahInterval.replicates,2000);
+  assert.ok(Number.isFinite(ahInterval.brierSkillScore.lower));
+  assert.ok(Number.isFinite(ahInterval.logLossSkillScore.lower));
+  assert.equal(report.metrics.strictOosCalibrated.fullTimeAsianHandicapHomeMinus025.sample,
+    report.sample.strictOos.asianHandicapHomeMinus025Predictions);
   assert.ok(Number.isFinite(intervals.fullTimeOverUnder25.logLossSkillScore.lower));
   const repeated=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7});
   assert.deepEqual(repeated.confidenceIntervals.strictOosCalibrated,intervals);
