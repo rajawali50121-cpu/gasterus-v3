@@ -6,7 +6,7 @@ const lineKey=value=>Number(value).toFixed(2);
 
 function normalizeLine(value){
  const line=typeof value==="number"?value:
-  typeof value==="string"&&/^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)$/.test(value.trim())?Number(value.trim()):NaN;
+  typeof value==="string"&&/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim())?Number(value.trim()):NaN;
  if(!Number.isFinite(line)||Math.abs(line)>4||Math.abs(line*4-Math.round(line*4))>1e-8)
   throw new TypeError("AH_VALIDATOR_LINE_INVALID");
  return Math.round(line*4);
