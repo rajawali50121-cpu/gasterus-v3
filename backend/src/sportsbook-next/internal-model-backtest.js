@@ -305,10 +305,10 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       const inner=buildWalkForwardSoccerBacktest(training,{
         trainFraction:0.75,modelParameters:candidate,tune:false
       });
-      const metric=inner.metrics.strictOosCalibrated?.fullTimeOverUnder25||
-        inner.metrics.strictOos.fullTimeOverUnder25;
-      const ece=inner.calibration.strictOosCalibrated?.fullTimeOverUnder25?.ece??
-        inner.calibration.strictOos.fullTimeOverUnder25?.ece??1;
+      const metric=inner.metrics.strictOosCalibrated?.fullTimeOneXTwo||
+        inner.metrics.strictOos.fullTimeOneXTwo;
+      const ece=inner.calibration.strictOosCalibrated?.fullTimeOneXTwo?.ece??
+        inner.calibration.strictOos.fullTimeOneXTwo?.ece??1;
       const score=Math.min(Number(metric.brierSkillScore),Number(metric.logLossSkillScore))-
         Math.max(0,Number(ece)-0.08);
       if(Number.isFinite(score)&&(!best||score>best.score)){
@@ -320,6 +320,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     if(best)activeModelParameters={...best.candidate};
     hyperparameterTuning={
       fitScope:"outer-training-only-inner-chronological-validation",
+      selectionMarket:"FT_1X2",
       candidatesEvaluated:candidates.length,
       innerValidationSample:best?.innerSample??0,
       selectedInnerBrierSkillScore:best?.brierSkillScore??null,

@@ -109,11 +109,12 @@ test("multi-competition walk-forward reports isolate every competition",()=>{
   assert.equal(a.bootstrapAhHomeMinus025.status,"insufficient_sample");
 });
 
-test("O/U parameter search is nested inside the outer training window",()=>{
+test("FT 1X2 parameter search is nested inside the outer training window",()=>{
   const rows=Array.from({length:300},(_,i)=>row(i+1000,i%4===0?3:i%3===0?2:1,i%5===0?2:i%2));
   const report=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7});
   assert.equal(report.sample.trainingRows,210);
   assert.equal(report.modelParameters.hyperparameterTuning.fitScope,"outer-training-only-inner-chronological-validation");
+  assert.equal(report.modelParameters.hyperparameterTuning.selectionMarket,"FT_1X2");
   assert.equal(report.modelParameters.hyperparameterTuning.candidatesEvaluated,9);
   assert.ok(report.modelParameters.hyperparameterTuning.innerValidationSample>0);
   assert.ok([1.35,1.45,1.55].includes(report.modelParameters.homeGoalBaseline));
