@@ -568,8 +568,12 @@ export function normalizePricingEvidence(value,actorType){
   Number.isFinite(ece)&&ece>=0&&ece<=0.08,409,
   "Bukti kalibrasi internal belum memenuhi batas sampel dan kualitas.","INTERNAL_MODEL_CALIBRATION_NOT_MET");
  const independenceMethod=value.independenceMethod==null?null:String(value.independenceMethod);
- assert(marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||independenceMethod===AH_INDEPENDENCE_METHOD,409,
-  "Bukti AH tidak memiliki benchmark empiris independen yang diizinkan.","INTERNAL_AH_INDEPENDENCE_EVIDENCE_INVALID");
+ assert(marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||(
+  independenceMethod===AH_INDEPENDENCE_METHOD&&value.provenanceStatus==="VERIFIED"&&
+  /^sha256:[a-f0-9]{64}$/.test(String(value.datasetFingerprint||""))&&
+  /^sha256:[a-f0-9]{64}$/.test(String(value.predictionFingerprint||""))&&
+  /^sha256:[a-f0-9]{64}$/.test(String(value.modelFingerprint||""))),409,
+  "Bukti AH tidak memiliki provenance prediksi strict OOS yang terverifikasi.","INTERNAL_AH_INDEPENDENCE_EVIDENCE_INVALID");
  const evaluatedAt=Date.parse(String(value.evaluatedAt||"")),validUntil=Date.parse(String(value.validUntil||""));
  assert(Number.isFinite(evaluatedAt)&&evaluatedAt<=Date.now()+60000,400,
   "Waktu evaluasi kalibrasi tidak valid.","INTERNAL_CALIBRATION_TIMESTAMP_INVALID");
@@ -580,7 +584,12 @@ export function normalizePricingEvidence(value,actorType){
   "Versi model kalibrasi tidak dikenal.","INTERNAL_CALIBRATION_MODEL_VERSION_INVALID");
  return {source,competitionId,providerEventId,marketCode,periodCode,lineValue,sampleSize,
   brierSkillScore,logLossSkillScore,brierSkillLower,logLossSkillLower,confidenceLevel,
-  bootstrapReplicates,ece,independenceMethod,evaluatedAt:new Date(evaluatedAt).toISOString(),
+  bootstrapReplicates,ece,independenceMethod,
+  provenanceStatus:marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?"VERIFIED":null,
+  datasetFingerprint:marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?value.datasetFingerprint:null,
+  predictionFingerprint:marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?value.predictionFingerprint:null,
+  modelFingerprint:marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?value.modelFingerprint:null,
+  evaluatedAt:new Date(evaluatedAt).toISOString(),
   validUntil:new Date(validUntil).toISOString(),modelVersion:value.modelVersion};
 }
 
