@@ -268,6 +268,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
 
   let markets=0,selections=0;
   const publishedEvents=new Set();
+  const keepKeys=new Set();
   for(const outcome of outcomes){
     if(!outcome){skipped++;continue;}
     const {eventId,market}=outcome;
@@ -296,27 +297,25 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     if(outcome.published.skipped){skipped++;continue;}
     markets++;
     selections+=outcome.published.selections?.length||0;
+    keepKeys.add(`${eventId}|${market.marketCode}|${market.periodCode}|${market.lineValue}`);
     publishedEvents.add(eventId);
   }
 
   const fixtureIds=fixtureBatch.map(row=>row.provider_event_id);
+  const keepKeyList=[...keepKeys];
   if(!stopping&&fixtureIds.length){
     await query(`
       WITH suspended_markets AS (
         UPDATE sportsbook_internal_markets
         SET status='SUSPENDED',version=version+1,updated_at=now()
         WHERE provider_event_id=ANY($1::text[]) AND odds_origin='MODEL' AND status='ACTIVE'
-          AND NOT (
-            (market_code='SOCCER_1X2_3WAY' AND line_value IS NULL) OR
-            (market_code='SOCCER_ASIAN_HANDICAP_2WAY' AND line_value=-0.5) OR
-            (market_code='SOCCER_TOTALS_2WAY' AND line_value=2.5)
-          )
+          AND NOT (provider_event_id||'|'||market_code||'|'||period_code||'|'||COALESCE(line_value::text,'') = ANY($2::text[]))
         RETURNING id
       )
       UPDATE sportsbook_internal_selections
       SET status='CLOSED',version=version+1,updated_at=now()
       WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
-    `,[fixtureIds]);
+    `,[fixtureIds,keepKeyList]);
   }
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
