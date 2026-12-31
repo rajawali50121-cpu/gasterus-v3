@@ -108,7 +108,7 @@ const INTERNAL_MODEL_COMPETITION_ID = "sr:competition:17";
 
 export const VERIFIED_RESULTS_SQL = `
   SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
-         r.event_status,r.home_score,r.away_score,r.verified,
+         r.event_status,r.home_score,r.away_score,r.verified,r.received_at,
          r.provider_payload AS result_payload
   FROM sportsbook_v2_events e
   JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
@@ -126,7 +126,7 @@ export const VERIFIED_RESULTS_SQL = `
 
 export const BACKTEST_VERIFIED_RESULTS_SQL = `
   SELECT e.competition_id,e.provider_event_id,e.provider_payload,e.scheduled_at,
-         r.event_status,r.home_score,r.away_score,r.verified,
+         r.event_status,r.home_score,r.away_score,r.verified,r.received_at,
          r.provider_payload AS result_payload
   FROM sportsbook_v2_events e
   JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
