@@ -83,6 +83,8 @@ test("multi-competition walk-forward reports isolate every competition",()=>{
   assert.ok(a&&b);
   assert.deepEqual(a.metrics,buildWalkForwardSoccerBacktest(first,{trainFraction:0.7}).metrics);
   assert.deepEqual(b.metrics,buildWalkForwardSoccerBacktest(second,{trainFraction:0.7}).metrics);
+  assert.equal(a.bootstrapFt1x2.status,"insufficient_sample");
+  assert.equal(a.bootstrapOu25.status,"insufficient_sample");
 });
 
 test("O/U parameter search is nested inside the outer training window",()=>{
@@ -106,6 +108,8 @@ test("O/U rolling-baseline blend is selected only from inner chronological valid
   assert.ok(blend.validationSample>0);
   assert.equal(report.metrics.strictOosCalibrated.fullTimeOverUnder25.sample,
     report.metrics.strictOos.fullTimeOverUnder25.sample);
+  const inner=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7,tune:false});
+  assert.equal(inner.confidenceIntervals.status,"skipped_inner_validation");
   const intervals=report.confidenceIntervals.strictOosCalibrated;
   assert.equal(intervals.fullTimeOneXTwo.method,"paired-circular-moving-block-bootstrap");
   assert.equal(intervals.fullTimeOneXTwo.status,"computed");
