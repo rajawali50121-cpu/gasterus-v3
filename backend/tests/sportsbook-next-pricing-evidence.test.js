@@ -33,17 +33,16 @@ function evidence(marketCode,lineValue){
   }:{})
  };
 }
-function ahReport({sample=240,brierLower=0.01,logLossLower=0.01,ece=0.04,withProvenance=true}={}){
+function ahReport({line=-0.75,sample=240,brierLower=0.01,logLossLower=0.01,ece=0.04,withProvenance=true}={}){
+ const key=Number(line).toFixed(2);
  return {
   ...(withProvenance?{ahPredictionProvenance:provenance}:{}),
-  metrics:{strictOosCalibrated:{fullTimeAsianHandicapHomeMinus075:{
-   sample,brierSkillScore:0.04,logLossSkillScore:0.03
-  }}},
-  calibration:{strictOosCalibrated:{fullTimeAsianHandicapHomeMinus075:{ece}}},
-  confidenceIntervals:{strictOosCalibrated:{fullTimeAsianHandicapHomeMinus075:{
-   status:"computed",confidenceLevel:0.95,replicates:2000,
-   brierSkillScore:{lower:brierLower,upper:0.08},
-   logLossSkillScore:{lower:logLossLower,upper:0.07}
+  asianHandicapByLine:{byLine:{[key]:{
+   metrics:{sample,brierSkillScore:0.04,logLossSkillScore:0.03},
+   calibration:{ece},
+   confidenceInterval:{status:"computed",confidenceLevel:0.95,replicates:2000,
+    brierSkillScore:{lower:brierLower,upper:0.08},
+    logLossSkillScore:{lower:logLossLower,upper:0.07}}
   }}}
  };
 }
@@ -75,7 +74,7 @@ test("pricing evidence normalization accepts internally calibrated 1X2, O/U 2.5 
 });
 test("pricing evidence rejects unsupported AH line, missing independent benchmark and weak evidence",()=>{
  for(const [marketCode,lineValue] of [
-  ["SOCCER_ASIAN_HANDICAP_2WAY",-0.25],["SOCCER_ASIAN_HANDICAP_2WAY",0],
+  ["SOCCER_ASIAN_HANDICAP_2WAY",4.25],["SOCCER_ASIAN_HANDICAP_2WAY",-4.25],
   ["SOCCER_TOTALS_2WAY",2.25],["SOCCER_TOTALS_2WAY",2.75],
   ["SOCCER_TOTALS_2WAY",true],["SOCCER_TOTALS_2WAY",undefined]
  ])assert.throws(()=>normalizePricingEvidence(evidence(marketCode,lineValue),"RISK_ENGINE"));
@@ -124,10 +123,17 @@ test("AH -0.75 evidence is created only from strict OOS empirical baseline with 
   report:ahReport({brierLower:0}),providerEventId:"sr:sport_event:12345",
   marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.75,now
  }),null);
- assert.equal(buildInternalModelCalibrationEvidence({
-  report:ahReport(),providerEventId:"sr:sport_event:12345",
+ const alternateLine=buildInternalModelCalibrationEvidence({
+  report:ahReport({line:-0.25}),providerEventId:"sr:sport_event:12345",
   marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25,now
- }),null);
+ });
+ assert.equal(alternateLine.lineValue,-0.25);
+ const alternateNormalized=normalizePricingEvidence(alternateLine,"RISK_ENGINE");
+ const alternateGate=validateMarketPublication({
+  providerEventId:"sr:sport_event:12345",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
+  periodCode:"FT",lineValue:-0.25,oddsOrigin:"MODEL"
+ },alternateNormalized,{publicationEnabled:true,now});
+ assert.equal(alternateGate.allowed,true);
 });
 test("AH cannot bypass its internal validator and OWNER 1X2 exception remains narrowly scoped",()=>{
  const ownerAh=validateMarketPublication({
