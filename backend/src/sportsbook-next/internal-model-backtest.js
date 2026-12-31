@@ -49,6 +49,68 @@ function metricRows(predictions,keys,fallbackBaseline){
   };
 }
 
+function pairedBlockBootstrapSkillInterval(predictions,keys,fallbackBaseline,{replicates=2000,seed=0x47535452}={}){
+  const sample=predictions.length;
+  if(sample<30)return {
+    method:"paired-circular-moving-block-bootstrap",status:"insufficient_sample",
+    sample,replicates:0,requestedReplicates:replicates,blockLength:null,
+    confidenceLevel:0.95,brierSkillScore:{lower:null,upper:null},
+    logLossSkillScore:{lower:null,upper:null},
+    dependenceAssumption:"local serial dependence is approximated by resampling contiguous circular blocks"
+  };
+  const rows=predictions.map(row=>{
+    const actualIndex=keys.indexOf(row.actual);
+    const baselineSource=row.baselineProbabilities||fallbackBaseline;
+    if(actualIndex<0||!baselineSource||keys.some(key=>
+      !Number.isFinite(Number(row.probabilities?.[key]))||
+      !Number.isFinite(Number(baselineSource[key]))))
+      throw new TypeError("INTERNAL_MODEL_BOOTSTRAP_INPUT_INVALID");
+    return {
+      actualIndex,
+      probabilities:keys.map(key=>Number(row.probabilities[key])),
+      baseline:keys.map(key=>Number(baselineSource[key]))
+    };
+  });
+  const blockLength=Math.max(2,Math.ceil(Math.cbrt(sample)));
+  let state=seed>>>0;
+  const random=()=>{
+    state^=state<<13;state^=state>>>17;state^=state<<5;
+    return (state>>>0)/0x100000000;
+  };
+  const scores={brier:[],logLoss:[]};
+  for(let iteration=0;iteration<replicates;iteration++){
+    let brier=0,baselineBrier=0,logLoss=0,baselineLogLoss=0,count=0;
+    while(count<sample){
+      const start=Math.floor(random()*sample);
+      for(let offset=0;offset<blockLength&&count<sample;offset++){
+        const row=rows[(start+offset)%sample],actual=row.actualIndex;
+        brier+=row.probabilities.reduce((sum,p,index)=>sum+(p-(index===actual?1:0))**2,0);
+        baselineBrier+=row.baseline.reduce((sum,p,index)=>sum+(p-(index===actual?1:0))**2,0);
+        logLoss-=Math.log(clampProbability(row.probabilities[actual]));
+        baselineLogLoss-=Math.log(clampProbability(row.baseline[actual]));
+        count++;
+      }
+    }
+    scores.brier.push(1-(brier/baselineBrier));
+    scores.logLoss.push(1-(logLoss/baselineLogLoss));
+  }
+  const interval=values=>{
+    values.sort((a,b)=>a-b);
+    return {
+      lower:Number(values[Math.floor((replicates-1)*0.025)].toFixed(6)),
+      upper:Number(values[Math.ceil((replicates-1)*0.975)].toFixed(6))
+    };
+  };
+  return {
+    method:"paired-circular-moving-block-bootstrap",status:"computed",
+    sample,replicates,blockLength,confidenceLevel:0.95,
+    seed:seed>>>0,
+    brierSkillScore:interval(scores.brier),
+    logLossSkillScore:interval(scores.logLoss),
+    dependenceAssumption:"local serial dependence is approximated by resampling contiguous circular blocks"
+  };
+}
+
 function calibrationSummary(rows,bins=10){
   if(!rows.length)return {ece:null,bins:[]};
   const buckets=Array.from({length:bins},()=>({count:0,predicted:0,observed:0}));
@@ -372,7 +434,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     if(!baseline)throw new TypeError("INTERNAL_MODEL_OU_ROLLING_BASELINE_MISSING");
     const over=clampProbability(overUnderRollingBlend.modelWeight*row.probabilities.OVER+
       (1-overUnderRollingBlend.modelWeight)*baseline.OVER);
-    return {...row,probabilities:{OVER:over,UNDER:1-over}};
+    return {...row,probabilities:{OVER:over,UNDER:1-over},baselineProbabilities:baseline};
   });
   const calibratedStrict={
     ft:calibratePredictions(strict.ft,["HOME","DRAW","AWAY"],oneXTwoCalibration),
@@ -381,6 +443,25 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     htIndependent:strict.htIndependent
   };
   const walkWindow={start:walk.ft[0]?.scheduledAt||walk.ht45[0]?.scheduledAt||null,end:walk.ft.at(-1)?.scheduledAt||walk.ht45.at(-1)?.scheduledAt||null};
+  const metrics={
+    strictOos:metricSet(strict),
+    strictOosCalibrated:metricSet(calibratedStrict),
+    walkForward:metricSet(walk)
+  };
+  const confidenceIntervals={
+    method:"paired-circular-moving-block-bootstrap",
+    strictOosCalibrated:{
+      fullTimeOneXTwo:pairedBlockBootstrapSkillInterval(
+        calibratedStrict.ft,["HOME","DRAW","AWAY"],baseline1x2.probabilities,
+        {seed:0x47535431}
+      ),
+      fullTimeOverUnder25:pairedBlockBootstrapSkillInterval(
+        calibratedStrict.ou,["OVER","UNDER"],baselineOu.probabilities,
+        {seed:0x47535432}
+      )
+    }
+  };
+  const walkWindow_unused=null;
   return {
     modelParameters:{
       ...activeModelParameters,
@@ -402,7 +483,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     oosWindow:{start:toIso(oos[0]?.scheduled_at),end:toIso(oos.at(-1)?.scheduled_at)},
     walkForwardWindow:walkWindow,
     baseline:{trainingOneXTwo:baseline1x2.probabilities,trainingOverUnder25:baselineOu.probabilities,trainingHalfTimeOneXTwo:baselineHt.probabilities},
-    metrics:{strictOos:metricSet(strict),strictOosCalibrated:metricSet(calibratedStrict),walkForward:metricSet(walk)},
+    metrics,\n    confidenceIntervals,
     calibration:{strictOos:calibrationSet(strict),strictOosCalibrated:calibrationSet(calibratedStrict),walkForward:calibrationSet(walk)}
   };
 }
