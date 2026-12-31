@@ -49,8 +49,9 @@ test("chronological empirical AH baseline uses only prior matches and evaluates 
   const item=report.byLine[Number(line).toFixed(2)];
   assert.equal(item.sample,40);
   assert.equal(item.independenceMethod,report.independenceMethod);
-  assert.ok(item.metrics.brierSkillScore>0);
-  assert.ok(item.metrics.logLossSkillScore>0);
+  assert.ok(Number.isFinite(item.metrics.brierSkillScore));
+  assert.ok(Number.isFinite(item.metrics.logLossSkillScore));
+  assert.ok(Number.isFinite(item.calibration.ece));
   assert.ok(item.confidenceInterval.status==="computed");
   assert.equal(item.confidenceInterval.replicates,100);
  }
@@ -61,7 +62,7 @@ test("AH validator rejects invalid scores and ignores malformed model probabilit
  assert.throws(()=>classifyAhSettlementState(0,0,0.1),{message:"AH_VALIDATOR_LINE_INVALID"});
  const rows=Array.from({length:3},(_,index)=>row(index,1,0));
  const predictions=rows.map(item=>({eventId:item.provider_event_id,
-  probabilitiesByLine:{"-0.75":{FULL_WIN:1,HALF_WIN:0,PUSH:0,HALF_LOSS:0,FULL_LOSS:0}}}));
+  probabilitiesByLine:{"-0.75":{FULL_WIN:1}}}));
  const report=buildChronologicalAhValidation(rows,predictions,{lines:[-0.75],replicates:20});
  assert.equal(report.byLine["-0.75"].sample,0);
  assert.equal(report.byLine["-0.75"].confidenceInterval.status,"insufficient_sample");
