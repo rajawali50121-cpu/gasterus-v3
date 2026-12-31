@@ -72,6 +72,14 @@ export class SoccerV4Client {
     return this.requestJson(url, "summaries", { purpose: "critical_live_settlement" });
   }
 
+  async getCompetitionSeasons(competitionId) {
+    if (typeof competitionId !== "string" || !/^sr:competition:\\d+$/.test(competitionId)) {
+      throw new TypeError("SOCCER_V4_COMPETITION_ID_INVALID");
+    }
+    const url = this.config.baseUrl + "/competitions/" + encodeURIComponent(competitionId) + "/seasons.json";
+    return this.requestJson(url, "seasons", { purpose: "historical_bulk" });
+  }
+
   async getSeasonSummaries(seasonId, { start = 0, limit = 100 } = {}) {
     if (typeof seasonId !== "string" || !/^sr:season:\d+$/.test(seasonId)) {
       throw new TypeError("SOCCER_V4_SEASON_ID_INVALID");
