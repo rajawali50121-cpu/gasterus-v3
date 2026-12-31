@@ -102,7 +102,8 @@ function calibrationRowsOverUnder(predictions){
   return predictions.map(row=>({probability:row.probabilities.OVER,observed:row.actual==="OVER"?1:0}));
 }
 
-function sigmoid(value){return 1/(1+Math.exp(-clamp(value,-30,30)));}
+const clampValue=(value,min,max)=>Math.min(max,Math.max(min,value));
+function sigmoid(value){return 1/(1+Math.exp(-clampValue(value,-30,30)));}
 function logit(value){const p=clampProbability(Number(value));return Math.log(p/(1-p));}
 function applyTemperature(probabilities,keys,temperature){
   const logits=keys.map(key=>Math.log(clampProbability(Number(probabilities[key])))/temperature);
@@ -147,8 +148,8 @@ function fitBinaryPlatt(predictions){
     if(!(determinant>1e-12))break;
     const deltaIntercept=(g0*h11-g1*h01)/determinant;
     const deltaSlope=(g1*h00-g0*h01)/determinant;
-    intercept=clamp(intercept-deltaIntercept,-2,2);
-    slope=clamp(slope-deltaSlope,0.25,4);
+    intercept=clampValue(intercept-deltaIntercept,-2,2);
+    slope=clampValue(slope-deltaSlope,0.25,4);
     if(Math.abs(deltaIntercept)+Math.abs(deltaSlope)<1e-8)break;
   }
   let loss=0;
