@@ -307,6 +307,9 @@ if (isMainModule) {
       if (importResult.ran) defaultLogger.info("One-shot Soccer v4 historical import child completed", importResult);
       const replayResult = await runInternalEloReplayChild();
       if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
+      defaultLogger.info("Internal Soccer model backtest configuration", {
+        enabled: String(process.env.SPORTSBOOK_INTERNAL_MODEL_BACKTEST_ENABLED || "").toLowerCase() === "true"
+      });
       const backtestResult = await runInternalModelBacktestChild();
       if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
       const regularOneShotResult = await runOptionalRegularV1OneShotChild();
