@@ -116,7 +116,7 @@ test("O/U rolling-baseline blend is selected only from inner chronological valid
   assert.equal(intervals.fullTimeOverUnder25.status,"computed");
   assert.ok(Number.isFinite(intervals.fullTimeOverUnder25.logLossSkillScore.lower));
   const repeated=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7});
-  assert.deepEqual(repeated.confidenceIntervals,intervals);
+  assert.deepEqual(repeated.confidenceIntervals.strictOosCalibrated,intervals);
   assert.equal(intervals.fullTimeOverUnder25.dependenceAssumption,
     "local serial dependence is approximated by resampling contiguous circular blocks");
 });
