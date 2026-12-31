@@ -621,6 +621,12 @@ function validateMarketInput(input) {
     "Kode selection tidak sesuai market.","INTERNAL_SELECTION_CODE_INVALID");
   assert(new Set(normalized.map(item=>item.key)).size===normalized.length,400,
     "Selection duplikat.","INTERNAL_SELECTION_DUPLICATE");
+  // Never coerce null, empty strings, NaN, or push-only undefined fair prices
+  // into a numeric zero and pass them deeper into pricing.
+  assert(normalized.every(item=>Number.isFinite(item.fairProbability)&&
+    item.fairProbability>0&&item.fairProbability<1),400,
+    "Fair probability harus finite dan berada di antara 0 dan 1.",
+    "INTERNAL_FAIR_PROBABILITY_INVALID");
   const odds=priceMarket({marketType:marketCode,selections:normalized,marginBps});
   return {marketCode,periodCode,lineValue,marginBps,selections:normalized,odds};
 }
