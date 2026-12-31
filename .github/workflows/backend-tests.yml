@@ -19,7 +19,7 @@ on:
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [master, railway-migration-fix-039, fix/ledger-exact-integer-arithmetic]
+    branches: [master]
     paths:
       - "backend/**"
       - "frontend/**"
