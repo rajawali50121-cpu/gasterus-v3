@@ -163,7 +163,7 @@ async function loadInternalCalibrationReport(){
  const now=Date.now();if(cachedCalibrationReport&&now-cachedCalibrationAt<CALIBRATION_CACHE_TTL_MS)return cachedCalibrationReport;
  const source=await query(VERIFIED_RESULTS_SQL),report=buildWalkForwardSoccerBacktest(source.rows);
  cachedCalibrationReport=report;cachedCalibrationAt=now;
- logger.info("Internal model strict out-of-sample calibration evaluated",{competitionId:INTERNAL_MODEL_COMPETITION_ID,sourceRows:report.sample.sourceRows,strictOos:report.sample.strictOos,fullTimeOneXTwo:report.metrics.strictOos.fullTimeOneXTwo,fullTimeOverUnder25:report.metrics.strictOos.fullTimeOverUnder25,fullTimeOneXTwoEce:report.calibration.strictOos.fullTimeOneXTwo.ece,fullTimeOverUnder25Ece:report.calibration.strictOos.fullTimeOverUnder25.ece});
+ logger.info("Internal model strict out-of-sample calibration evaluated",{competitionId:INTERNAL_MODEL_COMPETITION_ID,sourceRows:report.sample.sourceRows,strictOos:report.sample.strictOos,fullTimeOneXTwo:report.metrics.strictOos.fullTimeOneXTwo,fullTimeOverUnder25:report.metrics.strictOos.fullTimeOverUnder25,fullTimeAsianHandicapHomeMinus075:report.metrics.strictOos.fullTimeAsianHandicapHomeMinus075,fullTimeOneXTwoEce:report.calibration.strictOos.fullTimeOneXTwo.ece,fullTimeOverUnder25Ece:report.calibration.strictOos.fullTimeOverUnder25.ece});
  return report;
 }
 async function loadRatings(home,away){
@@ -378,7 +378,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     coldStartShadowFixtures,calibrationNotReady,calibrationValidated,
     calibrationSourceRows:calibrationReport.sample.sourceRows,
     strictOosOneXTwoSamples:calibrationReport.metrics.strictOos.fullTimeOneXTwo.sample,
-    strictOosOverUnder25Samples:calibrationReport.metrics.strictOos.fullTimeOverUnder25.sample,
+    strictOosOverUnder25Samples:calibrationReport.metrics.strictOos.fullTimeOverUnder25.sample,\n    strictOosAsianHandicapMinus075Samples:calibrationReport.metrics.strictOos.fullTimeAsianHandicapHomeMinus075.sample,
     expectedMainMarkets:cleanup.expectedMainMarkets,
     suspendedMarkets:cleanup.suspendedMarkets,
     suspendedSelections:cleanup.suspendedSelections,

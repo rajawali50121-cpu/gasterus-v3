@@ -1,25 +1,93 @@
+export const INTERNAL_CALIBRATION_MODEL_VERSION="elo-poisson-calibrated-v3";
+export const AH_INDEPENDENCE_METHOD="CHRONOLOGICAL_EMPIRICAL_AH_OUTCOME_BASELINE_V1";
 const MIN_STRICT_OOS_SAMPLES=200,MAX_ECE=0.08,MAX_CALIBRATION_AGE_MS=86400000;
-// AH remains closed until historical line-specific market prices support an independent edge test.
-const ALLOWED_MARKETS=new Set(["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY"]);
-function metricFor(report,code){const metrics=report?.metrics?.strictOosCalibrated||report?.metrics?.strictOos;const calibration=report?.calibration?.strictOosCalibrated||report?.calibration?.strictOos;return code==="SOCCER_1X2_3WAY"?{metric:metrics?.fullTimeOneXTwo,calibration:calibration?.fullTimeOneXTwo}:code==="SOCCER_TOTALS_2WAY"?{metric:metrics?.fullTimeOverUnder25,calibration:calibration?.fullTimeOverUnder25}:code==="SOCCER_ASIAN_HANDICAP_2WAY"?{metric:metrics?.fullTimeAsianHandicapHomeMinus025,calibration:calibration?.fullTimeAsianHandicapHomeMinus025}:{metric:null,calibration:null};}
-export function buildInternalModelCalibrationEvidence({report,providerEventId,marketCode,periodCode="FT",lineValue=null,now=Date.now()}={}){
- const code=String(marketCode||"").toUpperCase(),period=String(periodCode||"").toUpperCase();
- if(!Number.isFinite(now)||!/^sr:sport_event:\d+$/.test(String(providerEventId||""))||!ALLOWED_MARKETS.has(code)||period!=="FT"||(code==="SOCCER_1X2_3WAY"&&lineValue!==null)||(code==="SOCCER_TOTALS_2WAY"&&Number(lineValue)!==2.5)||(code==="SOCCER_ASIAN_HANDICAP_2WAY"&&Number(lineValue)!==-0.25))return null;
- const {metric,calibration}=metricFor(report,code),sampleSize=Number(metric?.sample),brierSkillScore=Number(metric?.brierSkillScore),logLossSkillScore=Number(metric?.logLossSkillScore),ece=Number(calibration?.ece);
- const intervalKey=code==="SOCCER_1X2_3WAY"?"fullTimeOneXTwo":code==="SOCCER_TOTALS_2WAY"?"fullTimeOverUnder25":"fullTimeAsianHandicapHomeMinus025";
- const interval=report?.confidenceIntervals?.strictOosCalibrated?.[intervalKey];
- const brierSkillLower=Number(interval?.brierSkillScore?.lower),logLossSkillLower=Number(interval?.logLossSkillScore?.lower);
- if(interval?.status!=="computed"||interval?.confidenceLevel!==0.95||interval?.replicates!==2000||
-    !Number.isFinite(brierSkillLower)||brierSkillLower<=0||!Number.isFinite(logLossSkillLower)||logLossSkillLower<=0)return null;
- if(!Number.isSafeInteger(sampleSize)||sampleSize<MIN_STRICT_OOS_SAMPLES||!Number.isFinite(brierSkillScore)||brierSkillScore<=0||!Number.isFinite(logLossSkillScore)||logLossSkillScore<=0||!Number.isFinite(ece)||ece<0||ece>MAX_ECE)return null;
- return {source:"GASTERUS_INTERNAL_CALIBRATION",competitionId:"sr:competition:17",providerEventId,marketCode:code,periodCode:period,lineValue:lineValue===null?null:Number(lineValue),sampleSize,brierSkillScore,logLossSkillScore,brierSkillLower,logLossSkillLower,confidenceLevel:0.95,bootstrapReplicates:2000,ece,evaluatedAt:new Date(now).toISOString(),validUntil:new Date(now+MAX_CALIBRATION_AGE_MS).toISOString(),modelVersion:"elo-poisson-calibrated-v2"};
+const ALLOWED_MARKETS=new Set(["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]);
+
+function metricFor(report,code){
+ const metrics=report?.metrics?.strictOosCalibrated||report?.metrics?.strictOos;
+ const calibration=report?.calibration?.strictOosCalibrated||report?.calibration?.strictOos;
+ if(code==="SOCCER_1X2_3WAY")return {metric:metrics?.fullTimeOneXTwo,calibration:calibration?.fullTimeOneXTwo};
+ if(code==="SOCCER_TOTALS_2WAY")return {metric:metrics?.fullTimeOverUnder25,calibration:calibration?.fullTimeOverUnder25};
+ if(code==="SOCCER_ASIAN_HANDICAP_2WAY")return {
+  metric:metrics?.fullTimeAsianHandicapHomeMinus075,
+  calibration:calibration?.fullTimeAsianHandicapHomeMinus075
+ };
+ return {metric:null,calibration:null};
 }
-export function evaluateMarketPublicationGate({publicationEnabled=false,internalCalibrationEvidence=null,expectedMarket=null,now=Date.now()}={}){
+
+export function buildInternalModelCalibrationEvidence({
+ report,providerEventId,marketCode,periodCode="FT",lineValue=null,now=Date.now()
+}={}){
+ const code=String(marketCode||"").toUpperCase(),period=String(periodCode||"").toUpperCase();
+ const validLine=code==="SOCCER_1X2_3WAY"?lineValue===null:
+  code==="SOCCER_TOTALS_2WAY"?Number(lineValue)===2.5:
+  code==="SOCCER_ASIAN_HANDICAP_2WAY"?Number(lineValue)===-0.75:false;
+ if(!Number.isFinite(now)||!/^sr:sport_event:\d+$/.test(String(providerEventId||""))||
+    !ALLOWED_MARKETS.has(code)||period!=="FT"||!validLine)return null;
+ const {metric,calibration}=metricFor(report,code);
+ const sampleSize=Number(metric?.sample),brierSkillScore=Number(metric?.brierSkillScore);
+ const logLossSkillScore=Number(metric?.logLossSkillScore),ece=Number(calibration?.ece);
+ const intervalKey=code==="SOCCER_1X2_3WAY"?"fullTimeOneXTwo":
+  code==="SOCCER_TOTALS_2WAY"?"fullTimeOverUnder25":"fullTimeAsianHandicapHomeMinus075";
+ const interval=report?.confidenceIntervals?.strictOosCalibrated?.[intervalKey];
+ const brierSkillLower=Number(interval?.brierSkillScore?.lower);
+ const logLossSkillLower=Number(interval?.logLossSkillScore?.lower);
+ if(interval?.status!=="computed"||interval?.confidenceLevel!==0.95||interval?.replicates!==2000||
+    !Number.isFinite(brierSkillLower)||brierSkillLower<=0||
+    !Number.isFinite(logLossSkillLower)||logLossSkillLower<=0)return null;
+ if(!Number.isSafeInteger(sampleSize)||sampleSize<MIN_STRICT_OOS_SAMPLES||
+    !Number.isFinite(brierSkillScore)||brierSkillScore<=0||
+    !Number.isFinite(logLossSkillScore)||logLossSkillScore<=0||
+    !Number.isFinite(ece)||ece<0||ece>MAX_ECE)return null;
+ return {
+  source:"GASTERUS_INTERNAL_CALIBRATION",competitionId:"sr:competition:17",
+  providerEventId,marketCode:code,periodCode:period,
+  lineValue:lineValue===null?null:Number(lineValue),sampleSize,brierSkillScore,logLossSkillScore,
+  brierSkillLower,logLossSkillLower,confidenceLevel:0.95,bootstrapReplicates:2000,ece,
+  independenceMethod:code==="SOCCER_ASIAN_HANDICAP_2WAY"?AH_INDEPENDENCE_METHOD:null,
+  evaluatedAt:new Date(now).toISOString(),validUntil:new Date(now+MAX_CALIBRATION_AGE_MS).toISOString(),
+  modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION
+ };
+}
+
+export function evaluateMarketPublicationGate({
+ publicationEnabled=false,internalCalibrationEvidence=null,expectedMarket=null,now=Date.now()
+}={}){
  if(publicationEnabled!==true)return {allowed:false,reason:"MARKET_PUBLICATION_FLAG_DISABLED"};
- const e=internalCalibrationEvidence;if(!Number.isFinite(now)||!e||typeof e!=="object"||Array.isArray(e))return {allowed:false,reason:"INTERNAL_MODEL_CALIBRATION_UNAVAILABLE"};
- const code=String(e.marketCode||"").toUpperCase(),period=String(e.periodCode||"").toUpperCase(),evaluatedAt=Date.parse(String(e.evaluatedAt||"")),validUntil=Date.parse(String(e.validUntil||"")),line=e.lineValue==null?null:Number(e.lineValue);
- const identity=expectedMarket&&e.providerEventId===expectedMarket.providerEventId&&code===String(expectedMarket.marketCode||"").toUpperCase()&&period===String(expectedMarket.periodCode||"").toUpperCase()&&line===(expectedMarket.lineValue==null?null:Number(expectedMarket.lineValue));
- const valid=e.source==="GASTERUS_INTERNAL_CALIBRATION"&&e.competitionId==="sr:competition:17"&&/^sr:sport_event:\d+$/.test(String(e.providerEventId||""))&&ALLOWED_MARKETS.has(code)&&period==="FT"&&identity&&Number.isSafeInteger(e.sampleSize)&&e.sampleSize>=MIN_STRICT_OOS_SAMPLES&&Number.isFinite(e.brierSkillScore)&&e.brierSkillScore>0&&Number.isFinite(e.logLossSkillScore)&&e.logLossSkillScore>0&&e.confidenceLevel===0.95&&e.bootstrapReplicates===2000&&Number.isFinite(e.brierSkillLower)&&e.brierSkillLower>0&&Number.isFinite(e.logLossSkillLower)&&e.logLossSkillLower>0&&Number.isFinite(e.ece)&&e.ece>=0&&e.ece<=MAX_ECE&&e.modelVersion==="elo-poisson-calibrated-v2"&&Number.isFinite(evaluatedAt)&&evaluatedAt<=now+60000&&evaluatedAt>=now-MAX_CALIBRATION_AGE_MS&&Number.isFinite(validUntil)&&validUntil>now+30000&&validUntil>evaluatedAt&&validUntil-evaluatedAt<=MAX_CALIBRATION_AGE_MS+60000&&(code!=="SOCCER_TOTALS_2WAY"||line===2.5)&&(code!=="SOCCER_1X2_3WAY"||line===null)&&(code!=="SOCCER_ASIAN_HANDICAP_2WAY"||line===-0.25);
+ const e=internalCalibrationEvidence;
+ if(!Number.isFinite(now)||!e||typeof e!=="object"||Array.isArray(e))
+  return {allowed:false,reason:"INTERNAL_MODEL_CALIBRATION_UNAVAILABLE"};
+ const code=String(e.marketCode||"").toUpperCase(),period=String(e.periodCode||"").toUpperCase();
+ const evaluatedAt=Date.parse(String(e.evaluatedAt||"")),validUntil=Date.parse(String(e.validUntil||""));
+ const line=e.lineValue==null?null:Number(e.lineValue);
+ const identity=Boolean(expectedMarket)&&e.providerEventId===expectedMarket.providerEventId&&
+  code===String(expectedMarket.marketCode||"").toUpperCase()&&
+  period===String(expectedMarket.periodCode||"").toUpperCase()&&
+  line===(expectedMarket.lineValue==null?null:Number(expectedMarket.lineValue));
+ const valid=e.source==="GASTERUS_INTERNAL_CALIBRATION"&&
+  e.competitionId==="sr:competition:17"&&/^sr:sport_event:\d+$/.test(String(e.providerEventId||""))&&
+  ALLOWED_MARKETS.has(code)&&period==="FT"&&identity&&
+  Number.isSafeInteger(e.sampleSize)&&e.sampleSize>=MIN_STRICT_OOS_SAMPLES&&
+  Number.isFinite(e.brierSkillScore)&&e.brierSkillScore>0&&
+  Number.isFinite(e.logLossSkillScore)&&e.logLossSkillScore>0&&
+  e.confidenceLevel===0.95&&e.bootstrapReplicates===2000&&
+  Number.isFinite(e.brierSkillLower)&&e.brierSkillLower>0&&
+  Number.isFinite(e.logLossSkillLower)&&e.logLossSkillLower>0&&
+  Number.isFinite(e.ece)&&e.ece>=0&&e.ece<=MAX_ECE&&
+  e.modelVersion===INTERNAL_CALIBRATION_MODEL_VERSION&&
+  Number.isFinite(evaluatedAt)&&evaluatedAt<=now+60000&&evaluatedAt>=now-MAX_CALIBRATION_AGE_MS&&
+  Number.isFinite(validUntil)&&validUntil>now+30000&&validUntil>evaluatedAt&&
+  validUntil-evaluatedAt<=MAX_CALIBRATION_AGE_MS+60000&&
+  (code!=="SOCCER_TOTALS_2WAY"||line===2.5)&&
+  (code!=="SOCCER_1X2_3WAY"||line===null)&&
+  (code!=="SOCCER_ASIAN_HANDICAP_2WAY"||
+   (line===-0.75&&e.independenceMethod===AH_INDEPENDENCE_METHOD));
  if(!valid)return {allowed:false,reason:"INTERNAL_MODEL_CALIBRATION_NOT_MET"};
- return {allowed:true,evidence:"GASTERUS_INTERNAL_CALIBRATION",sampleSize:e.sampleSize,brierSkillScore:e.brierSkillScore,logLossSkillScore:e.logLossSkillScore,brierSkillLower:e.brierSkillLower,logLossSkillLower:e.logLossSkillLower,confidenceLevel:e.confidenceLevel,bootstrapReplicates:e.bootstrapReplicates,ece:e.ece};
+ return {
+  allowed:true,evidence:"GASTERUS_INTERNAL_CALIBRATION",sampleSize:e.sampleSize,
+  brierSkillScore:e.brierSkillScore,logLossSkillScore:e.logLossSkillScore,
+  brierSkillLower:e.brierSkillLower,logLossSkillLower:e.logLossSkillLower,
+  confidenceLevel:e.confidenceLevel,bootstrapReplicates:e.bootstrapReplicates,ece:e.ece,
+  independenceMethod:e.independenceMethod??null
+ };
 }

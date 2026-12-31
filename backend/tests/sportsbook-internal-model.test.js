@@ -231,18 +231,20 @@ test("baseline-constrained selection preserves internal model probabilities and 
   assert.deepEqual(modelMarket,before);
 });
 
-test("Asian Handicap model candidate is limited to the independently backtested -0.25 line",async()=>{
+test("Asian Handicap model candidate is limited to the independently validated -0.75 line",async()=>{
  const {selectMainSoccerMarkets}=await import("../src/sportsbook-next/internal-soccer-model.js");
  const candidates=[
   {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5,selections:[{fairProbability:0.501}]},
-  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.25,selections:[{fairProbability:0.57}]}
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.25,selections:[{fairProbability:0.57}]},
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.75,selections:[{fairProbability:0.61}]}
  ];
  const selected=selectMainSoccerMarkets(candidates,[
-  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5}
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5},
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.75}
  ]);
  assert.equal(selected.length,1);
- assert.equal(selected[0].lineValue,-0.25);
- const withoutCalibratedLine=selectMainSoccerMarkets([candidates[0]],[
+ assert.equal(selected[0].lineValue,-0.75);
+ const withoutCalibratedLine=selectMainSoccerMarkets([candidates[0],candidates[1]],[
   {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5}
  ]);
  assert.equal(withoutCalibratedLine.length,0);

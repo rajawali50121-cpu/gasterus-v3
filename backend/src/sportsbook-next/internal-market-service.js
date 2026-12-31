@@ -25,7 +25,7 @@ import { redis as apiRedis } from "../redis.js";
 import { publishSportsbookEvent } from "./odds-publisher.js";
 import { logger } from "../logger.js";
 import { filterCompleteBettableEvents, filterPublicFt1x2Events, hasCompleteBettableMarketSet } from "./market-coverage.js";
-import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
+import { AH_INDEPENDENCE_METHOD, INTERNAL_CALIBRATION_MODEL_VERSION, evaluateMarketPublicationGate } from "./market-publication-gate.js";
 import { evaluateSportsbookRealMoneyLegalGate } from "./legal-gate.js";
 import { parseLineToMicros, isValidMarketLine, formatMicrosToLine } from "./pricing-line-codec.js";
 
@@ -57,8 +57,8 @@ export function validateMarketPublication(market,evidence,{publicationEnabled=pr
   };
   if(marketCode==="SOCCER_1X2_3WAY"&&oddsOrigin==="OWNER")
     return {allowed:true,reason:"OWNER_1X2_EXPLICIT_EXCEPTION"};
-  if(marketCode==="SOCCER_ASIAN_HANDICAP_2WAY")
-    return {allowed:false,reason:"AH_INDEPENDENT_LINE_PRICE_EVIDENCE_UNAVAILABLE"};
+  if(marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&oddsOrigin!=="MODEL")
+    return {allowed:false,reason:"AH_INTERNAL_VALIDATION_REQUIRED"};
   if(oddsOrigin!=="MODEL"&&marketCode!=="SOCCER_TOTALS_2WAY")
     return {allowed:true,reason:"SKILL_EVIDENCE_NOT_REQUIRED_FOR_MARKET"};
   return evaluateMarketPublicationGate({
@@ -538,19 +538,50 @@ export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Dat
 
 export function normalizePricingEvidence(value,actorType){
  if(value==null)return null;
- assert(actorType==="RISK_ENGINE"&&value&&typeof value==="object"&&!Array.isArray(value),400,"Bukti kalibrasi hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
- const source=String(value.source||""),providerEventId=String(value.providerEventId||""),competitionId=String(value.competitionId||""),marketCode=String(value.marketCode||"").toUpperCase(),periodCode=String(value.periodCode||"").toUpperCase(),rawLine=value.lineValue;
- assert(source==="GASTERUS_INTERNAL_CALIBRATION",400,"Sumber bukti pricing harus berasal dari kalibrasi internal GASTERUS.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
- let micros=null,validLine=rawLine===null;if(rawLine!==null){try{micros=parseLineToMicros(rawLine);validLine=micros!==null&&isValidMarketLine(marketCode,micros);}catch{validLine=false;}}
+ assert(actorType==="RISK_ENGINE"&&value&&typeof value==="object"&&!Array.isArray(value),400,
+  "Bukti kalibrasi hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
+ const source=String(value.source||""),providerEventId=String(value.providerEventId||"");
+ const competitionId=String(value.competitionId||""),marketCode=String(value.marketCode||"").toUpperCase();
+ const periodCode=String(value.periodCode||"").toUpperCase(),rawLine=value.lineValue;
+ assert(source==="GASTERUS_INTERNAL_CALIBRATION",400,
+  "Sumber bukti pricing harus berasal dari kalibrasi internal GASTERUS.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
+ let micros=null,validLine=rawLine===null;
+ if(rawLine!==null){try{micros=parseLineToMicros(rawLine);validLine=micros!==null&&isValidMarketLine(marketCode,micros);}catch{validLine=false;}}
  const lineValue=rawLine===null?null:validLine?Number(formatMicrosToLine(micros)):NaN;
- assert(/^sr:sport_event:\d+$/.test(providerEventId)&&competitionId==="sr:competition:17"&&["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY"].includes(marketCode)&&periodCode==="FT"&&validLine&&(marketCode!=="SOCCER_1X2_3WAY"||lineValue===null)&&(marketCode!=="SOCCER_TOTALS_2WAY"||lineValue===2.5),400,"Identitas bukti kalibrasi internal tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
- const sampleSize=Number(value.sampleSize),brierSkillScore=Number(value.brierSkillScore),logLossSkillScore=Number(value.logLossSkillScore),ece=Number(value.ece);
- assert(Number.isSafeInteger(sampleSize)&&sampleSize>=200&&Number.isFinite(brierSkillScore)&&brierSkillScore>0&&Number.isFinite(logLossSkillScore)&&logLossSkillScore>0&&Number.isFinite(ece)&&ece>=0&&ece<=0.08,409,"Bukti kalibrasi internal belum memenuhi batas sampel dan kualitas.","INTERNAL_MODEL_CALIBRATION_NOT_MET");
+ const allowedIdentity=["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode);
+ assert(/^sr:sport_event:\d+$/.test(providerEventId)&&competitionId==="sr:competition:17"&&
+  allowedIdentity&&periodCode==="FT"&&validLine&&
+  (marketCode!=="SOCCER_1X2_3WAY"||lineValue===null)&&
+  (marketCode!=="SOCCER_TOTALS_2WAY"||lineValue===2.5)&&
+  (marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||lineValue===-0.75),400,
+  "Identitas bukti kalibrasi internal tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
+ const sampleSize=Number(value.sampleSize),brierSkillScore=Number(value.brierSkillScore);
+ const logLossSkillScore=Number(value.logLossSkillScore),ece=Number(value.ece);
+ const brierSkillLower=Number(value.brierSkillLower),logLossSkillLower=Number(value.logLossSkillLower);
+ const confidenceLevel=Number(value.confidenceLevel),bootstrapReplicates=Number(value.bootstrapReplicates);
+ assert(Number.isSafeInteger(sampleSize)&&sampleSize>=200&&
+  Number.isFinite(brierSkillScore)&&brierSkillScore>0&&
+  Number.isFinite(logLossSkillScore)&&logLossSkillScore>0&&
+  Number.isFinite(brierSkillLower)&&brierSkillLower>0&&
+  Number.isFinite(logLossSkillLower)&&logLossSkillLower>0&&
+  confidenceLevel===0.95&&bootstrapReplicates===2000&&
+  Number.isFinite(ece)&&ece>=0&&ece<=0.08,409,
+  "Bukti kalibrasi internal belum memenuhi batas sampel dan kualitas.","INTERNAL_MODEL_CALIBRATION_NOT_MET");
+ const independenceMethod=value.independenceMethod==null?null:String(value.independenceMethod);
+ assert(marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||independenceMethod===AH_INDEPENDENCE_METHOD,409,
+  "Bukti AH tidak memiliki benchmark empiris independen yang diizinkan.","INTERNAL_AH_INDEPENDENCE_EVIDENCE_INVALID");
  const evaluatedAt=Date.parse(String(value.evaluatedAt||"")),validUntil=Date.parse(String(value.validUntil||""));
- assert(Number.isFinite(evaluatedAt)&&evaluatedAt<=Date.now()+60000,400,"Waktu evaluasi kalibrasi tidak valid.","INTERNAL_CALIBRATION_TIMESTAMP_INVALID");
- assert(Number.isFinite(validUntil)&&validUntil>evaluatedAt&&validUntil>Date.now()+30000&&validUntil-evaluatedAt<=86400000+60000,409,"Bukti kalibrasi internal sudah kedaluwarsa.","INTERNAL_CALIBRATION_STALE");
- assert(value.modelVersion==="elo-poisson-v1",400,"Versi model kalibrasi tidak dikenal.","INTERNAL_CALIBRATION_MODEL_VERSION_INVALID");
- return {source,competitionId,providerEventId,marketCode,periodCode,lineValue,sampleSize,brierSkillScore,logLossSkillScore,ece,evaluatedAt:new Date(evaluatedAt).toISOString(),validUntil:new Date(validUntil).toISOString(),modelVersion:value.modelVersion};
+ assert(Number.isFinite(evaluatedAt)&&evaluatedAt<=Date.now()+60000,400,
+  "Waktu evaluasi kalibrasi tidak valid.","INTERNAL_CALIBRATION_TIMESTAMP_INVALID");
+ assert(Number.isFinite(validUntil)&&validUntil>evaluatedAt&&validUntil>Date.now()+30000&&
+  validUntil-evaluatedAt<=86400000+60000,409,
+  "Bukti kalibrasi internal sudah kedaluwarsa.","INTERNAL_CALIBRATION_STALE");
+ assert(value.modelVersion===INTERNAL_CALIBRATION_MODEL_VERSION,400,
+  "Versi model kalibrasi tidak dikenal.","INTERNAL_CALIBRATION_MODEL_VERSION_INVALID");
+ return {source,competitionId,providerEventId,marketCode,periodCode,lineValue,sampleSize,
+  brierSkillScore,logLossSkillScore,brierSkillLower,logLossSkillLower,confidenceLevel,
+  bootstrapReplicates,ece,independenceMethod,evaluatedAt:new Date(evaluatedAt).toISOString(),
+  validUntil:new Date(validUntil).toISOString(),modelVersion:value.modelVersion};
 }
 
 function validateMarketInput(input) {
