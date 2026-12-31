@@ -461,7 +461,6 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       )
     }
   };
-  const walkWindow_unused=null;
   return {
     modelParameters:{
       ...activeModelParameters,
@@ -483,7 +482,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     oosWindow:{start:toIso(oos[0]?.scheduled_at),end:toIso(oos.at(-1)?.scheduled_at)},
     walkForwardWindow:walkWindow,
     baseline:{trainingOneXTwo:baseline1x2.probabilities,trainingOverUnder25:baselineOu.probabilities,trainingHalfTimeOneXTwo:baselineHt.probabilities},
-    metrics,\n    confidenceIntervals,
+    metrics,
+    confidenceIntervals,
     calibration:{strictOos:calibrationSet(strict),strictOosCalibrated:calibrationSet(calibratedStrict),walkForward:calibrationSet(walk)}
   };
 }
