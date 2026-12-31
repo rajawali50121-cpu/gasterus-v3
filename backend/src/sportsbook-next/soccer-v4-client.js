@@ -73,7 +73,7 @@ export class SoccerV4Client {
   }
 
   async getCompetitionSeasons(competitionId) {
-    if (typeof competitionId !== "string" || !/^sr:competition:\\d+$/.test(competitionId)) {
+    if (typeof competitionId !== "string" || !/^sr:competition:[0-9]+$/.test(competitionId)) {
       throw new TypeError("SOCCER_V4_COMPETITION_ID_INVALID");
     }
     const url = this.config.baseUrl + "/competitions/" + encodeURIComponent(competitionId) + "/seasons.json";
