@@ -198,25 +198,6 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
-    const publishRequiredCoverage = async providerEventId => {
-      await createInternalSportsbookMarket({actorId:memberId,input:{
-        providerEventId,marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",
-        lineValue:"-0.25",marginBps:500,expirySeconds:300,
-        selections:[
-          {selectionCode:"HOME_HANDICAP",fairProbability:0.52},
-          {selectionCode:"AWAY_HANDICAP",fairProbability:0.48}
-        ]
-      }});
-      await createInternalSportsbookMarket({actorId:memberId,input:{
-        providerEventId,marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",
-        lineValue:"2.5",marginBps:500,expirySeconds:300,
-        selections:[
-          {selectionCode:"OVER",fairProbability:0.5},
-          {selectionCode:"UNDER",fairProbability:0.5}
-        ]
-      }});
-    };
-    await publishRequiredCoverage(internalEventId);
     assert.equal(internalMarket.selections.length,3);
     assert.ok(internalMarket.selections.every(item=>item.internalSelectionId));
     const homeSelection = internalMarket.selections.find(item=>item.key==="HOME");
@@ -344,7 +325,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
-    await publishRequiredCoverage(betstopRaceEventId);
+
     const betstopRaceHome = betstopRaceMarket.selections.find(item=>item.key==="HOME");
     await tx(async client=>{
       await postTransfer(client,{
@@ -638,8 +619,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
     assert.equal(Number(incompleteBalance.rows[0].current_balance),10_000,
       "An incomplete fixture must be rejected before any ledger debit.");
 
-    // A MODEL market without a current provider-baseline audit record must fail closed
-    // both when it is the selected leg and when it is another required FT market.
+    // A MODEL-priced selected market without current internal calibration evidence must fail closed.
     const modelEvidenceEventId=`sr:sport_event:${Date.now()}9006`;
     eventIds.push(modelEvidenceEventId);
     const modelEvidenceScheduledAt=new Date(Date.now()+48*60*60*1000).toISOString();
@@ -659,13 +639,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         {selectionCode:"AWAY",fairProbability:0.25}
       ]
     }});
-    await publishRequiredCoverage(modelEvidenceEventId);
-    const modelCoverageMarket=await pool.query(
-      "SELECT id FROM sportsbook_internal_markets WHERE provider_event_id=$1 AND market_code='SOCCER_ASIAN_HANDICAP_2WAY'",
-      [modelEvidenceEventId]
-    );
-    assert.equal(modelCoverageMarket.rowCount,1);
-    await pool.query("UPDATE sportsbook_internal_markets SET odds_origin='MODEL' WHERE id=$1",[modelCoverageMarket.rows[0].id]);
+
     const modelEvidenceHome=modelEvidenceMarket.selections.find(item=>item.key==="HOME");
     const modelEvidenceInput={
       stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:model-evidence-coverage`,
@@ -674,10 +648,6 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         internalSelectionId:modelEvidenceHome.internalSelectionId,expectedOdds:modelEvidenceHome.oddsDecimal
       }]
     };
-    await assert.rejects(
-      createInternalSportsbookTicket(stalePriceSession,modelEvidenceInput,{redis:internalReadinessRedis,env:internalEnv}),
-      assertCode("SPORTSBOOK_FIXTURE_MARKET_COVERAGE_INCOMPLETE")
-    );
     await pool.query("UPDATE sportsbook_internal_markets SET odds_origin='MODEL' WHERE id=$1",[modelEvidenceMarket.marketId]);
     await assert.rejects(
       createInternalSportsbookTicket(stalePriceSession,{
@@ -733,7 +703,7 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
         ]
       }
     });
-    await publishRequiredCoverage(concurrentEventId);
+
     const concurrentHome=concurrentMarket.selections.find(item=>item.key==="HOME");
     const concurrentInput={
       ...internalInput,
