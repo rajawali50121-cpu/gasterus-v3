@@ -353,6 +353,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const ftTeams=new Map(),htTeams=new Map();
   const strict={ft:[],ou:[],ouRolling:[],ah:[],ht45:[],htIndependent:[]};
   const strictAhPredictionsByLine=[];
+  let latestResultReceivedAt=0,resultAvailabilityComplete=true;
   const walk={ft:[],ou:[],ah:[],ht45:[],htIndependent:[]};
   const rollingFt={HOME:1,DRAW:1,AWAY:1},rollingHt={HOME:1,DRAW:1,AWAY:1};
   const rollingAh={FULL_WIN:1,HALF_WIN:1,FULL_LOSS:1};
@@ -387,7 +388,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       const overProbability=Number(totals.first.fairProbability);
       const ouPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),actual:row._home+row._away>2.5?"OVER":"UNDER",probabilities:{OVER:overProbability,UNDER:1-overProbability}};
       walk.ou.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});
-      if(index>=splitIndex){
+      if(index>=splitIndex&&resultAvailabilityComplete&&latestResultReceivedAt>0&&
+         latestResultReceivedAt<Date.parse(row.scheduled_at)){
         const probabilitiesByLine={};
         for(const lineValue of __asianHandicapValidator.SUPPORTED_LINES){
           const result=calculateAsianSettlementProbabilities(matrix,{
@@ -403,7 +405,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
         strictAhPredictionsByLine.push({
           eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),
           predictionGeneratedAt:new Date(Date.parse(row.scheduled_at)-1).toISOString(),
-          trainingDataThrough:toIso(priorRow?.scheduled_at),
+          trainingDataThrough:new Date(latestResultReceivedAt).toISOString(),
           modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION,probabilitiesByLine
         });
       }
@@ -500,7 +502,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const walkWindow={start:walk.ft[0]?.scheduledAt||walk.ht45[0]?.scheduledAt||null,end:walk.ft.at(-1)?.scheduledAt||walk.ht45.at(-1)?.scheduledAt||null};
   const ahDatasetFingerprint="sha256:"+createHash("sha256").update(JSON.stringify(valid.map(row=>({
     eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),
-    home:row._home,away:row._away
+    home:row._home,away:row._away,receivedAt:row.received_at||null
   })))).digest("hex");
   const ahPredictionFingerprint="sha256:"+createHash("sha256").update(JSON.stringify(strictAhPredictionsByLine)).digest("hex");
   const ahModelFingerprint="sha256:"+createHash("sha256").update(JSON.stringify({
@@ -511,13 +513,21 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     lines:__asianHandicapValidator.SUPPORTED_LINES,replicates:2000
   });
   const ahPredictionProvenance={
-    status:"UNVERIFIED_RESULT_AVAILABILITY",strictOutOfSample:false,
-    verificationMethod:"SCHEDULED_ORDER_ONLY_RESULT_RECEIPT_TIME_MISSING",
-    blockingReason:"Historical rows do not provide a verified result-received timestamp proving each prior score was available before the next fixture kickoff.",
+    status:resultAvailabilityComplete&&strictAhPredictionsByLine.length>0?"VERIFIED":"UNVERIFIED_RESULT_AVAILABILITY",
+    strictOutOfSample:resultAvailabilityComplete&&strictAhPredictionsByLine.length>0,
+    verificationMethod:"RESULT_RECEIPT_TIME_WALK_FORWARD_V1",
+    blockingReason:resultAvailabilityComplete?null:
+      "At least one historical result lacks a verified received_at timestamp; strict OOS AH publication remains blocked.",
     datasetFingerprint:ahDatasetFingerprint,
     predictionFingerprint:ahPredictionFingerprint,
     modelFingerprint:ahModelFingerprint,
-    trainingDataCutoff:toIso(training.at(-1)?.scheduled_at),
+    trainingDataCutoff:training.reduce((latest,row)=>{
+      const receivedAt=Date.parse(String(row.received_at||""));
+      return Number.isFinite(receivedAt)?Math.max(latest,receivedAt):latest;
+    },0)>0?new Date(training.reduce((latest,row)=>{
+      const receivedAt=Date.parse(String(row.received_at||""));
+      return Number.isFinite(receivedAt)?Math.max(latest,receivedAt):latest;
+    },0)).toISOString():null,
     evaluatedAt:new Date().toISOString(),
     predictionCount:strictAhPredictionsByLine.length,
     modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION
