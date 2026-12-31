@@ -75,3 +75,41 @@ test("AH probability mass and complementary fair prices hold for every supported
    `complementary fair price line ${line}`);
  }
 });
+
+
+test("all supported AH quarter-lines match model, BigInt rules, and pure payout settlement",()=>{
+ for(let quarter=-16;quarter<=16;quarter++){
+  const line=quarter/4;
+  for(let home=0;home<=10;home++)for(let away=0;away<=10;away++){
+   const model=calculateAsianSettlementProbabilities([{home,away,p:1}],{
+    marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:line
+   });
+   const homeState=singleState(model.first),awayState=singleState(model.second);
+   const homeRule=ruleResult("HOME_HANDICAP",String(line),home,away);
+   const awayLine=-line;
+   const awayRule=ruleResult("AWAY_HANDICAP",String(awayLine),home,away);
+   assert.equal(homeState,ruleToState[homeRule],`home line ${line} score ${home}-${away}`);
+   assert.equal(awayState,ruleToState[awayRule],`away line ${awayLine} score ${home}-${away}`);
+   const homePure=settleAsianHandicap({line,selection:"home",odds:2,homeScore:home,awayScore:away});
+   const awayPure=settleAsianHandicap({line:awayLine,selection:"home",odds:2,homeScore:away,awayScore:home});
+   assert.equal(homeState,pureToState[homePure.result],`pure home line ${line} score ${home}-${away}`);
+   assert.equal(awayState,pureToState[awayPure.result],`pure away line ${awayLine} score ${home}-${away}`);
+  }
+ }
+});
+
+test("AH quarter-line model probabilities conserve all five settlement states for every supported line",()=>{
+ const matrix=buildPoissonScoreMatrix(1.45,1.15);
+ for(let quarter=-16;quarter<=16;quarter++){
+  const line=quarter/4;
+  const result=calculateAsianSettlementProbabilities(matrix,{
+   marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:line
+  });
+  for(const side of [result.first,result.second]){
+   const total=states.reduce((sum,key)=>sum+side[key],0);
+   assert.ok(Math.abs(total-1)<1e-10,`line ${line} probability mass`);
+   assert.ok(states.every(key=>Number.isFinite(side[key])&&side[key]>=0&&side[key]<=1));
+  }
+  assert.ok(Math.abs(result.first.fairProbability+result.second.fairProbability-1)<1e-8);
+ }
+});
