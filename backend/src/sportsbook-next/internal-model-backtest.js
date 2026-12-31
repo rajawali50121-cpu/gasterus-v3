@@ -387,6 +387,26 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       const overProbability=Number(totals.first.fairProbability);
       const ouPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),actual:row._home+row._away>2.5?"OVER":"UNDER",probabilities:{OVER:overProbability,UNDER:1-overProbability}};
       walk.ou.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});
+      if(index>=splitIndex){
+        const probabilitiesByLine={};
+        for(const lineValue of __asianHandicapValidator.SUPPORTED_LINES){
+          const result=calculateAsianSettlementProbabilities(matrix,{
+            marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue
+          }).first;
+          probabilitiesByLine[__asianHandicapValidator.lineKey(lineValue)]={
+            FULL_WIN:Number(result.FULL_WIN),HALF_WIN:Number(result.HALF_WIN),
+            PUSH:Number(result.PUSH),HALF_LOSS:Number(result.HALF_LOSS),
+            FULL_LOSS:Number(result.FULL_LOSS)
+          };
+        }
+        const priorRow=valid[index-1];
+        strictAhPredictionsByLine.push({
+          eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),
+          predictionGeneratedAt:new Date(Date.parse(row.scheduled_at)-1).toISOString(),
+          trainingDataThrough:toIso(priorRow?.scheduled_at),
+          modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION,probabilitiesByLine
+        });
+      }
       const ah=calculateAsianSettlementProbabilities(matrix,{marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.75});
       const ahProbabilities=Object.fromEntries(AH_KEYS.map(key=>[key,Number(ah.first[key])]));
       const ahPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),
