@@ -1,64 +1,19 @@
-const MAX_BASELINE_AGE_MS = 78 * 60 * 60 * 1000;
-const MIN_BASELINE_BOOKS = 2;
-const MAX_MODEL_BASELINE_DELTA = 0.10;
-const ALLOWED_MARKETS = new Set([
-  "SOCCER_1X2_3WAY",
-  "SOCCER_TOTALS_2WAY",
-  "SOCCER_ASIAN_HANDICAP_2WAY"
-]);
-
-function validBaselineEvidence(evidence, expectedMarket, now) {
-  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return false;
-  if (evidence.source !== "ODDS_COMPARISON_REGULAR_V1") return false;
-  if (!/^sr:sport_event:\d+$/.test(String(evidence.providerEventId || ""))) return false;
-  const marketCode = String(evidence.marketCode || "").toUpperCase();
-  const periodCode = String(evidence.periodCode || "").toUpperCase();
-  if (!ALLOWED_MARKETS.has(marketCode) || periodCode !== "FT") return false;
-  if (expectedMarket && (
-    evidence.providerEventId !== expectedMarket.providerEventId ||
-    marketCode !== String(expectedMarket.marketCode || "").toUpperCase() ||
-    periodCode !== String(expectedMarket.periodCode || "").toUpperCase() ||
-    (evidence.lineValue == null ? null : Number(evidence.lineValue)) !==
-      (expectedMarket.lineValue == null ? null : Number(expectedMarket.lineValue))
-  )) return false;
-
-  const sourceUpdatedAt = Date.parse(String(evidence.sourceUpdatedAt || ""));
-  const validUntil = Date.parse(String(evidence.validUntil || ""));
-  if (!Number.isFinite(sourceUpdatedAt) || sourceUpdatedAt > now + 60_000 ||
-      sourceUpdatedAt < now - MAX_BASELINE_AGE_MS ||
-      !Number.isFinite(validUntil) || validUntil <= now + 30_000 ||
-      validUntil <= sourceUpdatedAt || validUntil - sourceUpdatedAt > MAX_BASELINE_AGE_MS + 60_000) {
-    return false;
-  }
-  if (!Number.isSafeInteger(evidence.bookCount) || evidence.bookCount < MIN_BASELINE_BOOKS ||
-      evidence.bookCount > 1000) return false;
-  if (evidence.modelBlendBps !== 0) return false;
-  if (!Array.isArray(evidence.providerMarketKeys) ||
-      evidence.providerMarketKeys.length < 1 || evidence.providerMarketKeys.length > 50 ||
-      evidence.providerMarketKeys.some(key => typeof key !== "string" || !key.length || key.length > 255) ||
-      new Set(evidence.providerMarketKeys).size !== evidence.providerMarketKeys.length) return false;
-  if (!Number.isFinite(evidence.maxProbabilityDelta) ||
-      evidence.maxProbabilityDelta < 0 ||
-      evidence.maxProbabilityDelta > MAX_MODEL_BASELINE_DELTA) return false;
-  return true;
+const MIN_STRICT_OOS_SAMPLES=200,MAX_ECE=0.08,MAX_CALIBRATION_AGE_MS=86400000;
+const ALLOWED_MARKETS=new Set(["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY"]);
+function metricFor(report,code){return code==="SOCCER_1X2_3WAY"?{metric:report?.metrics?.strictOos?.fullTimeOneXTwo,calibration:report?.calibration?.strictOos?.fullTimeOneXTwo}:code==="SOCCER_TOTALS_2WAY"?{metric:report?.metrics?.strictOos?.fullTimeOverUnder25,calibration:report?.calibration?.strictOos?.fullTimeOverUnder25}:{metric:null,calibration:null};}
+export function buildInternalModelCalibrationEvidence({report,providerEventId,marketCode,periodCode="FT",lineValue=null,now=Date.now()}={}){
+ const code=String(marketCode||"").toUpperCase(),period=String(periodCode||"").toUpperCase();
+ if(!Number.isFinite(now)||!/^sr:sport_event:\d+$/.test(String(providerEventId||""))||!ALLOWED_MARKETS.has(code)||period!=="FT"||(code==="SOCCER_1X2_3WAY"&&lineValue!==null)||(code==="SOCCER_TOTALS_2WAY"&&Number(lineValue)!==2.5))return null;
+ const {metric,calibration}=metricFor(report,code),sampleSize=Number(metric?.sample),brierSkillScore=Number(metric?.brierSkillScore),logLossSkillScore=Number(metric?.logLossSkillScore),ece=Number(calibration?.ece);
+ if(!Number.isSafeInteger(sampleSize)||sampleSize<MIN_STRICT_OOS_SAMPLES||!Number.isFinite(brierSkillScore)||brierSkillScore<=0||!Number.isFinite(logLossSkillScore)||logLossSkillScore<=0||!Number.isFinite(ece)||ece<0||ece>MAX_ECE)return null;
+ return {source:"GASTERUS_INTERNAL_CALIBRATION",competitionId:"sr:competition:17",providerEventId,marketCode:code,periodCode:period,lineValue:lineValue===null?null:Number(lineValue),sampleSize,brierSkillScore,logLossSkillScore,ece,evaluatedAt:new Date(now).toISOString(),validUntil:new Date(now+MAX_CALIBRATION_AGE_MS).toISOString(),modelVersion:"elo-poisson-v1"};
 }
-
-export function evaluateMarketPublicationGate({
-  publicationEnabled = false,
-  providerBaselineEvidence = null,
-  expectedMarket = null,
-  now = Date.now()
-} = {}) {
-  if (publicationEnabled !== true) {
-    return { allowed: false, reason: "MARKET_PUBLICATION_FLAG_DISABLED" };
-  }
-  if (!Number.isFinite(now) || !validBaselineEvidence(providerBaselineEvidence, expectedMarket, now)) {
-    return { allowed: false, reason: "VALIDATED_PRICING_EVIDENCE_UNAVAILABLE" };
-  }
-  return {
-    allowed: true,
-    evidence: "PROVIDER_BASELINE",
-    bookCount: providerBaselineEvidence.bookCount,
-    maxProbabilityDelta: providerBaselineEvidence.maxProbabilityDelta
-  };
+export function evaluateMarketPublicationGate({publicationEnabled=false,internalCalibrationEvidence=null,expectedMarket=null,now=Date.now()}={}){
+ if(publicationEnabled!==true)return {allowed:false,reason:"MARKET_PUBLICATION_FLAG_DISABLED"};
+ const e=internalCalibrationEvidence;if(!Number.isFinite(now)||!e||typeof e!=="object"||Array.isArray(e))return {allowed:false,reason:"INTERNAL_MODEL_CALIBRATION_UNAVAILABLE"};
+ const code=String(e.marketCode||"").toUpperCase(),period=String(e.periodCode||"").toUpperCase(),evaluatedAt=Date.parse(String(e.evaluatedAt||"")),validUntil=Date.parse(String(e.validUntil||"")),line=e.lineValue==null?null:Number(e.lineValue);
+ const identity=expectedMarket&&e.providerEventId===expectedMarket.providerEventId&&code===String(expectedMarket.marketCode||"").toUpperCase()&&period===String(expectedMarket.periodCode||"").toUpperCase()&&line===(expectedMarket.lineValue==null?null:Number(expectedMarket.lineValue));
+ const valid=e.source==="GASTERUS_INTERNAL_CALIBRATION"&&e.competitionId==="sr:competition:17"&&/^sr:sport_event:\d+$/.test(String(e.providerEventId||""))&&ALLOWED_MARKETS.has(code)&&period==="FT"&&identity&&Number.isSafeInteger(e.sampleSize)&&e.sampleSize>=MIN_STRICT_OOS_SAMPLES&&Number.isFinite(e.brierSkillScore)&&e.brierSkillScore>0&&Number.isFinite(e.logLossSkillScore)&&e.logLossSkillScore>0&&Number.isFinite(e.ece)&&e.ece>=0&&e.ece<=MAX_ECE&&e.modelVersion==="elo-poisson-v1"&&Number.isFinite(evaluatedAt)&&evaluatedAt<=now+60000&&evaluatedAt>=now-MAX_CALIBRATION_AGE_MS&&Number.isFinite(validUntil)&&validUntil>now+30000&&validUntil>evaluatedAt&&validUntil-evaluatedAt<=MAX_CALIBRATION_AGE_MS+60000&&(code!=="SOCCER_TOTALS_2WAY"||line===2.5)&&(code!=="SOCCER_1X2_3WAY"||line===null);
+ if(!valid)return {allowed:false,reason:"INTERNAL_MODEL_CALIBRATION_NOT_MET"};
+ return {allowed:true,evidence:"GASTERUS_INTERNAL_CALIBRATION",sampleSize:e.sampleSize,brierSkillScore:e.brierSkillScore,logLossSkillScore:e.logLossSkillScore,ece:e.ece};
 }

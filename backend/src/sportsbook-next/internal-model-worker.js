@@ -11,9 +11,9 @@ import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
 import { suspendExpiredOrStaleModelMarkets, suspendStaleModelMarkets } from "./market-cleanup.js";
-import { parseInternalModelTeamPair } from "./internal-model-replay.js";
-import { evaluateMarketPublicationGate } from "./market-publication-gate.js";
-import { loadRegularV1Baseline } from "./baseline-pricing.js";
+import { parseInternalModelTeamPair, VERIFIED_RESULTS_SQL } from "./internal-model-replay.js";
+import { buildWalkForwardSoccerBacktest } from "./internal-model-backtest.js";
+import { buildInternalModelCalibrationEvidence, evaluateMarketPublicationGate } from "./market-publication-gate.js";
 import { createRedisLease } from "./worker-lease.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
@@ -28,6 +28,8 @@ let cycleInProgress=false;
 let heartbeatTimer=null;
 let heartbeatWriteInFlight=false;
 let activeLease=null;
+let cachedCalibrationReport=null,cachedCalibrationAt=0;
+const CALIBRATION_CACHE_TTL_MS=15*60*1000;
 function assertModelLease(){activeLease?.assertOwned();}
 
 const parseJson=value=>{
@@ -157,6 +159,13 @@ async function processVerifiedResults(limit=200){
   }
   return {candidates:candidates.rowCount,processed,skipped};
 }
+async function loadInternalCalibrationReport(){
+ const now=Date.now();if(cachedCalibrationReport&&now-cachedCalibrationAt<CALIBRATION_CACHE_TTL_MS)return cachedCalibrationReport;
+ const source=await query(VERIFIED_RESULTS_SQL),report=buildWalkForwardSoccerBacktest(source.rows);
+ cachedCalibrationReport=report;cachedCalibrationAt=now;
+ logger.info("Internal model strict out-of-sample calibration evaluated",{competitionId:INTERNAL_MODEL_COMPETITION_ID,sourceRows:report.sample.sourceRows,strictOos:report.sample.strictOos,fullTimeOneXTwo:report.metrics.strictOos.fullTimeOneXTwo,fullTimeOverUnder25:report.metrics.strictOos.fullTimeOverUnder25,fullTimeOneXTwoEce:report.calibration.strictOos.fullTimeOneXTwo.ece,fullTimeOverUnder25Ece:report.calibration.strictOos.fullTimeOverUnder25.ece});
+ return report;
+}
 async function loadRatings(home,away){
   await tx(async client=>{
     await ensureRating(client,home);
@@ -200,7 +209,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
       pricingSource:"gasterus-elo-poisson-internal",
       publicationGate:"MARKET_PUBLICATION_FLAG_DISABLED",
-      marketPublicationEnabled:false,providerBaselineRequired:true,interrupted:stopping
+      marketPublicationEnabled:false,providerBaselineRequired:false,interrupted:stopping
     };
   }
   if(stopping)return {
@@ -238,16 +247,7 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   );
   const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
-  const baselineByEvent=await loadRegularV1Baseline(fixtureBatch.map(row=>row.provider_event_id));
-  await query("SELECT public.activate_observed_regular_v1_ft_mappings()");
-  const mappingResult=await query(
-    "SELECT market_code,period_code FROM sportsbook_v2_provider_market_mappings "+
-    "WHERE provider_product='oddscomparison-regular-v1' AND sport_id='sr:sport:1' "+
-    "AND mapping_status='VERIFIED' AND enabled=TRUE"
-  );
-  const verifiedMappingKeys=new Set((mappingResult.rows||[]).map(row=>
-    String(row.market_code||"").toUpperCase()+":"+String(row.period_code||"").toUpperCase()
-  ));
+  const calibrationReport=await loadInternalCalibrationReport();
   // Member prices are internal. Publication is gated by the enabled GASTERUS
   // settlement catalog, never by the optional Regular v1 benchmark feed.
   const settlementCatalogResult=await query(
@@ -258,9 +258,9 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     String(row.market_code||"").toUpperCase()
   ));
 
-  let skipped=0,unpriceable=0,failed=0,mappingMissing=0;
+  let skipped=0,unpriceable=0,failed=0;
   let coldStartShadowFixtures=0;
-  let baselineMissing=0,baselineRejected=0,baselineValidated=0;
+  let calibrationNotReady=0,calibrationValidated=0;
   const marketTasks=[];
   for(const event of fixtureBatch){
     assertModelLease();
@@ -271,111 +271,15 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     // Elo ratings are rebuilt from verified EPL results only. Other-competition
     // result rows remain stored but must not contaminate or veto EPL pricing.
     const model=calculateSoccerFairMarkets(ratings);
-    const baselines=baselineByEvent.get(event.provider_event_id)||[];
-    const mainMarkets=selectMainSoccerMarkets(model.markets,baselines);
+    const mainMarkets=selectMainSoccerMarkets(model.markets,[]);
     if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
     for(const market of mainMarkets){
-      // A provider mapping proves only market identity/settlement semantics;
-      // it is never a source of member probabilities or odds.
-      const mappingKey=market.marketCode+":"+market.periodCode;
-      if(!isInternalMarketSettlementEnabled(market.marketCode,enabledSettlementMarketCodes)){
-        skipped++;mappingMissing++;
-        logMarketBaselineDecision(event,market,"REJECTED",{reason:"SETTLEMENT_MARKET_DISABLED"});
-        continue;
-      }
-      // Provider mapping observations remain diagnostic/benchmark evidence;
-      // they do not gate the independent GASTERUS settlement contract.
-      if(!verifiedMappingKeys.has(mappingKey)){
-        mappingMissing++;
-        logMarketBaselineDecision(event,market,"DIAGNOSTIC",{reason:"PROVIDER_MAPPING_NOT_VERIFIED"});
-      }
-      // Regular v1 is a benchmark only. Member probabilities and prices are
-      // generated exclusively by the internal Elo/Poisson model.
-      const publishable=shouldPublishInternalSoccerMarket({
-        periodCode:market.periodCode,marketCode:market.marketCode,
-        hasBaseline:false,homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
-      });
-      if(!publishable){
-        skipped++;
-        logMarketBaselineDecision(event,market,"REJECTED",{
-          reason:"MODEL_CALIBRATION_NOT_MET",
-          homeMatches:ratings.homeMatches,awayMatches:ratings.awayMatches
-        });
-        continue;
-      }
-      const baseline=baselines.find(item=>
-        item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
-        (item.lineValue===null?market.lineValue===null:
-          Number.isFinite(Number(market.lineValue))&&Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8)
-      );
-      if(!baseline){
-        skipped++;baselineMissing++;
-        logMarketBaselineDecision(event,market,"REJECTED",{
-          reason:"BASELINE_MISSING",availableBaselineMarkets:baselines.length
-        });
-        continue;
-      }
-      const baselineBySelection=new Map(baseline.selections.map(item=>[
-        String(item.selectionCode).toUpperCase(),Number(item.fairProbability)
-      ]));
-      const modelBySelection=new Map(market.selections.map(item=>[
-        String(item.selectionCode).toUpperCase(),Number(item.fairProbability)
-      ]));
-      const selectionCodes=[...modelBySelection.keys()];
-      if(selectionCodes.length!==baselineBySelection.size||
-         selectionCodes.some(code=>!baselineBySelection.has(code))){
-        skipped++;baselineRejected++;
-        logMarketBaselineDecision(event,market,"REJECTED",{
-          reason:"BASELINE_SELECTION_MISMATCH",
-          modelSelectionCodes:selectionCodes,
-          baselineSelectionCodes:[...baselineBySelection.keys()]
-        });
-        continue;
-      }
-      const maxProbabilityDelta=Math.max(...selectionCodes.map(code=>
-        Math.abs(modelBySelection.get(code)-baselineBySelection.get(code))
-      ));
-      const pricingEvidence={
-        source:baseline.source,
-        providerEventId:event.provider_event_id,
-        marketCode:market.marketCode,
-        periodCode:market.periodCode,
-        lineValue:market.lineValue===null?null:Number(market.lineValue),
-        sourceUpdatedAt:baseline.sourceUpdatedAt,
-        validUntil:baseline.validUntil,
-        providerMarketKeys:baseline.providerMarketKeys,
-        bookCount:baseline.bookCount,
-        modelBlendBps:0,
-        maxProbabilityDelta
-      };
-      const publicationGate=evaluateMarketPublicationGate({
-        publicationEnabled:marketPublicationEnabled,
-        providerBaselineEvidence:pricingEvidence,
-        expectedMarket:{
-          providerEventId:event.provider_event_id,
-          marketCode:market.marketCode,
-          periodCode:market.periodCode,
-          lineValue:market.lineValue===null?null:Number(market.lineValue)
-        }
-      });
-      if(!publicationGate.allowed){
-        skipped++;baselineRejected++;
-        logMarketBaselineDecision(event,market,"REJECTED",{
-          reason:publicationGate.reason,
-          bookCount:baseline.bookCount,
-          maxProbabilityDelta,
-          maxProbabilityDeltaLimit:0.10,
-          sourceUpdatedAt:baseline.sourceUpdatedAt,
-          validUntil:baseline.validUntil
-        });
-        continue;
-      }
-      baselineValidated++;
-      logMarketBaselineDecision(event,market,"VALIDATED",{
-        source:baseline.source,bookCount:baseline.bookCount,
-        maxProbabilityDelta,maxProbabilityDeltaLimit:0.10,
-        sourceUpdatedAt:baseline.sourceUpdatedAt,validUntil:baseline.validUntil
-      });
+      if(!isInternalMarketSettlementEnabled(market.marketCode,enabledSettlementMarketCodes)){skipped++;logMarketBaselineDecision(event,market,"REJECTED",{reason:"SETTLEMENT_MARKET_DISABLED"});continue;}
+      const pricingEvidence=buildInternalModelCalibrationEvidence({report:calibrationReport,providerEventId:event.provider_event_id,marketCode:market.marketCode,periodCode:market.periodCode,lineValue:market.lineValue===null?null:Number(market.lineValue)});
+      const publicationGate=evaluateMarketPublicationGate({publicationEnabled:marketPublicationEnabled,internalCalibrationEvidence:pricingEvidence,expectedMarket:{providerEventId:event.provider_event_id,marketCode:market.marketCode,periodCode:market.periodCode,lineValue:market.lineValue===null?null:Number(market.lineValue)}});
+      if(!publicationGate.allowed){skipped++;calibrationNotReady++;logMarketBaselineDecision(event,market,"REJECTED",{reason:publicationGate.reason,strictOosSample:pricingEvidence?.sampleSize??0,brierSkillScore:pricingEvidence?.brierSkillScore??null,logLossSkillScore:pricingEvidence?.logLossSkillScore??null,ece:pricingEvidence?.ece??null});continue;}
+      calibrationValidated++;
+      logMarketBaselineDecision(event,market,"CALIBRATED",{sampleSize:publicationGate.sampleSize,brierSkillScore:publicationGate.brierSkillScore,logLossSkillScore:publicationGate.logLossSkillScore,ece:publicationGate.ece});
       marketTasks.push({eventId:event.provider_event_id,market:{...market,pricingEvidence}});
     }
   }
@@ -471,13 +375,16 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
     lookaheadHours,fixtureMaxAgeSeconds,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
-    coldStartShadowFixtures,mappingMissing,baselineMissing,baselineRejected,baselineValidated,
+    coldStartShadowFixtures,calibrationNotReady,calibrationValidated,
+    calibrationSourceRows:calibrationReport.sample.sourceRows,
+    strictOosOneXTwoSamples:calibrationReport.metrics.strictOos.fullTimeOneXTwo.sample,
+    strictOosOverUnder25Samples:calibrationReport.metrics.strictOos.fullTimeOverUnder25.sample,
     expectedMainMarkets:cleanup.expectedMainMarkets,
     suspendedMarkets:cleanup.suspendedMarkets,
     suspendedSelections:cleanup.suspendedSelections,
     pricingSource:"gasterus-elo-poisson-internal",
     regularV1Role:"benchmark-only",
-    providerBaselineRequired:true,interrupted:stopping
+    providerBaselineRequired:false,interrupted:stopping
   };
 }
 async function refreshHeartbeat(){

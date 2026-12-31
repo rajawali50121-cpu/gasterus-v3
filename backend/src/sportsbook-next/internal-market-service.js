@@ -521,61 +521,23 @@ export function combineInternalSportsbookReadiness(readiness, snapshot, {now=Dat
   };
 }
 
-export function normalizePricingEvidence(value, actorType) {
-  if (value == null) return null;
-  assert(actorType === "RISK_ENGINE" && value && typeof value === "object" && !Array.isArray(value),
-    400,"Bukti sumber harga hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
-  const source=String(value.source||"");
-  assert(["ODDS_COMPARISON_REGULAR_V1"].includes(source),
-    400,"Sumber baseline odds tidak dikenal.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
-  const providerEventId=String(value.providerEventId||"");
-  const marketCode=String(value.marketCode||"").toUpperCase();
-  const periodCode=String(value.periodCode||"").toUpperCase();
-  const rawLineValue=value.lineValue;
-  let lineMicros=null;
-  let validLine=rawLineValue===null;
-  if(rawLineValue!==null){
-    try{
-      lineMicros=parseLineToMicros(rawLineValue);
-      validLine=lineMicros!==null&&isValidMarketLine(marketCode,lineMicros);
-    }catch{
-      validLine=false;
-    }
-  }
-  const lineValue=rawLineValue===null?null:
-    validLine?Number(formatMicrosToLine(lineMicros)):NaN;
-  assert(/^sr:sport_event:\d+$/.test(providerEventId) &&
-    ["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"].includes(marketCode) &&
-    periodCode==="FT" && validLine,
-    400,"Identitas fixture/market bukti pricing tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
-  const maxProbabilityDelta=Number(value.maxProbabilityDelta);
-  assert(Number.isFinite(maxProbabilityDelta)&&maxProbabilityDelta>=0&&maxProbabilityDelta<=0.10,
-    409,"Perbedaan model terhadap baseline melebihi ambang.","INTERNAL_PRICING_EVIDENCE_DIVERGENCE");
-  const timestamp=Date.parse(String(value.sourceUpdatedAt||""));
-  const validUntil=Date.parse(String(value.validUntil||""));
-  assert(Number.isFinite(timestamp) && timestamp<=Date.now()+60_000,
-    400,"Waktu sumber baseline tidak valid.","INTERNAL_PRICING_EVIDENCE_TIMESTAMP_INVALID");
-  assert(Number.isFinite(validUntil) && validUntil>timestamp && validUntil>Date.now()+30_000,
-    409,"Baseline sumber sudah kedaluwarsa.","INTERNAL_BASELINE_STALE");
-  const bookCount=Number(value.bookCount);
-  assert(Number.isSafeInteger(bookCount)&&bookCount>=1&&bookCount<=1000,
-    400,"Jumlah sumber pembanding tidak valid.","INTERNAL_PRICING_EVIDENCE_BOOK_COUNT_INVALID");
-  const modelBlendBps=Number(value.modelBlendBps);
-  assert(Number.isSafeInteger(modelBlendBps)&&modelBlendBps>=0&&modelBlendBps<=5000,
-    400,"Bobot model tidak valid.","INTERNAL_PRICING_EVIDENCE_BLEND_INVALID");
-  const providerMarketKeys=value.providerMarketKeys;
-  assert(Array.isArray(providerMarketKeys)&&providerMarketKeys.length>=1&&providerMarketKeys.length<=50&&
-    providerMarketKeys.every(key=>typeof key==="string"&&key.length>0&&key.length<=255),
-    400,"Identitas market sumber tidak valid.","INTERNAL_PRICING_EVIDENCE_MARKET_KEYS_INVALID");
-  return {
-    source,
-    sourceUpdatedAt:new Date(timestamp).toISOString(),
-    validUntil:new Date(validUntil).toISOString(),
-    providerEventId,marketCode,periodCode,lineValue,
-    providerMarketKeys:[...new Set(providerMarketKeys)],
-    bookCount,modelBlendBps,maxProbabilityDelta
-  };
+export function normalizePricingEvidence(value,actorType){
+ if(value==null)return null;
+ assert(actorType==="RISK_ENGINE"&&value&&typeof value==="object"&&!Array.isArray(value),400,"Bukti kalibrasi hanya dapat ditulis oleh risk engine.","INTERNAL_PRICING_EVIDENCE_INVALID");
+ const source=String(value.source||""),providerEventId=String(value.providerEventId||""),competitionId=String(value.competitionId||""),marketCode=String(value.marketCode||"").toUpperCase(),periodCode=String(value.periodCode||"").toUpperCase(),rawLine=value.lineValue;
+ assert(source==="GASTERUS_INTERNAL_CALIBRATION",400,"Sumber bukti pricing harus berasal dari kalibrasi internal GASTERUS.","INTERNAL_PRICING_EVIDENCE_SOURCE_INVALID");
+ let micros=null,validLine=rawLine===null;if(rawLine!==null){try{micros=parseLineToMicros(rawLine);validLine=micros!==null&&isValidMarketLine(marketCode,micros);}catch{validLine=false;}}
+ const lineValue=rawLine===null?null:validLine?Number(formatMicrosToLine(micros)):NaN;
+ assert(/^sr:sport_event:\d+$/.test(providerEventId)&&competitionId==="sr:competition:17"&&["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY"].includes(marketCode)&&periodCode==="FT"&&validLine&&(marketCode!=="SOCCER_1X2_3WAY"||lineValue===null)&&(marketCode!=="SOCCER_TOTALS_2WAY"||lineValue===2.5),400,"Identitas bukti kalibrasi internal tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
+ const sampleSize=Number(value.sampleSize),brierSkillScore=Number(value.brierSkillScore),logLossSkillScore=Number(value.logLossSkillScore),ece=Number(value.ece);
+ assert(Number.isSafeInteger(sampleSize)&&sampleSize>=200&&Number.isFinite(brierSkillScore)&&brierSkillScore>0&&Number.isFinite(logLossSkillScore)&&logLossSkillScore>0&&Number.isFinite(ece)&&ece>=0&&ece<=0.08,409,"Bukti kalibrasi internal belum memenuhi batas sampel dan kualitas.","INTERNAL_MODEL_CALIBRATION_NOT_MET");
+ const evaluatedAt=Date.parse(String(value.evaluatedAt||"")),validUntil=Date.parse(String(value.validUntil||""));
+ assert(Number.isFinite(evaluatedAt)&&evaluatedAt<=Date.now()+60000,400,"Waktu evaluasi kalibrasi tidak valid.","INTERNAL_CALIBRATION_TIMESTAMP_INVALID");
+ assert(Number.isFinite(validUntil)&&validUntil>evaluatedAt&&validUntil>Date.now()+30000&&validUntil-evaluatedAt<=86400000+60000,409,"Bukti kalibrasi internal sudah kedaluwarsa.","INTERNAL_CALIBRATION_STALE");
+ assert(value.modelVersion==="elo-poisson-v1",400,"Versi model kalibrasi tidak dikenal.","INTERNAL_CALIBRATION_MODEL_VERSION_INVALID");
+ return {source,competitionId,providerEventId,marketCode,periodCode,lineValue,sampleSize,brierSkillScore,logLossSkillScore,ece,evaluatedAt:new Date(evaluatedAt).toISOString(),validUntil:new Date(validUntil).toISOString(),modelVersion:value.modelVersion};
 }
+
 function validateMarketInput(input) {
   assert(input && typeof input==="object",400,"Payload market tidak valid.","INTERNAL_MARKET_INPUT_INVALID");
   const marketCode=String(input.marketCode||"").toUpperCase();
@@ -621,7 +583,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   if(oddsOrigin==="MODEL"){
     const publicationGate=evaluateMarketPublicationGate({
       publicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-      providerBaselineEvidence:pricingEvidence,
+      internalCalibrationEvidence:pricingEvidence,
       expectedMarket:{
         providerEventId,marketCode:normalized.marketCode,
         periodCode:normalized.periodCode,
@@ -629,7 +591,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
       }
     });
     assert(publicationGate.allowed,503,
-      "Publikasi odds model ditolak karena flag atau bukti pricing tervalidasi belum tersedia.",
+      "Publikasi odds model ditolak karena kalibrasi internal belum memenuhi syarat.",
       publicationGate.reason);
   }
   const expirySeconds=Number(input.expirySeconds??300);
