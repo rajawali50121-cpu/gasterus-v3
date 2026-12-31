@@ -648,10 +648,20 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
       logLossSkillLower:interval.logLossSkillScore?.lower,
       logLossSkillUpper:interval.logLossSkillScore?.upper
     }:null;
+    const asianHandicapLineReadiness=Object.fromEntries(
+      (report.asianHandicapByLine?.lines||[]).map(line=>{
+        const item=report.asianHandicapByLine.byLine[Number(line).toFixed(2)];
+        return [Number(line).toFixed(2),summarizeCalibrationReadiness(
+          item?.metrics,item?.calibration,item?.confidenceInterval
+        )];
+      })
+    );
     return {competitionId,sample:report.sample,oosWindow:report.oosWindow,
       walkForwardWindow:report.walkForwardWindow,modelParameters:report.modelParameters,
       metrics:report.metrics,confidenceIntervals:report.confidenceIntervals,
-      marketReadiness:{
+      asianHandicapByLine:report.asianHandicapByLine,
+      ahPredictionProvenance:report.ahPredictionProvenance,
+      marketReadiness:{fullTimeAsianHandicapByLine:asianHandicapLineReadiness,
         fullTimeOverUnder25:summarizeCalibrationReadiness(
           report.metrics.strictOosCalibrated?.fullTimeOverUnder25,
           report.calibration.strictOosCalibrated?.fullTimeOverUnder25,
