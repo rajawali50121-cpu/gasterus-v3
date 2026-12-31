@@ -266,7 +266,7 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
         if(row.market_odds_origin!=="MODEL")return true;
         return evaluateMarketPublicationGate({
           publicationEnabled:true,
-          providerBaselineEvidence:row.pricing_evidence,
+          internalCalibrationEvidence:row.pricing_evidence,
           expectedMarket:{
             providerEventId:row.provider_event_id,
             marketCode:row.market_code,
@@ -972,7 +972,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       if(row.market_odds_origin==="MODEL"){
         const pricingGate=evaluateMarketPublicationGate({
           publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-          providerBaselineEvidence:row.pricing_evidence,
+          internalCalibrationEvidence:row.pricing_evidence,
           expectedMarket:{
             providerEventId:row.provider_event_id,marketCode:row.market_code,
             periodCode:row.period_code,
@@ -1030,7 +1030,7 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
           const pricingGate=row.market_odds_origin==="MODEL"
             ? evaluateMarketPublicationGate({
                 publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-                providerBaselineEvidence:row.pricing_evidence,
+                internalCalibrationEvidence:row.pricing_evidence,
                 expectedMarket:{
                   providerEventId:eventId,marketCode:row.market_code,
                   periodCode:row.period_code,

@@ -330,8 +330,8 @@ test("internal model generates candidates but publishes only with measured inter
   assert.ok(worker.includes("strictOosOneXTwoSamples"));
   assert.ok(worker.includes("strictOosOverUnder25Samples"));
   assert.ok(worker.includes("providerBaselineRequired:false"));
-  assert.doesNotMatch(worker,/loadRegularV1Baseline|baselineByEvent|providerBaselineEvidence|BASELINE_MISSING|activate_observed_regular_v1_ft_mappings|verifiedMappingKeys|mappingMissing/);
-  assert.doesNotMatch(marketService,/ODDS_COMPARISON_REGULAR_V1|providerBaselineEvidence/);
+  assert.doesNotMatch(worker,/loadRegularV1Baseline|baselineByEvent|internalCalibrationEvidence|BASELINE_MISSING|activate_observed_regular_v1_ft_mappings|verifiedMappingKeys|mappingMissing/);
+  assert.doesNotMatch(marketService,/ODDS_COMPARISON_REGULAR_V1|internalCalibrationEvidence/);
   assert.match(worker,/logMarketBaselineDecision/);
   assert.match(worker,/Internal model market baseline decision/);
   assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
@@ -421,7 +421,7 @@ test("market publication flag is enforced at model service, public API, and WebS
   assert.match(publicSnapshotQuery,/PUBLIC_SPORTSBOOK_COMPETITION_ID/);
   assert.match(publicSnapshotQuery,/AND e\.competition_id=\$2/);
   assert.match(service, /if\(row\.market_odds_origin!=="MODEL"\)return true;/);
-  assert.match(service, /providerBaselineEvidence:row\.pricing_evidence/);
+  assert.match(service, /internalCalibrationEvidence:row\.pricing_evidence/);
   assert.match(service, /expectedMarket:\{/);
   assert.match(service, /evaluateMarketPublicationGate\(\{/);
   assert.match(service, /\}\)\.allowed;/);
