@@ -7,6 +7,7 @@ function row(index,homeScore,awayScore){
   return {
     provider_event_id:`sr:sport_event:${100000+index}`,
     scheduled_at:new Date(Date.UTC(2025,0,1,0,index)).toISOString(),
+    received_at:new Date(Date.UTC(2025,0,1,0,index,30)).toISOString(),
     event_status:"closed",verified:true,home_score:homeScore,away_score:awayScore,
     provider_payload:{
       sport_event:{competitors:[
@@ -62,8 +63,9 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
     assert.ok(item.metrics.brierSkillScore===null||Number.isFinite(item.metrics.brierSkillScore));
     assert.ok(item.metrics.logLossSkillScore===null||Number.isFinite(item.metrics.logLossSkillScore));
   }
-  assert.equal(result.ahPredictionProvenance.status,"UNVERIFIED_RESULT_AVAILABILITY");
-  assert.equal(result.ahPredictionProvenance.strictOutOfSample,false);
+  assert.equal(result.ahPredictionProvenance.status,"VERIFIED");
+  assert.equal(result.ahPredictionProvenance.strictOutOfSample,true);
+  assert.equal(result.ahPredictionProvenance.verificationMethod,"RESULT_RECEIPT_TIME_WALK_FORWARD_V1");
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeCurrent45Percent.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeIndependent.logLoss));
   assert.ok(Number.isFinite(result.metrics.walkForward.fullTimeOneXTwo.brier));
