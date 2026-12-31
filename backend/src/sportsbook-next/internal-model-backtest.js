@@ -173,7 +173,7 @@ function calibratePredictions(predictions,keys,parameters){
   });
 }
 
-export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN_FRACTION}={}){
+export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN_FRACTION,modelParameters={},tune=true}={}){
   if(!Array.isArray(rows)||!Number.isFinite(trainFraction)||trainFraction<0.5||trainFraction>=0.9)
     throw new TypeError("INTERNAL_MODEL_BACKTEST_INPUT_INVALID");
   const ordered=[...rows].sort((a,b)=>{
@@ -193,6 +193,45 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   }
   const splitIndex=Math.floor(valid.length*trainFraction);
   const training=valid.slice(0,splitIndex),oos=valid.slice(splitIndex);
+  const defaultModelParameters={homeAdvantage:65,kFactor:24,homeGoalBaseline:1.45,awayGoalBaseline:1.15,leagueGoalsPerTeam:1.30,priorMatches:10};
+  let activeModelParameters={...defaultModelParameters,...modelParameters};
+  let hyperparameterTuning={fitScope:"not_run",candidatesEvaluated:0,selectedParameters:activeModelParameters};
+  if(tune&&training.length>=200){
+    const candidates=[];
+    for(const homeGoalBaseline of [1.35,1.45,1.55]){
+      for(const awayGoalBaseline of [1.05,1.15,1.25]){
+        candidates.push({...defaultModelParameters,homeGoalBaseline,awayGoalBaseline});
+      }
+    }
+    let best=null;
+    for(const candidate of candidates){
+      const inner=buildWalkForwardSoccerBacktest(training,{
+        trainFraction:0.75,modelParameters:candidate,tune:false
+      });
+      const metric=inner.metrics.strictOosCalibrated?.fullTimeOverUnder25||
+        inner.metrics.strictOos.fullTimeOverUnder25;
+      const ece=inner.calibration.strictOosCalibrated?.fullTimeOverUnder25?.ece??
+        inner.calibration.strictOos.fullTimeOverUnder25?.ece??1;
+      const score=Math.min(Number(metric.brierSkillScore),Number(metric.logLossSkillScore))-
+        Math.max(0,Number(ece)-0.08);
+      if(Number.isFinite(score)&&(!best||score>best.score)){
+        best={score,candidate,innerSample:metric.sample,brierSkillScore:metric.brierSkillScore,
+          logLossSkillScore:metric.logLossSkillScore,ece};
+      }
+    }
+    if(best)activeModelParameters={...best.candidate};
+    hyperparameterTuning={
+      fitScope:"outer-training-only-inner-chronological-validation",
+      candidatesEvaluated:candidates.length,
+      innerValidationSample:best?.innerSample??0,
+      selectedInnerBrierSkillScore:best?.brierSkillScore??null,
+      selectedInnerLogLossSkillScore:best?.logLossSkillScore??null,
+      selectedInnerEce:best?.ece??null,
+      selectedInnerScore:Number.isFinite(best?.score)?Number(best.score.toFixed(6)):null,
+      bothInnerSkillsPositive:Boolean(best&&best.brierSkillScore>0&&best.logLossSkillScore>0),
+      selectedParameters:activeModelParameters
+    };
+  }
   const baseline1x2=smoothedOutcomeBaseline(training,row=>({home:row._home,away:row._away}));
   const baselineOu=smoothedOverUnderBaseline(training,row=>({home:row._home,away:row._away}));
   const baselineHt=smoothedOutcomeBaseline(training,row=>row._halfTime);
@@ -220,7 +259,11 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
         homeMatches:home.matchesPlayed,awayMatches:away.matchesPlayed,
         homeGoalsFor:home.goalsFor,homeGoalsAgainst:home.goalsAgainst,
         awayGoalsFor:away.goalsFor,awayGoalsAgainst:away.goalsAgainst,
-        homeAdvantage:65,homeGoalBaseline:1.45,awayGoalBaseline:1.15
+        homeAdvantage:activeModelParameters.homeAdvantage,
+        homeGoalBaseline:activeModelParameters.homeGoalBaseline,
+        awayGoalBaseline:activeModelParameters.awayGoalBaseline,
+        leagueGoalsPerTeam:activeModelParameters.leagueGoalsPerTeam,
+        priorMatches:activeModelParameters.priorMatches
       });
       const oneX2=fullModel.markets.find(m=>m.periodCode==="FT"&&m.marketCode==="SOCCER_1X2_3WAY");
       const probabilities=Object.fromEntries(oneX2.selections.map(s=>[s.selectionCode,Number(s.fairProbability)]));
@@ -262,7 +305,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       htTeams.set(pair.away.id,{eloRating:htElo.awayRating,matchesPlayed:htAway.matchesPlayed+1,goalsFor:htAway.goalsFor+row._halfTime.away,goalsAgainst:htAway.goalsAgainst+row._halfTime.home});
       rollingHt[actualHt]++;
     }
-    const ftElo=updateEloRatings({homeRating:home.eloRating,awayRating:away.eloRating,homeScore:row._home,awayScore:row._away,kFactor:24,homeAdvantage:65});
+    const ftElo=updateEloRatings({homeRating:home.eloRating,awayRating:away.eloRating,homeScore:row._home,awayScore:row._away,kFactor:activeModelParameters.kFactor,homeAdvantage:activeModelParameters.homeAdvantage});
     ftTeams.set(pair.home.id,{eloRating:ftElo.homeRating,matchesPlayed:home.matchesPlayed+1,goalsFor:home.goalsFor+row._home,goalsAgainst:home.goalsAgainst+row._away});
     ftTeams.set(pair.away.id,{eloRating:ftElo.awayRating,matchesPlayed:away.matchesPlayed+1,goalsFor:away.goalsFor+row._away,goalsAgainst:away.goalsAgainst+row._home});
     rollingFt[actualFt]++;
@@ -294,8 +337,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const walkWindow={start:walk.ft[0]?.scheduledAt||walk.ht45[0]?.scheduledAt||null,end:walk.ft.at(-1)?.scheduledAt||walk.ht45.at(-1)?.scheduledAt||null};
   return {
     modelParameters:{
-      homeAdvantage:65,kFactor:24,homeGoalBaseline:1.45,awayGoalBaseline:1.15,
-      leagueGoalsPerTeamPrior:1.30,priorMatches:10,trainFraction,
+      ...activeModelParameters,
+      trainFraction,hyperparameterTuning,
       currentHtMethod:"45% of FT expected goals",
       independentHtMethod:"walk-forward first-half Elo and goal rates",
       independentHt:{homeGoalBaseline:htHomeGoalBaseline,awayGoalBaseline:htAwayGoalBaseline,leagueGoalsPerTeam:htLeagueGoalsPerTeam,priorMatches:10,homeAdvantage:65},
@@ -330,7 +373,8 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
   const byCompetition=[...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([competitionId,items])=>{
     const report=buildWalkForwardSoccerBacktest(items,{trainFraction});
     return {competitionId,sample:report.sample,oosWindow:report.oosWindow,
-      walkForwardWindow:report.walkForwardWindow,metrics:report.metrics,calibration:report.calibration};
+      walkForwardWindow:report.walkForwardWindow,modelParameters:report.modelParameters,
+      metrics:report.metrics,calibration:report.calibration};
   });
   return {
     modelParameters:{trainFraction,scope:"competition-isolated",crossCompetitionPooling:false},
