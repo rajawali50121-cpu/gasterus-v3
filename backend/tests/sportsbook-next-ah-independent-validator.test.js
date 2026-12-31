@@ -30,6 +30,7 @@ test("independent AH validator classifies all 33 supported lines using integer q
  assert.equal(classifyAhSettlementState(1,0,-0.75),"HALF_WIN");
  assert.equal(classifyAhSettlementState(0,0,-0.75),"FULL_LOSS");
  assert.equal(classifyAhSettlementState(0,0,0),"PUSH");
+ assert.equal(classifyAhSettlementState(1,1,"0.25"),"HALF_WIN");
 });
 
 test("chronological empirical AH baseline uses only prior matches and evaluates each supported line",()=>{
