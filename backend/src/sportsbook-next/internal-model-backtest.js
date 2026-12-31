@@ -102,6 +102,76 @@ function calibrationRowsOverUnder(predictions){
   return predictions.map(row=>({probability:row.probabilities.OVER,observed:row.actual==="OVER"?1:0}));
 }
 
+function sigmoid(value){return 1/(1+Math.exp(-clamp(value,-30,30)));}
+function logit(value){const p=clampProbability(Number(value));return Math.log(p/(1-p));}
+function applyTemperature(probabilities,keys,temperature){
+  const logits=keys.map(key=>Math.log(clampProbability(Number(probabilities[key])))/temperature);
+  const maximum=Math.max(...logits),weights=logits.map(value=>Math.exp(value-maximum));
+  const total=weights.reduce((sum,value)=>sum+value,0);
+  return Object.fromEntries(keys.map((key,index)=>[key,weights[index]/total]));
+}
+function fitMulticlassTemperature(predictions,keys){
+  if(predictions.length<30)return {temperature:1,trainingSample:predictions.length,fit:"identity_insufficient_training"};
+  let best={temperature:1,loss:Number.POSITIVE_INFINITY};
+  for(let step=50;step<=300;step++){
+    const temperature=step/100;
+    let loss=0;
+    for(const row of predictions){
+      const probabilities=applyTemperature(row.probabilities,keys,temperature);
+      loss-=Math.log(clampProbability(probabilities[row.actual]));
+    }
+    loss/=predictions.length;
+    if(loss<best.loss)best={temperature,loss};
+  }
+  return {temperature:best.temperature,trainingSample:predictions.length,trainingLogLoss:Number(best.loss.toFixed(6)),fit:"training_only_temperature"};
+}
+function fitBinaryPlatt(predictions){
+  if(predictions.length<30)return {intercept:0,slope:1,trainingSample:predictions.length,fit:"identity_insufficient_training"};
+  const rows=predictions.map(row=>({
+    x:logit(row.probabilities.OVER),
+    y:row.actual==="OVER"?1:0
+  }));
+  let intercept=0,slope=1;
+  const interceptPenalty=0.01,slopePenalty=1;
+  for(let iteration=0;iteration<100;iteration++){
+    let g0=interceptPenalty*intercept,g1=slopePenalty*(slope-1);
+    let h00=interceptPenalty,h01=0,h11=slopePenalty;
+    for(const row of rows){
+      const probability=sigmoid(intercept+slope*row.x);
+      const weight=probability*(1-probability);
+      const error=probability-row.y;
+      g0+=error;g1+=error*row.x;
+      h00+=weight;h01+=weight*row.x;h11+=weight*row.x*row.x;
+    }
+    const determinant=h00*h11-h01*h01;
+    if(!(determinant>1e-12))break;
+    const deltaIntercept=(g0*h11-g1*h01)/determinant;
+    const deltaSlope=(g1*h00-g0*h01)/determinant;
+    intercept=clamp(intercept-deltaIntercept,-2,2);
+    slope=clamp(slope-deltaSlope,0.25,4);
+    if(Math.abs(deltaIntercept)+Math.abs(deltaSlope)<1e-8)break;
+  }
+  let loss=0;
+  for(const row of rows){
+    const p=clampProbability(sigmoid(intercept+slope*row.x));
+    loss-=row.y?Math.log(p):Math.log(1-p);
+  }
+  return {intercept:Number(intercept.toFixed(6)),slope:Number(slope.toFixed(6)),
+    trainingSample:predictions.length,trainingLogLoss:Number((loss/predictions.length).toFixed(6)),
+    fit:"training_only_regularized_platt"};
+}
+function calibratePredictions(predictions,keys,parameters){
+  return predictions.map(row=>{
+    const probabilities=keys.length===3
+      ?applyTemperature(row.probabilities,keys,parameters.temperature)
+      :(()=>{
+        const over=sigmoid(parameters.intercept+parameters.slope*logit(row.probabilities.OVER));
+        return {OVER:over,UNDER:1-over};
+      })();
+    return {...row,probabilities};
+  });
+}
+
 export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN_FRACTION}={}){
   if(!Array.isArray(rows)||!Number.isFinite(trainFraction)||trainFraction<0.5||trainFraction>=0.9)
     throw new TypeError("INTERNAL_MODEL_BACKTEST_INPUT_INVALID");
@@ -209,6 +279,17 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     halfTimeCurrent45Percent:calibrationSummary(calibrationRows(predictions.ht45)),
     halfTimeIndependent:calibrationSummary(calibrationRows(predictions.htIndependent))
   });
+  const trainingIds=new Set(training.map(row=>String(row.provider_event_id)));
+  const trainingFt=walk.ft.filter(row=>trainingIds.has(String(row.eventId)));
+  const trainingOu=walk.ou.filter(row=>trainingIds.has(String(row.eventId)));
+  const oneXTwoCalibration=fitMulticlassTemperature(trainingFt,["HOME","DRAW","AWAY"]);
+  const overUnderCalibration=fitBinaryPlatt(trainingOu);
+  const calibratedStrict={
+    ft:calibratePredictions(strict.ft,["HOME","DRAW","AWAY"],oneXTwoCalibration),
+    ou:calibratePredictions(strict.ou,["OVER","UNDER"],overUnderCalibration),
+    ht45:strict.ht45,
+    htIndependent:strict.htIndependent
+  };
   const walkWindow={start:walk.ft[0]?.scheduledAt||walk.ht45[0]?.scheduledAt||null,end:walk.ft.at(-1)?.scheduledAt||walk.ht45.at(-1)?.scheduledAt||null};
   return {
     modelParameters:{
@@ -216,7 +297,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       leagueGoalsPerTeamPrior:1.30,priorMatches:10,trainFraction,
       currentHtMethod:"45% of FT expected goals",
       independentHtMethod:"walk-forward first-half Elo and goal rates",
-      independentHt:{homeGoalBaseline:htHomeGoalBaseline,awayGoalBaseline:htAwayGoalBaseline,leagueGoalsPerTeam:htLeagueGoalsPerTeam,priorMatches:10,homeAdvantage:65}
+      independentHt:{homeGoalBaseline:htHomeGoalBaseline,awayGoalBaseline:htAwayGoalBaseline,leagueGoalsPerTeam:htLeagueGoalsPerTeam,priorMatches:10,homeAdvantage:65},
+      oosCalibration:{fitScope:"training-only-walk-forward",fullTimeOneXTwo:oneXTwoCalibration,fullTimeOverUnder25:overUnderCalibration}
     },
     sample:{
       sourceRows:rows.length,validRows:valid.length,invalidRows:invalid.length,
@@ -229,8 +311,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     oosWindow:{start:toIso(oos[0]?.scheduled_at),end:toIso(oos.at(-1)?.scheduled_at)},
     walkForwardWindow:walkWindow,
     baseline:{trainingOneXTwo:baseline1x2.probabilities,trainingOverUnder25:baselineOu.probabilities,trainingHalfTimeOneXTwo:baselineHt.probabilities},
-    metrics:{strictOos:metricSet(strict),walkForward:metricSet(walk)},
-    calibration:{strictOos:calibrationSet(strict),walkForward:calibrationSet(walk)}
+    metrics:{strictOos:metricSet(strict),strictOosCalibrated:metricSet(calibratedStrict),walkForward:metricSet(walk)},
+    calibration:{strictOos:calibrationSet(strict),strictOosCalibrated:calibrationSet(calibratedStrict),walkForward:calibrationSet(walk)}
   };
 }
 

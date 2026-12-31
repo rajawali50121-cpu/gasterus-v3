@@ -8,7 +8,7 @@ import { config } from "../config.js";
 import { previewInternalModelReplay, replayInternalModelRatings } from "./internal-model-replay.js";
 
 const MODEL_LOCK_KEY = "sportsbook:internal-model:lock:v4";
-const REPLAY_APPLIED_KEY = "sportsbook:internal-model:elo-replay-applied:epl:v3";
+const REPLAY_APPLIED_KEY = "sportsbook:internal-model:elo-replay-applied:epl:v2";
 const LEASE_TTL_MS = 30 * 60 * 1000;
 const STAGING_PROJECT_REF = "vuyoctyyrnctetkpbvyw";
 
