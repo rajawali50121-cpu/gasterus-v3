@@ -614,9 +614,10 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
   assert(/^[A-Za-z0-9:_-]{8,128}$/.test(idempotencyKey),400,
     "Idempotency key wajib unik dan valid.","SPORTSBOOK_IDEMPOTENCY_KEY_INVALID");
   const legs=input.legs.map(validateTicketLeg);
+  const legIdentities=legs.map(leg=>`${leg.providerEventId}|${leg.internalMarketId}|${leg.internalSelectionId}`);
+  assert(new Set(legIdentities).size===legIdentities.length,400,
+    "Tiket tidak boleh berisi leg duplikat.","SPORTSBOOK_DUPLICATE_LEG");
   const eventIds=legs.map(leg=>leg.providerEventId);
-  assert(new Set(eventIds).size===eventIds.length,400,
-    "Satu tiket tidak boleh berisi dua pilihan pada pertandingan yang sama.","SPORTSBOOK_DUPLICATE_EVENT");
   const fingerprint=ticketFingerprint(stake,legs);
   const prior=await query(`
     SELECT id,invoice,stake,total_odds,potential_payout,status,ledger_transaction_id,
