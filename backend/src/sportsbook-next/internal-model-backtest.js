@@ -511,8 +511,9 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     lines:__asianHandicapValidator.SUPPORTED_LINES,replicates:2000
   });
   const ahPredictionProvenance={
-    status:"VERIFIED",strictOutOfSample:true,
-    verificationMethod:"INTERNAL_CHRONOLOGICAL_WALK_FORWARD_REPLAY_V1",
+    status:"UNVERIFIED_RESULT_AVAILABILITY",strictOutOfSample:false,
+    verificationMethod:"SCHEDULED_ORDER_ONLY_RESULT_RECEIPT_TIME_MISSING",
+    blockingReason:"Historical rows do not provide a verified result-received timestamp proving each prior score was available before the next fixture kickoff.",
     datasetFingerprint:ahDatasetFingerprint,
     predictionFingerprint:ahPredictionFingerprint,
     modelFingerprint:ahModelFingerprint,
