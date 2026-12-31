@@ -452,6 +452,16 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     rollingFt[actualFt]++;
     rollingAh[actualAsianHandicapHomeMinus075(row._home,row._away)]++;
     if(row._home+row._away>2.5)rollingOver++;else rollingUnder++;
+
+    // A result may enter the historical state only after its receipt timestamp
+    // is known. The next fixture is eligible for AH OOS prediction only when
+    // the latest prior result was received before that fixture's scheduled time.
+    const resultReceivedAt=Date.parse(String(row.received_at||""));
+    if(!Number.isFinite(resultReceivedAt)||resultReceivedAt<=0){
+      resultAvailabilityComplete=false;
+    }else{
+      latestResultReceivedAt=Math.max(latestResultReceivedAt,resultReceivedAt);
+    }
   }
   const metricSet=(predictions)=>({
     fullTimeOneXTwo:metricRows(predictions.ft,["HOME","DRAW","AWAY"],baseline1x2.probabilities),
