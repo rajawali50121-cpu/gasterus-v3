@@ -330,8 +330,8 @@ test("internal model generates candidates but publishes only with measured inter
   assert.ok(worker.includes("strictOosOneXTwoSamples"));
   assert.ok(worker.includes("strictOosOverUnder25Samples"));
   assert.ok(worker.includes("providerBaselineRequired:false"));
-  assert.doesNotMatch(worker,/loadRegularV1Baseline|baselineByEvent|internalCalibrationEvidence|BASELINE_MISSING|activate_observed_regular_v1_ft_mappings|verifiedMappingKeys|mappingMissing/);
-  assert.doesNotMatch(marketService,/ODDS_COMPARISON_REGULAR_V1|internalCalibrationEvidence/);
+  assert.doesNotMatch(worker,/loadRegularV1Baseline|baselineByEvent|providerBaselineEvidence|BASELINE_MISSING|activate_observed_regular_v1_ft_mappings|verifiedMappingKeys|mappingMissing/);
+  assert.doesNotMatch(marketService,/ODDS_COMPARISON_REGULAR_V1|providerBaselineEvidence/);
   assert.match(worker,/logMarketBaselineDecision/);
   assert.match(worker,/Internal model market baseline decision/);
   assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
