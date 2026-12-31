@@ -101,7 +101,12 @@ export function evaluateMarketPublicationGate({
   (code!=="SOCCER_TOTALS_2WAY"||line===2.5)&&
   (code!=="SOCCER_1X2_3WAY"||line===null)&&
   (code!=="SOCCER_ASIAN_HANDICAP_2WAY"||
-   (line===-0.75&&e.independenceMethod===AH_INDEPENDENCE_METHOD));
+   (Number.isFinite(line)&&Math.abs(line)<=4&&
+     Math.abs(line*4-Math.round(line*4))<1e-8&&e.independenceMethod===AH_INDEPENDENCE_METHOD&&
+     e.provenanceStatus==="VERIFIED"&&
+     /^sha256:[a-f0-9]{64}$/.test(String(e.datasetFingerprint||""))&&
+     /^sha256:[a-f0-9]{64}$/.test(String(e.predictionFingerprint||""))&&
+     /^sha256:[a-f0-9]{64}$/.test(String(e.modelFingerprint||""))));
  if(!valid)return {allowed:false,reason:"INTERNAL_MODEL_CALIBRATION_NOT_MET"};
  return {
   allowed:true,evidence:"GASTERUS_INTERNAL_CALIBRATION",sampleSize:e.sampleSize,
