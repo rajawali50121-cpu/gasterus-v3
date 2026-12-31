@@ -553,7 +553,8 @@ export function normalizePricingEvidence(value,actorType){
   allowedIdentity&&periodCode==="FT"&&validLine&&
   (marketCode!=="SOCCER_1X2_3WAY"||lineValue===null)&&
   (marketCode!=="SOCCER_TOTALS_2WAY"||lineValue===2.5)&&
-  (marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||lineValue===-0.75),400,
+  (marketCode!=="SOCCER_ASIAN_HANDICAP_2WAY"||
+   (Number.isFinite(lineValue)&&Math.abs(lineValue)<=4&&Math.abs(lineValue*4-Math.round(lineValue*4))<1e-8)),400,
   "Identitas bukti kalibrasi internal tidak valid.","INTERNAL_PRICING_EVIDENCE_IDENTITY_INVALID");
  const sampleSize=Number(value.sampleSize),brierSkillScore=Number(value.brierSkillScore);
  const logLossSkillScore=Number(value.logLossSkillScore),ece=Number(value.ece);
