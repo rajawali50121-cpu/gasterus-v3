@@ -9,6 +9,8 @@ import { parseInternalModelTeamPair } from "./internal-model-replay.js";
 const DEFAULT_TRAIN_FRACTION=0.7;
 const clampProbability=value=>Math.min(1-1e-12,Math.max(1e-12,value));
 const actualResult=(home,away)=>home>away?"HOME":home<away?"AWAY":"DRAW";
+const AH_KEYS=["FULL_WIN","HALF_LOSS","FULL_LOSS"];
+const actualAsianHandicapHomeMinus025=(home,away)=>home>away?"FULL_WIN":home===away?"HALF_LOSS":"FULL_LOSS";
 const toIso=value=>value?new Date(value).toISOString():null;
 
 function parseFirstHalfScore(row){
@@ -148,6 +150,12 @@ function smoothedOverUnderBaseline(rows,scoreOf){
   }
   return {probabilities:{OVER:over/(over+under),UNDER:under/(over+under)},count};
 }
+function smoothedAsianHandicapBaseline(rows){
+  const counts={FULL_WIN:1,HALF_LOSS:1,FULL_LOSS:1};
+  for(const row of rows)counts[actualAsianHandicapHomeMinus025(row._home,row._away)]++;
+  const total=Object.values(counts).reduce((sum,value)=>sum+value,0);
+  return {probabilities:Object.fromEntries(Object.entries(counts).map(([key,value])=>[key,value/total]))};
+}
 
 function rollingOutcomeProbabilities(counts){
   const total=Object.values(counts).reduce((sum,value)=>sum+value,0);
@@ -157,8 +165,8 @@ function rollingOutcomeProbabilities(counts){
 function stateFor(map,team){
   return map.get(team.id)||{eloRating:1500,matchesPlayed:0,goalsFor:0,goalsAgainst:0};
 }
-function calibrationRows(predictions){
-  return predictions.flatMap(row=>["HOME","DRAW","AWAY"].map(key=>({probability:row.probabilities[key],observed:row.actual===key?1:0})));
+function calibrationRows(predictions,keys=["HOME","DRAW","AWAY"]){
+  return predictions.flatMap(row=>keys.map(key=>({probability:row.probabilities[key],observed:row.actual===key?1:0})));
 }
 function calibrationRowsOverUnder(predictions){
   return predictions.map(row=>({probability:row.probabilities.OVER,observed:row.actual==="OVER"?1:0}));
@@ -325,15 +333,17 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   }
   const baseline1x2=smoothedOutcomeBaseline(training,row=>({home:row._home,away:row._away}));
   const baselineOu=smoothedOverUnderBaseline(training,row=>({home:row._home,away:row._away}));
+  const baselineAh=smoothedAsianHandicapBaseline(training);
   const baselineHt=smoothedOutcomeBaseline(training,row=>row._halfTime);
   const trainingHt=training.filter(row=>row._halfTime);
   const htHomeGoalBaseline=trainingHt.length?trainingHt.reduce((sum,row)=>sum+row._halfTime.home,0)/trainingHt.length:null;
   const htAwayGoalBaseline=trainingHt.length?trainingHt.reduce((sum,row)=>sum+row._halfTime.away,0)/trainingHt.length:null;
   const htLeagueGoalsPerTeam=trainingHt.length?(htHomeGoalBaseline+htAwayGoalBaseline)/2:null;
   const ftTeams=new Map(),htTeams=new Map();
-  const strict={ft:[],ou:[],ouRolling:[],ht45:[],htIndependent:[]};
-  const walk={ft:[],ou:[],ht45:[],htIndependent:[]};
+  const strict={ft:[],ou:[],ouRolling:[],ah:[],ht45:[],htIndependent:[]};
+  const walk={ft:[],ou:[],ah:[],ht45:[],htIndependent:[]};
   const rollingFt={HOME:1,DRAW:1,AWAY:1},rollingHt={HOME:1,DRAW:1,AWAY:1};
+  const rollingAh={FULL_WIN:1,HALF_LOSS:1,FULL_LOSS:1};
   let rollingOver=1,rollingUnder=1;
   let coldStartExcludedFt=0,coldStartExcludedHt45=0,coldStartExcludedHtIndependent=0;
   for(let index=0;index<valid.length;index++){
@@ -365,7 +375,13 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       const overProbability=Number(totals.first.fairProbability);
       const ouPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),actual:row._home+row._away>2.5?"OVER":"UNDER",probabilities:{OVER:overProbability,UNDER:1-overProbability}};
       walk.ou.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});
-      if(index>=splitIndex){strict.ft.push({...prediction,baselineProbabilities:rollingFtBaseline});strict.ou.push(ouPrediction);strict.ouRolling.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});}
+      const ah=calculateAsianSettlementProbabilities(matrix,{marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25});
+      const ahProbabilities=Object.fromEntries(AH_KEYS.map(key=>[key,Number(ah.first[key])]));
+      const ahPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),
+        actual:actualAsianHandicapHomeMinus025(row._home,row._away),probabilities:ahProbabilities};
+      const rollingAhBaseline=rollingOutcomeProbabilities(rollingAh);
+      walk.ah.push({...ahPrediction,baselineProbabilities:rollingAhBaseline});
+      if(index>=splitIndex){strict.ft.push({...prediction,baselineProbabilities:rollingFtBaseline});strict.ou.push(ouPrediction);strict.ouRolling.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});strict.ah.push({...ahPrediction,baselineProbabilities:rollingAhBaseline});}
     }else if(index>=splitIndex)coldStartExcludedFt++;
     if(row._halfTime){
       const actualHt=actualResult(row._halfTime.home,row._halfTime.away);
@@ -400,26 +416,32 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     ftTeams.set(pair.home.id,{eloRating:ftElo.homeRating,matchesPlayed:home.matchesPlayed+1,goalsFor:home.goalsFor+row._home,goalsAgainst:home.goalsAgainst+row._away});
     ftTeams.set(pair.away.id,{eloRating:ftElo.awayRating,matchesPlayed:away.matchesPlayed+1,goalsFor:away.goalsFor+row._away,goalsAgainst:away.goalsAgainst+row._home});
     rollingFt[actualFt]++;
+    rollingAh[actualAsianHandicapHomeMinus025(row._home,row._away)]++;
     if(row._home+row._away>2.5)rollingOver++;else rollingUnder++;
   }
   const metricSet=(predictions)=>({
     fullTimeOneXTwo:metricRows(predictions.ft,["HOME","DRAW","AWAY"],baseline1x2.probabilities),
     fullTimeOverUnder25:metricRows(predictions.ou,["OVER","UNDER"],baselineOu.probabilities),
+    fullTimeAsianHandicapHomeMinus025:metricRows(predictions.ah,AH_KEYS,baselineAh.probabilities),
     halfTimeCurrent45Percent:metricRows(predictions.ht45,["HOME","DRAW","AWAY"],baselineHt.probabilities),
     halfTimeIndependent:metricRows(predictions.htIndependent,["HOME","DRAW","AWAY"],baselineHt.probabilities)
   });
   const calibrationSet=(predictions)=>({
     fullTimeOneXTwo:calibrationSummary(calibrationRows(predictions.ft)),
     fullTimeOverUnder25:calibrationSummary(calibrationRowsOverUnder(predictions.ou)),
+    fullTimeAsianHandicapHomeMinus025:calibrationSummary(calibrationRows(predictions.ah,AH_KEYS)),
     halfTimeCurrent45Percent:calibrationSummary(calibrationRows(predictions.ht45)),
     halfTimeIndependent:calibrationSummary(calibrationRows(predictions.htIndependent))
   });
   const trainingIds=new Set(training.map(row=>String(row.provider_event_id)));
   const trainingFt=walk.ft.filter(row=>trainingIds.has(String(row.eventId)));
   const trainingOu=walk.ou.filter(row=>trainingIds.has(String(row.eventId)));
+  const trainingAh=walk.ah.filter(row=>trainingIds.has(String(row.eventId)));
   const oneXTwoCalibration=fitMulticlassTemperature(trainingFt,["HOME","DRAW","AWAY"]);
   const overUnderCalibration=fitBinaryPlatt(trainingOu);
+  const asianHandicapCalibration=fitMulticlassTemperature(trainingAh,AH_KEYS);
   const calibratedOu=calibratePredictions(strict.ou,["OVER","UNDER"],overUnderCalibration);
+  const calibratedAh=calibratePredictions(strict.ah,AH_KEYS,asianHandicapCalibration);
   let overUnderRollingBlend={fitScope:"not_run",candidatesEvaluated:0,modelWeight:1,validationSample:0};
   if(!tune){
     overUnderRollingBlend=selectOverUnderRollingBlend(
@@ -439,6 +461,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const calibratedStrict={
     ft:calibratePredictions(strict.ft,["HOME","DRAW","AWAY"],oneXTwoCalibration),
     ou:blendedOu,
+    ah:calibratedAh,
     ht45:strict.ht45,
     htIndependent:strict.htIndependent
   };
@@ -458,6 +481,10 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       fullTimeOverUnder25:pairedBlockBootstrapSkillInterval(
         calibratedStrict.ou,["OVER","UNDER"],baselineOu.probabilities,
         {seed:0x47535432}
+      ),
+      fullTimeAsianHandicapHomeMinus025:pairedBlockBootstrapSkillInterval(
+        calibratedStrict.ah,AH_KEYS,baselineAh.probabilities,
+        {seed:0x47535433}
       )
     }
   }:{
@@ -472,19 +499,19 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       independentHtMethod:"walk-forward first-half Elo and goal rates",
       independentHt:{homeGoalBaseline:htHomeGoalBaseline,awayGoalBaseline:htAwayGoalBaseline,leagueGoalsPerTeam:htLeagueGoalsPerTeam,priorMatches:10,homeAdvantage:65},
       oosCalibration:{fitScope:"training-only-walk-forward",fullTimeOneXTwo:oneXTwoCalibration,
-        fullTimeOverUnder25:overUnderCalibration,overUnderRollingBlend}
+        fullTimeOverUnder25:overUnderCalibration,fullTimeAsianHandicapHomeMinus025:asianHandicapCalibration,overUnderRollingBlend}
     },
     sample:{
       sourceRows:rows.length,validRows:valid.length,invalidRows:invalid.length,
       trainingRows:training.length,oosRows:oos.length,
-      strictOos:{ftPredictions:strict.ft.length,overUnder25Predictions:strict.ou.length,halfTime45PercentPredictions:strict.ht45.length,halfTimeIndependentPredictions:strict.htIndependent.length},
-      walkForward:{ftPredictions:walk.ft.length,overUnder25Predictions:walk.ou.length,halfTime45PercentPredictions:walk.ht45.length,halfTimeIndependentPredictions:walk.htIndependent.length},
+      strictOos:{ftPredictions:strict.ft.length,overUnder25Predictions:strict.ou.length,asianHandicapHomeMinus025Predictions:strict.ah.length,halfTime45PercentPredictions:strict.ht45.length,halfTimeIndependentPredictions:strict.htIndependent.length},
+      walkForward:{ftPredictions:walk.ft.length,overUnder25Predictions:walk.ou.length,asianHandicapHomeMinus025Predictions:walk.ah.length,halfTime45PercentPredictions:walk.ht45.length,halfTimeIndependentPredictions:walk.htIndependent.length},
       halfTimeScoreRows:valid.filter(row=>row._halfTime).length,
       coldStartExcludedFt,coldStartExcludedHt45,coldStartExcludedHtIndependent
     },
     oosWindow:{start:toIso(oos[0]?.scheduled_at),end:toIso(oos.at(-1)?.scheduled_at)},
     walkForwardWindow:walkWindow,
-    baseline:{trainingOneXTwo:baseline1x2.probabilities,trainingOverUnder25:baselineOu.probabilities,trainingHalfTimeOneXTwo:baselineHt.probabilities},
+    baseline:{trainingOneXTwo:baseline1x2.probabilities,trainingOverUnder25:baselineOu.probabilities,trainingAsianHandicapHomeMinus025:baselineAh.probabilities,trainingHalfTimeOneXTwo:baselineHt.probabilities},
     metrics,
     confidenceIntervals,
     calibration:{strictOos:calibrationSet(strict),strictOosCalibrated:calibrationSet(calibratedStrict),walkForward:calibrationSet(walk)}
@@ -505,6 +532,7 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
     const report=buildWalkForwardSoccerBacktest(items,{trainFraction});
     const oneXTwo=report.confidenceIntervals?.strictOosCalibrated?.fullTimeOneXTwo;
     const overUnder=report.confidenceIntervals?.strictOosCalibrated?.fullTimeOverUnder25;
+    const asianHandicap=report.confidenceIntervals?.strictOosCalibrated?.fullTimeAsianHandicapHomeMinus025;
     const flattenInterval=interval=>interval?{
       status:interval.status,sample:interval.sample,replicates:interval.replicates,
       blockLength:interval.blockLength,
@@ -518,6 +546,7 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
       metrics:report.metrics,confidenceIntervals:report.confidenceIntervals,
       bootstrapFt1x2:flattenInterval(oneXTwo),
       bootstrapOu25:flattenInterval(overUnder),
+      bootstrapAhHomeMinus025:flattenInterval(asianHandicap),
       calibration:report.calibration};
   });
   return {
