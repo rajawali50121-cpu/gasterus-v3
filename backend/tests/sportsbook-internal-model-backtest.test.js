@@ -115,10 +115,12 @@ test("FT 1X2 parameter search is nested inside the outer training window",()=>{
   assert.equal(report.sample.trainingRows,210);
   assert.equal(report.modelParameters.hyperparameterTuning.fitScope,"outer-training-only-inner-chronological-validation");
   assert.equal(report.modelParameters.hyperparameterTuning.selectionMarket,"FT_1X2");
-  assert.equal(report.modelParameters.hyperparameterTuning.candidatesEvaluated,9);
+  assert.equal(report.modelParameters.hyperparameterTuning.candidatesEvaluated,27);
   assert.ok(report.modelParameters.hyperparameterTuning.innerValidationSample>0);
   assert.ok([1.35,1.45,1.55].includes(report.modelParameters.homeGoalBaseline));
   assert.ok([1.05,1.15,1.25].includes(report.modelParameters.awayGoalBaseline));
+  assert.ok([16,24,32].includes(report.modelParameters.kFactor));
+  assert.ok([50,65,80].includes(report.modelParameters.homeAdvantage));
 });
 
 test("O/U rolling-baseline blend is selected only from inner chronological validation",()=>{

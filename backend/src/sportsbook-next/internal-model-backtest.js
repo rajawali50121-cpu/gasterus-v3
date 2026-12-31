@@ -295,9 +295,16 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   let hyperparameterTuning={fitScope:"not_run",candidatesEvaluated:0,selectedParameters:activeModelParameters};
   if(tune&&training.length>=200){
     const candidates=[];
-    for(const homeGoalBaseline of [1.35,1.45,1.55]){
-      for(const awayGoalBaseline of [1.05,1.15,1.25]){
-        candidates.push({...defaultModelParameters,homeGoalBaseline,awayGoalBaseline});
+    const baselinePairs=[
+      {homeGoalBaseline:1.35,awayGoalBaseline:1.25},
+      {homeGoalBaseline:1.45,awayGoalBaseline:1.15},
+      {homeGoalBaseline:1.55,awayGoalBaseline:1.05}
+    ];
+    for(const baseline of baselinePairs){
+      for(const kFactor of [16,24,32]){
+        for(const homeAdvantage of [50,65,80]){
+          candidates.push({...defaultModelParameters,...baseline,kFactor,homeAdvantage});
+        }
       }
     }
     let best=null;
