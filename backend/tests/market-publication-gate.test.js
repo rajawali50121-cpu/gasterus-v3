@@ -38,3 +38,31 @@ test("Asian Handicap remains closed without independent line-specific price evid
   marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25,now
  }),null);
 });
+
+test("O/U publication evidence fails closed on non-positive skill and 95% intervals crossing zero",()=>{
+ const market={providerEventId:"sr:sport_event:12345",marketCode:"SOCCER_TOTALS_2WAY",periodCode:"FT",lineValue:2.5};
+ const negative=structuredClone(report);
+ negative.metrics.strictOosCalibrated.fullTimeOverUnder25={sample:237,brierSkillScore:-0.01,logLossSkillScore:-0.02};
+ negative.confidenceIntervals.strictOosCalibrated.fullTimeOverUnder25={
+  status:"computed",confidenceLevel:0.95,replicates:2000,
+  brierSkillScore:{lower:-0.04,upper:0.01},
+  logLossSkillScore:{lower:-0.03,upper:0.01}
+ };
+ assert.equal(buildInternalModelCalibrationEvidence({
+  report:negative,providerEventId:market.providerEventId,
+  marketCode:market.marketCode,lineValue:2.5,now
+ }),null);
+ const positivePointOnly=structuredClone(report);
+ positivePointOnly.metrics.strictOosCalibrated.fullTimeOverUnder25={
+  sample:237,brierSkillScore:0.01,logLossSkillScore:0.02
+ };
+ positivePointOnly.confidenceIntervals.strictOosCalibrated.fullTimeOverUnder25={
+  status:"computed",confidenceLevel:0.95,replicates:2000,
+  brierSkillScore:{lower:-0.001,upper:0.04},
+  logLossSkillScore:{lower:0.001,upper:0.05}
+ };
+ assert.equal(buildInternalModelCalibrationEvidence({
+  report:positivePointOnly,providerEventId:market.providerEventId,
+  marketCode:market.marketCode,lineValue:2.5,now
+ }),null);
+});

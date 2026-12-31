@@ -527,6 +527,45 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
 }
 
  
+const MIN_PUBLICATION_STRICT_OOS_SAMPLES=200;
+const REQUIRED_PUBLICATION_BOOTSTRAP_REPLICATES=2000;
+const MAX_PUBLICATION_ECE=0.08;
+
+function summarizeOuCalibrationReadiness(metric,calibration,interval){
+  const reasons=[];
+  const sample=metric?.sample;
+  const brier=metric?.brierSkillScore;
+  const logLoss=metric?.logLossSkillScore;
+  const ece=calibration?.ece;
+  const brierLower=interval?.brierSkillScore?.lower;
+  const logLossLower=interval?.logLossSkillScore?.lower;
+  if(!Number.isSafeInteger(sample)||sample<MIN_PUBLICATION_STRICT_OOS_SAMPLES)
+    reasons.push("STRICT_OOS_SAMPLE_BELOW_200");
+  if(!Number.isFinite(brier)||brier<=0)reasons.push("BRIER_SKILL_NOT_POSITIVE");
+  if(!Number.isFinite(logLoss)||logLoss<=0)reasons.push("LOG_LOSS_SKILL_NOT_POSITIVE");
+  if(interval?.status!=="computed"||interval?.confidenceLevel!==0.95||
+     interval?.replicates!==REQUIRED_PUBLICATION_BOOTSTRAP_REPLICATES)
+    reasons.push("95_PERCENT_BOOTSTRAP_EVIDENCE_UNAVAILABLE");
+  if(!Number.isFinite(brierLower)||brierLower<=0)
+    reasons.push("BRIER_SKILL_95_PERCENT_LOWER_BOUND_NOT_POSITIVE");
+  if(!Number.isFinite(logLossLower)||logLossLower<=0)
+    reasons.push("LOG_LOSS_SKILL_95_PERCENT_LOWER_BOUND_NOT_POSITIVE");
+  if(!Number.isFinite(ece)||ece<0||ece>MAX_PUBLICATION_ECE)
+    reasons.push("ECE_ABOVE_0_08_OR_UNAVAILABLE");
+  return {
+    status:reasons.length?"BLOCKED":"CALIBRATION_GATE_PASS",
+    strictOosSample:Number.isSafeInteger(sample)?sample:null,
+    brierSkillScore:Number.isFinite(brier)?brier:null,
+    logLossSkillScore:Number.isFinite(logLoss)?logLoss:null,
+    confidenceLevel:interval?.confidenceLevel??null,
+    bootstrapReplicates:interval?.replicates??null,
+    brierSkillLower:Number.isFinite(brierLower)?brierLower:null,
+    logLossSkillLower:Number.isFinite(logLossLower)?logLossLower:null,
+    ece:Number.isFinite(ece)?ece:null,
+    reasons
+  };
+}
+
 export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN_FRACTION}={}){
   if(!Array.isArray(rows))throw new TypeError("INTERNAL_MODEL_BACKTEST_INPUT_INVALID");
   const groups=new Map();let unassignedRows=0;
@@ -552,6 +591,18 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
     return {competitionId,sample:report.sample,oosWindow:report.oosWindow,
       walkForwardWindow:report.walkForwardWindow,modelParameters:report.modelParameters,
       metrics:report.metrics,confidenceIntervals:report.confidenceIntervals,
+      marketReadiness:{
+        fullTimeOverUnder25:summarizeOuCalibrationReadiness(
+          report.metrics.strictOosCalibrated?.fullTimeOverUnder25,
+          report.calibration.strictOosCalibrated?.fullTimeOverUnder25,
+          overUnder
+        ),
+        fullTimeAsianHandicapHomeMinus025:{
+          status:"DIAGNOSTIC_ONLY",
+          publicationEligible:false,
+          reason:"AH_-0.25_SETTLEMENT_PARTITION_IS_HOME_WIN_DRAW_AWAY_AND_DOES_NOT_PROVE_INDEPENDENT_AH_PRICE_EDGE"
+        }
+      },
       bootstrapFt1x2:flattenInterval(oneXTwo),
       bootstrapOu25:flattenInterval(overUnder),
       bootstrapAhHomeMinus025:flattenInterval(asianHandicap),
