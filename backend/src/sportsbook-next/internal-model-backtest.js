@@ -365,7 +365,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       const overProbability=Number(totals.first.fairProbability);
       const ouPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),actual:row._home+row._away>2.5?"OVER":"UNDER",probabilities:{OVER:overProbability,UNDER:1-overProbability}};
       walk.ou.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});
-      if(index>=splitIndex){strict.ft.push(prediction);strict.ou.push(ouPrediction);strict.ouRolling.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});}
+      if(index>=splitIndex){strict.ft.push({...prediction,baselineProbabilities:rollingFtBaseline});strict.ou.push(ouPrediction);strict.ouRolling.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});}
     }else if(index>=splitIndex)coldStartExcludedFt++;
     if(row._halfTime){
       const actualHt=actualResult(row._halfTime.home,row._halfTime.away);
