@@ -603,6 +603,11 @@ test("PostgreSQL executes automatic result verification and ticket settlement tr
       ]
     }});
     const incompleteHome=incompleteMarket.selections.find(item=>item.key==="HOME");
+    const incompleteDraw=incompleteMarket.selections.find(item=>item.key==="DRAW");
+    await pool.query(
+      "UPDATE sportsbook_internal_selections SET status='SUSPENDED',version=version+1,updated_at=now() WHERE id=$1",
+      [incompleteDraw.internalSelectionId]
+    );
     await assert.rejects(
       createInternalSportsbookTicket(stalePriceSession,{
         stake:10_000,idempotencyKey:`sportsbook-internal:${suffix}:incomplete-fixture`,
