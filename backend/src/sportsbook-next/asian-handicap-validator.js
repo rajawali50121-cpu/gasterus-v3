@@ -111,6 +111,7 @@ export function buildChronologicalAhValidation(rows,predictions,{lines=SUPPORTED
   throw new TypeError("AH_VALIDATOR_INPUT_INVALID");
  const ordered=[...rows].sort((a,b)=>Date.parse(a?.scheduled_at)-Date.parse(b?.scheduled_at));
  const predictionByEvent=new Map(predictions.map(item=>[String(item?.eventId||""),item]));
+ let invalidPredictionProvenance=0;
  const histories=new Map(lines.map(line=>[lineKey(line),Object.fromEntries(STATES.map(key=>[key,1]))]));
  const samples=new Map(lines.map(line=>[lineKey(line),[]]));
  const seen=new Set();
@@ -121,10 +122,18 @@ export function buildChronologicalAhValidation(rows,predictions,{lines=SUPPORTED
      !Number.isSafeInteger(away)||away<0||!Number.isFinite(Date.parse(row?.scheduled_at)))continue;
   seen.add(eventId);
   const prediction=predictionByEvent.get(eventId);
+  const scheduledAt=Date.parse(row.scheduled_at);
+  const predictionAt=Date.parse(String(prediction?.predictionGeneratedAt||""));
+  const trainingThrough=Date.parse(String(prediction?.trainingDataThrough||""));
+  const predictionProvenanceValid=Boolean(prediction)&&
+   prediction.modelVersion==="elo-poisson-calibrated-v3"&&
+   Number.isFinite(predictionAt)&&Number.isFinite(trainingThrough)&&
+   trainingThrough<predictionAt&&predictionAt<scheduledAt;
+  if(prediction&&!predictionProvenanceValid)invalidPredictionProvenance++;
   for(const line of lines){
    const key=lineKey(line),counts=histories.get(key);
    const actual=classifyAhSettlementState(home,away,line);
-   if(prediction){
+   if(predictionProvenanceValid){
     const probabilities=prediction.probabilitiesByLine?.[key];
     if(validProbabilityVector(probabilities)){
      const total=STATES.reduce((sum,state)=>sum+counts[state],0);
@@ -146,7 +155,8 @@ export function buildChronologicalAhValidation(rows,predictions,{lines=SUPPORTED
  }
  return {method:"independent-chronological-empirical-ah-validator-v1",
   independenceMethod:"CHRONOLOGICAL_EMPIRICAL_GOAL_MARGIN_DISTRIBUTION_V1",
-  outcomeStates:[...STATES],lines:lines.map(Number),byLine};
+  temporalValidation:"prediction_and_training_cutoff_precede_fixture",
+  invalidPredictionProvenance,outcomeStates:[...STATES],lines:lines.map(Number),byLine};
 }
 
 export const __asianHandicapValidator={STATES,SUPPORTED_LINES,lineKey};
