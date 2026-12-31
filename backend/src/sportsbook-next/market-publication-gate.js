@@ -1,5 +1,6 @@
 const MIN_STRICT_OOS_SAMPLES=200,MAX_ECE=0.08,MAX_CALIBRATION_AGE_MS=86400000;
-const ALLOWED_MARKETS=new Set(["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]);
+// AH remains closed until historical line-specific market prices support an independent edge test.
+const ALLOWED_MARKETS=new Set(["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY"]);
 function metricFor(report,code){const metrics=report?.metrics?.strictOosCalibrated||report?.metrics?.strictOos;const calibration=report?.calibration?.strictOosCalibrated||report?.calibration?.strictOos;return code==="SOCCER_1X2_3WAY"?{metric:metrics?.fullTimeOneXTwo,calibration:calibration?.fullTimeOneXTwo}:code==="SOCCER_TOTALS_2WAY"?{metric:metrics?.fullTimeOverUnder25,calibration:calibration?.fullTimeOverUnder25}:code==="SOCCER_ASIAN_HANDICAP_2WAY"?{metric:metrics?.fullTimeAsianHandicapHomeMinus025,calibration:calibration?.fullTimeAsianHandicapHomeMinus025}:{metric:null,calibration:null};}
 export function buildInternalModelCalibrationEvidence({report,providerEventId,marketCode,periodCode="FT",lineValue=null,now=Date.now()}={}){
  const code=String(marketCode||"").toUpperCase(),period=String(periodCode||"").toUpperCase();
