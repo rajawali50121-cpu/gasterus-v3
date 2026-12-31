@@ -436,7 +436,8 @@ test("market publication flag is enforced at model service, public API, and WebS
   assert.match(service, /validateMarketPublication\(/);
   assert.match(service, /marketCode===\"SOCCER_1X2_3WAY\"&&oddsOrigin===\"OWNER\"/);
   assert.doesNotMatch(service, /if\(row\.market_odds_origin!==\"MODEL\"\)return true;/);
-  assert.match(service, /internalCalibrationEvidence:row\.pricing_evidence/);
+  assert.match(service, /validateMarketPublication\([\s\S]*?row\.pricing_evidence/);
+  assert.match(service, /validateMarketPublication\([\s\S]*?oddsOrigin/);
   assert.match(service, /expectedMarket:\{/);
   assert.match(service, /evaluateMarketPublicationGate\(\{/);
   assert.match(service, /\}\)\.allowed;/);
