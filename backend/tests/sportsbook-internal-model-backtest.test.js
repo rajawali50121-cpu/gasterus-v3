@@ -81,6 +81,15 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
   assert.ok(result.sample.strictOos.halfTimeIndependentPredictions>0);
 });
 
+test("AH provenance fails closed when any historical result lacks receipt time",()=>{
+  const rows=Array.from({length:40},(_,i)=>row(i,i%3===0?2:1,i%3===1?2:0));
+  delete rows[5].received_at;
+  const result=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7});
+  assert.equal(result.ahPredictionProvenance.status,"UNVERIFIED_RESULT_AVAILABILITY");
+  assert.equal(result.ahPredictionProvenance.strictOutOfSample,false);
+  assert.equal(result.asianHandicapByLine.byLine["-0.75"].sample,0);
+});
+
 test("walk-forward backtest sorts by scheduled time then event id",()=>{
   const rows=[row(3,1,0),row(1,0,0),row(2,2,1),row(4,1,1),row(5,2,0),row(6,0,1),row(7,1,0),row(8,0,0),row(9,2,2),row(10,1,0)];
   const result=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.5});
