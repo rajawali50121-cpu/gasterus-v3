@@ -230,3 +230,20 @@ test("baseline-constrained selection preserves internal model probabilities and 
   assert.deepEqual(selected[0],before);
   assert.deepEqual(modelMarket,before);
 });
+
+test("Asian Handicap model candidate is limited to the independently backtested -0.25 line",async()=>{
+ const {selectMainSoccerMarkets}=await import("../src/sportsbook-next/internal-soccer-model.js");
+ const candidates=[
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5,selections:[{fairProbability:0.501}]},
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.25,selections:[{fairProbability:0.57}]}
+ ];
+ const selected=selectMainSoccerMarkets(candidates,[
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5}
+ ]);
+ assert.equal(selected.length,1);
+ assert.equal(selected[0].lineValue,-0.25);
+ const withoutCalibratedLine=selectMainSoccerMarkets([candidates[0]],[
+  {marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.5}
+ ]);
+ assert.equal(withoutCalibratedLine.length,0);
+});
