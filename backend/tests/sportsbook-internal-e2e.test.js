@@ -6,10 +6,23 @@ import {
   evaluateSoccerMarketLeg, calculateTicketPayout
 } from "../src/sportsbook-next/settlement-rules.js";
 import {
-  normalizeRiskReserveBalance, isCurrentInternalMarketForMovementGuard
+  normalizeRiskReserveBalance, isCurrentInternalMarketForMovementGuard,
+  validateMarketPublication
 } from "../src/sportsbook-next/internal-market-service.js";
 
 const read = async relative => readFile(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+
+test("OWNER O/U and Asian Handicap cannot bypass skill publication evidence", () => {
+  const base={providerEventId:"sr:sport_event:12345",periodCode:"FT",oddsOrigin:"OWNER"};
+  const ou=validateMarketPublication({...base,marketCode:"SOCCER_TOTALS_2WAY",lineValue:2.5},null,{publicationEnabled:true});
+  const ah=validateMarketPublication({...base,marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25},null,{publicationEnabled:true});
+  assert.equal(ou.allowed,false);
+  assert.equal(ou.reason,"INTERNAL_MODEL_CALIBRATION_UNAVAILABLE");
+  assert.equal(ah.allowed,false);
+  assert.equal(ah.reason,"AH_INDEPENDENT_LINE_PRICE_EVIDENCE_UNAVAILABLE");
+  assert.equal(validateMarketPublication({...base,marketCode:"SOCCER_1X2_3WAY",lineValue:null},null,{publicationEnabled:false}).allowed,true);
+});
+
 
 test("odds movement guard only applies to an active, unexpired market", () => {
   const now = Date.parse("2026-12-23T12:00:00.000Z");
@@ -420,7 +433,9 @@ test("market publication flag is enforced at model service, public API, and WebS
   );
   assert.match(publicSnapshotQuery,/PUBLIC_SPORTSBOOK_COMPETITION_ID/);
   assert.match(publicSnapshotQuery,/AND e\.competition_id=\$2/);
-  assert.match(service, /if\(row\.market_odds_origin!=="MODEL"\)return true;/);
+  assert.match(service, /validateMarketPublication\(/);
+  assert.match(service, /marketCode===\"SOCCER_1X2_3WAY\"&&oddsOrigin===\"OWNER\"/);
+  assert.doesNotMatch(service, /if\(row\.market_odds_origin!==\"MODEL\"\)return true;/);
   assert.match(service, /internalCalibrationEvidence:row\.pricing_evidence/);
   assert.match(service, /expectedMarket:\{/);
   assert.match(service, /evaluateMarketPublicationGate\(\{/);

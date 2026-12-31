@@ -46,6 +46,28 @@ const MARKET = Object.freeze({
   SOCCER_ASIAN_HANDICAP_2WAY: { id: "SOCCER_ASIAN_HANDICAP_2WAY", name: "handicap", selections: ["HOME_HANDICAP","AWAY_HANDICAP"], line: true },
   SOCCER_TOTALS_2WAY: { id: "SOCCER_TOTALS_2WAY", name: "total", selections: ["OVER","UNDER"], line: true }
 });
+export function validateMarketPublication(market,evidence,{publicationEnabled=process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",now=Date.now()}={}) {
+  const marketCode=String(market?.marketCode||market?.market_code||"").toUpperCase();
+  const oddsOrigin=String(market?.oddsOrigin||market?.odds_origin||"OWNER").toUpperCase();
+  const expectedMarket={
+    providerEventId:market?.providerEventId||market?.provider_event_id,
+    marketCode,
+    periodCode:market?.periodCode||market?.period_code,
+    lineValue:(market?.lineValue??market?.line_value)==null?null:Number(market.lineValue??market.line_value)
+  };
+  if(marketCode==="SOCCER_1X2_3WAY"&&oddsOrigin==="OWNER")
+    return {allowed:true,reason:"OWNER_1X2_EXPLICIT_EXCEPTION"};
+  if(marketCode==="SOCCER_ASIAN_HANDICAP_2WAY")
+    return {allowed:false,reason:"AH_INDEPENDENT_LINE_PRICE_EVIDENCE_UNAVAILABLE"};
+  if(oddsOrigin!=="MODEL"&&marketCode!=="SOCCER_TOTALS_2WAY")
+    return {allowed:true,reason:"SKILL_EVIDENCE_NOT_REQUIRED_FOR_MARKET"};
+  return evaluateMarketPublicationGate({
+    publicationEnabled,
+    internalCalibrationEvidence:evidence,
+    expectedMarket,
+    now
+  });
+}
 export function isCurrentInternalMarketForMovementGuard(existingMarket, now = Date.now()) {
   const expiry = Date.parse(existingMarket?.odds_expires_at);
   return existingMarket?.status === "ACTIVE" && Number.isFinite(expiry) && expiry > now + 60_000;
@@ -263,18 +285,11 @@ export async function readInternalSportsbookSnapshot({ now = Date.now(), publicO
         if(!row.market_id)return true;
         if(!marketPublicationEnabled || row.market_status!=="ACTIVE" ||
            !row.odds_expires_at || Date.parse(row.odds_expires_at)<=now)return false;
-        if(row.market_odds_origin!=="MODEL")return true;
-        return evaluateMarketPublicationGate({
-          publicationEnabled:true,
-          internalCalibrationEvidence:row.pricing_evidence,
-          expectedMarket:{
-            providerEventId:row.provider_event_id,
-            marketCode:row.market_code,
-            periodCode:row.period_code,
-            lineValue:row.market_line_value===null?null:Number(row.market_line_value)
-          },
-          now
-        }).allowed;
+        return validateMarketPublication({
+          providerEventId:row.provider_event_id,marketCode:row.market_code,
+          periodCode:row.period_code,lineValue:row.market_line_value,
+          oddsOrigin:row.market_odds_origin
+        },row.pricing_evidence,{publicationEnabled:true,now}).allowed;
       })
     : rows;
   const fixtureSeedRows = publicOnly
@@ -580,20 +595,13 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
     "ID pertandingan Sportradar tidak valid.","INTERNAL_EVENT_ID_INVALID");
   const normalized=validateMarketInput(input);
   const pricingEvidence=normalizePricingEvidence(input?.pricingEvidence,actorType);
-  if(oddsOrigin==="MODEL"){
-    const publicationGate=evaluateMarketPublicationGate({
-      publicationEnabled:process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-      internalCalibrationEvidence:pricingEvidence,
-      expectedMarket:{
-        providerEventId,marketCode:normalized.marketCode,
-        periodCode:normalized.periodCode,
-        lineValue:normalized.lineValue===null?null:Number(normalized.lineValue)
-      }
-    });
-    assert(publicationGate.allowed,503,
-      "Publikasi odds model ditolak karena kalibrasi internal belum memenuhi syarat.",
-      publicationGate.reason);
-  }
+  const publicationGate=validateMarketPublication({
+    providerEventId,marketCode:normalized.marketCode,periodCode:normalized.periodCode,
+    lineValue:normalized.lineValue,oddsOrigin
+  },pricingEvidence);
+  assert(publicationGate.allowed,503,
+    "Publikasi market ditolak karena bukti skill atau kalibrasi independen belum memenuhi gate.",
+    publicationGate.reason);
   const expirySeconds=Number(input.expirySeconds??300);
   assert(Number.isSafeInteger(expirySeconds)&&expirySeconds>=30&&expirySeconds<=900,400,
     "Masa berlaku odds harus 30–900 detik.","INTERNAL_ODDS_EXPIRY_INVALID");
@@ -969,21 +977,14 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
         eventStatus:row.event_status,betstopActive:row.betstop_active,
         oddsStatus:row.selection_status,oddsExpiresAt:row.odds_expires_at
       });
-      if(row.market_odds_origin==="MODEL"){
-        const pricingGate=evaluateMarketPublicationGate({
-          publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-          internalCalibrationEvidence:row.pricing_evidence,
-          expectedMarket:{
-            providerEventId:row.provider_event_id,marketCode:row.market_code,
-            periodCode:row.period_code,
-            lineValue:row.market_line_value===null?null:Number(row.market_line_value)
-          },
-          now:Date.now()
-        });
-        assert(pricingGate.allowed,409,
-          "Harga model tidak memiliki bukti baseline yang masih valid.",
-          "INTERNAL_PRICING_EVIDENCE_INVALID",{reason:pricingGate.reason});
-      }
+      const pricingGate=validateMarketPublication({
+        providerEventId:row.provider_event_id,marketCode:row.market_code,
+        periodCode:row.period_code,lineValue:row.market_line_value,
+        oddsOrigin:row.market_odds_origin
+      },row.pricing_evidence,{publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",now:Date.now()});
+      assert(pricingGate.allowed,409,
+        "Harga market tidak memiliki bukti skill yang masih valid.",
+        "INTERNAL_PRICING_EVIDENCE_INVALID",{reason:pricingGate.reason});
       assert(row.start_time_confirmed===true&&!row.replaced_by,409,
         "Jadwal belum dikonfirmasi atau event telah diganti oleh feed Soccer v4.","SPORTSBOOK_SCHEDULE_UNCONFIRMED");
       const actual=decimalOddsToMicros(row.odds_decimal);
@@ -1027,18 +1028,11 @@ export async function createInternalSportsbookTicket(session,input,{redis,env=pr
       for(const row of coverageResult.rows){
         let market=marketMap.get(row.market_id);
         if(!market){
-          const pricingGate=row.market_odds_origin==="MODEL"
-            ? evaluateMarketPublicationGate({
-                publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",
-                internalCalibrationEvidence:row.pricing_evidence,
-                expectedMarket:{
-                  providerEventId:eventId,marketCode:row.market_code,
-                  periodCode:row.period_code,
-                  lineValue:row.market_line_value===null?null:Number(row.market_line_value)
-                },
-                now:Date.now()
-              })
-            : {allowed:true};
+          const pricingGate=validateMarketPublication({
+            providerEventId:eventId,marketCode:row.market_code,
+            periodCode:row.period_code,lineValue:row.market_line_value,
+            oddsOrigin:row.market_odds_origin
+          },row.pricing_evidence,{publicationEnabled:env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true",now:Date.now()});
           market={
             marketCode:row.market_code,periodCode:row.period_code,
             lineValue:row.market_line_value===null?null:String(row.market_line_value),
