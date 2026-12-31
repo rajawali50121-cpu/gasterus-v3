@@ -5,7 +5,7 @@ import { configurePostgresTypeParsers } from './postgres-types.js';
 import { shouldUsePostgresSsl, assertSupabaseSessionConnection, normalizeSupabasePgConnectionString } from './postgres-ssl.js';
 const { Pool, types } = pg;
 // BIGINT values are safe here because all configured limits remain below Number.MAX_SAFE_INTEGER.
-types.setTypeParser(20, value => Number(value));
+// BIGINT returned as string; callers parse with BigInt via ledger-int.
 // Keep PostgreSQL DATE values as YYYY-MM-DD strings. DATE is a calendar value, not an instant.
 configurePostgresTypeParsers(types);
 const databaseProvider = String(process.env.DATABASE_PROVIDER || "").trim().toLowerCase();
