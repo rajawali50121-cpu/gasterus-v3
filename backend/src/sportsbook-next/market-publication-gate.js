@@ -5,8 +5,12 @@ export function buildInternalModelCalibrationEvidence({report,providerEventId,ma
  const code=String(marketCode||"").toUpperCase(),period=String(periodCode||"").toUpperCase();
  if(!Number.isFinite(now)||!/^sr:sport_event:\d+$/.test(String(providerEventId||""))||!ALLOWED_MARKETS.has(code)||period!=="FT"||(code==="SOCCER_1X2_3WAY"&&lineValue!==null)||(code==="SOCCER_TOTALS_2WAY"&&Number(lineValue)!==2.5))return null;
  const {metric,calibration}=metricFor(report,code),sampleSize=Number(metric?.sample),brierSkillScore=Number(metric?.brierSkillScore),logLossSkillScore=Number(metric?.logLossSkillScore),ece=Number(calibration?.ece);
+ const interval=report?.confidenceIntervals?.strictOosCalibrated?.[code==="SOCCER_1X2_3WAY"?"fullTimeOneXTwo":"fullTimeOverUnder25"];
+ const brierSkillLower=Number(interval?.brierSkillScore?.lower),logLossSkillLower=Number(interval?.logLossSkillScore?.lower);
+ if(interval?.status!=="computed"||interval?.confidenceLevel!==0.95||interval?.replicates!==2000||
+    !Number.isFinite(brierSkillLower)||brierSkillLower<=0||!Number.isFinite(logLossSkillLower)||logLossSkillLower<=0)return null;
  if(!Number.isSafeInteger(sampleSize)||sampleSize<MIN_STRICT_OOS_SAMPLES||!Number.isFinite(brierSkillScore)||brierSkillScore<=0||!Number.isFinite(logLossSkillScore)||logLossSkillScore<=0||!Number.isFinite(ece)||ece<0||ece>MAX_ECE)return null;
- return {source:"GASTERUS_INTERNAL_CALIBRATION",competitionId:"sr:competition:17",providerEventId,marketCode:code,periodCode:period,lineValue:lineValue===null?null:Number(lineValue),sampleSize,brierSkillScore,logLossSkillScore,ece,evaluatedAt:new Date(now).toISOString(),validUntil:new Date(now+MAX_CALIBRATION_AGE_MS).toISOString(),modelVersion:"elo-poisson-calibrated-v2"};
+ return {source:"GASTERUS_INTERNAL_CALIBRATION",competitionId:"sr:competition:17",providerEventId,marketCode:code,periodCode:period,lineValue:lineValue===null?null:Number(lineValue),sampleSize,brierSkillScore,logLossSkillScore,brierSkillLower,logLossSkillLower,confidenceLevel:0.95,bootstrapReplicates:2000,ece,evaluatedAt:new Date(now).toISOString(),validUntil:new Date(now+MAX_CALIBRATION_AGE_MS).toISOString(),modelVersion:"elo-poisson-calibrated-v2"};
 }
 export function evaluateMarketPublicationGate({publicationEnabled=false,internalCalibrationEvidence=null,expectedMarket=null,now=Date.now()}={}){
  if(publicationEnabled!==true)return {allowed:false,reason:"MARKET_PUBLICATION_FLAG_DISABLED"};
