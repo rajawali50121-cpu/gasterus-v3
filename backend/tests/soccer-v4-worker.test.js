@@ -9,7 +9,7 @@ import { buildSoccerResultCandidateGroups, selectOldestDueSoccerResultDate } fro
 import { normalizeSoccerResult, normalizeSoccerResults, normalizeSportEventId } from "../src/sportsbook-next/results.js";
 import { selectDueSoccerFixtureDate, listPartialSoccerFixtureDates } from "../src/sportsbook-next/soccer-v4-fixture-scheduler.js";
 import { calculateSoccerFairMarkets, selectMainSoccerMarkets } from "../src/sportsbook-next/internal-soccer-model.js";
-import { validateHistoricalImportPlan } from "../src/sportsbook-next/historical-import-plan.js";
+import { validateHistoricalImportPlan, validateHistoricalSeasonRecords } from "../src/sportsbook-next/historical-import-plan.js";
 
 test("Soccer v4 fixture and timeline explicitly expose in-play state without regressing stale lifecycle",()=>{
   const base={
@@ -194,34 +194,42 @@ test("Soccer v4 Daily Summaries alone use the protected critical quota purpose",
   assert.deepEqual(purposes, ["schedule_sync", "critical_live_settlement"]);
 });
 
-test("historical import requires one explicit EPL season, a 10-call cap and a 200-call floor", () => {
+test("historical import requires the two approved EPL seasons, one discovery call and a 200-call reserve", () => {
   const config = { enabled: true, maxCallsPer30Days: 800 };
-  assert.deepEqual(validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:140756"]
-  }), {
-    seasonIds: ["sr:season:140756"],
-    maxCalls: 10, minimumRemaining: 200,
+  const seasonIds = ["sr:season:118689", "sr:season:130281"];
+  assert.deepEqual(validateHistoricalImportPlan({ config, seasonIds }), {
+    seasonIds, maxCalls: 10, minimumRemaining: 200,
     competitionId: "sr:competition:17",
-    startDate: "2026-12-01",
-    endDateExclusive: "2026-12-27"
+    discoveryCalls: 1, summaryCallBudget: 9
   });
+  const records = [
+    { id: "sr:season:118689", name: "Premier League 24/25", competition_id: "sr:competition:17", start_date: "2024-08-16", end_date: "2025-05-25" },
+    { id: "sr:season:130281", name: "Premier League 25/26", competition_id: "sr:competition:17", start_date: "2025-08-15", end_date: "2026-05-24" }
+  ];
+  assert.deepEqual(validateHistoricalSeasonRecords({ seasonIds, seasonRecords: records }), [
+    { id: "sr:season:118689", name: "Premier League 24/25", startDate: "2024-08-16", endDate: "2025-05-25" },
+    { id: "sr:season:130281", name: "Premier League 25/26", startDate: "2025-08-15", endDate: "2026-05-24" }
+  ]);
+  assert.throws(() => validateHistoricalSeasonRecords({
+    seasonIds, seasonRecords: records.map(row => ({ ...row, competition_id: "sr:competition:1" }))
+  }), /SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INVALID/);
+  assert.throws(() => validateHistoricalSeasonRecords({
+    seasonIds, seasonRecords: records.map(row => ({ ...row, disabled: true }))
+  }), /SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INVALID/);
+  assert.throws(() => validateHistoricalSeasonRecords({
+    seasonIds, seasonRecords: records.map(row => ({ ...row, end_date: "invalid" }))
+  }), /SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:123", "sr:season:456"]
+    config, seasonIds: ["sr:season:130281", "sr:season:118689"]
   }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: []
-  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
-  assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:123", "sr:season:123"]
-  }), /SOCCER_V4_HISTORICAL_SEASONS_INVALID/);
-  assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:140756"], maxCalls: 11
+    config, seasonIds, maxCalls: 11
   }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config, seasonIds: ["sr:season:140756"], minimumRemaining: 199
+    config, seasonIds, minimumRemaining: 199
   }), /SOCCER_V4_HISTORICAL_BUDGET_INVALID/);
   assert.throws(() => validateHistoricalImportPlan({
-    config: { ...config, enabled: false }, seasonIds: ["sr:season:123"]
+    config: { ...config, enabled: false }, seasonIds
   }), /SOCCER_V4_DISABLED/);
 });
 
@@ -336,6 +344,31 @@ test("Soccer v4 client calls only the Soccer summaries endpoint with x-api-key",
   assert.ok(requested.endsWith("/soccer/trial/v4/en/schedules/2026-11-25/summaries.json?start=0&limit=200"));
   assert.equal(response.metadata.maxResults, 250);
   assert.doesNotMatch(requested, /oddscomparison/);
+});
+
+test("Soccer v4 Competition Seasons uses the documented competition endpoint and validates the response", async () => {
+  let requestedUrl = "";
+  const client = new SoccerV4Client({
+    baseUrl: "https://api.sportradar.com/soccer/trial/v4/en",
+    apiKey: "test-key", requestTimeoutMs: 1000
+  }, {
+    requireQuota: false,
+    fetchImpl: async (url, init) => {
+      requestedUrl = String(url);
+      assert.equal(init.headers["x-api-key"], "test-key");
+      return new Response(JSON.stringify({
+        generated_at: "2026-12-31T00:00:00Z",
+        seasons: [
+          { id: "sr:season:118689", name: "Premier League 24/25", competition_id: "sr:competition:17" },
+          { id: "sr:season:130281", name: "Premier League 25/26", competition_id: "sr:competition:17" }
+        ]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  const response = await client.getCompetitionSeasons("sr:competition:17");
+  assert.equal(response.body.seasons.length, 2);
+  assert.ok(requestedUrl.endsWith("/competitions/sr%3Acompetition%3A17/seasons.json"));
+  await assert.rejects(() => client.getCompetitionSeasons("competition:17"), /SOCCER_V4_COMPETITION_ID_INVALID/);
 });
 
 test("Soccer v4 Season Summaries uses the documented season endpoint and 100-item pagination", async () => {
