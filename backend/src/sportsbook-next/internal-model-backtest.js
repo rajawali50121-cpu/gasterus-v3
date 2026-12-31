@@ -502,7 +502,8 @@ export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFract
     const report=buildWalkForwardSoccerBacktest(items,{trainFraction});
     return {competitionId,sample:report.sample,oosWindow:report.oosWindow,
       walkForwardWindow:report.walkForwardWindow,modelParameters:report.modelParameters,
-      metrics:report.metrics,calibration:report.calibration};
+      metrics:report.metrics,confidenceIntervals:report.confidenceIntervals,
+      calibration:report.calibration};
   });
   return {
     modelParameters:{trainFraction,scope:"competition-isolated",crossCompetitionPooling:false},
