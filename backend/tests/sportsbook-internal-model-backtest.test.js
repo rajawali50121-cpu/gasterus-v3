@@ -53,6 +53,17 @@ test("walk-forward backtest uses only prior team history and emits OOS metrics",
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeOverUnder25.logLoss));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeAsianHandicapHomeMinus075.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.fullTimeAsianHandicapHomeMinus075.logLoss));
+  assert.equal(result.asianHandicapByLine.lines.length,33);
+  for(const line of result.asianHandicapByLine.lines){
+    const item=result.asianHandicapByLine.byLine[Number(line).toFixed(2)];
+    assert.ok(item);
+    assert.equal(item.independenceMethod,"CHRONOLOGICAL_EMPIRICAL_GOAL_MARGIN_DISTRIBUTION_V1");
+    assert.ok(Number.isSafeInteger(item.sample));
+    assert.ok(item.metrics.brierSkillScore===null||Number.isFinite(item.metrics.brierSkillScore));
+    assert.ok(item.metrics.logLossSkillScore===null||Number.isFinite(item.metrics.logLossSkillScore));
+  }
+  assert.equal(result.ahPredictionProvenance.status,"UNVERIFIED_RESULT_AVAILABILITY");
+  assert.equal(result.ahPredictionProvenance.strictOutOfSample,false);
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeCurrent45Percent.brier));
   assert.ok(Number.isFinite(result.metrics.strictOos.halfTimeIndependent.logLoss));
   assert.ok(Number.isFinite(result.metrics.walkForward.fullTimeOneXTwo.brier));
