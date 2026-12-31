@@ -161,6 +161,33 @@ function fitBinaryPlatt(predictions){
     trainingSample:predictions.length,trainingLogLoss:Number((loss/predictions.length).toFixed(6)),
     fit:"training_only_regularized_platt"};
 }
+function selectOverUnderRollingBlend(calibrated,rollingBaseline){
+  const candidates=[0.25,0.5,0.75,1];
+  let best=null;
+  for(const modelWeight of candidates){
+    const blended=calibrated.map((row,index)=>{
+      const baseline=rollingBaseline[index]?.baselineProbabilities;
+      if(!baseline)throw new TypeError("INTERNAL_MODEL_OU_ROLLING_BASELINE_MISSING");
+      const over=clampProbability(modelWeight*row.probabilities.OVER+(1-modelWeight)*baseline.OVER);
+      return {...row,probabilities:{OVER:over,UNDER:1-over},baselineProbabilities:baseline};
+    });
+    const metrics=metricRows(blended,["OVER","UNDER"],{OVER:0.5,UNDER:0.5});
+    const ece=calibrationSummary(calibrationRowsOverUnder(blended)).ece??1;
+    const score=Math.min(metrics.brierSkillScore,metrics.logLossSkillScore)-Math.max(0,ece-0.08);
+    if(Number.isFinite(score)&&(!best||score>best.score))
+      best={modelWeight,score,metrics,ece};
+  }
+  return {
+    fitScope:"inner-chronological-validation-only",
+    candidatesEvaluated:candidates.length,
+    modelWeight:best?.modelWeight??1,
+    validationSample:best?.metrics.sample??0,
+    brierSkillScore:best?.metrics.brierSkillScore??null,
+    logLossSkillScore:best?.metrics.logLossSkillScore??null,
+    ece:best?.ece??null,
+    selectedScore:Number.isFinite(best?.score)?Number(best.score.toFixed(6)):null
+  };
+}
 function calibratePredictions(predictions,keys,parameters){
   return predictions.map(row=>{
     const probabilities=keys.length===3
@@ -216,7 +243,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
         Math.max(0,Number(ece)-0.08);
       if(Number.isFinite(score)&&(!best||score>best.score)){
         best={score,candidate,innerSample:metric.sample,brierSkillScore:metric.brierSkillScore,
-          logLossSkillScore:metric.logLossSkillScore,ece};
+          logLossSkillScore:metric.logLossSkillScore,ece,
+          overUnderRollingBlend:inner.modelParameters.oosCalibration.overUnderRollingBlend};
       }
     }
     if(best)activeModelParameters={...best.candidate};
@@ -229,6 +257,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       selectedInnerEce:best?.ece??null,
       selectedInnerScore:Number.isFinite(best?.score)?Number(best.score.toFixed(6)):null,
       bothInnerSkillsPositive:Boolean(best&&best.brierSkillScore>0&&best.logLossSkillScore>0),
+      selectedOverUnderRollingBlend:best?.overUnderRollingBlend??null,
       selectedParameters:activeModelParameters
     };
   }
@@ -240,7 +269,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const htAwayGoalBaseline=trainingHt.length?trainingHt.reduce((sum,row)=>sum+row._halfTime.away,0)/trainingHt.length:null;
   const htLeagueGoalsPerTeam=trainingHt.length?(htHomeGoalBaseline+htAwayGoalBaseline)/2:null;
   const ftTeams=new Map(),htTeams=new Map();
-  const strict={ft:[],ou:[],ht45:[],htIndependent:[]};
+  const strict={ft:[],ou:[],ouRolling:[],ht45:[],htIndependent:[]};
   const walk={ft:[],ou:[],ht45:[],htIndependent:[]};
   const rollingFt={HOME:1,DRAW:1,AWAY:1},rollingHt={HOME:1,DRAW:1,AWAY:1};
   let rollingOver=1,rollingUnder=1;
@@ -274,7 +303,7 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       const overProbability=Number(totals.first.fairProbability);
       const ouPrediction={eventId:row.provider_event_id,scheduledAt:toIso(row.scheduled_at),actual:row._home+row._away>2.5?"OVER":"UNDER",probabilities:{OVER:overProbability,UNDER:1-overProbability}};
       walk.ou.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});
-      if(index>=splitIndex){strict.ft.push(prediction);strict.ou.push(ouPrediction);}
+      if(index>=splitIndex){strict.ft.push(prediction);strict.ou.push(ouPrediction);strict.ouRolling.push({...ouPrediction,baselineProbabilities:rollingOuBaseline});}
     }else if(index>=splitIndex)coldStartExcludedFt++;
     if(row._halfTime){
       const actualHt=actualResult(row._halfTime.home,row._halfTime.away);
@@ -328,9 +357,26 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
   const trainingOu=walk.ou.filter(row=>trainingIds.has(String(row.eventId)));
   const oneXTwoCalibration=fitMulticlassTemperature(trainingFt,["HOME","DRAW","AWAY"]);
   const overUnderCalibration=fitBinaryPlatt(trainingOu);
+  const calibratedOu=calibratePredictions(strict.ou,["OVER","UNDER"],overUnderCalibration);
+  let overUnderRollingBlend={fitScope:"not_run",candidatesEvaluated:0,modelWeight:1,validationSample:0};
+  if(!tune){
+    overUnderRollingBlend=selectOverUnderRollingBlend(
+      calibratedOu,strict.ouRolling
+    );
+  }else if(hyperparameterTuning.fitScope==="outer-training-only-inner-chronological-validation"){
+    const selected=hyperparameterTuning.selectedOverUnderRollingBlend;
+    if(selected&&Number.isFinite(selected.modelWeight))overUnderRollingBlend=selected;
+  }
+  const blendedOu=calibratedOu.map((row,index)=>{
+    const baseline=strict.ouRolling[index]?.baselineProbabilities;
+    if(!baseline)throw new TypeError("INTERNAL_MODEL_OU_ROLLING_BASELINE_MISSING");
+    const over=clampProbability(overUnderRollingBlend.modelWeight*row.probabilities.OVER+
+      (1-overUnderRollingBlend.modelWeight)*baseline.OVER);
+    return {...row,probabilities:{OVER:over,UNDER:1-over}};
+  });
   const calibratedStrict={
     ft:calibratePredictions(strict.ft,["HOME","DRAW","AWAY"],oneXTwoCalibration),
-    ou:calibratePredictions(strict.ou,["OVER","UNDER"],overUnderCalibration),
+    ou:blendedOu,
     ht45:strict.ht45,
     htIndependent:strict.htIndependent
   };
@@ -342,7 +388,8 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
       currentHtMethod:"45% of FT expected goals",
       independentHtMethod:"walk-forward first-half Elo and goal rates",
       independentHt:{homeGoalBaseline:htHomeGoalBaseline,awayGoalBaseline:htAwayGoalBaseline,leagueGoalsPerTeam:htLeagueGoalsPerTeam,priorMatches:10,homeAdvantage:65},
-      oosCalibration:{fitScope:"training-only-walk-forward",fullTimeOneXTwo:oneXTwoCalibration,fullTimeOverUnder25:overUnderCalibration}
+      oosCalibration:{fitScope:"training-only-walk-forward",fullTimeOneXTwo:oneXTwoCalibration,
+        fullTimeOverUnder25:overUnderCalibration,overUnderRollingBlend}
     },
     sample:{
       sourceRows:rows.length,validRows:valid.length,invalidRows:invalid.length,

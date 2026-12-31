@@ -95,3 +95,15 @@ test("O/U parameter search is nested inside the outer training window",()=>{
   assert.ok([1.35,1.45,1.55].includes(report.modelParameters.homeGoalBaseline));
   assert.ok([1.05,1.15,1.25].includes(report.modelParameters.awayGoalBaseline));
 });
+
+test("O/U rolling-baseline blend is selected only from inner chronological validation",()=>{
+  const rows=Array.from({length:320},(_,i)=>row(i+3000,i%4===0?3:i%3===0?2:1,i%5===0?2:i%2));
+  const report=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7});
+  const blend=report.modelParameters.oosCalibration.overUnderRollingBlend;
+  assert.equal(blend.fitScope,"inner-chronological-validation-only");
+  assert.equal(blend.candidatesEvaluated,4);
+  assert.ok([0.25,0.5,0.75,1].includes(blend.modelWeight));
+  assert.ok(blend.validationSample>0);
+  assert.equal(report.metrics.strictOosCalibrated.fullTimeOverUnder25.sample,
+    report.metrics.strictOos.fullTimeOverUnder25.sample);
+});
