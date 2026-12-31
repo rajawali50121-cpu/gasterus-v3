@@ -8,6 +8,14 @@ import {
  buildInternalModelCalibrationEvidence,evaluateMarketPublicationGate
 } from "../src/sportsbook-next/market-publication-gate.js";
 
+const provenance={
+ status:"VERIFIED",strictOutOfSample:true,
+ datasetFingerprint:"sha256:"+"a".repeat(64),
+ predictionFingerprint:"sha256:"+"b".repeat(64),
+ modelFingerprint:"sha256:"+"c".repeat(64),
+ trainingDataCutoff:new Date(Date.now()-86400000).toISOString(),
+ evaluatedAt:new Date(Date.now()-3600000).toISOString()
+};
 function evidence(marketCode,lineValue){
  const now=Date.now();
  return {
@@ -18,11 +26,16 @@ function evidence(marketCode,lineValue){
   bootstrapReplicates:2000,ece:0.04,
   independenceMethod:marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?AH_INDEPENDENCE_METHOD:null,
   evaluatedAt:new Date(now-1000).toISOString(),validUntil:new Date(now+60*60_000).toISOString(),
-  modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION
+  modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION,
+  ...(marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?{
+   provenanceStatus:"VERIFIED",datasetFingerprint:provenance.datasetFingerprint,
+   predictionFingerprint:provenance.predictionFingerprint,modelFingerprint:provenance.modelFingerprint
+  }:{})
  };
 }
-function ahReport({sample=240,brierLower=0.01,logLossLower=0.01,ece=0.04}={}){
+function ahReport({sample=240,brierLower=0.01,logLossLower=0.01,ece=0.04,withProvenance=true}={}){
  return {
+  ...(withProvenance?{ahPredictionProvenance:provenance}:{}),
   metrics:{strictOosCalibrated:{fullTimeAsianHandicapHomeMinus075:{
    sample,brierSkillScore:0.04,logLossSkillScore:0.03
   }}},
@@ -79,6 +92,16 @@ test("pricing evidence rejects unsupported AH line, missing independent benchmar
  assert.throws(()=>normalizePricingEvidence(highEce,"RISK_ENGINE"),e=>e.code==="INTERNAL_MODEL_CALIBRATION_NOT_MET");
  assert.throws(()=>normalizePricingEvidence(evidence("SOCCER_1X2_3WAY",null),"OWNER"),
   e=>e.code==="INTERNAL_PRICING_EVIDENCE_INVALID");
+});
+test("AH evidence fails closed without verified prediction provenance",()=>{
+ const built=buildInternalModelCalibrationEvidence({
+  report:ahReport({withProvenance:false}),providerEventId:"sr:sport_event:12345",
+  marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.75
+ });
+ assert.equal(built,null);
+ const noFingerprint={...evidence("SOCCER_ASIAN_HANDICAP_2WAY",-0.75),predictionFingerprint:null};
+ assert.throws(()=>normalizePricingEvidence(noFingerprint,"RISK_ENGINE"),
+  e=>e.code==="INTERNAL_AH_INDEPENDENCE_EVIDENCE_INVALID");
 });
 test("AH -0.75 evidence is created only from strict OOS empirical baseline with positive 95% lower bounds",()=>{
  const now=Date.now();
