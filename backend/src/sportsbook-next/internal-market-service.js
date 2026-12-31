@@ -606,7 +606,7 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
   const effectiveOddsExpiresAt=new Date(effectiveExpiryAt);
   const result=await tx(async client=>{
     const event=await client.query(`
-      SELECT provider_event_id,sport_id,event_status,scheduled_at,snapshot_at,provider_generated_at,
+      SELECT provider_event_id,sport_id,competition_id,event_status,scheduled_at,snapshot_at,provider_generated_at,
              COALESCE((provider_payload->'sport_event'->>'start_time_confirmed')::boolean,(provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed,
              EXISTS(SELECT 1 FROM sportsbook_internal_betstops b
                     WHERE b.provider_event_id=sportsbook_v2_events.provider_event_id AND b.active=TRUE) AS betstop_active
@@ -614,6 +614,9 @@ export async function createInternalSportsbookMarket({ actorId = null, actorType
     `,[providerEventId]);
     assert(event.rowCount===1,404,"Pertandingan tidak ditemukan di feed Soccer v4.","INTERNAL_EVENT_NOT_FOUND");
     const e=event.rows[0];
+    assert(oddsOrigin!=="MODEL"||e.competition_id===pricingEvidence?.competitionId,409,
+      "Bukti kalibrasi internal tidak cocok dengan kompetisi pertandingan.",
+      "INTERNAL_CALIBRATION_COMPETITION_MISMATCH");
     assertFreshFixtureForPricing(e);
     assert(e.sport_id==="sr:sport:1"&&["not_started","scheduled"].includes(String(e.event_status).toLowerCase())&&
       e.start_time_confirmed===true&&e.betstop_active!==true&&

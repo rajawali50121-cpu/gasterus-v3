@@ -156,7 +156,7 @@ test("front cards hide price-source labels and operational metrics while drawer 
   const render=extractBetween("function renderMarketPanel(event,market,{allBooks=false,compact=false}={})","function marketHasBettableOutcome(market)");
   assert.match(render,/if\(!compact\)block\.append\(el\("div","book-label"/);
   assert.match(source,/renderMarketPanel\(event,market,\{allBooks:true\}\)/);
-  const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
+  const card=extractBetween("function renderEvent(event)","function openEventDetails(event,availableMarkets=null)");
   assert.doesNotMatch(card,/event-bottom/);
   assert.doesNotMatch(card,/outcome terverifikasi/i);
   assert.match(card,/event-more/);
@@ -237,7 +237,7 @@ test("SBOTOP cards expose BP and B1 matrix columns with side labels outside odds
  assert.ok(source.includes('["FT","HT"].forEach'));
 });
 test("zero extra markets hide the N+ footer and collapsed mobile bet slip",()=>{
- const card=extractBetween("function renderEvent(event)","function openEventDetails(event)");
+ const card=extractBetween("function renderEvent(event)","function openEventDetails(event,availableMarkets=null)");
  assert.ok(card.includes("if(extras.length)"));
  assert.ok(card.includes('extras.length+" +"'));
  const responsive=readFileSync(new URL("../css/pages/sportsbook-reference.css",import.meta.url),"utf8");

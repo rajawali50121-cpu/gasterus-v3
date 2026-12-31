@@ -302,7 +302,7 @@ test("public live scoreboard exposes last-known Soccer v4 score and timeline wit
 });
 
 
-test("internal model generates six candidates but publishes only calibrated FT/HT markets and rotates bounded fixture batches", async () => {
+test("internal model generates candidates but publishes only with measured internal FT calibration", async () => {
   const worker = await read("../src/sportsbook-next/internal-model-worker.js");
   assert.ok(worker.includes("const FIXTURE_BATCH_CURSOR_KEY="));
   assert.match(worker,/const INTERNAL_MODEL_COMPETITION_ID="sr:competition:17"/);
@@ -317,24 +317,25 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes("selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence})"));
   assert.ok(worker.includes("const eligibleFixtureCount=Number(eligibleResult.rowCount||0)"));
   assert.ok(!worker.includes("OFFSET (($3::bigint * $1::bigint)"));
-  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets,baselines)"));
+  assert.ok(worker.includes("const mainMarkets=selectMainSoccerMarkets(model.markets,[])"));
   assert.ok(worker.includes("for(const market of mainMarkets)"));
   assert.ok(worker.includes('pricingSource:"gasterus-elo-poisson-internal"'));
   assert.ok(worker.includes('regularV1Role:"benchmark-only"'));
-  assert.ok(worker.includes("const baselineByEvent=await loadRegularV1Baseline(fixtureBatch.map(row=>row.provider_event_id))"));
-  assert.ok(worker.includes("const pricingEvidence={"));
-  assert.match(worker, /logMarketBaselineDecision/);
-  assert.match(worker, /Internal model market baseline decision/);
-  assert.match(worker, /maxProbabilityDeltaLimit:0\.10/);
-  assert.match(worker, /reason:"BASELINE_MISSING"/);
-  assert.ok(worker.includes("source:baseline.source"));
-  assert.ok(worker.includes("modelBlendBps:0"));
-  assert.ok(worker.includes("evaluateMarketPublicationGate"));
-  assert.ok(worker.includes("providerBaselineEvidence:pricingEvidence"));
+  assert.ok(worker.includes("const calibrationReport=await loadInternalCalibrationReport()"));
+  assert.ok(worker.includes("buildWalkForwardSoccerBacktest(source.rows)"));
+  assert.ok(worker.includes("buildInternalModelCalibrationEvidence"));
+  assert.ok(worker.includes("internalCalibrationEvidence:pricingEvidence"));
+  assert.ok(worker.includes("calibrationNotReady"));
+  assert.ok(worker.includes("calibrationValidated"));
+  assert.ok(worker.includes("strictOosOneXTwoSamples"));
+  assert.ok(worker.includes("strictOosOverUnder25Samples"));
+  assert.ok(worker.includes("providerBaselineRequired:false"));
+  assert.doesNotMatch(worker,/loadRegularV1Baseline|baselineByEvent|providerBaselineEvidence|BASELINE_MISSING|activate_observed_regular_v1_ft_mappings|verifiedMappingKeys|mappingMissing/);
+  assert.doesNotMatch(marketService,/ODDS_COMPARISON_REGULAR_V1|providerBaselineEvidence/);
+  assert.match(worker,/logMarketBaselineDecision/);
+  assert.match(worker,/Internal model market baseline decision/);
   assert.ok(worker.includes("pricingEvidence:market.pricingEvidence"));
   assert.ok(worker.includes("if(!publicationGate.allowed){"));
-  assert.ok(worker.includes('reason:"BASELINE_MISSING"'));
-  assert.ok(worker.includes("logMarketBaselineDecision"));
   assert.ok(worker.includes("limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12"));
   assert.ok(worker.includes("($1::int * interval '1 hour')"));
   const { selectFixtureBatchPage } = await import("../src/sportsbook-next/internal-model-fixture-batch.js");
@@ -354,9 +355,6 @@ test("internal model generates six candidates but publishes only calibrated FT/H
   assert.ok(worker.includes("e.snapshot_at > now()-($2::int * interval '1 second')"));
   assert.ok(worker.includes("e.provider_generated_at IS NOT NULL"));
   assert.ok(worker.includes("e.provider_generated_at > now()-($2::int * interval '1 second')"));
-  assert.ok(worker.includes("activate_observed_regular_v1_ft_mappings"));
-  assert.ok(worker.includes("verifiedMappingKeys.has(mappingKey)"));
-  assert.ok(worker.includes("mappingMissing"));
   assert.ok(worker.includes("fixtureBatchTruncated"));
   assert.ok(worker.includes("shouldPublishInternalSoccerMarket"));
   assert.ok(worker.includes("suspendStaleModelMarkets"));
