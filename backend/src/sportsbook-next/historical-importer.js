@@ -14,12 +14,14 @@ import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js"
 import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { persistSoccerResultRevisions } from "./results-repository.js";
-import { validateHistoricalImportPlan } from "./historical-import-plan.js";
+import {
+  validateHistoricalImportPlan, validateHistoricalSeasonRecords
+} from "./historical-import-plan.js";
 
-const IMPORT_LOCK_KEY = "sportsbook:soccer-v4:historical-import-lock:v1";
-const IMPORT_STATUS_KEY = "sportsbook:soccer-v4:historical-import-status:epl-dec-2026:v1";
-const IMPORT_ATTEMPT_KEY = "sportsbook:soccer-v4:historical-import-attempt:epl-dec-2026:v1";
-const CURSOR_PREFIX = "sportsbook:soccer-v4:historical-import-cursor:epl-dec-2026:v1:";
+const IMPORT_LOCK_KEY = "sportsbook:soccer-v4:historical-import-lock:epl-24-25-25-26:v2";
+const IMPORT_STATUS_KEY = "sportsbook:soccer-v4:historical-import-status:epl-24-25-25-26:v2";
+const IMPORT_ATTEMPT_KEY = "sportsbook:soccer-v4:historical-import-attempt:epl-24-25-25-26:v2";
+const CURSOR_PREFIX = "sportsbook:soccer-v4:historical-import-cursor:epl-24-25-25-26:v2:";
 
 function positiveInteger(name, value, min, max) {
   const parsed = Number(value);
@@ -31,10 +33,11 @@ function positiveInteger(name, value, min, max) {
 
 function approvedSeasonIds(raw) {
   const values = String(raw || "").split(",").map(value => value.trim()).filter(Boolean);
-  if (!values.length || values.length !== 1 ||
-      values.some(value => !/^sr:season:\d+$/.test(value)) ||
+  const approved = ["sr:season:118689", "sr:season:130281"];
+  if (values.length !== approved.length ||
+      values.some((value, index) => value !== approved[index]) ||
       new Set(values).size !== values.length) {
-    throw new Error("SPORTSBOOK_HISTORICAL_SEASON_IDS must contain exactly one approved sr:season ID");
+    throw new Error("SPORTSBOOK_HISTORICAL_SEASON_IDS must exactly match the approved EPL 2024/25 and 2025/26 seasons");
   }
   return values;
 }
@@ -65,6 +68,7 @@ function historicalEventParts(item, providerGeneratedAt) {
     eventId,
     sportId: context?.sport?.id || "sr:sport:1",
     competitionId: context?.competition?.id || context?.season?.competition_id || null,
+    seasonId: context?.season?.id || null,
     competitionName: context?.competition?.name || context?.category?.name || "Kompetisi belum tersedia",
     scheduledAt: new Date(scheduledAt).toISOString(),
     eventStatus: String(status.status || "unknown").toLowerCase(),
@@ -119,11 +123,10 @@ export async function runHistoricalSoccerImport({
   client,
   redisClient,
   seasonIds,
+  seasonRecords,
   maxCalls = 10,
   minimumRemaining = 200,
   competitionId = "sr:competition:17",
-  startDate = "2026-12-01",
-  endDateExclusive = "2026-12-27",
   now = Date.now()
 }) {
   const plan = validateHistoricalImportPlan({ config, seasonIds, maxCalls, minimumRemaining });
@@ -131,28 +134,32 @@ export async function runHistoricalSoccerImport({
   maxCalls = plan.maxCalls;
   minimumRemaining = plan.minimumRemaining;
   competitionId = plan.competitionId;
-  startDate = plan.startDate;
-  endDateExclusive = plan.endDateExclusive;
+  const normalizedSeasons = validateHistoricalSeasonRecords({
+    seasonIds, seasonRecords, competitionId
+  });
 
   let calls = 0, eventsReceived = 0, eventsPersisted = 0;
   let revisionsInserted = 0, verifiedResults = 0, seasonsCompleted = 0;
   const seasonResults = [];
-  for (const seasonId of seasonIds) {
+  for (const season of normalizedSeasons) {
+    const seasonId = season.id;
+    const startDate = season.startDate;
+    const endDate = season.endDate;
     let start = Number(await redisClient.get(CURSOR_PREFIX + seasonId) || 0);
     if (!Number.isSafeInteger(start) || start < 0 || start % 100 !== 0) {
       throw new Error("SOCCER_V4_HISTORICAL_CURSOR_INVALID");
     }
     let complete = false;
-    while (!complete && calls < maxCalls) {
+    while (!complete && calls < plan.summaryCallBudget) {
       const response = await client.getSeasonSummaries(seasonId, { start, limit: 100 });
       calls += 1;
       const generatedAt = parseSoccerGeneratedAt(response.body.generated_at);
       const summaries = response.body.summaries;
       const eligibleSummaries = summaries.filter(item => {
         const parts = historicalEventParts(item, generatedAt);
-        if (!parts || parts.competitionId !== competitionId) return false;
+        if (!parts || parts.competitionId !== competitionId || parts.seasonId !== seasonId) return false;
         const date = parts.scheduledAt.slice(0, 10);
-        return date >= startDate && date < endDateExclusive;
+        return date >= startDate && date <= endDate;
       });
       const eligibleEventIds = new Set(eligibleSummaries
         .map(item => historicalEventParts(item, generatedAt)?.eventId)
@@ -181,7 +188,8 @@ export async function runHistoricalSoccerImport({
         await redisClient.set(CURSOR_PREFIX + seasonId, String(start), { EX: 30 * 24 * 60 * 60 });
       }
       seasonResults.push({
-        seasonId, start: complete ? start : start - 100,
+        seasonId, seasonName: season.name, startDate, endDate,
+        start: complete ? start : start - 100,
         returned: summaries.length, nextStart, complete,
         eventsPersisted: eventPersist.persisted,
         revisionsInserted: resultPersist.inserted,
@@ -189,13 +197,15 @@ export async function runHistoricalSoccerImport({
       });
       if (!complete) start = nextStart;
     }
-    if (calls >= maxCalls) break;
+    if (calls >= plan.summaryCallBudget) break;
   }
 
   return {
-    calls, maxCalls, minimumRemaining, competitionId, startDate, endDateExclusive, seasonsRequested: seasonIds.length,
-    seasonsCompleted, eventsReceived, eventsPersisted, revisionsInserted,
-    verifiedResults, complete: seasonsCompleted === seasonIds.length && eventsReceived > 0 && verifiedResults > 0 && calls <= maxCalls,
+    calls, maxCalls, minimumRemaining, competitionId, seasons: normalizedSeasons,
+    seasonsRequested: seasonIds.length, seasonsCompleted, eventsReceived, eventsPersisted,
+    revisionsInserted, verifiedResults,
+    complete: seasonsCompleted === seasonIds.length && eventsReceived > 0 &&
+      verifiedResults > 0 && calls + plan.discoveryCalls <= maxCalls,
     seasonResults, completedAt: new Date(now).toISOString()
   };
 }
@@ -207,13 +217,7 @@ async function main() {
   const config = loadSoccerV4Config(process.env, { allowHistoricalImport: true });
   const seasonIds = approvedSeasonIds(process.env.SPORTSBOOK_HISTORICAL_SEASON_IDS);
   const maxCalls = positiveInteger("SPORTSBOOK_HISTORICAL_MAX_CALLS", process.env.SPORTSBOOK_HISTORICAL_MAX_CALLS ?? 10, 1, 10);
-  const competitionId = String(process.env.SPORTSBOOK_HISTORICAL_COMPETITION_ID || "sr:competition:17").trim();
-  const startDate = String(process.env.SPORTSBOOK_HISTORICAL_START_DATE || "2026-12-01").trim();
-  const endDateExclusive = String(process.env.SPORTSBOOK_HISTORICAL_END_DATE_EXCLUSIVE || "2026-12-27").trim();
-  if (competitionId !== "sr:competition:17" || !/^2026-12-\d{2}$/.test(startDate) ||
-      !/^2026-12-\d{2}$/.test(endDateExclusive) || startDate >= endDateExclusive) {
-    throw new Error("SPORTSBOOK_HISTORICAL_EPL_DECEMBER_SCOPE_INVALID");
-  }
+  const competitionId = "sr:competition:17";
   const minimumRemaining = positiveInteger(
     "SPORTSBOOK_HISTORICAL_MIN_REMAINING",
     process.env.SPORTSBOOK_HISTORICAL_MIN_REMAINING ?? config.resultsReserveCallsPer30Days,
@@ -290,10 +294,23 @@ async function main() {
       onResponse: metadata => logger.info("Soccer v4 historical importer response", metadata)
     });
     try {
+      const discovery = await client.getCompetitionSeasons(competitionId);
+      const discoveredSeasons = discovery.body.seasons.filter(season =>
+        season?.competition_id === competitionId && seasonIds.includes(season?.id)
+      );
+      if (discoveredSeasons.length !== seasonIds.length) {
+        throw new Error("SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INCOMPLETE");
+      }
       const status = await runHistoricalSoccerImport({
-        config, client, redisClient: redis, seasonIds, maxCalls, minimumRemaining,
-        competitionId, startDate, endDateExclusive
+        config, client, redisClient: redis, seasonIds, seasonRecords: discoveredSeasons,
+        maxCalls, minimumRemaining, competitionId
       });
+      status.calls += 1;
+      status.discovery = {
+        competitionId,
+        providerGeneratedAt: parseSoccerGeneratedAt(discovery.body.generated_at),
+        seasonIds: discoveredSeasons.map(season => season.id)
+      };
       await redis.set(IMPORT_STATUS_KEY, JSON.stringify(status), { EX: 30 * 24 * 60 * 60 });
       logger.info("Soccer v4 historical import finished", status);
       if (!isHistoricalImportStatusComplete(status)) process.exitCode = 2;
