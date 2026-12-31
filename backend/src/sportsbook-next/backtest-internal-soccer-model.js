@@ -1,8 +1,8 @@
 import { query, closeDatabase } from "../db.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { VERIFIED_RESULTS_SQL } from "./internal-model-replay.js";
-import { buildWalkForwardSoccerBacktest } from "./internal-model-backtest.js";
+import { BACKTEST_VERIFIED_RESULTS_SQL } from "./internal-model-replay.js";
+import { buildCompetitionScopedWalkForwardSoccerBacktest } from "./internal-model-backtest.js";
 import { assertStagingDatabaseIdentity } from "./replay-internal-elo.js";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -11,8 +11,8 @@ async function main(){
   if(String(process.env.SPORTSBOOK_INTERNAL_MODEL_BACKTEST_ENABLED||"").toLowerCase()!=="true")
     throw new Error("INTERNAL_MODEL_BACKTEST_DISABLED");
   const identity=assertStagingDatabaseIdentity({env:process.env,databaseUrl:process.env.DATABASE_URL_OVERRIDE||config.databaseUrl});
-  const source=await query(VERIFIED_RESULTS_SQL);
-  const report=buildWalkForwardSoccerBacktest(source.rows);
+  const source=await query(BACKTEST_VERIFIED_RESULTS_SQL);
+  const report=buildCompetitionScopedWalkForwardSoccerBacktest(source.rows);
   logger.info("Internal Soccer model walk-forward backtest completed (read-only)",{
     ...identity,sourceRows:source.rowCount,...report
   });

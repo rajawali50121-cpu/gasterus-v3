@@ -233,3 +233,29 @@ export function buildWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN
     calibration:{strictOos:calibrationSet(strict),walkForward:calibrationSet(walk)}
   };
 }
+
+ 
+export function buildCompetitionScopedWalkForwardSoccerBacktest(rows,{trainFraction=DEFAULT_TRAIN_FRACTION}={}){
+  if(!Array.isArray(rows))throw new TypeError("INTERNAL_MODEL_BACKTEST_INPUT_INVALID");
+  const groups=new Map();let unassignedRows=0;
+  for(const row of rows){
+    const competitionId=String(row?.competition_id||"");
+    if(!/^sr:competition:\d+$/.test(competitionId)){unassignedRows++;continue;}
+    if(!groups.has(competitionId))groups.set(competitionId,[]);
+    groups.get(competitionId).push(row);
+  }
+  const byCompetition=[...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([competitionId,items])=>{
+    const report=buildWalkForwardSoccerBacktest(items,{trainFraction});
+    return {competitionId,sample:report.sample,oosWindow:report.oosWindow,
+      walkForwardWindow:report.walkForwardWindow,metrics:report.metrics,calibration:report.calibration};
+  });
+  return {
+    modelParameters:{trainFraction,scope:"competition-isolated",crossCompetitionPooling:false},
+    sample:{sourceRows:rows.length,unassignedRows,competitionCount:byCompetition.length,
+      validRows:byCompetition.reduce((sum,item)=>sum+item.sample.validRows,0),
+      invalidRows:byCompetition.reduce((sum,item)=>sum+item.sample.invalidRows,0),
+      trainingRows:byCompetition.reduce((sum,item)=>sum+item.sample.trainingRows,0),
+      oosRows:byCompetition.reduce((sum,item)=>sum+item.sample.oosRows,0)},
+    byCompetition
+  };
+}

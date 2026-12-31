@@ -124,6 +124,23 @@ export const VERIFIED_RESULTS_SQL = `
   ORDER BY e.scheduled_at ASC,e.provider_event_id ASC
 `;
 
+export const BACKTEST_VERIFIED_RESULTS_SQL = `
+  SELECT e.competition_id,e.provider_event_id,e.provider_payload,e.scheduled_at,
+         r.event_status,r.home_score,r.away_score,r.verified,
+         r.provider_payload AS result_payload
+  FROM sportsbook_v2_events e
+  JOIN sportsbook_v2_event_results r ON r.provider_event_id=e.provider_event_id
+  WHERE r.result_source='sportradar-soccer-v4'
+    AND r.verified=TRUE
+    AND lower(r.event_status)='closed'
+    AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
+    AND COALESCE(r.provider_payload->'soccer_v4'->>'score_period','')='NORMAL_TIME'
+    AND COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')<>'true'
+    AND COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')<>'true'
+    AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
+  ORDER BY e.competition_id,e.scheduled_at ASC,e.provider_event_id ASC
+`;
+
 const EPL_FIXTURE_TEAM_IDS_SQL = `
   SELECT DISTINCT competitor->>'id' AS team_id
   FROM sportsbook_v2_events e

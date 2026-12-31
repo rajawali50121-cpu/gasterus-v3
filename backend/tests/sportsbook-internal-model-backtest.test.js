@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildWalkForwardSoccerBacktest } from "../src/sportsbook-next/internal-model-backtest.js";
+import { buildWalkForwardSoccerBacktest, buildCompetitionScopedWalkForwardSoccerBacktest } from "../src/sportsbook-next/internal-model-backtest.js";
 import { isInternalMarketSettlementEnabled } from "../src/sportsbook-next/internal-soccer-model.js";
 
 function row(index,homeScore,awayScore){
@@ -63,4 +63,19 @@ test("internal market publication uses GASTERUS settlement catalog, not optional
   assert.equal(isInternalMarketSettlementEnabled("SOCCER_1X2_3WAY", new Set()), false);
   assert.equal(isInternalMarketSettlementEnabled("UNSUPPORTED_MARKET", enabled), false);
   assert.equal(isInternalMarketSettlementEnabled("SOCCER_1X2_3WAY", null), false);
+});
+
+ 
+test("multi-competition walk-forward reports isolate every competition",()=>{
+  const first=Array.from({length:40},(_,i)=>({...row(i+1,i%3===0?2:1,i%3===1?2:0),competition_id:"sr:competition:17"}));
+  const second=Array.from({length:40},(_,i)=>({...row(i+101,i%2===0?0:3,i%2===0?2:0),competition_id:"sr:competition:18"}));
+  const combined=buildCompetitionScopedWalkForwardSoccerBacktest([...first,...second],{trainFraction:0.7});
+  assert.equal(combined.sample.sourceRows,80);
+  assert.equal(combined.sample.competitionCount,2);
+  assert.equal(combined.modelParameters.crossCompetitionPooling,false);
+  const a=combined.byCompetition.find(item=>item.competitionId==="sr:competition:17");
+  const b=combined.byCompetition.find(item=>item.competitionId==="sr:competition:18");
+  assert.ok(a&&b);
+  assert.deepEqual(a.metrics,buildWalkForwardSoccerBacktest(first,{trainFraction:0.7}).metrics);
+  assert.deepEqual(b.metrics,buildWalkForwardSoccerBacktest(second,{trainFraction:0.7}).metrics);
 });
