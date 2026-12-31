@@ -24,6 +24,19 @@ export function buildInternalModelCalibrationEvidence({
   code==="SOCCER_ASIAN_HANDICAP_2WAY"?Number(lineValue)===-0.75:false;
  if(!Number.isFinite(now)||!/^sr:sport_event:\d+$/.test(String(providerEventId||""))||
     !ALLOWED_MARKETS.has(code)||period!=="FT"||!validLine)return null;
+ // AH evidence is fail-closed until a trusted prediction-provenance manifest
+ // is emitted by the strict OOS backtest. A standalone validator report or
+ // legacy -0.75 metrics are not sufficient evidence.
+ if(code==="SOCCER_ASIAN_HANDICAP_2WAY"){
+  const provenance=report?.ahPredictionProvenance;
+  if(!provenance||provenance.status!=="VERIFIED"||provenance.strictOutOfSample!==true||
+     !/^sha256:[a-f0-9]{64}$/.test(String(provenance.datasetFingerprint||""))||
+     !/^sha256:[a-f0-9]{64}$/.test(String(provenance.predictionFingerprint||""))||
+     !/^sha256:[a-f0-9]{64}$/.test(String(provenance.modelFingerprint||""))||
+     !Number.isFinite(Date.parse(String(provenance.trainingDataCutoff||"")))||
+     !Number.isFinite(Date.parse(String(provenance.evaluatedAt||"")))||
+     Date.parse(provenance.trainingDataCutoff)>=Date.parse(provenance.evaluatedAt))return null;
+ }
  const {metric,calibration}=metricFor(report,code);
  const sampleSize=Number(metric?.sample),brierSkillScore=Number(metric?.brierSkillScore);
  const logLossSkillScore=Number(metric?.logLossSkillScore),ece=Number(calibration?.ece);
@@ -45,6 +58,10 @@ export function buildInternalModelCalibrationEvidence({
   lineValue:lineValue===null?null:Number(lineValue),sampleSize,brierSkillScore,logLossSkillScore,
   brierSkillLower,logLossSkillLower,confidenceLevel:0.95,bootstrapReplicates:2000,ece,
   independenceMethod:code==="SOCCER_ASIAN_HANDICAP_2WAY"?AH_INDEPENDENCE_METHOD:null,
+  provenanceStatus:code==="SOCCER_ASIAN_HANDICAP_2WAY"?"VERIFIED":null,
+  datasetFingerprint:code==="SOCCER_ASIAN_HANDICAP_2WAY"?report.ahPredictionProvenance.datasetFingerprint:null,
+  predictionFingerprint:code==="SOCCER_ASIAN_HANDICAP_2WAY"?report.ahPredictionProvenance.predictionFingerprint:null,
+  modelFingerprint:code==="SOCCER_ASIAN_HANDICAP_2WAY"?report.ahPredictionProvenance.modelFingerprint:null,
   evaluatedAt:new Date(now).toISOString(),validUntil:new Date(now+MAX_CALIBRATION_AGE_MS).toISOString(),
   modelVersion:INTERNAL_CALIBRATION_MODEL_VERSION
  };
