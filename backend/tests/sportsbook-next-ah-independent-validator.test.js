@@ -34,8 +34,11 @@ test("independent AH validator classifies all 33 supported lines using integer q
 
 test("chronological empirical AH baseline uses only prior matches and evaluates each supported line",()=>{
  const rows=Array.from({length:40},(_,index)=>row(index,index%4===0?3:index%3===0?2:1,index%5===0?2:index%2));
- const predictions=rows.map(item=>({
+ const predictions=rows.map((item,index)=>({
   eventId:item.provider_event_id,
+  predictionGeneratedAt:new Date(Date.parse(item.scheduled_at)-1).toISOString(),
+  trainingDataThrough:index>0?rows[index-1].scheduled_at:null,
+  modelVersion:"elo-poisson-calibrated-v3",
   probabilitiesByLine:Object.fromEntries(__asianHandicapValidator.SUPPORTED_LINES.map(line=>{
    const actual=classifyAhSettlementState(item.home_score,item.away_score,line);
    return [Number(line).toFixed(2),probabilities(actual)];
@@ -47,7 +50,7 @@ test("chronological empirical AH baseline uses only prior matches and evaluates 
  assert.equal(report.lines.length,33);
  for(const line of report.lines){
   const item=report.byLine[Number(line).toFixed(2)];
-  assert.equal(item.sample,40);
+  assert.equal(item.sample,39);
   assert.equal(item.independenceMethod,report.independenceMethod);
   assert.ok(Number.isFinite(item.metrics.brierSkillScore));
   assert.ok(Number.isFinite(item.metrics.logLossSkillScore));
@@ -61,7 +64,10 @@ test("AH validator rejects invalid scores and ignores malformed model probabilit
  assert.throws(()=>classifyAhSettlementState(-1,0,0),{message:"AH_VALIDATOR_SCORE_INVALID"});
  assert.throws(()=>classifyAhSettlementState(0,0,0.1),{message:"AH_VALIDATOR_LINE_INVALID"});
  const rows=Array.from({length:3},(_,index)=>row(index,1,0));
- const predictions=rows.map(item=>({eventId:item.provider_event_id,
+ const predictions=rows.map((item,index)=>({eventId:item.provider_event_id,
+  predictionGeneratedAt:new Date(Date.parse(item.scheduled_at)-1).toISOString(),
+  trainingDataThrough:index>0?rows[index-1].scheduled_at:null,
+  modelVersion:"elo-poisson-calibrated-v3",
   probabilitiesByLine:{"-0.75":{FULL_WIN:1}}}));
  const report=buildChronologicalAhValidation(rows,predictions,{lines:[-0.75],replicates:20});
  assert.equal(report.byLine["-0.75"].sample,0);
