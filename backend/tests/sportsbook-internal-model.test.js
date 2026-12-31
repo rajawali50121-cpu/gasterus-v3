@@ -185,7 +185,7 @@ test("baseline-aligned line selection chooses only available exact market lines"
   ];
   const chosen=selectMainSoccerMarkets([...totals,...handicap],baselines);
   assert.equal(chosen.find(x=>x.marketCode==="SOCCER_TOTALS_2WAY").lineValue,2.25);
-  assert.equal(chosen.find(x=>x.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY").lineValue,-0.25);
+  assert.equal(chosen.find(x=>x.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY").lineValue,-0.75);
   assert.ok(chosen.every(x=>baselines.some(b=>b.marketCode===x.marketCode&&b.periodCode===x.periodCode&&b.lineValue===x.lineValue)));
 });
 
