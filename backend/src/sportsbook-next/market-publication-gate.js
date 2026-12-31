@@ -3,15 +3,16 @@ export const AH_INDEPENDENCE_METHOD="CHRONOLOGICAL_EMPIRICAL_AH_OUTCOME_BASELINE
 const MIN_STRICT_OOS_SAMPLES=200,MAX_ECE=0.08,MAX_CALIBRATION_AGE_MS=86400000;
 const ALLOWED_MARKETS=new Set(["SOCCER_1X2_3WAY","SOCCER_TOTALS_2WAY","SOCCER_ASIAN_HANDICAP_2WAY"]);
 
-function metricFor(report,code){
+function metricFor(report,code,lineValue){
  const metrics=report?.metrics?.strictOosCalibrated||report?.metrics?.strictOos;
  const calibration=report?.calibration?.strictOosCalibrated||report?.calibration?.strictOos;
  if(code==="SOCCER_1X2_3WAY")return {metric:metrics?.fullTimeOneXTwo,calibration:calibration?.fullTimeOneXTwo};
  if(code==="SOCCER_TOTALS_2WAY")return {metric:metrics?.fullTimeOverUnder25,calibration:calibration?.fullTimeOverUnder25};
- if(code==="SOCCER_ASIAN_HANDICAP_2WAY")return {
-  metric:metrics?.fullTimeAsianHandicapHomeMinus075,
-  calibration:calibration?.fullTimeAsianHandicapHomeMinus075
- };
+ if(code==="SOCCER_ASIAN_HANDICAP_2WAY"){
+  const line=Number(lineValue).toFixed(2);
+  const item=report?.asianHandicapByLine?.byLine?.[line];
+  return {metric:item?.metrics,calibration:item?.calibration,interval:item?.confidenceInterval};
+ }
  return {metric:null,calibration:null};
 }
 
@@ -21,7 +22,8 @@ export function buildInternalModelCalibrationEvidence({
  const code=String(marketCode||"").toUpperCase(),period=String(periodCode||"").toUpperCase();
  const validLine=code==="SOCCER_1X2_3WAY"?lineValue===null:
   code==="SOCCER_TOTALS_2WAY"?Number(lineValue)===2.5:
-  code==="SOCCER_ASIAN_HANDICAP_2WAY"?Number(lineValue)===-0.75:false;
+  code==="SOCCER_ASIAN_HANDICAP_2WAY"&&Number.isFinite(Number(lineValue))&&
+   Math.abs(Number(lineValue))<=4&&Math.abs(Number(lineValue)*4-Math.round(Number(lineValue)*4))<1e-8;
  if(!Number.isFinite(now)||!/^sr:sport_event:\d+$/.test(String(providerEventId||""))||
     !ALLOWED_MARKETS.has(code)||period!=="FT"||!validLine)return null;
  // AH evidence is fail-closed until a trusted prediction-provenance manifest
@@ -37,12 +39,13 @@ export function buildInternalModelCalibrationEvidence({
      !Number.isFinite(Date.parse(String(provenance.evaluatedAt||"")))||
      Date.parse(provenance.trainingDataCutoff)>=Date.parse(provenance.evaluatedAt))return null;
  }
- const {metric,calibration}=metricFor(report,code);
+ const {metric,calibration,interval:ahInterval}=metricFor(report,code,lineValue);
  const sampleSize=Number(metric?.sample),brierSkillScore=Number(metric?.brierSkillScore);
  const logLossSkillScore=Number(metric?.logLossSkillScore),ece=Number(calibration?.ece);
  const intervalKey=code==="SOCCER_1X2_3WAY"?"fullTimeOneXTwo":
   code==="SOCCER_TOTALS_2WAY"?"fullTimeOverUnder25":"fullTimeAsianHandicapHomeMinus075";
- const interval=report?.confidenceIntervals?.strictOosCalibrated?.[intervalKey];
+ const interval=code==="SOCCER_ASIAN_HANDICAP_2WAY"?ahInterval:
+  report?.confidenceIntervals?.strictOosCalibrated?.[intervalKey];
  const brierSkillLower=Number(interval?.brierSkillScore?.lower);
  const logLossSkillLower=Number(interval?.logLossSkillScore?.lower);
  if(interval?.status!=="computed"||interval?.confidenceLevel!==0.95||interval?.replicates!==2000||
