@@ -1,9 +1,14 @@
+const APPROVED_EPL_SEASONS = Object.freeze([
+  { id: "sr:season:118689", name: "Premier League 24/25" },
+  { id: "sr:season:130281", name: "Premier League 25/26" }
+]);
+
 export function validateHistoricalImportPlan({
   config, seasonIds, maxCalls = 10, minimumRemaining = 200
 } = {}) {
   if (!config?.enabled) throw new Error("SOCCER_V4_DISABLED");
-  if (!Array.isArray(seasonIds) || seasonIds.length !== 1 || seasonIds[0] !== "sr:season:140756" ||
-      seasonIds.some(value => typeof value !== "string" || !/^sr:season:\d+$/.test(value)) ||
+  if (!Array.isArray(seasonIds) || seasonIds.length !== APPROVED_EPL_SEASONS.length ||
+      seasonIds.some((value, index) => value !== APPROVED_EPL_SEASONS[index].id) ||
       new Set(seasonIds).size !== seasonIds.length) {
     throw new TypeError("SOCCER_V4_HISTORICAL_SEASONS_INVALID");
   }
@@ -13,8 +18,43 @@ export function validateHistoricalImportPlan({
       minimumRemaining >= config.maxCallsPer30Days) {
     throw new TypeError("SOCCER_V4_HISTORICAL_BUDGET_INVALID");
   }
-  const competitionId = "sr:competition:17";
-  const startDate = "2026-12-01";
-  const endDateExclusive = "2026-12-27";
-  return { seasonIds: [...seasonIds], maxCalls, minimumRemaining, competitionId, startDate, endDateExclusive };
+  return {
+    seasonIds: [...seasonIds],
+    maxCalls,
+    minimumRemaining,
+    competitionId: "sr:competition:17",
+    discoveryCalls: 1,
+    summaryCallBudget: maxCalls - 1
+  };
+}
+
+export function validateHistoricalSeasonRecords({
+  seasonIds, seasonRecords, competitionId = "sr:competition:17"
+} = {}) {
+  if (!Array.isArray(seasonIds) || !Array.isArray(seasonRecords) ||
+      seasonRecords.length !== seasonIds.length) {
+    throw new Error("SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INVALID");
+  }
+  const recordsById = new Map(seasonRecords.map(season => [season?.id, season]));
+  if (recordsById.size !== seasonIds.length) {
+    throw new Error("SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INVALID");
+  }
+  const expected = new Map(APPROVED_EPL_SEASONS.map(season => [season.id, season.name]));
+  return seasonIds.map(seasonId => {
+    const season = recordsById.get(seasonId);
+    const validDate = value => typeof value === "string" &&
+      /^\\d{4}-\\d{2}-\\d{2}$/.test(value) &&
+      Number.isFinite(Date.parse(value + "T00:00:00Z")) &&
+      new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
+    if (!season || season.competition_id !== competitionId ||
+        season.name !== expected.get(seasonId) || season.disabled === true ||
+        !validDate(season.start_date) || !validDate(season.end_date) ||
+        season.start_date >= season.end_date) {
+      throw new Error("SOCCER_V4_HISTORICAL_SEASON_DISCOVERY_INVALID");
+    }
+    return {
+      id: seasonId, name: season.name,
+      startDate: season.start_date, endDate: season.end_date
+    };
+  });
 }
