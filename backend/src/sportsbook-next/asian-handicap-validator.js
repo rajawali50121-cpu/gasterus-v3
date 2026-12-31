@@ -155,7 +155,8 @@ export function buildChronologicalAhValidation(rows,predictions,{lines=SUPPORTED
  }
  return {method:"independent-chronological-empirical-ah-validator-v1",
   independenceMethod:"CHRONOLOGICAL_EMPIRICAL_GOAL_MARGIN_DISTRIBUTION_V1",
-  temporalValidation:"prediction_and_training_cutoff_precede_fixture",
+  provenanceStatus:"UNVERIFIED_RESULT_AVAILABILITY",
+  temporalValidation:"scheduled_order_only_result_availability_unverified",
   invalidPredictionProvenance,outcomeStates:[...STATES],lines:lines.map(Number),byLine};
 }
 
