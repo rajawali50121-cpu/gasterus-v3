@@ -20,7 +20,7 @@ test("positive point skill is rejected unless both 95% paired-bootstrap lower bo
  assert.equal(buildInternalModelCalibrationEvidence({report:missing,providerEventId:expectedMarket.providerEventId,marketCode:expectedMarket.marketCode,now}),null);
 });
 
-test("Asian Handicap -0.25 requires its own positive 95% OOS evidence",()=>{
+test("Asian Handicap remains closed without independent line-specific price evidence",()=>{
  const ahReport=structuredClone(report);
  const metric={sample:240,brierSkillScore:0.025,logLossSkillScore:0.02};
  const calibration={ece:0.05};
@@ -33,21 +33,8 @@ test("Asian Handicap -0.25 requires its own positive 95% OOS evidence",()=>{
   brierSkillScore:{lower:0.004,upper:0.06},
   logLossSkillScore:{lower:0.003,upper:0.05}
  };
- const market={providerEventId:"sr:sport_event:12345",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",periodCode:"FT",lineValue:-0.25};
- const e=buildInternalModelCalibrationEvidence({
-  report:ahReport,providerEventId:market.providerEventId,
-  marketCode:market.marketCode,lineValue:-0.25,now
- });
- assert.ok(e);
- assert.equal(e.marketCode,market.marketCode);
- assert.equal(e.lineValue,-0.25);
- assert.equal(e.brierSkillLower,0.004);
- assert.equal(e.logLossSkillLower,0.003);
- assert.equal(evaluateMarketPublicationGate({
-  publicationEnabled:true,internalCalibrationEvidence:e,expectedMarket:market,now
- }).allowed,true);
  assert.equal(buildInternalModelCalibrationEvidence({
-  report:ahReport,providerEventId:market.providerEventId,
-  marketCode:market.marketCode,lineValue:0,now
+  report:ahReport,providerEventId:"sr:sport_event:12345",
+  marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",lineValue:-0.25,now
  }),null);
 });
