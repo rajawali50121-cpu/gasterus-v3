@@ -106,4 +106,17 @@ test("O/U rolling-baseline blend is selected only from inner chronological valid
   assert.ok(blend.validationSample>0);
   assert.equal(report.metrics.strictOosCalibrated.fullTimeOverUnder25.sample,
     report.metrics.strictOos.fullTimeOverUnder25.sample);
+  const intervals=report.confidenceIntervals.strictOosCalibrated;
+  assert.equal(intervals.fullTimeOneXTwo.method,"paired-circular-moving-block-bootstrap");
+  assert.equal(intervals.fullTimeOneXTwo.status,"computed");
+  assert.equal(intervals.fullTimeOneXTwo.replicates,2000);
+  assert.ok(intervals.fullTimeOneXTwo.blockLength>=2);
+  assert.ok(Number.isFinite(intervals.fullTimeOneXTwo.brierSkillScore.lower));
+  assert.ok(intervals.fullTimeOneXTwo.brierSkillScore.lower<=intervals.fullTimeOneXTwo.brierSkillScore.upper);
+  assert.equal(intervals.fullTimeOverUnder25.status,"computed");
+  assert.ok(Number.isFinite(intervals.fullTimeOverUnder25.logLossSkillScore.lower));
+  const repeated=buildWalkForwardSoccerBacktest(rows,{trainFraction:0.7});
+  assert.deepEqual(repeated.confidenceIntervals,intervals);
+  assert.equal(intervals.fullTimeOverUnder25.dependenceAssumption,
+    "local serial dependence is approximated by resampling contiguous circular blocks");
 });
