@@ -120,3 +120,24 @@ test("O/U rolling-baseline blend is selected only from inner chronological valid
   assert.equal(intervals.fullTimeOverUnder25.dependenceAssumption,
     "local serial dependence is approximated by resampling contiguous circular blocks");
 });
+
+
+test("strict OOS skill confidence intervals are reported per competition",()=>{
+  const first=Array.from({length:320},(_,i)=>({...row(i+5000,i%4===0?3:i%3===0?2:1,i%5===0?2:i%2),competition_id:"sr:competition:17"}));
+  const report=buildWalkForwardSoccerBacktest(first,{trainFraction:0.7});
+  const intervals=report.confidenceIntervals.strictOosCalibrated;
+  assert.equal(report.confidenceIntervals.method,"paired-circular-moving-block-bootstrap");
+  for(const market of [intervals.fullTimeOneXTwo,intervals.fullTimeOverUnder25]){
+    assert.equal(market.status,"computed");
+    assert.equal(market.replicates,2000);
+    assert.equal(market.confidenceLevel,0.95);
+    assert.ok(market.blockLength>=2);
+    for(const metric of [market.brierSkillScore,market.logLossSkillScore]){
+      assert.ok(Number.isFinite(metric.lower));
+      assert.ok(Number.isFinite(metric.upper));
+      assert.ok(metric.lower<=metric.upper);
+    }
+  }
+  const scoped=buildCompetitionScopedWalkForwardSoccerBacktest(first,{trainFraction:0.7});
+  assert.deepEqual(scoped.byCompetition[0].confidenceIntervals,report.confidenceIntervals);
+});
