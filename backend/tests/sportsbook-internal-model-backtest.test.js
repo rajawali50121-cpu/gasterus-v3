@@ -115,6 +115,8 @@ test("multi-competition walk-forward reports isolate every competition",()=>{
   const a=combined.byCompetition.find(item=>item.competitionId==="sr:competition:17");
   const b=combined.byCompetition.find(item=>item.competitionId==="sr:competition:18");
   assert.ok(a&&b);
+  assert.equal(Object.keys(a.marketReadiness.fullTimeAsianHandicapByLine).length,33);
+  assert.equal(a.ahPredictionProvenance.status,"VERIFIED");
   assert.deepEqual(a.metrics,buildWalkForwardSoccerBacktest(first,{trainFraction:0.7}).metrics);
   assert.deepEqual(b.metrics,buildWalkForwardSoccerBacktest(second,{trainFraction:0.7}).metrics);
   assert.equal(a.bootstrapFt1x2.status,"insufficient_sample");
