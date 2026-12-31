@@ -13,6 +13,17 @@ async function main(){
   const identity=assertStagingDatabaseIdentity({env:process.env,databaseUrl:process.env.DATABASE_URL_OVERRIDE||config.databaseUrl});
   const source=await query(BACKTEST_VERIFIED_RESULTS_SQL);
   const report=buildCompetitionScopedWalkForwardSoccerBacktest(source.rows);
+  for(const competition of report.byCompetition||[]){
+    if(Number(competition.sample?.strictOos?.ftPredictions)<30)continue;
+    logger.info("Internal Soccer model competition backtest summary",{
+      competitionId:competition.competitionId,
+      sample:competition.sample.strictOos,
+      metrics:competition.metrics.strictOosCalibrated,
+      confidenceIntervals:competition.confidenceIntervals.strictOosCalibrated,
+      calibration:competition.calibration.strictOosCalibrated,
+      modelParameters:competition.modelParameters
+    });
+  }
   logger.info("Internal Soccer model walk-forward backtest completed (read-only)",{
     ...identity,sourceRows:source.rowCount,...report
   });
