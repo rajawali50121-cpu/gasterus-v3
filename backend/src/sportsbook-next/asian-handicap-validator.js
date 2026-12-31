@@ -57,17 +57,26 @@ function scoreRows(rows){
  };
 }
 
-function calibration(rows){
- if(!rows.length)return {ece:null};
- let weightedError=0,total=0;
+function calibration(rows,bins=10){
+ if(!rows.length)return {ece:null,bins:[]};
+ const buckets=Array.from({length:bins},()=>({count:0,predicted:0,observed:0}));
  for(const state of STATES){
   for(const row of rows){
-   const predicted=row.probabilities[state],observed=row.actual===state?1:0;
-   weightedError+=Math.abs(predicted-observed);
-   total++;
+   const probability=row.probabilities[state];
+   const index=Math.min(bins-1,Math.floor(clampProbability(probability)*bins));
+   const bucket=buckets[index];bucket.count++;bucket.predicted+=probability;
+   bucket.observed+=row.actual===state?1:0;
   }
  }
- return {ece:Number((weightedError/total).toFixed(6)),method:"multiclass-mean-absolute-probability-error"};
+ let ece=0,total=rows.length*STATES.length;
+ const output=buckets.map((bucket,index)=>{
+  if(!bucket.count)return {bin:index,count:0,meanPredicted:null,observedRate:null};
+  const meanPredicted=bucket.predicted/bucket.count,observedRate=bucket.observed/bucket.count;
+  ece+=bucket.count/total*Math.abs(meanPredicted-observedRate);
+  return {bin:index,count:bucket.count,meanPredicted:Number(meanPredicted.toFixed(4)),
+   observedRate:Number(observedRate.toFixed(4))};
+ });
+ return {ece:Number(ece.toFixed(6)),bins:output,method:"multiclass-equal-width-expected-calibration-error"};
 }
 
 function bootstrap(rows,{replicates=2000,seed=0x41485631}={}){
