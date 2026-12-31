@@ -52,10 +52,11 @@ test("historical import has a Redis one-shot guard, max 10 calls, and a 200-call
   assert.match(importer, /SPORTSBOOK_HISTORICAL_MAX_CALLS[\s\S]*1,\s*10/);
   assert.match(importer, /SPORTSBOOK_HISTORICAL_MIN_REMAINING[\s\S]*config\.resultsReserveCallsPer30Days/);
   assert.match(importer, /minimumRemaining !== config\.resultsReserveCallsPer30Days/);
-  assert.match(importer, /competitionId !== "sr:competition:17"/);
-  assert.match(importer, /date >= startDate && date < endDateExclusive/);
+  assert.match(importer, /parts\\.seasonId !== seasonId/);
+  assert.match(importer, /date >= startDate && date <= endDate/);
   assert.match(importer, /eligibleEventIds/);
-  assert.match(importer, /historical-import-attempt:epl-dec-2026:v1/);
+  assert.match(importer, /historical-import-attempt:epl-24-25-25-26:v2/);
+  assert.match(importer, /getCompetitionSeasons/);
   assert.match(importer, /createQuotaLedgerHooks/);
   assert.match(importer, /\.\.\.quotaHooks/);
   assert.match(importer, /quotaHooks\.beforeRequest/);
