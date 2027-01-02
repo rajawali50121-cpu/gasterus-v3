@@ -5,17 +5,17 @@ const EVENT_BATCH_SIZE = 500;
 const MARKET_BATCH_SIZE = 500;
 const PRICE_BATCH_SIZE = 1000;
 
-function regularLineKey(value) {
+function regularLineKey(value,maxAbs=20) {
   if(value===null||value===undefined||value==="")return null;
   const line=Number(value);
-  if(!Number.isFinite(line)||Math.abs(line)>4||Math.abs(line*4-Math.round(line*4))>1e-8)return null;
+  if(!Number.isFinite(line)||Math.abs(line)>maxAbs||Math.abs(line*4-Math.round(line*4))>1e-8)return null;
   return Number(line.toFixed(4)).toString();
 }
 function isSupportedRegularMarket(market) {
   if(market?.providerProduct!==PROVIDER_PRODUCT)return false;
   const id=String(market.id??"");
   const period=market.periodCode;
-  const line=market.lineValue==null?null:regularLineKey(market.lineValue);
+  const line=market.lineValue==null?null:regularLineKey(market.lineValue,id==="5"?4:20);
   if(id==="102")return market.name==="1x2_half_time"&&period==="HT"&&line===null&&market.key==="regular-v1:102|1x2_half_time";
   if(id==="2")return market.name==="3way"&&period==="FT"&&line===null&&market.key==="regular-v1:2|3way";
   if(id==="3")return market.name==="total"&&period==="FT"&&line!==null&&market.key==="regular-v1:3|total|total="+line;
@@ -231,11 +231,21 @@ export async function persistRegularV1Snapshot(
       );
     }
 
-    const promoter=await client.query(
-      "SELECT to_regprocedure('public.activate_observed_regular_v1_ht_mappings()') IS NOT NULL AS available"
-    );
-    if(promoter.rows?.[0]?.available===true) {
-      await client.query("SELECT public.activate_observed_regular_v1_ht_mappings()");
+    // Only a complete, fully paginated date snapshot may promote mapping
+    // evidence. Partial snapshots must never turn an incomplete provider feed
+    // into a VERIFIED settlement contract.
+    if(validComplete){
+      const promoters=await client.query(`
+        SELECT
+          to_regprocedure('public.activate_observed_regular_v1_ht_mappings()') IS NOT NULL AS ht_available,
+          to_regprocedure('public.activate_observed_regular_v1_ft_mappings()') IS NOT NULL AS ft_available
+      `);
+      if(promoters.rows?.[0]?.ht_available===true) {
+        await client.query("SELECT public.activate_observed_regular_v1_ht_mappings()");
+      }
+      if(promoters.rows?.[0]?.ft_available===true) {
+        await client.query("SELECT public.activate_observed_regular_v1_ft_mappings()");
+      }
     }
   });
 

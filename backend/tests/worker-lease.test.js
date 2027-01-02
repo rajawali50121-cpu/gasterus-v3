@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRedisLease } from "../src/sportsbook-next/worker-lease.js";
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+test("lease verifies and renews the matching Redis token",async()=>{const calls=[];const lease=await createRedisLease({redis:{eval:async(_script,args)=>{calls.push(args);return 1;}},key:"lease:test",token:"token-a",ttlMs:5000,renewIntervalMs:100});lease.assertOwned();await wait(125);lease.assertOwned();await lease.stop();assert.ok(calls.length>=2);assert.deepEqual(calls[0],{keys:["lease:test"],arguments:["token-a","5000"]});});
+test("lease loss from Lua result zero immediately fails closed",async()=>{let calls=0,callbackCode=null;const lease=await createRedisLease({redis:{eval:async()=>++calls===1?1:0},key:"lease:test",token:"token-a",ttlMs:5000,renewIntervalMs:100,onLost:e=>{callbackCode=e.code;}});await wait(125);assert.equal(lease.lost,true);assert.equal(callbackCode,"WORKER_LEASE_LOST");assert.throws(()=>lease.assertOwned(),/WORKER_LEASE_LOST/);await lease.stop();});
+test("Redis renewal errors fail closed",async()=>{let calls=0;const lease=await createRedisLease({redis:{eval:async()=>{if(++calls===1)return 1;throw new Error("redis unavailable");}},key:"lease:test",token:"token-a",ttlMs:5000,renewIntervalMs:100});await wait(125);assert.equal(lease.lost,true);assert.throws(()=>lease.assertOwned(),/WORKER_LEASE_RENEWAL_FAILED/);await lease.stop();});
+test("stale lock token is rejected before worker cycle begins",async()=>{await assert.rejects(()=>createRedisLease({redis:{eval:async()=>0},key:"lease:test",token:"stale",ttlMs:5000,renewIntervalMs:100}),e=>e.code==="WORKER_LEASE_LOST");});

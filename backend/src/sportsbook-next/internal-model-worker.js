@@ -1,19 +1,25 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
 import { closeDatabase, query, tx } from "../db.js";
 import { logger } from "../logger.js";
-import { createInternalSportsbookMarket } from "./internal-market-service.js";
-import { blendBaselineProbabilities, loadRegularV1Baseline } from "./baseline-pricing.js";
-import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings } from "./internal-soccer-model.js";
+import { createInternalSportsbookMarket, readInternalSportsbookSnapshot } from "./internal-market-service.js";
+import { publishSportsbookEvent } from "./odds-publisher.js";
+import { calculateSoccerFairMarkets, selectMainSoccerMarkets, updateEloRatings, shouldPublishInternalSoccerMarket, isInternalMarketSettlementEnabled } from "./internal-soccer-model.js";
 import { recoverInternalModelStatus, writeInternalModelHeartbeat } from "./internal-model-heartbeat.js";
 import { mapWithConcurrency } from "./bounded-map.js";
 import { closeWorkerResources } from "./worker-shutdown.js";
 import { selectFixtureBatchPage } from "./internal-model-fixture-batch.js";
+import { suspendExpiredOrStaleModelMarkets, suspendStaleModelMarkets } from "./market-cleanup.js";
+import { parseInternalModelTeamPair, VERIFIED_RESULTS_SQL } from "./internal-model-replay.js";
+import { buildWalkForwardSoccerBacktest } from "./internal-model-backtest.js";
+import { buildInternalModelCalibrationEvidence, evaluateMarketPublicationGate } from "./market-publication-gate.js";
+import { createRedisLease } from "./worker-lease.js";
 
 const LOCK_KEY="sportsbook:internal-model:lock:v4";
 const STATUS_KEY="sportsbook:internal-model:status:v1";
 const HEARTBEAT_KEY="sportsbook:internal-model:heartbeat:v1";
+const INTERNAL_MODEL_COMPETITION_ID="sr:competition:17";
 const LOCK_TTL_MS=4*60*1000;
 const shutdown=new AbortController();
 let stopping=false;
@@ -21,7 +27,10 @@ let latestCycleStatus=null;
 let cycleInProgress=false;
 let heartbeatTimer=null;
 let heartbeatWriteInFlight=false;
-let leaseTimer=null;
+let activeLease=null;
+let cachedCalibrationReport=null,cachedCalibrationAt=0;
+const CALIBRATION_CACHE_TTL_MS=15*60*1000;
+function assertModelLease(){activeLease?.assertOwned();}
 
 const parseJson=value=>{
   if(value&&typeof value==="object")return value;
@@ -32,23 +41,15 @@ const safeInt=(name,fallback,min,max)=>{
   if(!Number.isSafeInteger(number)||number<min||number>max)throw new Error("INTERNAL_MODEL_CONFIG_INVALID");
   return number;
 };
-function teamFromEvent(event,qualifier){
-  const payload=parseJson(event.provider_payload);
-  const competitors=payload?.sport_event?.competitors;
-  if(!Array.isArray(competitors))return null;
-  const team=competitors.find(item=>String(item?.qualifier||"").toLowerCase()===qualifier);
-  if(!team?.name)return null;
-  const name=String(team.name).trim().slice(0,180);
-  const rawId=String(team.id||"").trim();
-  const id=/^sr:competitor:\d+$/.test(rawId)
-    ? rawId
-    : "name:"+createHash("sha256").update(name.toLowerCase()).digest("hex").slice(0,32);
-  return {id,name};
-}
-function parseTeamPair(event){
-  const home=teamFromEvent(event,"home"),away=teamFromEvent(event,"away");
-  if(!home||!away||home.id===away.id)return null;
-  return {home,away};
+function logMarketBaselineDecision(event,market,decision,details={}){
+  logger.info("Internal model market baseline decision",{
+    eventId:event?.provider_event_id||null,
+    marketCode:market?.marketCode||null,
+    periodCode:market?.periodCode||null,
+    lineValue:market?.lineValue??null,
+    decision,
+    ...details
+  });
 }
 async function ensureRating(client,team){
   await client.query(`
@@ -57,6 +58,7 @@ async function ensureRating(client,team){
   `,[team.id,team.name]);
 }
 async function processVerifiedResults(limit=200){
+  assertModelLease();
   const candidates=await query(`
     SELECT e.provider_event_id,e.provider_payload,e.scheduled_at,
            r.event_status,r.home_score,r.away_score
@@ -65,6 +67,7 @@ async function processVerifiedResults(limit=200){
     LEFT JOIN sportsbook_internal_model_results processed
       ON processed.provider_event_id=e.provider_event_id
     WHERE processed.provider_event_id IS NULL
+      AND e.competition_id=$2
       AND r.result_source='sportradar-soccer-v4'
       AND r.verified=TRUE AND lower(r.event_status)='closed'
       AND r.home_score IS NOT NULL AND r.away_score IS NOT NULL
@@ -72,18 +75,21 @@ async function processVerifiedResults(limit=200){
       AND COALESCE(r.provider_payload->'soccer_v4'->>'validation_required','false')<>'true'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'decided_by_fed','false')<>'true'
       AND COALESCE(r.provider_payload->'soccer_v4'->>'scout_abandoned','false')<>'true'
-    ORDER BY e.scheduled_at ASC
+    ORDER BY e.scheduled_at ASC,e.provider_event_id ASC
     LIMIT $1
-  `,[limit]);
+  `,[limit,INTERNAL_MODEL_COMPETITION_ID]);
   let processed=0,skipped=0;
   for(const row of candidates.rows){
+    assertModelLease();
     if(stopping)break;
-    const pair=parseTeamPair(row);
+    const pair=parseInternalModelTeamPair(row);
     if(!pair){skipped++;continue;}
+    assertModelLease();
     const result=await tx(async client=>{
+      assertModelLease();
       const eventLock=await client.query(
-        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 FOR UPDATE",
-        [row.provider_event_id]
+        "SELECT provider_event_id FROM sportsbook_v2_events WHERE provider_event_id=$1 AND competition_id=$2 FOR UPDATE",
+        [row.provider_event_id,INTERNAL_MODEL_COMPETITION_ID]
       );
       if(!eventLock.rowCount)return false;
       const exists=await client.query(
@@ -91,6 +97,25 @@ async function processVerifiedResults(limit=200){
         [row.provider_event_id]
       );
       if(exists.rowCount)return false;
+      const outOfOrder = await client.query(`
+        SELECT 1
+        FROM sportsbook_internal_model_results processed
+        JOIN sportsbook_v2_events processed_event
+          ON processed_event.provider_event_id=processed.provider_event_id
+        WHERE processed_event.competition_id=$3
+          AND (processed.home_team_id=ANY($4::text[]) OR processed.away_team_id=ANY($4::text[]))
+          AND (processed_event.scheduled_at,processed_event.provider_event_id) >
+              ($1::timestamptz,$2::text)
+        LIMIT 1
+      `,[row.scheduled_at,row.provider_event_id,INTERNAL_MODEL_COMPETITION_ID,[pair.home.id,pair.away.id]]);
+      if(outOfOrder.rowCount){
+        skipped++;
+        logger.warn("Internal model result arrived behind an already processed team match; replay required",{
+          eventId:row.provider_event_id,scheduledAt:row.scheduled_at
+        });
+        return false;
+      }
+      assertModelLease();
       await ensureRating(client,pair.home);
       await ensureRating(client,pair.away);
       const ratingRows=await client.query(`
@@ -102,7 +127,7 @@ async function processVerifiedResults(limit=200){
       const byId=new Map(ratingRows.rows.map(item=>[item.team_id,item]));
       const homeRating=byId.get(pair.home.id),awayRating=byId.get(pair.away.id);
       const homeScore=Number(row.home_score),awayScore=Number(row.away_score);
-      if(!Number.isSafeInteger(homeScore)||!Number.isSafeInteger(awayScore)||homeScore<0||awayScore<0)return false;
+      if(!Number.isSafeInteger(homeScore)||!Number.isSafeInteger(awayScore)||homeScore<0||awayScore<0){skipped++;return false;}
       const elo=updateEloRatings({
         homeRating:Number(homeRating.elo_rating),awayRating:Number(awayRating.elo_rating),
         homeScore,awayScore
@@ -119,6 +144,7 @@ async function processVerifiedResults(limit=200){
             goals_for=goals_for+$3,goals_against=goals_against+$4,updated_at=now()
         WHERE team_id=$1
       `,[pair.away.id,elo.awayRating,awayScore,homeScore]);
+      assertModelLease();
       await client.query(`
         INSERT INTO sportsbook_internal_model_results(
           provider_event_id,home_team_id,away_team_id,home_score,away_score,
@@ -133,20 +159,39 @@ async function processVerifiedResults(limit=200){
   }
   return {candidates:candidates.rowCount,processed,skipped};
 }
+async function loadInternalCalibrationReport(){
+ const now=Date.now();if(cachedCalibrationReport&&now-cachedCalibrationAt<CALIBRATION_CACHE_TTL_MS)return cachedCalibrationReport;
+ const source=await query(VERIFIED_RESULTS_SQL),report=buildWalkForwardSoccerBacktest(source.rows);
+ cachedCalibrationReport=report;cachedCalibrationAt=now;
+ logger.info("Internal model strict out-of-sample calibration evaluated",{competitionId:INTERNAL_MODEL_COMPETITION_ID,sourceRows:report.sample.sourceRows,strictOos:report.sample.strictOos,fullTimeOneXTwo:report.metrics.strictOos.fullTimeOneXTwo,fullTimeOverUnder25:report.metrics.strictOos.fullTimeOverUnder25,fullTimeAsianHandicapHomeMinus075:report.metrics.strictOos.fullTimeAsianHandicapHomeMinus075,fullTimeOneXTwoEce:report.calibration.strictOos.fullTimeOneXTwo.ece,fullTimeOverUnder25Ece:report.calibration.strictOos.fullTimeOverUnder25.ece});
+ return report;
+}
 async function loadRatings(home,away){
   await tx(async client=>{
     await ensureRating(client,home);
     await ensureRating(client,away);
   });
   const result=await query(`
-    SELECT team_id,elo_rating::text,matches_played,goals_for,goals_against
-    FROM sportsbook_internal_team_ratings WHERE team_id=ANY($1::text[])
-  `,[[home.id,away.id]]);
+    SELECT rating.team_id,rating.elo_rating::text,rating.goals_for,rating.goals_against,
+           COUNT(model_result.provider_event_id) FILTER (
+             WHERE model_event.competition_id=$2
+           )::int AS competition_matches,
+           COALESCE(BOOL_OR(model_event.competition_id<>$2),FALSE) AS has_cross_competition_history
+    FROM sportsbook_internal_team_ratings rating
+    LEFT JOIN sportsbook_internal_model_results model_result
+      ON model_result.home_team_id=rating.team_id OR model_result.away_team_id=rating.team_id
+    LEFT JOIN sportsbook_v2_events model_event
+      ON model_event.provider_event_id=model_result.provider_event_id
+    WHERE rating.team_id=ANY($1::text[])
+    GROUP BY rating.team_id,rating.elo_rating,rating.goals_for,rating.goals_against
+  `,[[home.id,away.id],INTERNAL_MODEL_COMPETITION_ID]);
   const map=new Map(result.rows.map(row=>[row.team_id,row]));
   const h=map.get(home.id),a=map.get(away.id);
   return {
     homeRating:Number(h.elo_rating),awayRating:Number(a.elo_rating),
-    homeMatches:Number(h.matches_played),awayMatches:Number(a.matches_played),
+    homeMatches:Number(h.competition_matches),awayMatches:Number(a.competition_matches),
+    homeCrossCompetitionHistory:h.has_cross_competition_history===true,
+    awayCrossCompetitionHistory:a.has_cross_competition_history===true,
     homeGoalsFor:Number(h.goals_for),homeGoalsAgainst:Number(h.goals_against),
     awayGoalsFor:Number(a.goals_for),awayGoalsAgainst:Number(a.goals_against)
   };
@@ -155,6 +200,18 @@ async function loadRatings(home,away){
 const FIXTURE_BATCH_CURSOR_KEY="sportsbook:internal-model:fixture-batch:v1";
 
 async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookaheadHours=12}={}){
+  assertModelLease();
+  const marketPublicationEnabled=process.env.SPORTSBOOK_MARKET_PUBLICATION_ENABLED==="true";
+  if(!marketPublicationEnabled){
+    return {
+      fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
+      events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
+      publishConcurrency:safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2),
+      pricingSource:"gasterus-elo-poisson-internal",
+      publicationGate:"MARKET_PUBLICATION_FLAG_DISABLED",
+      marketPublicationEnabled:false,providerBaselineRequired:false,interrupted:stopping
+    };
+  }
   if(stopping)return {
     fixtures:0,eligibleFixtures:0,fixtureBatchTruncated:false,lookaheadHours,
     events:0,markets:0,selections:0,skipped:0,unpriceable:0,failed:0,
@@ -163,77 +220,67 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   };
   const batchSequence=Number(await redis.incr(FIXTURE_BATCH_CURSOR_KEY));
   if(batchSequence===1)await redis.expire(FIXTURE_BATCH_CURSOR_KEY,7*24*60*60);
+  // Fixture freshness is a hard 15-minute safety boundary. Do not make
+  // this value operator-configurable: a larger value can expose stale fixtures.
+  const fixtureMaxAgeSeconds=900;
   const eligibleResult=await query(
     "SELECT e.provider_event_id,e.home_name,e.away_name,e.scheduled_at,e.provider_payload,"+
     "EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) AS betstop_active,"+
-    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE) AS start_time_confirmed "+
-    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' "+
+    "COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,(e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE) AS start_time_confirmed "+
+    "FROM sportsbook_v2_events e WHERE e.sport_id='sr:sport:1' AND e.competition_id=$3 "+
     "AND e.scheduled_at > now()+interval '5 minutes' "+
     "AND e.scheduled_at < now()+($1::int * interval '1 hour') "+
+    "AND e.snapshot_at IS NOT NULL "+
+    "AND e.snapshot_at > now()-($2::int * interval '1 second') "+
+    "AND e.snapshot_at <= now()+interval '60 seconds' "+
+    // Both local receipt and provider generation timestamps must remain fresh.
+    "AND e.provider_generated_at IS NOT NULL "+
+    "AND e.provider_generated_at > now()-($2::int * interval '1 second') "+
+    "AND e.provider_generated_at <= now()+interval '60 seconds' "+
     "AND lower(e.event_status) IN ('not_started','scheduled') "+
-    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,FALSE)=TRUE "+
+    "AND COALESCE((e.provider_payload->>'startTimeConfirmed')::boolean,(e.provider_payload->'sport_event'->>'start_time_confirmed')::boolean,FALSE)=TRUE "+
     "AND NOT EXISTS(SELECT 1 FROM sportsbook_internal_betstops b "+
     "WHERE b.provider_event_id=e.provider_event_id AND b.active=TRUE) "+
     "ORDER BY e.scheduled_at,e.provider_event_id",
-    [lookaheadHours]
+    [lookaheadHours,fixtureMaxAgeSeconds,INTERNAL_MODEL_COMPETITION_ID]
   );
   const eligibleFixtureCount=Number(eligibleResult.rowCount||0);
   const fixtureBatch=selectFixtureBatchPage(eligibleResult.rows,{limit,batchSequence});
+  const calibrationReport=await loadInternalCalibrationReport();
+  // Member prices are internal. Publication is gated by the enabled GASTERUS
+  // settlement catalog, never by the optional Regular v1 benchmark feed.
+  const settlementCatalogResult=await query(
+    "SELECT market_code FROM sportsbook_v2_market_catalog "+
+    "WHERE sport_id='sr:sport:1' AND enabled=TRUE AND settlement_rule=market_code"
+  );
+  const enabledSettlementMarketCodes=new Set((settlementCatalogResult.rows||[]).map(row=>
+    String(row.market_code||"").toUpperCase()
+  ));
 
   let skipped=0,unpriceable=0,failed=0;
-  let baselineApplied=0,baselineMissing=0,coldStartShadowFixtures=0;
-  const baselineModelBlendBps=safeInt("SPORTSBOOK_REGULAR_V1_MODEL_BLEND_BPS",1000,0,5000);
-  const baselineByEvent=await loadRegularV1Baseline(
-    fixtureBatch.map(event=>event.provider_event_id)
-  );
+  let coldStartShadowFixtures=0;
+  let calibrationNotReady=0,calibrationValidated=0;
   const marketTasks=[];
   for(const event of fixtureBatch){
+    assertModelLease();
     if(stopping)break;
-    const pair=parseTeamPair(event);
+    const pair=parseInternalModelTeamPair(event);
     if(!pair){skipped++;continue;}
     const ratings=await loadRatings(pair.home,pair.away);
+    // Elo ratings are rebuilt from verified EPL results only. Other-competition
+    // result rows remain stored but must not contaminate or veto EPL pricing.
     const model=calculateSoccerFairMarkets(ratings);
-    const eventBaselines=baselineByEvent.get(event.provider_event_id)||[];
-    const mainMarkets=selectMainSoccerMarkets(model.markets);
-    const baselineForMarket=market=>eventBaselines.find(item=>
-      item.marketCode===market.marketCode&&item.periodCode===market.periodCode&&
-      Date.parse(String(item.validUntil||""))>Date.now()+30_000&&(
-        market.lineValue==null
-          ? item.lineValue==null
-          : item.lineValue!=null&&Number.isFinite(Number(item.lineValue))&&
-            Math.abs(Number(item.lineValue)-Number(market.lineValue))<1e-8
-      )
-    );
-    const hasMarketSpecificBaseline=mainMarkets.some(market=>Boolean(baselineForMarket(market)));
-    if(ratings.homeMatches<3&&ratings.awayMatches<3&&!hasMarketSpecificBaseline){
-      coldStartShadowFixtures++;
-    }
+    const mainMarkets=selectMainSoccerMarkets(model.markets,[]);
+    if(ratings.homeMatches<3||ratings.awayMatches<3) coldStartShadowFixtures++;
     for(const market of mainMarkets){
-      const baseline=baselineForMarket(market);
-      let selections=market.selections;
-      if(baseline){
-        selections=blendBaselineProbabilities({
-          baselineSelections:baseline.selections,
-          modelSelections:market.selections,
-          modelBlendBps:baselineModelBlendBps
-        }).map(item=>({
-          selectionCode:item.selectionCode,
-          fairProbability:item.fairProbability
-        }));
-        baselineApplied++;
-      }else{
-        baselineMissing++;
-      }
-      const pricingEvidence=baseline?{
-        source:baseline.source,
-        sourceUpdatedAt:baseline.sourceUpdatedAt,
-        validUntil:baseline.validUntil,
-        providerMarketKeys:baseline.providerMarketKeys,
-        bookCount:baseline.bookCount,
-        modelBlendBps:baselineModelBlendBps
-      }:null;
-      marketTasks.push({eventId:event.provider_event_id,market:{...market,selections,pricingEvidence}});
+      if(!isInternalMarketSettlementEnabled(market.marketCode,enabledSettlementMarketCodes)){skipped++;logMarketBaselineDecision(event,market,"REJECTED",{reason:"SETTLEMENT_MARKET_DISABLED"});continue;}
+      const pricingEvidence=buildInternalModelCalibrationEvidence({report:calibrationReport,providerEventId:event.provider_event_id,marketCode:market.marketCode,periodCode:market.periodCode,lineValue:market.lineValue===null?null:Number(market.lineValue)});
+      const publicationGate=evaluateMarketPublicationGate({publicationEnabled:marketPublicationEnabled,internalCalibrationEvidence:pricingEvidence,expectedMarket:{providerEventId:event.provider_event_id,marketCode:market.marketCode,periodCode:market.periodCode,lineValue:market.lineValue===null?null:Number(market.lineValue)}});
+      if(!publicationGate.allowed){skipped++;calibrationNotReady++;logMarketBaselineDecision(event,market,"REJECTED",{reason:publicationGate.reason,strictOosSample:pricingEvidence?.sampleSize??0,brierSkillScore:pricingEvidence?.brierSkillScore??null,logLossSkillScore:pricingEvidence?.logLossSkillScore??null,ece:pricingEvidence?.ece??null});continue;}
+      calibrationValidated++;
+      logMarketBaselineDecision(event,market,"CALIBRATED",{sampleSize:publicationGate.sampleSize,brierSkillScore:publicationGate.brierSkillScore,logLossSkillScore:publicationGate.logLossSkillScore,ece:publicationGate.ece});
+      marketTasks.push({eventId:event.provider_event_id,market:{...market,pricingEvidence}});
     }
   }
 
@@ -241,10 +288,13 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
   // Keep model publication bounded to the actual database pool budget.
   const publishConcurrency=safeInt("SPORTSBOOK_INTERNAL_MODEL_PUBLISH_CONCURRENCY",2,1,2);
   const outcomes=await mapWithConcurrency(marketTasks,publishConcurrency,async({eventId,market})=>{
+    assertModelLease();
     if(stopping)return {eventId,market,published:{skipped:true}};
     try{
+      assertModelLease();
       const published=await createInternalSportsbookMarket({
         actorType:"RISK_ENGINE",
+        redisClient:redis,
         input:{
           providerEventId:eventId,
           marketCode:market.marketCode,
@@ -293,41 +343,48 @@ async function publishMarkets({limit=100,marginBps=500,expirySeconds=900,lookahe
       });
       continue;
     }
-    if(outcome.published.skipped){skipped++;continue;}
+    if(outcome.published.skipped){
+      skipped++;
+      logMarketBaselineDecision({provider_event_id:eventId},market,"SKIPPED",{
+        reason:outcome.published.reason||"MARKET_PUBLISH_SKIPPED"
+      });
+      continue;
+    }
     markets++;
     selections+=outcome.published.selections?.length||0;
     publishedEvents.add(eventId);
+    logMarketBaselineDecision({provider_event_id:eventId},market,"PUBLISHED",{
+      marketId:outcome.published.marketId||null,
+      selectionCount:outcome.published.selections?.length||0
+    });
   }
 
   const fixtureIds=fixtureBatch.map(row=>row.provider_event_id);
-  if(!stopping&&fixtureIds.length){
-    await query(`
-      WITH suspended_markets AS (
-        UPDATE sportsbook_internal_markets
-        SET status='SUSPENDED',version=version+1,updated_at=now()
-        WHERE provider_event_id=ANY($1::text[]) AND odds_origin='MODEL' AND status='ACTIVE'
-          AND NOT (
-            (market_code='SOCCER_1X2_3WAY' AND line_value IS NULL) OR
-            (market_code='SOCCER_ASIAN_HANDICAP_2WAY' AND line_value=-0.5) OR
-            (market_code='SOCCER_TOTALS_2WAY' AND line_value=2.5)
-          )
-        RETURNING id
-      )
-      UPDATE sportsbook_internal_selections
-      SET status='CLOSED',version=version+1,updated_at=now()
-      WHERE market_id IN (SELECT id FROM suspended_markets) AND status='ACTIVE'
-    `,[fixtureIds]);
+  const cleanup=!stopping&&fixtureIds.length
+    ?await suspendStaleModelMarkets(query,marketTasks,fixtureIds)
+    :{expectedMainMarkets:0,suspendedMarkets:0,suspendedSelections:0};
+  if(cleanup.suspendedMarkets>0){
+    try{
+      const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
+      const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"MODEL_CLEANUP"},{redisClient:redis});
+      if(!published)logger.warn("Internal model cleanup snapshot publish unavailable");
+    }catch(error){logger.warn("Internal model cleanup snapshot refresh failed",{code:error?.code||"SPORTSBOOK_SNAPSHOT_FAILED"});}
   }
   const fixtureBatchTruncated=eligibleFixtureCount>fixtureBatch.length;
   return {
     fixtures:fixtureBatch.length,eligibleFixtures:eligibleFixtureCount,fixtureBatchTruncated,
-    lookaheadHours,events:publishedEvents.size,markets,selections,skipped,
+    lookaheadHours,fixtureMaxAgeSeconds,events:publishedEvents.size,markets,selections,skipped,
     unpriceable,failed,publishConcurrency,
-    baselineApplied,baselineMissing,coldStartShadowFixtures,
-    baselineModelBlendBps,
-    pricingSource:baselineApplied>0
-      ?"gasterus-internal-model+regular-v1-fair-prior"
-      :"gasterus-elo-poisson-internal",
+    coldStartShadowFixtures,calibrationNotReady,calibrationValidated,
+    calibrationSourceRows:calibrationReport.sample.sourceRows,
+    strictOosOneXTwoSamples:calibrationReport.metrics.strictOos.fullTimeOneXTwo.sample,
+    strictOosOverUnder25Samples:calibrationReport.metrics.strictOos.fullTimeOverUnder25.sample,
+    strictOosAsianHandicapMinus075Samples:calibrationReport.metrics.strictOos.fullTimeAsianHandicapHomeMinus075.sample,
+    expectedMainMarkets:cleanup.expectedMainMarkets,
+    suspendedMarkets:cleanup.suspendedMarkets,
+    suspendedSelections:cleanup.suspendedSelections,
+    pricingSource:"gasterus-elo-poisson-internal",
+    regularV1Role:"benchmark-only",
     providerBaselineRequired:false,interrupted:stopping
   };
 }
@@ -344,16 +401,6 @@ async function refreshHeartbeat(){
   }
 }
 
-function startLeaseRenewal(token){
-  if(leaseTimer)clearInterval(leaseTimer);
-  leaseTimer=setInterval(()=>{
-    void redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end",{
-      keys:[LOCK_KEY],arguments:[token,String(LOCK_TTL_MS)]
-    }).catch(error=>logger.warn("Internal model lease renewal failed",{code:error?.code||"INTERNAL_MODEL_LEASE_RENEWAL_FAILED"}));
-  },60_000);
-  leaseTimer.unref?.();
-}
-
 async function runCycle(){
   if(stopping)return {skipped:"shutdown"};
   const token=randomUUID();
@@ -367,10 +414,33 @@ async function runCycle(){
     return {skipped:"another internal model worker owns the lease",leaseTtlMs};
   }
   cycleInProgress=true;
-  startLeaseRenewal(token);
   try{
-    const resultSync=await processVerifiedResults(safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000));
+    activeLease=await createRedisLease({redis,key:LOCK_KEY,token,ttlMs:LOCK_TTL_MS,renewIntervalMs:60_000,onLost:error=>{logger.error("Internal model lease lost; stopping cycle fail-closed",{code:error?.code||"WORKER_LEASE_LOST"});stopping=true;shutdown.abort();}});
+    assertModelLease();
+    const safetyCleanup=await suspendExpiredOrStaleModelMarkets(query);
+    if(safetyCleanup.suspendedMarkets>0||safetyCleanup.suspendedSelections>0){
+      assertModelLease();
+      const snapshot=await readInternalSportsbookSnapshot({publicOnly:true});
+      const published=await publishSportsbookEvent("SNAPSHOT",{...snapshot,reason:"UNSAFE_MARKET_SWEEP"},{redisClient:redis});
+      if(!published)logger.warn("Unsafe market sweep snapshot publish unavailable");
+      logger.warn("Expired or stale internal model markets suspended",safetyCleanup);
+    }
+    const resultsBatchLimit=safeInt("SPORTSBOOK_INTERNAL_MODEL_RESULTS_BATCH",200,1,1000);
+    const resultSync=await processVerifiedResults(resultsBatchLimit);
     if(stopping)return {skipped:"shutdown",resultSync};
+    // Never publish prices from a partially caught-up rating state. A full batch
+    // means more verified results may remain; one skipped verified row means
+    // its team/score data needs investigation before publication can resume.
+    if(resultSync.candidates>=resultsBatchLimit||resultSync.skipped>0){
+      const status={
+        healthy:false,completedAt:new Date().toISOString(),resultSync,
+        published:{skipped:true,reason:"verified result backlog or invalid model input"}
+      };
+      latestCycleStatus=status;
+      await refreshHeartbeat();
+      return status;
+    }
+    assertModelLease();
     const published=await publishMarkets({
       limit:safeInt("SPORTSBOOK_INTERNAL_MODEL_FIXTURE_BATCH",100,1,100),
       marginBps:safeInt("SPORTSBOOK_INTERNAL_MARGIN_BPS",500,1,2500),
@@ -387,7 +457,8 @@ async function runCycle(){
     await refreshHeartbeat();
     return status;
   }finally{
-    if(leaseTimer){clearInterval(leaseTimer);leaseTimer=null;}
+    await activeLease?.stop();
+    activeLease=null;
     cycleInProgress=false;
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",{
       keys:[LOCK_KEY],arguments:[token]
@@ -397,6 +468,10 @@ async function runCycle(){
 }
 
 async function main(){
+  if(process.env.SPORTSBOOK_INTERNAL_MODEL_ENABLED!=="true"){
+    logger.info("GASTERUS internal model worker disabled by explicit configuration");
+    return;
+  }
   await connectRedis();
   const previousStatus=parseJson(await redis.get(STATUS_KEY));
   const hasCycleEvidence=previousStatus&&typeof previousStatus==="object"&&(

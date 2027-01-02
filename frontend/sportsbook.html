@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0b3d73">
-  <title>Sportsbook | GASTERUS</title>
-  <meta name="description" content="Pertandingan sepak bola dan odds aktual GASTERUS.">
-  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261215-internal-engine-1">
+  <title>Informasi Sepak Bola | GASTERUS</title>
+  <meta name="description" content="Informasi pertandingan sepak bola GASTERUS. Mode hiburan tanpa uang dan tanpa penerimaan taruhan.">
+  <link rel="stylesheet" href="/css/pages/sportsbook-v2.css?v=20261228-fixture-fallback-1">
   <link rel="stylesheet" href="/css/pages/sportsbook-reference.css?v=20261216-live-score-1">
   <link rel="stylesheet" href="/css/loader-3d.css?v=20260925-1">
 </head>
-<body>
+<body class="non-money-mode">
   <header class="topbar">
     <a class="brand" href="/index.html" aria-label="GASTERUS"><img class="brand-logo-img" src="/assets/logo.webp?v=20260913-reg-rt" alt="GASTERUS"></a>
     <nav aria-label="Navigasi akun">
@@ -20,10 +20,14 @@
   </header>
 
   <main class="shell">
+    <section class="non-money-banner" role="status" aria-live="polite">
+      <strong>MODE INFORMASI / HIBURAN — TANPA UANG</strong>
+      <p>Halaman ini hanya menampilkan informasi pertandingan. Tidak menerima taruhan, deposit, penarikan, atau saldo bernilai uang.</p>
+    </section>
     <section class="hero member-internal-diagnostics" hidden>
       <div class="hero-copy">
         <p class="eyebrow">SPORTSBOOK · ODDS INTERNAL</p>
-        <h1>Pertandingan &amp; Odds</h1>
+        <h1>Informasi Pertandingan</h1>
         <p class="sub">Feed Soccer v4 · odds, tiket, dan settlement dikelola mesin internal GASTERUS. Skor live adalah snapshot terakhir dengan waktu sumber.</p>
       </div>
       <div class="feed-pill" id="feed-status" data-state="loading">
@@ -50,6 +54,11 @@
         <button id="refresh" class="refresh-button" type="button"><span aria-hidden="true">↻</span> Perbarui</button>
       </div>
 
+      <div id="realtime-status" class="realtime-status is-fallback" role="status" aria-live="polite">
+        <span class="realtime-dot" aria-hidden="true"></span>
+        <strong>Mode Fallback</strong>
+        <small>Polling aman aktif</small>
+      </div>
       <div class="board-controls">
         <label class="search-box">
           <span aria-hidden="true">⌕</span>
@@ -63,13 +72,22 @@
             <option value="bettable">Market siap dipasang</option>
           </select>
         </label>
-        <label class="control-select">
+        <label class="control-select" hidden>
           <span class="sr-only">Periode market</span>
           <select id="period-filter">
             <option value="all">Semua periode</option>
             <option value="FT">Full Time (FT)</option>
             <option value="HT">Half Time (HT)</option>
           </select>
+        </label>
+        <div class="period-toggle" role="group" aria-label="Periode taruhan">
+          <button type="button" data-period-filter="all" aria-pressed="true">SEMUA</button>
+          <button type="button" data-period-filter="FT" aria-pressed="false">FT</button>
+          <button type="button" data-period-filter="HT" aria-pressed="false">HT</button>
+        </div>
+        <label class="control-select control-date">
+          <span class="sr-only">Filter tanggal pertandingan</span>
+          <input id="event-date-filter" type="date" aria-label="Filter tanggal pertandingan">
         </label>
         <label class="control-select">
           <span class="sr-only">Format odds</span>
@@ -90,7 +108,7 @@
           <span>HARI INI</span><b id="count-today">0</b>
         </button>
         <button class="market-tab is-active" type="button" data-market-tab="early" aria-pressed="true">
-          <span>PASAR AWAL</span><b id="count-early">0</b>
+          <span>MENDATANG</span><b id="count-early">0</b>
         </button>
         <button class="market-tab" type="button" data-market-tab="outright" aria-pressed="false">
           <span>OUTRIGHT</span><b id="count-outright">0</b>
@@ -146,6 +164,6 @@
   </dialog>
   <footer>GASTERUS · Fixture & hasil Soccer v4 · Odds dan betting internal GASTERUS</footer>
   <script type="module" src="/js/loader-3d.js?v=20260925-1"></script>
-  <script type="module" src="/js/sportsbook-v2.js?v=20261216-internal-engine-2"></script>
+  <script type="module" src="/js/sportsbook-v2.js?v=20261228-fixture-fallback-1"></script>
 </body>
 </html>

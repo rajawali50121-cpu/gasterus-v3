@@ -14,6 +14,7 @@ const HOP_BY_HOP = new Set([
 ]);
 
 function shouldProxyToBackend(pathname, env) {
+  if (pathname === '/ws/sportsbook') return true;
   if (pathname.startsWith('/api/')) return true;
   if (pathname === '/member-api' || pathname.startsWith('/member-api/')) return true;
   if (pathname === '/admin' || pathname.startsWith('/admin/')) return true;
@@ -98,7 +99,25 @@ export default {
       } catch { /* Cache unavailable: continue to origin. */ }
     }
 
+    const isSportsbookWebSocket = url.pathname === '/ws/sportsbook' &&
+      String(request.headers.get('upgrade') || '').toLowerCase() === 'websocket';
     const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for');
+    if (isSportsbookWebSocket) {
+      const wsHeaders = new Headers(request.headers);
+      wsHeaders.set('x-forwarded-proto', 'https');
+      wsHeaders.set('x-forwarded-host', url.hostname);
+      if (clientIp) {
+        wsHeaders.set('cf-connecting-ip', clientIp);
+        wsHeaders.set('x-forwarded-for', clientIp);
+      }
+      try {
+        const upstreamRequest = new Request(backendOrigin + url.pathname + url.search, request);
+        const forwardedRequest = new Request(upstreamRequest, { headers: wsHeaders });
+        return await fetch(forwardedRequest);
+      } catch {
+        return unavailable('BACKEND_UNAVAILABLE', 'Realtime sportsbook is temporarily unavailable.');
+      }
+    }
     const headers = new Headers(request.headers);
     for (const header of HOP_BY_HOP) headers.delete(header);
     // Never trust a proxy-secret header supplied by the browser. The Pages

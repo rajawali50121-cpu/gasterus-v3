@@ -1,5 +1,5 @@
-const DEFAULT_MAX_PG_POOL_SIZE = 2;
-const HARD_MAX_PG_POOL_SIZE = 2;
+const DEFAULT_MAX_PG_POOL_SIZE = 1;
+const HARD_MAX_PG_POOL_SIZE = 1;
 
 export function resolvePgPoolMax(raw = undefined) {
   const value = raw === undefined || raw === null || String(raw).trim() === ""

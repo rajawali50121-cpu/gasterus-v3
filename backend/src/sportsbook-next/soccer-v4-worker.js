@@ -1,13 +1,16 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { connectRedis, redis, closeRedis } from "./redis.js";
-import { closeDatabase } from "./db.js";
+import { closeDatabase, quotaLedgerPool } from "./db.js";
 import { logger } from "../logger.js";
 import { loadSoccerV4Config } from "./soccer-v4-config.js";
 import { SoccerV4Client, getSoccerNextPageStart } from "./soccer-v4-client.js";
-import { reserveSoccerV4Call, waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, nextSoccerPollDelayMs } from "./soccer-v4-quota.js";
+import { waitForSoccerV4RequestSlot, applySoccerV4RateLimitCooldown, nextSoccerPollDelayMs } from "./soccer-v4-quota.js";
+import { createAuthoritativeQuotaLedger } from "./authoritative-quota-ledger.js";
+import { createQuotaLedgerHooks, SPORTRADAR_QUOTA_ACCOUNT_KEYS } from "./quota-ledger-client.js";
 import { normalizeSoccerResults, normalizeSportEventId } from "./results.js";
 import { listResultCandidateDates, persistSoccerResultRevisions, selectOldestDueSoccerResultDate } from "./results-repository.js";
+import { createRedisLease } from "./worker-lease.js";
 
 const LOCK_KEY = "sportsbook:soccer-v4:poll-lock:v3";
 const LOCK_TTL_MS = 5 * 60 * 1000;
@@ -27,14 +30,11 @@ async function runCycle(config, client) {
   const token = randomUUID();
   const lock = await redis.set(LOCK_KEY, token, { NX: true, PX: LOCK_TTL_MS });
   if (!lock) return { skipped: "another Soccer v4 worker owns the poll lock" };
-  const renewLock = setInterval(() => {
-    redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end", {
-      keys: [LOCK_KEY], arguments: [token, String(LOCK_TTL_MS)]
-    }).catch(() => {});
-  }, LOCK_RENEW_INTERVAL_MS);
-  renewLock.unref?.();
+  const lease=await createRedisLease({redis,key:LOCK_KEY,token,ttlMs:LOCK_TTL_MS,renewIntervalMs:LOCK_RENEW_INTERVAL_MS,onLost:()=>{stopping=true;shutdownController.abort();}});
   client.cycleCalls = 0;
+  client.cycleId = new Date().toISOString();
   try {
+    lease.assertOwned();
     const candidateResult = await listResultCandidateDates({
       bufferMinutes: config.resultBufferMinutes,
       maxLookbackDays: config.maxLookbackDays,
@@ -48,18 +48,22 @@ async function runCycle(config, client) {
     const currentUtcDate = new Date().toISOString().slice(0, 10), cycleResults = [];
     let receivedTotal = 0, projectedTotal = 0, insertedTotal = 0, duplicateTotal = 0, verifiedTotal = 0;
     for (let requestIndex = 0; requestIndex < config.maxCallsPerCycle; requestIndex += 1) {
+      lease.assertOwned();
       const date = selectOldestDueSoccerResultDate(candidateResult.dates, lastPolls, Date.now(),
         config.pollIntervalMs, cursors,
-        candidateDate => candidateDate === currentUtcDate ? config.pollIntervalMs : DAY_MS, currentUtcDate);
+        candidateDate => candidateDate === currentUtcDate ? config.pollIntervalMs : DAY_MS, currentUtcDate,
+        candidateResult.recheckDates);
       if (!date) break;
       const start = cursors[date] || 0, limit = 200;
       const response = await client.getDailySummaries(date, { start, limit });
+      lease.assertOwned();
       const receivedAt = new Date().toISOString();
       const results = normalizeSoccerResults(response.body, receivedAt)
         .map(result => ({ ...result, eventId: normalizeSportEventId(result.eventId) })).filter(result => result.eventId !== null);
       const nextStart = getSoccerNextPageStart({ start, limit,
         returned: response.metadata.pageResultCount ?? response.body.summaries.length,
         maxResults: response.metadata.maxResults, resultCountHeader: response.metadata.resultCountHeader });
+      lease.assertOwned();
       const persisted = await persistSoccerResultRevisions(results);
       if (nextStart === 0) {
         await redis.del(PAGE_CURSOR_PREFIX + date);
@@ -79,6 +83,7 @@ async function runCycle(config, client) {
         cacheTtlMs: response.metadata.cacheTtlMs, etag: response.metadata.etag, lastModified: response.metadata.lastModified });
       if (nextStart !== 0) break;
     }
+    lease.assertOwned();
     const completedAt = new Date().toISOString();
     const status = { attemptedAt: completedAt, cycleComplete: true, dates: cycleResults.length,
       date: cycleResults[0]?.date || null, candidates: candidateResult.candidateCount,
@@ -100,7 +105,7 @@ async function runCycle(config, client) {
     }), { EX: 30 * 24 * 60 * 60 }).catch(() => {});
     throw error;
   } finally {
-    clearInterval(renewLock);
+    await lease.stop();
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", {
       keys: [LOCK_KEY], arguments: [token]
     });
@@ -114,19 +119,33 @@ async function main() {
     return;
   }
   await connectRedis();
+  const ledger = createAuthoritativeQuotaLedger({ pool: quotaLedgerPool, cache: redis });
+  await ledger.ensureAccount({
+    accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider,
+    providerProduct: "SOCCER_V4",
+    budgetScope: "PROVIDER",
+    quotaLimit: config.maxCallsPer30Days,
+    safetyFloor: config.resultsReserveCallsPer30Days
+  });
+  const quotaHooks = createQuotaLedgerHooks({
+    ledger,
+    budgets: [{ accountKey: SPORTRADAR_QUOTA_ACCOUNT_KEYS.soccerV4Provider }],
+    purposeDefault: "routine",
+    waitForSlot: signal => waitForSoccerV4RequestSlot(redis, { signal })
+  });
   const client = new SoccerV4Client(config, {
     signal: shutdownController.signal,
-    beforeRequest: async signal => {
+    requireQuota: true,
+    beforeRequest: async (signal, request = {}) => {
       signal?.throwIfAborted();
       if (client.cycleCalls >= config.maxCallsPerCycle) {
         const error = new Error("SOCCER_V4_CYCLE_BUDGET_EXHAUSTED");
         error.code = error.message;
         throw error;
       }
-      await waitForSoccerV4RequestSlot(redis, { signal });
-      signal?.throwIfAborted();
-      await reserveSoccerV4Call(redis, config);
+      return quotaHooks.beforeRequest(signal, request);
     },
+    onOutcome: quotaHooks.onOutcome,
     onRateLimit: ({ retryAfter }) => applySoccerV4RateLimitCooldown(redis, retryAfter),
     onResponse: details => logger.info("Sportradar Soccer v4 response", details)
   });

@@ -58,7 +58,7 @@ await run('schema readiness', 'migrations/schema-ready.js', 5, 2000);
 await run('sportsbook go-live verification', 'migrations/verify-sportsbook-v2-go-live.js', 2, 2000);
 const riskCaps = readSportsbookRiskGuardLimits(process.env);
 if (!riskCaps.configured) {
-  throw new Error('[sportsbook] SPORTSBOOK_MAX_STAKE, SPORTSBOOK_MAX_MEMBER_EXPOSURE and SPORTSBOOK_MAX_MARKET_LIABILITY must be valid positive integers before deployment.');
+  throw new Error('[sportsbook] SPORTSBOOK_MAX_STAKE, SPORTSBOOK_MAX_MEMBER_EXPOSURE, SPORTSBOOK_MAX_MARKET_LIABILITY and SPORTSBOOK_MAX_EVENT_LIABILITY must be valid positive integers before deployment.');
 }
 console.log(JSON.stringify({
   service:'gasterus-predeploy',

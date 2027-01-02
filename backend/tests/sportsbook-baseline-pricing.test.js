@@ -13,6 +13,7 @@ function rowsForBook(bookId, odds = { home: 2.1, draw: 3.4, away: 3.8 }) {
     provider_market_key: marketKey,
     market_name: "1x2_half_time",
     market_line_value: null,
+    specifiers: "",
     provider_product: "oddscomparison-regular-v1",
     provider_book_id: bookId,
     outcome_type,
@@ -69,6 +70,8 @@ test("internal model blend is bounded and normalized against fair baseline", () 
 
 
 function rowsForRegularMarket({marketId,marketName,marketKey,marketLineValue,bookId,odds}) {
+  const specifiers=marketId==="3"?`total=${marketLineValue}`:
+    marketId==="5"?`handicap=${marketLineValue}`:"";
   return Object.entries(odds).map(([outcome_type,odds_decimal])=>({
     provider_event_id:eventId,
     provider_market_id:marketId,
@@ -76,6 +79,7 @@ function rowsForRegularMarket({marketId,marketName,marketKey,marketLineValue,boo
     market_name:marketName,
     provider_product:"oddscomparison-regular-v1",
     market_line_value:marketLineValue,
+    specifiers,
     provider_book_id:bookId,
     outcome_type,
     odds_decimal:String(odds_decimal),
@@ -126,6 +130,48 @@ test("Regular v1 FT 1X2, totals and Asian Handicap baselines use exact market id
   assert.equal(baselines.some(item=>item.providerMarketKeys.some(key=>key.includes("|handicap=1"))),false);
 });
 
+test("Regular v1 retains high O/U lines while keeping Asian Handicap range bounded",()=>{
+  const rows=[
+    ...rowsForRegularMarket({
+      marketId:"3",marketName:"total",marketKey:"regular-v1:3|total|total=4.5",
+      marketLineValue:"4.5",bookId:"totals-45",odds:{over:2.1,under:1.7}
+    }),
+    ...rowsForRegularMarket({
+      marketId:"3",marketName:"total",marketKey:"regular-v1:3|total|total=5.5",
+      marketLineValue:"5.5",bookId:"totals-55",odds:{over:2.8,under:1.4}
+    }),
+    ...rowsForRegularMarket({
+      marketId:"5",marketName:"asian_handicap",marketKey:"regular-v1:5|asian_handicap|handicap=4.25",
+      marketLineValue:"4.25",bookId:"ah-425",odds:{home:1.9,away:1.9}
+    })
+  ];
+  const baselines=buildBaselineMarkets(rows,{now:Date.parse("2026-12-20T10:01:00.000Z")}).get(eventId);
+  assert.ok(baselines.some(item=>item.marketCode==="SOCCER_TOTALS_2WAY"&&item.lineValue===4.5));
+  assert.ok(baselines.some(item=>item.marketCode==="SOCCER_TOTALS_2WAY"&&item.lineValue===5.5));
+  assert.equal(baselines.some(item=>item.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&item.lineValue===4.25),false);
+});
+
+test("Regular v1 retains high O/U lines while keeping Asian Handicap range bounded",()=>{
+  const rows=[
+    ...rowsForRegularMarket({
+      marketId:"3",marketName:"total",marketKey:"regular-v1:3|total|total=4.5",
+      marketLineValue:"4.5",bookId:"totals-45",odds:{over:2.1,under:1.7}
+    }),
+    ...rowsForRegularMarket({
+      marketId:"3",marketName:"total",marketKey:"regular-v1:3|total|total=5.5",
+      marketLineValue:"5.5",bookId:"totals-55",odds:{over:2.8,under:1.4}
+    }),
+    ...rowsForRegularMarket({
+      marketId:"5",marketName:"asian_handicap",marketKey:"regular-v1:5|asian_handicap|handicap=4.25",
+      marketLineValue:"4.25",bookId:"ah-425",odds:{home:1.9,away:1.9}
+    })
+  ];
+  const baselines=buildBaselineMarkets(rows,{now:Date.parse("2026-12-20T10:01:00.000Z")}).get(eventId);
+  assert.ok(baselines.some(item=>item.marketCode==="SOCCER_TOTALS_2WAY"&&item.lineValue===4.5));
+  assert.ok(baselines.some(item=>item.marketCode==="SOCCER_TOTALS_2WAY"&&item.lineValue===5.5));
+  assert.equal(baselines.some(item=>item.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"&&item.lineValue===4.25),false);
+});
+
 test("Regular v1 line baselines require complete matching outcomes and reject mismatched market names",()=>{
   const rows=[
     ...rowsForRegularMarket({
@@ -138,4 +184,20 @@ test("Regular v1 line baselines require complete matching outcomes and reject mi
     })
   ];
   assert.equal(buildBaselineMarkets(rows,{now:Date.parse("2026-12-20T10:01:00.000Z")}).has(eventId),false);
+});
+
+
+test("Regular v1 line baselines reject specifier or payload-line disagreement",()=>{
+  const mismatchedTotal=rowsForRegularMarket({
+    marketId:"3",marketName:"total",marketKey:"regular-v1:3|total|total=2.5",
+    marketLineValue:"2.5",bookId:"total-mismatch",odds:{over:1.9,under:1.95}
+  }).map(row=>({...row,market_line_value:"2.75"}));
+  const mismatchedHandicap=rowsForRegularMarket({
+    marketId:"5",marketName:"asian_handicap",marketKey:"regular-v1:5|asian_handicap|handicap=0.5",
+    marketLineValue:"0.5",bookId:"handicap-mismatch",odds:{home:1.9,away:1.95}
+  }).map(row=>({...row,specifiers:"handicap=0.25"}));
+  const baselines=buildBaselineMarkets([...mismatchedTotal,...mismatchedHandicap],{
+    now:Date.parse("2026-12-20T10:01:00.000Z")
+  });
+  assert.equal(baselines.has(eventId),false);
 });

@@ -1,4 +1,5 @@
 import { normalizeSportEventId } from "./results.js";
+import { splitAsianHandicapLine } from "./asian-handicap.js";
 
 const OUTCOME_TYPES = new Set(["home", "draw", "away", "over", "under"]);
 const MARKET_ID = 102;
@@ -23,30 +24,42 @@ function regularV1MarketArray(value) {
   throw new Error("SPORTRADAR_REGULAR_V1_MARKETS_SHAPE_INVALID");
 }
 
-function formatRegularLine(value) {
-  if(value===null||value===undefined||value==="")return null;
-  const number=Number(value);
-  if(!Number.isFinite(number)||Math.abs(number)>4||
+function formatRegularLine(value,maxAbs=20) {
+  if(value===null||value===undefined)return null;
+  const text=typeof value==="string"?value.trim():null;
+  const number=typeof value==="number"?value:
+    text!==null&&/^[+-]?(?:[0-9]+([.][0-9]*)?|[.][0-9]+)$/.test(text)?Number(text):NaN;
+  if(!Number.isFinite(number)||Math.abs(number)>maxAbs||
      Math.abs(number*4-Math.round(number*4))>1e-8)return null;
   return Number(number.toFixed(4)).toString();
 }
-function parseRegularLine(value) {
-  const formatted=formatRegularLine(value);
+function parseRegularLine(value,maxAbs=20) {
+  const formatted=formatRegularLine(value,maxAbs);
   return formatted===null?null:Number(formatted);
 }
-function normalizedRegularOutcome(outcome,type,lineValue,lineKind) {
-  const fieldId=Number(outcome?.odds_field_id);
-  const odds=Number(outcome?.odds);
-  if(!Number.isSafeInteger(fieldId)||!Number.isFinite(odds)||odds<=1||odds>1000)return null;
+function parseRegularDecimal(value) {
+  const text=typeof value==="string"?value.trim():null;
+  const number=typeof value==="number"?value:
+    text!==null&&/^[0-9]+(?:[.][0-9]+)?$/.test(text)?Number(text):NaN;
+  return Number.isFinite(number)?number:null;
+}
+
+function normalizedRegularOutcome(outcome,type,lineValue,lineKind,{allowNegativeFieldId=false}={}) {
+  const rawFieldId=outcome?.odds_field_id;
+  const fieldId=typeof rawFieldId==="number"?rawFieldId:
+    typeof rawFieldId==="string"&&(allowNegativeFieldId?/^-?[0-9]+$/:/^[0-9]+$/).test(rawFieldId.trim())?Number(rawFieldId.trim()):NaN;
+  const odds=parseRegularDecimal(outcome?.odds);
+  const openingOdds=parseRegularDecimal(outcome?.opening_odds);
+  if(!Number.isSafeInteger(fieldId)||fieldId===0||(!allowNegativeFieldId&&fieldId<0)||odds===null||odds<=1||odds>1000)return null;
   const lineKey=lineValue===null||lineValue===undefined
     ? "" : "|"+lineKind+"="+formatRegularLine(lineValue);
   return {
-    id:String(fieldId),type,name:outcome?.name??type,
+    id:String(fieldId),type,
+    name:typeof outcome?.name==="string"&&outcome.name.trim()?outcome.name.trim():type,
     fieldId:String(fieldId),
     selectionKey:"field:"+fieldId+"|"+type+lineKey,
     oddsDecimal:odds,
-    openingOddsDecimal:outcome?.opening_odds==null||!Number.isFinite(Number(outcome.opening_odds))
-      ? null : Number(outcome.opening_odds),
+    openingOddsDecimal:openingOdds!==null&&openingOdds>1&&openingOdds<=1000?openingOdds:null,
     line:lineValue===null||lineValue===undefined?null:Number(lineValue),
     removed:false
   };
@@ -72,9 +85,12 @@ function makeRegularMarket(market,definition,{lineValue=null,lineKind=null,books
     providerGeneratedAtInvalid:!generatedAt,
     lastUpdated:updatedAt,
     responseGeneratedAt:generatedAt,
-    live:status==="not_started"&&definition.startTimeConfirmed===true?false:true,
+    live:false,
+    isInPlay:false,
     marketSnapshotAt:fetchedAt,
     lineValue:lineValue===null?null:Number(lineValue),
+    ...(lineKind==="handicap"&&lineValue!==null
+      ?{lineParts:splitAsianHandicapLine(lineValue)}:{}),
     specifiers,
     books
   };
@@ -85,19 +101,47 @@ function normalizeFixedRegularMarket(market,definition,context) {
     if(!book?.id||isRemoved(book.removed))return [];
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
     const byType=new Map();
+    const seenTypes=new Set();
+    let ambiguous=false;
     for(const outcome of book.outcomes){
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
-      if(!definition.selectionTypes.includes(type)||byType.has(type))continue;
+      if(!definition.selectionTypes.includes(type))continue;
+      if(seenTypes.has(type)){ambiguous=true;break;}
+      seenTypes.add(type);
       const normalized=normalizedRegularOutcome(outcome,type,null,null);
       if(normalized)byType.set(type,normalized);
     }
-    if(definition.selectionTypes.some(type=>!byType.has(type)))return [];
+    if(ambiguous||definition.selectionTypes.some(type=>!byType.has(type)))return [];
     return [{id:book.id,name:book.name??null,removed:false,
       outcomes:definition.selectionTypes.map(type=>byType.get(type))}];
   });
   return books.length?[makeRegularMarket(market,definition,{...context,books})]:[];
 }
+function normalizeEnumeratedRegularMarket(market,definition,context) {
+  if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
+  const books=market.books.flatMap(book=>{
+    if(!book?.id||isRemoved(book.removed))return [];
+    if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    const outcomes=new Map();
+    let ambiguous=false;
+    for(const outcome of book.outcomes){
+      if(isRemoved(outcome?.removed))continue;
+      const type=typeof outcome?.type==="string"?outcome.type.trim().toLowerCase():"";
+      if(!definition.isValidOutcome(type))continue;
+      if(outcomes.has(type)){ambiguous=true;break;}
+      const normalized=normalizedRegularOutcome(outcome,type,null,null,{
+        allowNegativeFieldId:definition.allowNegativeFieldId===true
+      });
+      if(normalized)outcomes.set(type,normalized);
+    }
+    if(ambiguous||outcomes.size===0)return [];
+    return [{id:book.id,name:book.name??null,removed:false,
+      outcomes:[...outcomes.values()]}];
+  });
+  return books.length?[makeRegularMarket(market,definition,{...context,books})]:[];
+}
+
 function normalizeTotalRegularMarket(market,definition,context) {
   if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
   const lineGroups=new Map();
@@ -105,6 +149,8 @@ function normalizeTotalRegularMarket(market,definition,context) {
     if(!book?.id||isRemoved(book.removed))continue;
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
     const byLine=new Map();
+    const seenByLine=new Map();
+    const ambiguousLines=new Set();
     for(const outcome of book.outcomes){
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
@@ -113,13 +159,15 @@ function normalizeTotalRegularMarket(market,definition,context) {
       if(line===null)continue;
       const lineKey=formatRegularLine(line);
       if(!byLine.has(lineKey))byLine.set(lineKey,new Map());
-      const byType=byLine.get(lineKey);
-      if(byType.has(type))continue;
+      if(!seenByLine.has(lineKey))seenByLine.set(lineKey,new Set());
+      const seenTypes=seenByLine.get(lineKey);
+      if(seenTypes.has(type)){ambiguousLines.add(lineKey);continue;}
+      seenTypes.add(type);
       const normalized=normalizedRegularOutcome(outcome,type,line,"total");
-      if(normalized)byType.set(type,normalized);
+      if(normalized)byLine.get(lineKey).set(type,normalized);
     }
     for(const [lineKey,byType] of byLine){
-      if(definition.selectionTypes.some(type=>!byType.has(type)))continue;
+      if(ambiguousLines.has(lineKey)||definition.selectionTypes.some(type=>!byType.has(type)))continue;
       const lineValue=Number(lineKey);
       if(!lineGroups.has(lineKey))lineGroups.set(lineKey,{lineValue,books:[]});
       lineGroups.get(lineKey).books.push({
@@ -138,20 +186,30 @@ function normalizeAsianHandicapRegularMarket(market,definition,context) {
   for(const book of market.books){
     if(!book?.id||isRemoved(book.removed))continue;
     if(!Array.isArray(book.outcomes))throw new Error("SPORTRADAR_REGULAR_V1_OUTCOMES_SHAPE_INVALID");
+    // Market id 5 is also labelled "handicap" by the provider for some
+    // three-way handicap contracts. Never reinterpret a HOME/DRAW/AWAY market
+    // as two-way Asian Handicap merely because it shares the provider ID.
+    if(book.outcomes.some(outcome=>!isRemoved(outcome?.removed)&&
+      String(outcome?.type||"").toLowerCase()==="draw"))continue;
     const byAbsoluteLine=new Map();
+    const seenByLine=new Map();
+    const ambiguousLines=new Set();
     for(const outcome of book.outcomes){
       if(isRemoved(outcome?.removed))continue;
       const type=typeof outcome?.type==="string"?outcome.type.toLowerCase():"";
       if(!definition.selectionTypes.includes(type))continue;
-      const line=parseRegularLine(outcome.handicap??outcome.line);
+      const line=parseRegularLine(outcome.handicap??outcome.line,4);
       if(line===null)continue;
       const absoluteKey=formatRegularLine(Math.abs(line));
       if(!byAbsoluteLine.has(absoluteKey))byAbsoluteLine.set(absoluteKey,new Map());
-      const byType=byAbsoluteLine.get(absoluteKey);
-      if(byType.has(type))continue;
-      byType.set(type,{outcome,line});
+      if(!seenByLine.has(absoluteKey))seenByLine.set(absoluteKey,new Set());
+      const seenTypes=seenByLine.get(absoluteKey);
+      if(seenTypes.has(type)){ambiguousLines.add(absoluteKey);continue;}
+      seenTypes.add(type);
+      byAbsoluteLine.get(absoluteKey).set(type,{outcome,line});
     }
-    for(const pair of byAbsoluteLine.values()){
+    for(const [absoluteKey,pair] of byAbsoluteLine){
+      if(ambiguousLines.has(absoluteKey))continue;
       const home=pair.get("home"),away=pair.get("away");
       if(!home||!away||Math.abs(home.line+away.line)>1e-8)continue;
       const homeLine=home.line;
@@ -213,11 +271,13 @@ function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetched
   const away=competitors.find(value=>value?.qualifier==="away");
   const context=item.sport_event_context??event.sport_event_context??{};
   const competition=context.competition??item.competition??event.competition??null;
+  const season=context.season??item.season??event.season??null;
   const tournament=event.tournament??item.tournament??null;
   const category=context.category??item.category??event.category??null;
   const competitionName=typeof competition?.name==="string"&&competition.name.trim()
     ? competition.name.trim()
-    : typeof tournament?.name==="string"&&tournament.name.trim()?tournament.name.trim():null;
+    : typeof tournament?.name==="string"&&tournament.name.trim()?tournament.name.trim()
+      : typeof season?.name==="string"&&season.name.trim()?season.name.trim():null;
   const categoryName=typeof category?.name==="string"&&category.name.trim()?category.name.trim():null;
   const competitionLabel=competitionName&&categoryName&&
     competitionName.toLocaleLowerCase()!==categoryName.toLocaleLowerCase()
@@ -238,21 +298,30 @@ function normalizeRegularV1Event(item,{sportId,date,feedGeneratedAt=null,fetched
         periodCode:"FT",selectionTypes:["home","draw","away"],startTimeConfirmed},
       "3":{id:"3",name:"total",key:"regular-v1:3|total",marketCode:"SOCCER_TOTALS_2WAY",
         periodCode:"FT",selectionTypes:["over","under"],startTimeConfirmed},
-      "5":{id:"5",name:"asian_handicap",key:"regular-v1:5|asian_handicap",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
+      "5":{id:"5",name:"asian_handicap",acceptedNames:["handicap","asian_handicap"],
+        key:"regular-v1:5|asian_handicap",marketCode:"SOCCER_ASIAN_HANDICAP_2WAY",
         periodCode:"FT",selectionTypes:["home","away"],startTimeConfirmed},
       "102":{id:"102",name:"1x2_half_time",key:MARKET_KEY,marketCode:"SOCCER_1X2_3WAY",
-        periodCode:"HT",selectionTypes:["home","draw","away"],startTimeConfirmed}
+        periodCode:"HT",selectionTypes:["home","draw","away"],startTimeConfirmed},
+      "106":{id:"106",name:"correct_score",key:"regular-v1:106|correct_score",
+        marketCode:"SOCCER_CORRECT_SCORE",periodCode:"FT",
+        isValidOutcome:type=>type==="others"||/^\d+-\d+$/.test(type),
+        allowNegativeFieldId:true},
+      "107":{id:"107",name:"ht_ft",key:"regular-v1:107|ht_ft",
+        marketCode:"SOCCER_HALF_TIME_FULL_TIME",periodCode:"FT",
+        isValidOutcome:type=>/^[12x]\/[12x]$/.test(type)}
     })[marketId];
-    if(!definition||marketName!==definition.name)return [];
+    if(!definition||!(definition.acceptedNames??[definition.name]).includes(marketName))return [];
     if(!Array.isArray(market.books))throw new Error("SPORTRADAR_REGULAR_V1_BOOKS_SHAPE_INVALID");
     if(marketId==="3")return normalizeTotalRegularMarket(market,definition,contextForMarket);
     if(marketId==="5")return normalizeAsianHandicapRegularMarket(market,definition,contextForMarket);
+    if(marketId==="106"||marketId==="107")return normalizeEnumeratedRegularMarket(market,definition,contextForMarket);
     return normalizeFixedRegularMarket(market,definition,contextForMarket);
   }).filter(market=>market.books.length>0);
 
   return {
     id:eventId,sportId,
-    competitionId:competition?.id??tournament?.id??null,competition:competitionLabel,
+    competitionId:competition?.id??season?.competition_id??tournament?.id??null,competition:competitionLabel,
     scheduled,status,startTimeConfirmed,replacedBy,
     home:home?.name??null,away:away?.name??null,
     marketFeedDate:date,marketSnapshotAt:fetchedAt,
@@ -297,7 +366,7 @@ export function normalizeRegularV1SportEventMarkets(payload, fetchedAt = new Dat
 }
 
 export function buildRegularV1AggregateSnapshot({ sportId, daysAhead = 3, caches, now = Date.now() }) {
-  if (sportId !== "sr:sport:1" || daysAhead !== 3 || !Array.isArray(caches) || !Number.isFinite(now)) {
+  if (sportId !== "sr:sport:1" || !Number.isSafeInteger(daysAhead) || daysAhead < 0 || daysAhead > 3 || !Array.isArray(caches) || !Number.isFinite(now)) {
     throw new TypeError("SPORTRADAR_REGULAR_V1_AGGREGATE_SCOPE_INVALID");
   }
   const expectedDates = Array.from({ length: daysAhead + 1 }, (_, offset) =>

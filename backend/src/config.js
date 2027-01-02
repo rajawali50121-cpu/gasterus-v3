@@ -15,6 +15,7 @@ if (existsSync(localEnvFile)) {
 
 const isRailwayRuntime = Boolean(process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_DEPLOYMENT_ID);
 const isProduction = process.env.NODE_ENV === 'production' || isRailwayRuntime;
+const nonMoneyMode = bool('GASTERUS_NON_MONEY_MODE', isProduction);
 const isTestRuntime = process.env.NODE_ENV === 'test' || (!process.env.NODE_ENV && !isRailwayRuntime);
 const testSecret = (name, min, fallback) => {
   if (!isTestRuntime) return requiredSecret(name, min);
@@ -30,6 +31,7 @@ const databaseUrl = testSecret('DATABASE_URL', 12, 'postgresql://user:pass@local
 
 
 export const config = Object.freeze({
+  nonMoneyMode,
   nodeEnv: isProduction ? 'production' : (process.env.NODE_ENV || 'development'),
   host: process.env.HOST || '0.0.0.0',
   port: int('PORT', 8080, 1, 65535),
@@ -119,7 +121,7 @@ export const config = Object.freeze({
   // Settlement TOTO otomatis: begitu hasil OFFICIAL/CONSENSUS terbit dan betting
   // window tertutup, periodenya dibayar otomatis tanpa operator menekan tombol.
   // Set TOTO_AUTO_SETTLEMENT_ENABLED=false sebagai kill switch.
-  totoAutoSettlementEnabled: bool('TOTO_AUTO_SETTLEMENT_ENABLED', true),
+  totoAutoSettlementEnabled: !nonMoneyMode && bool('TOTO_AUTO_SETTLEMENT_ENABLED', true),
   totoAutoSettlementSeconds: int('TOTO_AUTO_SETTLEMENT_SECONDS', 30, 10, 600),
 
   // QRIS auto deposit (DANA OpenAPI / QRIS Acquirer). When credentials are
@@ -139,7 +141,7 @@ export const config = Object.freeze({
 
   // Casino aggregator via RapidAPI (key hanya dari env, tidak pernah ke frontend).
   rapidApiKey,
-  rapidApiCasinoEnabled: bool('RAPIDAPI_CASINO_ENABLED', Boolean(rapidApiKey)),
+  rapidApiCasinoEnabled: !nonMoneyMode && bool('RAPIDAPI_CASINO_ENABLED', Boolean(rapidApiKey)),
   rapidApiCasinoCacheSeconds: int('RAPIDAPI_CASINO_CACHE_SECONDS', 300, 15, 3600),
   rapidApiCasinoTimeoutMs: int('RAPIDAPI_CASINO_TIMEOUT_MS', 12000, 3000, 30000),
 

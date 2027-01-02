@@ -122,7 +122,8 @@ export function readSportsbookRiskGuardLimits(env = process.env) {
   const names = [
     "SPORTSBOOK_MAX_STAKE",
     "SPORTSBOOK_MAX_MEMBER_EXPOSURE",
-    "SPORTSBOOK_MAX_MARKET_LIABILITY"
+    "SPORTSBOOK_MAX_MARKET_LIABILITY",
+    "SPORTSBOOK_MAX_EVENT_LIABILITY"
   ];
   const values = Object.fromEntries(names.map(name => {
     const raw = String(env[name] ?? "").trim();
@@ -133,7 +134,8 @@ export function readSportsbookRiskGuardLimits(env = process.env) {
     configured: names.every(name => values[name] !== null),
     maxStake: values.SPORTSBOOK_MAX_STAKE,
     maxMemberExposure: values.SPORTSBOOK_MAX_MEMBER_EXPOSURE,
-    maxMarketLiability: values.SPORTSBOOK_MAX_MARKET_LIABILITY
+    maxMarketLiability: values.SPORTSBOOK_MAX_MARKET_LIABILITY,
+    maxEventLiability: values.SPORTSBOOK_MAX_EVENT_LIABILITY
   };
 }
 
@@ -159,6 +161,19 @@ export function assertSportsbookRiskExposure({
   return true;
 }
 
+export function assertSportsbookEventLiability({
+  currentEventLiability,newEventLiability,maxEventLiability
+}={}){
+  const values=[currentEventLiability,newEventLiability,maxEventLiability];
+  if(!values.every(Number.isSafeInteger)||values.some(value=>value<0)||maxEventLiability===0){
+    fail("SPORTSBOOK_EVENT_LIABILITY_CONFIG_INVALID");
+  }
+  if(BigInt(currentEventLiability)+BigInt(newEventLiability)>BigInt(maxEventLiability)){
+    fail("SPORTSBOOK_MAX_EVENT_LIABILITY_EXCEEDED");
+  }
+  return true;
+}
+
 export function createAutoBetstop({ eventId, reason, incidentType, now = new Date().toISOString() }) {
   if (typeof eventId !== "string" || !/^sr:sport_event:\d+$/.test(eventId)) fail("INTERNAL_BETSTOP_EVENT_INVALID");
   if (!["GOAL", "PENALTY", "RED_CARD", "VAR", "UNKNOWN_INCIDENT"].includes(incidentType)) {
@@ -172,6 +187,22 @@ export function createAutoBetstop({ eventId, reason, incidentType, now = new Dat
   };
 }
 
+export function assertFreshInternalFixture({
+  snapshotAt,providerGeneratedAt,maxAgeSeconds,now=Date.now()
+}={}){
+  if(!Number.isSafeInteger(maxAgeSeconds)||maxAgeSeconds<60||maxAgeSeconds>86400||
+     !Number.isFinite(now))fail("INTERNAL_FIXTURE_FRESHNESS_CONFIG_INVALID");
+  const snapshot=Date.parse(snapshotAt);
+  const generated=Date.parse(providerGeneratedAt);
+  const maxAgeMs=maxAgeSeconds*1000;
+  if(!Number.isFinite(snapshot)||!Number.isFinite(generated)||
+     snapshot>now+60_000||generated>now+60_000||
+     now-snapshot>maxAgeMs||now-generated>maxAgeMs){
+    fail("INTERNAL_FIXTURE_STALE");
+  }
+  return true;
+}
+
 export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopActive, oddsStatus, now = Date.now(), oddsExpiresAt }) {
   if (marketActive !== true || oddsStatus !== "ACTIVE") fail("INTERNAL_MARKET_NOT_ACTIVE");
   if (!["not_started", "scheduled"].includes(String(eventStatus).toLowerCase())) fail("INTERNAL_EVENT_NOT_PREMATCH");
@@ -179,4 +210,51 @@ export function assertMarketAcceptingBets({ marketActive, eventStatus, betstopAc
   const expiry = Date.parse(oddsExpiresAt);
   if (!Number.isFinite(expiry) || expiry <= now) fail("INTERNAL_ODDS_EXPIRED");
   return true;
+}
+
+
+/**
+ * Prevents a repricing cycle from moving any selection price beyond the
+ * configured relative movement limit. Existing markets must retain the exact
+ * same selection identity set; incomplete comparisons fail closed.
+ */
+export function evaluateOddsMovement({ previousSelections, nextSelections, maxMovementBps }) {
+  if (!Array.isArray(previousSelections) || !Array.isArray(nextSelections) ||
+      !Number.isSafeInteger(maxMovementBps) || maxMovementBps < 1 || maxMovementBps > 5000) {
+    fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+  }
+  const previous = new Map();
+  for (const row of previousSelections) {
+    const key=String(row?.key||"");
+    if(!key||previous.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    previous.set(key,String(row?.oddsDecimal??""));
+  }
+  const nextKeys=new Set();
+  const movements = nextSelections.map(row => {
+    const key = String(row?.key || "");
+    if(!key||nextKeys.has(key))fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    nextKeys.add(key);
+    const before = previous.get(key);
+    const after = String(row?.oddsDecimal??"");
+    let beforeMicros,afterMicros;
+    try{
+      afterMicros=decimalOddsToMicros(after);
+      if(before!==undefined)beforeMicros=decimalOddsToMicros(before);
+    }catch{
+      fail("INTERNAL_ODDS_MOVEMENT_INPUT_INVALID");
+    }
+    if (before === undefined) return { key, previousOdds: null, nextOdds: Number(after), movementBps: null, withinLimit: true };
+    const difference=afterMicros>=beforeMicros?afterMicros-beforeMicros:beforeMicros-afterMicros;
+    const movementBps=Number((difference*10_000n+beforeMicros-1n)/beforeMicros);
+    return { key, previousOdds: Number(before), nextOdds: Number(after), movementBps, withinLimit: movementBps <= maxMovementBps };
+  });
+  if (previous.size !== nextSelections.length || movements.some(row => !previous.has(row.key))) {
+    fail("INTERNAL_ODDS_MOVEMENT_SELECTION_MISMATCH");
+  }
+  return {
+    allowed: movements.every(row => row.withinLimit),
+    maxMovementBps,
+    largestMovementBps: movements.reduce((max, row) => Math.max(max, row.movementBps || 0), 0),
+    movements
+  };
 }

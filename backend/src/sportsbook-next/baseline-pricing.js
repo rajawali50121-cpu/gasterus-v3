@@ -37,10 +37,20 @@ function marketIdentity(row) {
   const key=String(row.provider_market_key||"");
   const regularV1=key.startsWith("regular-v1:")||row.provider_product==="oddscomparison-regular-v1";
   if(!regularV1||!definition||String(row.market_name||"")!==definition.marketName)return null;
-  if(id==="2"&&key!=="regular-v1:2|3way")return null;
-  if(id==="102"&&key!=="regular-v1:102|1x2_half_time")return null;
-  if(id==="3"&&!key.startsWith("regular-v1:3|total|total="))return null;
-  if(id==="5"&&!key.startsWith("regular-v1:5|asian_handicap|handicap="))return null;
+  if(id==="2"&&(key!=="regular-v1:2|3way"||
+     String(row.specifiers??"").trim()!==""||parseNumber(row.market_line_value)!==null))return null;
+  if(id==="102"&&(key!=="regular-v1:102|1x2_half_time"||
+     String(row.specifiers??"").trim()!==""||parseNumber(row.market_line_value)!==null))return null;
+  if(id==="3"||id==="5"){
+    const specifierName=id==="3"?"total":"handicap";
+    const prefix=`regular-v1:${id}|${definition.marketName}|${specifierName}=`;
+    if(!key.startsWith(prefix))return null;
+    const keyLine=key.slice(prefix.length);
+    if(!/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(keyLine))return null;
+    if(String(row.specifiers??"").trim()!==`${specifierName}=${keyLine}`)return null;
+    const payloadLine=parseNumber(row.market_line_value);
+    if(!Number.isFinite(payloadLine)||Math.abs(payloadLine-Number(keyLine))>1e-8)return null;
+  }
   return {...definition,source:"ODDS_COMPARISON_REGULAR_V1"};
 }
 export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=78*60*60*1000}={}) {
@@ -53,7 +63,8 @@ export function buildBaselineMarkets(rows,{now=Date.now(),regularMaxAgeMs=78*60*
     if(!Number.isFinite(timestamp)||timestamp>now+60_000||now-timestamp>regularMaxAgeMs)continue;
     const code=selectionCode(identity.marketCode,row.outcome_type);if(!code)continue;
     const lineValue=identity.lineRequired?parseNumber(row.market_line_value):null;
-    if(identity.lineRequired&&(!Number.isFinite(lineValue)||Math.abs(lineValue)>4||
+    const maxLineValue=identity.marketCode==="SOCCER_ASIAN_HANDICAP_2WAY"?4:20;
+    if(identity.lineRequired&&(!Number.isFinite(lineValue)||Math.abs(lineValue)>maxLineValue||
        Math.abs(lineValue*4-Math.round(lineValue*4))>1e-8))continue;
     const odds=parseNumber(row.odds_decimal);if(!Number.isFinite(odds)||odds<=1||odds>1000)continue;
     const key=[row.provider_event_id,identity.marketCode,identity.periodCode,

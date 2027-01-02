@@ -1,3 +1,5 @@
+import { createQuotaIdempotencyKey } from "./quota-ledger-client.js";
+
 function providerError(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -221,9 +223,27 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
       if (event[key] === "true") event[key] = true;
       else if (event[key] === "false") event[key] = false;
     }
+    const competitors = extractXmlElements(innerXml, "competitor")
+      .map(({attributes}) => attributes)
+      .filter(competitor => competitor.id && competitor.name && competitor.qualifier);
+    if (competitors.length) event.competitors = competitors;
+
+    const tournament = extractXmlElements(innerXml, "tournament")[0]?.attributes ?? null;
+    if (tournament) event.tournament = tournament;
+
+    const contextElement = extractXmlElements(innerXml, "sport_event_context")[0];
+    if (contextElement) {
+      const context = {};
+      for (const name of ["sport", "category", "competition", "season", "stage", "round"]) {
+        const value = extractXmlElements(contextElement.innerXml, name)[0]?.attributes;
+        if (value) context[name] = value;
+      }
+      if (Object.keys(context).length) event.sport_event_context = context;
+    }
+
     const markets = extractXmlElements(innerXml, "market").flatMap(({attributes: marketAttributes, innerXml: marketXml}) => {
-      const oddsTypeId = Number(marketAttributes.odds_type_id);
-      if (oddsTypeId !== 102) return [];
+      const rawOddsTypeId = marketAttributes.odds_type_id;
+      if (rawOddsTypeId == null || !/^[0-9]+$/.test(String(rawOddsTypeId))) return [];
       const books = extractXmlElements(marketXml, "book").map(({attributes: bookAttributes, innerXml: bookXml}) => ({
         ...bookAttributes,
         outcomes: extractXmlElements(bookXml, "outcome").map(({attributes: outcomeAttributes}) => ({
@@ -233,8 +253,7 @@ function parseRegularScheduleXml(xml, fallbackGeneratedAt = null) {
       }));
       return [{
         ...marketAttributes,
-        odds_type_id: 102,
-        name: marketAttributes.name ?? "1x2_half_time",
+        odds_type_id: Number(rawOddsTypeId),
         books
       }];
     });
@@ -247,6 +266,69 @@ function canonicalRegularEventId(item) {
   const id = item?.sport_event?.id ?? item?.id;
   return typeof id === "string" && /^sr:(?:sport_event|match):\d+$/.test(id)
     ? id.replace(/^sr:match:/, "sr:sport_event:") : null;
+}
+
+function mergeRegularContextEntity(existing,recovered) {
+  if (!existing) return recovered ?? null;
+  if (!recovered) return existing;
+  const merged={...recovered,...existing};
+  for (const key of ["id","name","competition_id"]) {
+    if (existing[key]===null||existing[key]===undefined||existing[key]==="") {
+      merged[key]=recovered[key];
+    }
+  }
+  return merged;
+}
+
+function regularMarketMergeKey(market) {
+  const id=String(market?.odds_type_id??market?.id??"");
+  const rawName=String(market?.name??"").toLowerCase();
+  const hasDraw=(market?.books??[]).some(book=>
+    (book?.outcomes??[]).some(outcome=>String(outcome?.type??"").toLowerCase()==="draw")
+  );
+  const name=id==="5"&&!hasDraw&&["handicap","asian_handicap"].includes(rawName)
+    ?"asian_handicap":rawName;
+  const lineField=id==="3"?"total":id==="5"?"handicap":null;
+  if(!lineField)return id+"|"+name;
+  const values=(Array.isArray(market?.books)?market.books:[])
+    .flatMap(book=>Array.isArray(book?.outcomes)?book.outcomes:[])
+    .map(outcome=>outcome?.[lineField]??outcome?.line)
+    .map(value=>Number(value))
+    .filter(Number.isFinite)
+    .map(value=>Number((id==="5"?Math.abs(value):value).toFixed(4)));
+  return id+"|"+name+"|"+[...new Set(values)].sort((a,b)=>a-b).join(",");
+}
+
+function mergeRegularMarketBooks(existingMarket,recoveredMarket) {
+  const books=new Map();
+  const addBook=(book,preferExisting)=> {
+    const key=String(book?.id??book?.name??"");
+    if(!key)return;
+    const previous=books.get(key);
+    if(!previous){
+      books.set(key,{...book,outcomes:Array.isArray(book?.outcomes)?[...book.outcomes]:[]});
+      return;
+    }
+    const outcomes=new Map();
+    const outcomeKey=outcome=>[
+      outcome?.odds_field_id??outcome?.field_id??outcome?.id??"",
+      String(outcome?.type??"").toLowerCase(),
+      outcome?.total??outcome?.handicap??outcome?.line??""
+    ].join("|");
+    for(const outcome of previous.outcomes??[])outcomes.set(outcomeKey(outcome),outcome);
+    for(const outcome of book?.outcomes??[]){
+      const id=outcomeKey(outcome);
+      if(preferExisting||!outcomes.has(id))outcomes.set(id,outcome);
+    }
+    books.set(key,{
+      ...(preferExisting?previous:book),
+      ...(preferExisting?book:previous),
+      outcomes:[...outcomes.values()]
+    });
+  };
+  for(const book of recoveredMarket?.books??[])addBook(book,false);
+  for(const book of existingMarket?.books??[])addBook(book,true);
+  return {...recoveredMarket,...existingMarket,books:[...books.values()]};
 }
 
 function mergeRegularXmlEvents(jsonRows, xmlRows) {
@@ -278,19 +360,65 @@ function mergeRegularXmlEvents(jsonRows, xmlRows) {
     const existing = merged[existingIndex];
     const existingEvent = existing.sport_event ?? existing;
     const recoveredEvent = recoveredRow.sport_event ?? recoveredRow;
+    const existingContext = existingEvent.sport_event_context ?? {};
+    const recoveredContext = recoveredEvent.sport_event_context ?? {};
+    const mergedContext = {...recoveredContext,...existingContext};
+    for (const key of ["sport","category","competition","season","stage","round"]) {
+      if (existingContext[key] || recoveredContext[key]) {
+        mergedContext[key] = mergeRegularContextEntity(
+          existingContext[key],recoveredContext[key]
+        );
+      }
+    }
+    const competitorsByIdentity = new Map();
+    for (const competitor of [
+      ...(Array.isArray(recoveredEvent.competitors) ? recoveredEvent.competitors : []),
+      ...(Array.isArray(existingEvent.competitors) ? existingEvent.competitors : [])
+    ]) {
+      const identity = String(competitor?.qualifier || competitor?.id || "");
+      if (!identity) continue;
+      const previous=competitorsByIdentity.get(identity);
+      if (!previous) {
+        competitorsByIdentity.set(identity,competitor);
+        continue;
+      }
+      const mergedCompetitor={...previous,...competitor};
+      for (const key of ["id","name","qualifier"]) {
+        if (competitor?.[key]===null||competitor?.[key]===undefined||competitor[key]==="") {
+          mergedCompetitor[key]=previous[key];
+        }
+      }
+      competitorsByIdentity.set(identity,mergedCompetitor);
+    }
+    const existingScheduled=typeof existingEvent.scheduled==="string"&&
+      Number.isFinite(Date.parse(existingEvent.scheduled))?existingEvent.scheduled:null;
+    const recoveredScheduled=typeof recoveredEvent.scheduled==="string"&&
+      Number.isFinite(Date.parse(recoveredEvent.scheduled))?recoveredEvent.scheduled:null;
     const combinedEvent = {
+      ...recoveredEvent,
       ...existingEvent,
-      scheduled: existingEvent.scheduled ?? recoveredEvent.scheduled
+      scheduled: existingScheduled ?? recoveredScheduled,
+      start_time_tbd: existingEvent.start_time_tbd ?? recoveredEvent.start_time_tbd,
+      start_time_confirmed: existingEvent.start_time_confirmed ?? recoveredEvent.start_time_confirmed,
+      date_confirmed: existingEvent.date_confirmed ?? recoveredEvent.date_confirmed,
+      replaced_by: existingEvent.replaced_by ?? recoveredEvent.replaced_by,
+      tournament: mergeRegularContextEntity(existingEvent.tournament,recoveredEvent.tournament),
+      sport_event_context: Object.keys(mergedContext).length ? mergedContext : undefined,
+      competitors: [...competitorsByIdentity.values()]
     };
     const existingMarkets = Array.isArray(existing.markets) ? [...existing.markets] : [];
     for (const recoveredMarket of recoveredRow.markets ?? []) {
+      const recoveredId = String(recoveredMarket?.odds_type_id ?? recoveredMarket?.id ?? "");
+      const recoveredName = String(recoveredMarket?.name ?? "");
+      if (!/^[0-9]+$/.test(recoveredId) || !recoveredName) continue;
+      const recoveredKey=regularMarketMergeKey(recoveredMarket);
       const marketIndex = existingMarkets.findIndex(market =>
-        Number(market?.odds_type_id) === 102 || String(market?.id) === "102"
+        regularMarketMergeKey(market)===recoveredKey
       );
       if (marketIndex < 0) existingMarkets.push(recoveredMarket);
-      else if (!(existingMarkets[marketIndex]?.books?.length) && recoveredMarket.books?.length) {
-        existingMarkets[marketIndex] = recoveredMarket;
-      }
+      else existingMarkets[marketIndex]=mergeRegularMarketBooks(
+        existingMarkets[marketIndex],recoveredMarket
+      );
     }
     merged[existingIndex] = existing.sport_event
       ? {...existing, sport_event: combinedEvent, markets: existingMarkets}
@@ -306,35 +434,41 @@ function encodeUrnPathSegment(value) {
 }
 
 export class SportradarClient {
-  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onResponse = null, onRateLimit = null, onWarning = null, signal = null } = {}) {
+  constructor(config, { fetchImpl = fetch, now = () => Date.now(), beforeRequest = null, onOutcome = null, requireQuota = true, onResponse = null, onRateLimit = null, onWarning = null, signal = null, cycleId = null } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
     this.now = now;
     this.beforeRequest = beforeRequest;
+    this.onOutcome = onOutcome;
+    this.requireQuota = requireQuota;
     this.onResponse = onResponse;
     this.onRateLimit = onRateLimit;
     this.onWarning = onWarning;
     this.signal = signal;
     this.calls = [];
+    this.cycleId = cycleId;
   }
 
-  get callsUsed30Days() {
-    const cutoff = this.now() - 30 * 24 * 60 * 60 * 1000;
-    this.calls = this.calls.filter(at => at >= cutoff);
-    return this.config.initialCallsUsed30Days + this.calls.length;
-  }
-
-  async request(baseUrl, path, query = {}) {
-    // In production, beforeRequest reserves quota atomically in Redis across all workers.
-    // The local counter is only a fallback for standalone client use without that hook.
-    if (!this.beforeRequest && this.callsUsed30Days >= this.config.maxCallsPer30Days) {
-      throw providerError("SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", {
-        quotaScope: "30_days", quotaUsed: this.callsUsed30Days, quotaLimit: this.config.maxCallsPer30Days
-      });
-    }
+  async request(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
     const url = new URL(`${baseUrl}/${String(path).replace(/^\/+/, "")}.json`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    const idempotencyKey = createQuotaIdempotencyKey(
+      "REGULAR_V1",
+      this.cycleId || new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString(),
+      url.toString()
+    );
+    let reservation = null;
+    if (this.requireQuota && (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function")) {
+      throw providerError("SPORTRADAR_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
+    }
+    if (this.beforeRequest) {
+      reservation = await this.beforeRequest(this.signal, {
+        method: "GET", url: url.toString(), purpose, idempotencyKey
+      });
+    }
+    if (this.requireQuota && (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length !== 3)) {
+      throw providerError("SPORTRADAR_QUOTA_RESERVATION_INVALID", "Three committed PostgreSQL quota reservations are required");
+    }
     this.signal?.throwIfAborted();
     const timeoutController = new AbortController();
     const timeout = setTimeout(() => timeoutController.abort(), this.config.requestTimeoutMs);
@@ -343,11 +477,18 @@ export class SportradarClient {
       : timeoutController.signal;
     this.calls.push(this.now());
     try {
-      const response = await this.fetch(url, {
-        method: "GET",
-        headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
-        signal: requestSignal
-      });
+      let response;
+      try {
+        response = await this.fetch(url, {
+          method: "GET",
+          headers: { "x-api-key": this.config.apiKey, accept: "application/json" },
+          signal: requestSignal
+        });
+      } catch (error) {
+        if (this.requireQuota) await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
+        throw error;
+      }
+      if (this.requireQuota) await this.onOutcome({ reservation, status: response.ok ? "COMPLETED" : "HTTP_FAILED", httpStatus: response.status });
       const body = await response.json().catch(() => null);
       const topLevelKeys = body && typeof body === "object" && !Array.isArray(body)
         ? Object.keys(body).sort()
@@ -422,15 +563,26 @@ export class SportradarClient {
     return this.request(this.config.regularBaseUrl, `sport_events/${encodeUrnPathSegment(providerEventId)}/markets`);
   }
 
-  async requestXmlProbe(baseUrl, path, query = {}) {
-    if (!this.beforeRequest && this.callsUsed30Days >= this.config.maxCallsPer30Days) {
-      throw providerError("SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", "SPORTRADAR_30_DAY_QUOTA_EXHAUSTED", {
-        quotaScope:"30_days",quotaUsed:this.callsUsed30Days,quotaLimit:this.config.maxCallsPer30Days
-      });
-    }
+  async requestXmlProbe(baseUrl, path, query = {}, { purpose = "routine" } = {}) {
     const url = new URL(String(baseUrl) + "/" + String(path).replace(/^\/+/, "") + ".xml");
     for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key,String(value));
-    if (this.beforeRequest) await this.beforeRequest(this.signal);
+    const idempotencyKey = createQuotaIdempotencyKey(
+      "REGULAR_V1",
+      this.cycleId || new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString(),
+      url.toString()
+    );
+    let reservation = null;
+    if (this.requireQuota && (typeof this.beforeRequest !== "function" || typeof this.onOutcome !== "function")) {
+      throw providerError("SPORTRADAR_QUOTA_GUARD_REQUIRED", "PostgreSQL quota reservation hooks are required");
+    }
+    if (this.beforeRequest) {
+      reservation = await this.beforeRequest(this.signal, {
+        method: "GET", url: url.toString(), purpose, idempotencyKey
+      });
+    }
+    if (this.requireQuota && (!reservation || !Array.isArray(reservation.reservationIds) || reservation.reservationIds.length !== 3)) {
+      throw providerError("SPORTRADAR_QUOTA_RESERVATION_INVALID", "Three committed PostgreSQL quota reservations are required");
+    }
     this.signal?.throwIfAborted();
     const timeoutController = new AbortController();
     const timeout = setTimeout(() => timeoutController.abort(),this.config.requestTimeoutMs);
@@ -439,11 +591,18 @@ export class SportradarClient {
       : timeoutController.signal;
     this.calls.push(this.now());
     try {
-      const response = await this.fetch(url,{
-        method:"GET",
-        headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
-        signal:requestSignal
-      });
+      let response;
+      try {
+        response = await this.fetch(url,{
+          method:"GET",
+          headers:{"x-api-key":this.config.apiKey,accept:"application/xml"},
+          signal:requestSignal
+        });
+      } catch (error) {
+        if (this.requireQuota) await this.onOutcome({ reservation, status: "HTTP_FAILED", httpStatus: null });
+        throw error;
+      }
+      if (this.requireQuota) await this.onOutcome({ reservation, status: response.ok ? "COMPLETED" : "HTTP_FAILED", httpStatus: response.status });
       const body = await response.text().catch(()=>null);
       const tags = typeof body === "string" ? [...body.matchAll(/<sport_event(?=[\s/>])[^>]*>/gi)].map(match => match[0]) : [];
       const ids = tags.map(tag => tag.match(/\bid=["\x27]([^"\x27]+)["\x27]/i)?.[1] ?? null);
