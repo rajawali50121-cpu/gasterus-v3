@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createDefaultWorkerSpecs, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild, runOptionalRegularV1OneShotChild, runSoccerFixtureOneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
+import { createDefaultWorkerSpecs, createOneShotShutdown, createWorkerSupervisor, runHistoricalImportChild, runRegularV1OneShotChild, runOptionalRegularV1OneShotChild, runSoccerFixtureOneShotChild } from "../src/sportsbook-next/worker-supervisor.js";
 
 class FakeChild extends EventEmitter {
   exitCode = null;
@@ -147,6 +147,39 @@ test("optional Regular v1 one-shot failure degrades comparison only and does not
   });
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].details.regularV1MarketsAvailable, false);
+});
+
+test("SIGTERM is forwarded to a running one-shot child", async () => {
+  const child = new FakeChild({ graceful: true });
+  const exitCodes = [];
+  const oneShot = createOneShotShutdown({
+    graceMs: 50,
+    setExitCode: code => exitCodes.push(code)
+  });
+  oneShot.registerOneShot("historical-import", child);
+
+  const result = await oneShot.shutdown("SIGTERM");
+
+  assert.deepEqual(child.signals, ["SIGTERM"]);
+  assert.equal(result.graceful, true);
+  assert.deepEqual(exitCodes, []);
+});
+
+test("one-shot child forced SIGKILL sets a non-zero exit code", async () => {
+  const child = new FakeChild({ graceful: false });
+  const exitCodes = [];
+  const oneShot = createOneShotShutdown({
+    graceMs: 10,
+    setExitCode: code => exitCodes.push(code)
+  });
+  oneShot.registerOneShot("historical-import", child);
+
+  const result = await oneShot.shutdown("SIGTERM");
+
+  assert.equal(result.graceful, false);
+  assert.deepEqual(result.forcedWorkers, ["historical-import"]);
+  assert.deepEqual(child.signals, ["SIGTERM", "SIGKILL"]);
+  assert.deepEqual(exitCodes, [1]);
 });
 
 test("optional Regular v1 one-shot preserves the successful result", async () => {

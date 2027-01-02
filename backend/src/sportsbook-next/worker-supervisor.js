@@ -150,6 +150,123 @@ export async function runInternalModelBacktestChild({
   throw new Error("INTERNAL_MODEL_BACKTEST_CHILD_FAILED");
 }
 
+const ONE_SHOT_GRACE_MS = 5_000;
+
+export class OneShotSupervisor {
+  constructor({ log = defaultLogger, graceMs = ONE_SHOT_GRACE_MS } = {}) {
+    this.log = log;
+    this.graceMs = graceMs;
+    this.children = new Map();
+    this.stopping = false;
+    this.shutdownPromise = null;
+  }
+
+  register(name, child) {
+    if (this.stopping) {
+      try { child.kill("SIGTERM"); }
+      catch (error) {
+        this.log.error("One-shot signal delivery during shutdown failed", {
+          worker: name, error: error.message
+        });
+      }
+      return false;
+    }
+    this.children.set(name, child);
+    return true;
+  }
+
+  unregister(name, child) {
+    if (this.children.get(name) === child) this.children.delete(name);
+  }
+
+  isStopping() {
+    return this.stopping;
+  }
+
+  async shutdown(signal = "SIGTERM") {
+    if (this.shutdownPromise) return this.shutdownPromise;
+    this.stopping = true;
+    const children = [...this.children.entries()];
+    this.log.info("One-shot supervisor shutting down", {
+      signal, childCount: children.length
+    });
+    for (const [name, child] of children) {
+      try { child.kill(signal); }
+      catch (error) {
+        this.log.error("One-shot signal delivery failed", {
+          worker: name, error: error.message
+        });
+      }
+    }
+    if (children.length === 0) {
+      this.shutdownPromise = Promise.resolve({ graceful: true, forcedWorkers: [] });
+      return this.shutdownPromise;
+    }
+
+    const exited = new Promise(resolve => {
+      const check = () => {
+        if (children.every(([, child]) =>
+          child.exitCode !== null || child.signalCode !== null
+        )) resolve(true);
+      };
+      for (const [, child] of children) child.once("close", check);
+      check();
+    });
+    let timer;
+    const timedOut = new Promise(resolve => {
+      timer = setTimeout(() => resolve(false), this.graceMs);
+    });
+    const graceful = await Promise.race([exited, timedOut]);
+    clearTimeout(timer);
+    if (graceful) {
+      this.log.info("One-shot supervisor drained all children");
+      this.shutdownPromise = Promise.resolve({ graceful: true, forcedWorkers: [] });
+      return this.shutdownPromise;
+    }
+
+    const stuck = children.filter(([, child]) =>
+      child.exitCode === null && child.signalCode === null
+    );
+    this.log.error("One-shot supervisor grace expired; forcing children", {
+      childCount: stuck.length, graceMs: this.graceMs
+    });
+    for (const [, child] of stuck) {
+      try { child.kill("SIGKILL"); }
+      catch (error) {
+        this.log.error("One-shot force-kill delivery failed", { error: error.message });
+      }
+    }
+    await Promise.all(stuck.map(([, child]) => new Promise(resolve => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once("close", resolve);
+    })));
+    this.shutdownPromise = Promise.resolve({
+      graceful: false,
+      forcedWorkers: stuck.map(([name]) => name)
+    });
+    return this.shutdownPromise;
+  }
+}
+
+export function createOneShotShutdown({
+  log = defaultLogger,
+  graceMs = ONE_SHOT_GRACE_MS,
+  setExitCode = code => { process.exitCode = code; }
+} = {}) {
+  const supervisor = new OneShotSupervisor({ log, graceMs });
+  return {
+    supervisor,
+    isStopping: () => supervisor.isStopping(),
+    registerOneShot: (name, child) => supervisor.register(name, child),
+    unregisterOneShot: (name, child) => supervisor.unregister(name, child),
+    async shutdown(signal = "SIGTERM") {
+      const result = await supervisor.shutdown(signal);
+      if (!result.graceful) setExitCode(1);
+      return result;
+    }
+  };
+}
+
 export function createWorkerSupervisor({
   spawnProcess = nodeSpawn,
   log = defaultLogger,
@@ -198,6 +315,7 @@ export function createWorkerSupervisor({
   }
 
   function start() {
+    if (stopping) return;
     if (started) return;
     started = true;
     for (const spec of specs) {
@@ -286,8 +404,37 @@ const isMainModule = process.argv[1] &&
   fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMainModule) {
   const supervisor = createWorkerSupervisor();
+  const oneShot = createOneShotShutdown();
+  let shuttingDown = false;
+  let currentOneShotName = "one-shot";
+
+  const spawnTrackedOneShot = (command, args, options) => {
+    const child = nodeSpawn(command, args, options);
+    const name = currentOneShotName;
+    oneShot.registerOneShot(name, child);
+    child.once("close", () => oneShot.unregisterOneShot(name, child));
+    return child;
+  };
+
+  const runOneShotStep = async (name, run) => {
+    if (oneShot.isStopping()) return false;
+    currentOneShotName = name;
+    try {
+      const result = await run({
+        spawnProcess: spawnTrackedOneShot,
+        env: process.env,
+        log: defaultLogger
+      });
+      if (result?.ran) defaultLogger.info(`One-shot ${name} child completed`, result);
+    } finally {
+      currentOneShotName = "one-shot";
+    }
+    return !oneShot.isStopping();
+  };
+
   const start = async () => {
     try {
+      if (shuttingDown) return;
       await probeDatabaseRuntime("worker_staging");
       defaultLogger.info("Worker PostgreSQL runtime probe completed");
     } catch (error) {
@@ -302,36 +449,52 @@ if (isMainModule) {
       }
       await closeDatabase().catch(() => {});
     }
+    if (shuttingDown) return;
     try {
-      const importResult = await runHistoricalImportChild();
-      if (importResult.ran) defaultLogger.info("One-shot Soccer v4 historical import child completed", importResult);
-      const replayResult = await runInternalEloReplayChild();
-      if (replayResult.ran) defaultLogger.info("Chronological internal Elo replay child completed", replayResult);
-      defaultLogger.info("Internal Soccer model backtest configuration", {
-        enabled: String(process.env.SPORTSBOOK_INTERNAL_MODEL_BACKTEST_ENABLED || "").toLowerCase() === "true"
-      });
-      const backtestResult = await runInternalModelBacktestChild();
-      if (backtestResult.ran) defaultLogger.info("Read-only internal Soccer model backtest child completed", backtestResult);
-      const regularOneShotResult = await runOptionalRegularV1OneShotChild();
-      if (regularOneShotResult.complete) {
-        defaultLogger.info("Regular v1 one-shot refresh child completed", regularOneShotResult);
-      } else if (regularOneShotResult.degraded) {
-        defaultLogger.warn("Regular v1 comparison markets remain unavailable; independent workers will continue", {
-          code: regularOneShotResult.errorCode
-        });
+      const steps = [
+        ["historical-import", options => runHistoricalImportChild(options)],
+        ["internal-elo-replay", options => runInternalEloReplayChild(options)],
+        ["internal-model-backtest", options => runInternalModelBacktestChild(options)],
+        ["regular-v1-one-shot", options => runOptionalRegularV1OneShotChild(options)],
+        ["soccer-fixture-one-shot", options => runSoccerFixtureOneShotChild(options)]
+      ];
+      for (const [name, run] of steps) {
+        if (!await runOneShotStep(name, run)) return;
+        if (shuttingDown) return;
       }
-      const soccerFixtureOneShotResult = await runSoccerFixtureOneShotChild();
-      if (soccerFixtureOneShotResult.ran) defaultLogger.info("Soccer v4 one-shot Daily Schedules refresh child completed", soccerFixtureOneShotResult);
+      if (shuttingDown) return;
+      supervisor.start();
     } catch (error) {
+      if (oneShot.isStopping() || shuttingDown) return;
       defaultLogger.error("One-shot sportsbook data preparation failed; worker startup held fail-closed", {
         code: error?.code || "SPORTSBOOK_DATA_PREPARATION_FAILED"
       });
       process.exitCode = 1;
-      return;
     }
-    supervisor.start();
   };
+
+  let shutdownPromise = null;
+  const requestShutdown = (signal) => {
+    if (shutdownPromise) return shutdownPromise;
+    shuttingDown = true;
+    shutdownPromise = (async () => {
+      try {
+        const oneShotResult = await oneShot.shutdown(signal);
+        const supervisorResult = await supervisor.shutdown(signal);
+        if (!oneShotResult.graceful || !supervisorResult.graceful) {
+          process.exitCode = 1;
+        }
+      } catch (error) {
+        defaultLogger.error("Sportsbook worker shutdown failed", {
+          error: error?.message || String(error)
+        });
+        process.exitCode = 1;
+      }
+    })();
+    return shutdownPromise;
+  };
+
   void start();
-  process.once("SIGTERM", () => { void supervisor.shutdown("SIGTERM"); });
-  process.once("SIGINT", () => { void supervisor.shutdown("SIGINT"); });
+  process.once("SIGTERM", () => { void requestShutdown("SIGTERM"); });
+  process.once("SIGINT", () => { void requestShutdown("SIGINT"); });
 }
